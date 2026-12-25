@@ -15,8 +15,7 @@ import (
 )
 
 type moveCompiler struct {
-	*Engine
-	*MasterResult
+	simulationCycle
 	openingID        int64
 	number           int
 	date             int32

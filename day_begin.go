@@ -3,10 +3,13 @@
 
 package gae
 
-import "fmt"
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+)
 
-// msim_main.Simulation_Cycle_Main step 3, through msim_day_begin's
-// Set_Game_Simulation_Status immediately before Execute_Parallel_Day_Begin_Threads.
+// msim_main.Simulation_Cycle_Main step 3, through the master range loop.
 func (e *Engine) beginDayResets(result *MasterResult) error {
 	const proc = "msim_day_begin: Beginning_of_Simulation_Day_Resets"
 	e.statusText = "Beginning-of-day Resets (cycle 1)"
@@ -106,6 +109,87 @@ func (e *Engine) beginDayResets(result *MasterResult) error {
 	if err != nil {
 		return err
 	}
-	_, err = e.DB.Exec(`UPDATE tkey_Mystic_Realms_game SET fi_simulation_status=3 WHERE id_game=?`, e.CurrentGame)
+	if _, err = e.DB.Exec(`UPDATE tkey_Mystic_Realms_game SET fi_simulation_status=3 WHERE id_game=?`, e.CurrentGame); err != nil {
+		return err
+	}
+	checks := simulationCycle{e, result}
+	if err := checks.executeDayRanges(); err != nil {
+		if err == errSimulationStopped {
+			return nil
+		}
+		return err
+	}
+	_, err = e.DB.Exec(`UPDATE tkey_Mystic_Realms_game SET fi_simulation_status=1 WHERE id_game=?`, e.CurrentGame)
+	return err
+}
+
+// Execute_Parallel_Day_Begin_Threads, master only. A claimed range stays
+// claimed after completion. No staged edits reach the world until all finish.
+func (d *simulationCycle) executeDayRanges() error {
+	const clearLocal = `DELETE FROM ttmp_character_day_begin; DELETE FROM ttmp_soldier_unit_day_begin;`
+	if _, err := d.DB.Exec(clearLocal); err != nil {
+		return err
+	}
+	for {
+		var kind, lo, hi, ties int
+		err := d.DB.QueryRow(`SELECT fi_gobject_type,dl_lower_bound,dl_upper_bound,count(*) OVER (PARTITION BY dl_lower_bound)
+			FROM tdta_organizational_threads WHERE fi_game=? AND fi_Mystic_Realms_simulation_status=3 AND db_being_executed=0
+			ORDER BY dl_lower_bound LIMIT 1`, d.CurrentGame).Scan(&kind, &lo, &hi, &ties)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		// Capture two ranges starting at the same ID to establish Jet's tie order.
+		if ties > 1 {
+			return fmt.Errorf("unresolved day-begin range order at lower bound %d", lo)
+		}
+		const key = ` WHERE fi_game=? AND fi_Mystic_Realms_simulation_status=3 AND fi_gobject_type=? AND dl_lower_bound=?`
+		claim, err := d.DB.Exec(`UPDATE tdta_organizational_threads SET db_being_executed=1`+key+` AND db_being_executed=0`, d.CurrentGame, kind, lo)
+		if err != nil {
+			return err
+		}
+		if n, err := claim.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			continue
+		}
+		const proc = "msim_day_begin: Execute_Single_Parallel_Thread"
+		if hi < lo {
+			err = d.warn(proc, "Wrong algorithm creating threads of day begin: upper bound is lower then lower bound", 0)
+		} else {
+			name := "character"
+			if kind == 25 {
+				name = "soldier"
+			} else if kind != 6 {
+				return fmt.Errorf("unresolved day-begin object type %d", kind)
+			}
+			if err := d.appendRemark(proc, fmt.Sprintf("Do %s check for range %d to %d", name, lo, hi)); err != nil {
+				return err
+			}
+			err = d.checkRange(kind, lo, hi)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := d.DB.Exec(`UPDATE tdta_organizational_threads SET db_finished=1`+key, d.CurrentGame, kind, lo); err != nil {
+			return err
+		}
+	}
+	// The VBA master waits for other workers. This port has no slave processes.
+	var unfinished int
+	if err := d.DB.QueryRow(`SELECT count(dl_lower_bound) FROM tdta_organizational_threads WHERE fi_game=? AND db_finished=0`, d.CurrentGame).Scan(&unfinished); err != nil {
+		return err
+	}
+	if unfinished != 0 {
+		return fmt.Errorf("unresolved day-begin wait for %d unfinished ranges", unfinished)
+	}
+	_, err := d.DB.Exec(`UPDATE tkey_character AS c SET dd_current_freshness=t.dd_current_freshness,
+		dd_current_soul_health=t.dd_current_soul_health,dd_current_health=t.dd_current_health,
+		dn_time_left=t.dn_time_left,fi_current_equipment=t.fi_current_equipment
+		FROM ttmp_character_day_begin t WHERE c.id_character=t.id_character AND t.id_character>0;
+		UPDATE tkey_soldier_unit AS s SET dn_time_left=t.dn_time_left,dn_freshness=t.dn_freshness,dn_unwounded=t.dn_unwounded
+		FROM ttmp_soldier_unit_day_begin t WHERE s.id_soldier_unit=t.id_soldier_unit AND t.id_soldier_unit>0;` + clearLocal)
 	return err
 }

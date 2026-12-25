@@ -12,6 +12,12 @@ func TestUpgradeTaskStore(t *testing.T) {
 	db := testStore(t, path)
 	_, err := db.Exec(`INSERT INTO tkey_Mystic_Realms_game (id_game) VALUES (7);
 		INSERT INTO tdta_gamemaster_task (fi_game, db_task_completed) VALUES (7,0);
+		DROP TABLE ttmp_character_day_begin; DROP TABLE ttmp_soldier_unit_day_begin;
+		DROP TABLE tkey_map; DROP TABLE tkey_plane; DROP TABLE tkey_area; DROP TABLE tkey_people; DROP TABLE tkey_race;
+		DROP TABLE trel_race_x_terrain_type; DROP TABLE tkey_soldier_type; DROP TABLE tkey_rural_pop_group; DROP TABLE tkey_urban_pop_group;
+		DROP TABLE tfix_character_trait; DROP TABLE trel_character_x_character_trait; DROP TABLE tfix_special_ability; DROP TABLE trel_character_x_special_ability;
+		DROP TABLE trel_race_x_special_ability; DROP TABLE trel_character_x_mutation; DROP TABLE trel_mutation_x_special_ability;
+		DROP TABLE tkey_item; DROP TABLE trel_character_x_item; DROP TABLE trel_group_x_item;
 		DROP TABLE tdta_organizational_threads; DROP TABLE trel_soldier_unit_x_ailment; DROP TABLE trel_character_x_ailment;
 		DROP TABLE tfix_ailment; DROP TABLE tkey_soldier_unit; DROP TABLE tkey_group; DROP TABLE tkey_character;
 		DROP TABLE tfix_Kontobewegungstyp; DROP TABLE tdta_Kontobewegungsarchiv;
@@ -104,10 +110,10 @@ func TestDayBeginPreparation(t *testing.T) {
 		INSERT INTO tdta_organizational_threads VALUES(7,4,6,10,20,1,1),(8,4,6,30,40,1,1);
 		WITH RECURSIVE ids(i) AS (VALUES(0) UNION ALL SELECT i+2 FROM ids WHERE i<2004)
 		INSERT INTO tkey_character(id_character,cf_ordering_game,cf_physical_game) SELECT i,7,8 FROM ids;
-		INSERT INTO tkey_character VALUES(1,8,7,0.1,0.7);
-		INSERT INTO tkey_group VALUES(10,7,8),(11,8,7);
-		INSERT INTO tkey_soldier_unit VALUES(33,10,NULL,NULL),(99,10,1,1),(22,11,0.2,0.9),(100,12,1,1);
-		INSERT INTO tfix_ailment VALUES(1,0.5,0.2);
+		INSERT INTO tkey_character(id_character,cf_ordering_game,cf_physical_game,dd_current_freshness,dd_current_health) VALUES(1,8,7,0.1,0.7);
+		INSERT INTO tkey_group(id_group,cf_ordering_game,cf_physical_game) VALUES(10,7,8),(11,8,7);
+		INSERT INTO tkey_soldier_unit(id_soldier_unit,fi_group,dn_freshness,dn_unwounded) VALUES(33,10,NULL,NULL),(99,10,1,1),(22,11,0.2,0.9),(100,12,1,1);
+		INSERT INTO tfix_ailment(id_ailment,dn_fatigue_reduction,dn_health_loss) VALUES(1,0.5,0.2);
 		INSERT INTO trel_character_x_ailment VALUES(1,1,9,2,0);
 		INSERT INTO trel_soldier_unit_x_ailment VALUES(22,1,10,0),(33,1,11,0);`, substituteMove)
 	r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
@@ -119,9 +125,9 @@ func TestDayBeginPreparation(t *testing.T) {
 	err = e.DB.QueryRow(`SELECT fi_simulation_status,
 		(SELECT group_concat(printf('%d/%d/%d:%d-%d:%d%d',fi_game,fi_Mystic_Realms_simulation_status,fi_gobject_type,dl_lower_bound,dl_upper_bound,db_being_executed,db_finished) ORDER BY rowid) FROM tdta_organizational_threads),
 		(SELECT group_concat(coalesce(fi_position,'null') ORDER BY id_order_to_be_executed) FROM tdta_order_to_be_executed),
-		(SELECT ds_entry_text FROM tdta_simulation_log ORDER BY id_simulation_log_entry DESC LIMIT 1)
+		(SELECT ds_entry_text FROM tdta_simulation_log WHERE ds_procedure='msim_day_begin: Beginning_of_Simulation_Day_Resets' ORDER BY id_simulation_log_entry DESC LIMIT 1)
 		FROM tkey_Mystic_Realms_game WHERE id_game=7`).Scan(&status, &ranges, &orders, &remark)
-	if err != nil || status != 3 || ranges != "8/4/6:30-40:11,7/3/6:2-2002:00,7/3/6:2004-2004:00,7/3/25:33-99:00" || orders != "42,null" || remark != "Beginning-of-day Resets (cycle 1): Deleted 2 order(s) because they belonged to positions that do not exist anymore." {
+	if err != nil || status != 1 || ranges != "8/4/6:30-40:11,7/3/6:2-2002:11,7/3/6:2004-2004:11,7/3/25:33-99:11" || orders != "42,null" || remark != "Beginning-of-day Resets (cycle 1): Deleted 2 order(s) because they belonged to positions that do not exist anymore." {
 		t.Fatalf("status %d ranges %q orders %q remark %q: %v", status, ranges, orders, remark, err)
 	}
 	var unchanged bool
@@ -139,13 +145,13 @@ func TestDayBeginPreparation(t *testing.T) {
 // exits Beginning_of_Simulation_Day_Resets before orphan removal or thread setup.
 func TestDayBeginNull(t *testing.T) {
 	for name, setup := range map[string]string{
-		"health loss outside game": `INSERT INTO tkey_character VALUES(4,7,8,NULL,1); INSERT INTO trel_character_x_ailment VALUES(4,1,0,2,0);`,
-		"soldier in physical game": `INSERT INTO tkey_group VALUES(5,8,7); INSERT INTO tkey_soldier_unit VALUES(6,5,1,NULL); INSERT INTO trel_soldier_unit_x_ailment VALUES(6,1,0,0);`,
+		"health loss outside game": `INSERT INTO tkey_character(id_character,cf_ordering_game,cf_physical_game,dd_current_freshness) VALUES(4,7,8,NULL); INSERT INTO trel_character_x_ailment VALUES(4,1,0,2,0);`,
+		"soldier in physical game": `INSERT INTO tkey_group(id_group,cf_ordering_game,cf_physical_game) VALUES(5,8,7); INSERT INTO tkey_soldier_unit(id_soldier_unit,fi_group,dn_unwounded) VALUES(6,5,NULL); INSERT INTO trel_soldier_unit_x_ailment VALUES(6,1,0,0);`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			e, opts := billingGame(t, `INSERT INTO tfix_ailment VALUES(1,0,0.3);
+			e, opts := billingGame(t, `INSERT INTO tfix_ailment(id_ailment,dn_health_loss) VALUES(1,0.3);
 				INSERT INTO tdta_order_to_be_executed(fi_position) VALUES(99);
-				INSERT INTO tkey_character VALUES(2,7,7,1,1),(3,7,7,NULL,1);
+				INSERT INTO tkey_character(id_character,cf_ordering_game,cf_physical_game,dd_current_freshness) VALUES(2,7,7,1),(3,7,7,NULL);
 				INSERT INTO trel_character_x_ailment VALUES(2,1,5,1,0),(3,1,6,1,1);
 				CREATE TABLE edits(id INTEGER);
 				CREATE TRIGGER edit AFTER UPDATE ON trel_character_x_ailment BEGIN INSERT INTO edits VALUES(NEW.fi_character); END;

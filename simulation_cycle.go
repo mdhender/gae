@@ -2,6 +2,7 @@ package gae
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,8 +51,26 @@ type MoveResult struct {
 	ObsoleteDeleted             bool
 }
 
-// MasterProcess runs the first cycle through preparing the day-begin threads,
-// before executing them. Mail calls only log diagnostics.
+type simulationCycle struct {
+	*Engine
+	*MasterResult
+}
+
+// Simulation_Warning executes Stop before returning to its caller. Unwind
+// nested calls without discarding the writes that preceded the warning.
+var errSimulationStopped = errors.New("simulation stopped on warning")
+
+func (c *simulationCycle) warn(proc, text string, code int) error {
+	c.Warning = text
+	logged, err := c.writeSimulationLog(c.ModuleDate, true, proc, text, code)
+	if logged && c.StopOnErrors {
+		return errSimulationStopped
+	}
+	return err
+}
+
+// MasterProcess runs the first cycle through the day-begin ranges, before
+// Subtract_Time_For_Duties. Mail calls only log diagnostics.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	if opts.GamesRoot != "" && opts.BackupRoot != "" {
 		if opts.MoveDirectory != "" {
@@ -113,7 +132,7 @@ func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.
 		e.skipMail("Set_Incoming_Mails_to_Processed", *result.IncomingMailDay)
 		e.skipMail("Get_All_EMails", e.ModuleDate)
 		err = e.importMoves(opts, &result, now)
-		if err == errCompilationStopped {
+		if err == errSimulationStopped {
 			return result, nil
 		}
 		// Standalone inboxes stop at the report, before billing and resets.

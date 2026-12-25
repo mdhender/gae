@@ -21,6 +21,9 @@ type Engine struct {
 	Scenario        Scenario
 	random          *rand.Rand
 	statusText      string
+	auraScenario    int16
+	auraFactor      float64
+	auraAddend      float64
 }
 
 type MasterOptions struct {

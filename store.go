@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 10 {
+	if version == 11 {
 		return nil
 	}
-	if version < 0 || version > 10 {
+	if version < 0 || version > 11 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -223,8 +223,9 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	// Myr_NM1 linked columns and keys, with NM_orig-2008 defaults.
-	_, err = tx.Exec(`CREATE TABLE tkey_character (
+	if version < 10 {
+		// Myr_NM1 linked columns and keys, with NM_orig-2008 defaults.
+		_, err = tx.Exec(`CREATE TABLE tkey_character (
 		id_character INTEGER PRIMARY KEY, cf_ordering_game INTEGER DEFAULT 0, cf_physical_game INTEGER DEFAULT 0,
 		dd_current_freshness REAL DEFAULT 1, dd_current_health REAL DEFAULT 1
 	) STRICT;
@@ -252,7 +253,82 @@ func initializeStore(db *sql.DB) error {
 		db_being_executed INTEGER DEFAULT 0, db_finished INTEGER DEFAULT 0,
 		PRIMARY KEY(fi_game,fi_Mystic_Realms_simulation_status,fi_gobject_type,dl_lower_bound)
 	) STRICT;
-	PRAGMA user_version = 10;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	// msim_day_begin uses local Jet tables for pending edits. In particular,
+	// a new character edit starts with soul health 1, not the original value.
+	_, err = tx.Exec(`CREATE TABLE ttmp_character_day_begin (
+		id_character INTEGER PRIMARY KEY, dd_current_freshness REAL DEFAULT 1 CHECK(dd_current_freshness BETWEEN 0 AND 1),
+		dd_current_soul_health REAL DEFAULT 1 CHECK(dd_current_soul_health<=1),
+		dd_current_health REAL DEFAULT 1 CHECK(dd_current_health BETWEEN -1 AND 1),
+		dn_time_left REAL DEFAULT 0, fi_current_equipment INTEGER DEFAULT 0
+	) STRICT;
+	CREATE TABLE ttmp_soldier_unit_day_begin (
+		id_soldier_unit INTEGER PRIMARY KEY, dn_freshness REAL DEFAULT 1 CHECK(dn_freshness BETWEEN 0 AND 1),
+		dn_unwounded REAL DEFAULT 1 CHECK(dn_unwounded BETWEEN 0 AND 1), dn_time_left REAL DEFAULT 1
+	) STRICT;
+	ALTER TABLE tkey_Mystic_Realms_scenario ADD COLUMN dn_days_per_lunar_cycle REAL DEFAULT 29.53 CHECK(dn_days_per_lunar_cycle>0);
+	ALTER TABLE tkey_character ADD COLUMN fi_race INTEGER DEFAULT 1;
+	ALTER TABLE tkey_character ADD COLUMN fi_people INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN dn_constitution REAL DEFAULT 3;
+	ALTER TABLE tkey_character ADD COLUMN dn_time_left REAL DEFAULT 1;
+	ALTER TABLE tkey_character ADD COLUMN dd_current_soul_health REAL DEFAULT 1;
+	ALTER TABLE tkey_character ADD COLUMN fi_current_equipment INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_travel_equipment INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_body_map INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_body_x_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_body_y_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN db_separated_soul INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN db_hospitalized INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN db_enslaved INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN db_imprisoned INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN db_currently_moving INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_social_class INTEGER DEFAULT 0;
+	ALTER TABLE tkey_group ADD COLUMN fi_parent_group INTEGER DEFAULT 0;
+	ALTER TABLE tkey_group ADD COLUMN fi_map INTEGER DEFAULT 0;
+	ALTER TABLE tkey_group ADD COLUMN fi_x_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_group ADD COLUMN fi_y_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_soldier_unit ADD COLUMN dn_time_left REAL DEFAULT 1;
+	ALTER TABLE tkey_soldier_unit ADD COLUMN dl_amount INTEGER DEFAULT 0;
+	ALTER TABLE tkey_soldier_unit ADD COLUMN fi_soldier_type INTEGER DEFAULT 0;
+	ALTER TABLE tkey_soldier_unit ADD COLUMN db_prisoners INTEGER DEFAULT 0;
+	ALTER TABLE tkey_soldier_unit ADD COLUMN db_illusion INTEGER DEFAULT 0;
+	ALTER TABLE tkey_soldier_unit ADD COLUMN fi_origin_rural_pop_group INTEGER DEFAULT 0;
+	ALTER TABLE tkey_soldier_unit ADD COLUMN fi_origin_urban_pop_group INTEGER DEFAULT 0;
+	ALTER TABLE tkey_soldier_unit ADD COLUMN fi_origin_people INTEGER DEFAULT 0;
+	ALTER TABLE tfix_ailment ADD COLUMN dn_self_heal_probability REAL DEFAULT 0;
+	ALTER TABLE tfix_ailment ADD COLUMN dn_constitution_factor REAL DEFAULT 1;
+	CREATE TABLE tkey_map(id_map INTEGER PRIMARY KEY, fi_game INTEGER DEFAULT 0, fi_plane INTEGER DEFAULT 0) STRICT;
+	CREATE TABLE tkey_plane(id_plane INTEGER PRIMARY KEY, db_material INTEGER DEFAULT 1) STRICT;
+	CREATE TABLE tkey_area(fi_map INTEGER, id_x_coord INTEGER, id_y_coord INTEGER, dn_magic_flux REAL DEFAULT 1,
+		PRIMARY KEY(id_x_coord,id_y_coord,fi_map)) STRICT;
+	CREATE TABLE tkey_people(id_people INTEGER PRIMARY KEY, fi_minimum_temperature INTEGER DEFAULT 1, fi_maximum_temperature INTEGER DEFAULT 3) STRICT;
+	CREATE TABLE tkey_race(id_race INTEGER PRIMARY KEY, db_magical INTEGER DEFAULT 0, dn_constitution REAL DEFAULT 3,
+		fi_minimum_temperature INTEGER DEFAULT 2, fi_maximum_temperature INTEGER DEFAULT 4) STRICT;
+	CREATE TABLE trel_race_x_terrain_type(fi_race INTEGER, fi_terrain_type INTEGER, dn_hostility REAL DEFAULT 0, PRIMARY KEY(fi_race,fi_terrain_type)) STRICT;
+	CREATE TABLE tkey_soldier_type(id_soldier_type INTEGER PRIMARY KEY, fi_race INTEGER DEFAULT 1, fi_mutation INTEGER DEFAULT 0) STRICT;
+	CREATE TABLE tkey_rural_pop_group(fi_estate INTEGER PRIMARY KEY, fi_people INTEGER DEFAULT 0) STRICT;
+	CREATE TABLE tkey_urban_pop_group(id_urban_pop_group INTEGER PRIMARY KEY, fi_people INTEGER DEFAULT 0) STRICT;
+	CREATE TABLE tfix_character_trait(id_character_trait INTEGER PRIMARY KEY, fi_opposite_trait INTEGER DEFAULT 0,
+		dn_basic_variation REAL DEFAULT 1, dn_extreme_variation REAL DEFAULT 2) STRICT;
+	CREATE TABLE trel_character_x_character_trait(fi_character INTEGER, fi_character_trait INTEGER, db_extreme INTEGER DEFAULT 0,
+		db_momentarily_forgotten INTEGER DEFAULT 0, PRIMARY KEY(fi_character,fi_character_trait)) STRICT;
+	CREATE TABLE tfix_special_ability(id_special_ability INTEGER PRIMARY KEY, db_magical_if_by_character INTEGER DEFAULT 1,
+		db_magical_if_by_race INTEGER DEFAULT 0, db_magical_if_by_mutation INTEGER DEFAULT 1) STRICT;
+	CREATE TABLE trel_character_x_special_ability(fi_character INTEGER, fi_special_ability INTEGER, db_momentarily_ineffective INTEGER DEFAULT 0,
+		PRIMARY KEY(fi_character,fi_special_ability)) STRICT;
+	CREATE TABLE trel_race_x_special_ability(fi_race INTEGER, fi_special_ability INTEGER, PRIMARY KEY(fi_race,fi_special_ability)) STRICT;
+	CREATE TABLE trel_character_x_mutation(fi_character INTEGER, fi_mutation INTEGER, PRIMARY KEY(fi_character,fi_mutation)) STRICT;
+	CREATE TABLE trel_mutation_x_special_ability(fi_mutation INTEGER, fi_special_ability INTEGER, PRIMARY KEY(fi_mutation,fi_special_ability)) STRICT;
+	CREATE TABLE tkey_item(id_item INTEGER PRIMARY KEY, db_edible INTEGER DEFAULT 0) STRICT;
+	CREATE TABLE trel_character_x_item(fi_character INTEGER, fi_item INTEGER, dl_amount INTEGER DEFAULT 0, dn_item_condition REAL DEFAULT 1,
+		PRIMARY KEY(fi_character,fi_item)) STRICT;
+	CREATE TABLE trel_group_x_item(fi_group INTEGER, fi_item INTEGER, dl_amount INTEGER DEFAULT 0, dn_fraction REAL DEFAULT 0,
+		dn_item_condition REAL DEFAULT 1, PRIMARY KEY(fi_group,fi_item)) STRICT;
+	PRAGMA user_version = 11;`)
 	if err != nil {
 		return err
 	}
