@@ -57,31 +57,42 @@ func (e *Engine) importMoves(opts MasterOptions, result *MasterResult, now time.
 		if err != nil {
 			return err
 		}
+		// Never consume a local file without an independent, identical backup.
+		if count == 0 || opts.GamesRoot != "" {
+			backup := filepath.Join(e.backupDirectory(opts.BackupRoot, *result.BackupDay), "Moves", file.name)
+			original, err := os.Lstat(path)
+			if err != nil {
+				return err
+			}
+			copyInfo, err := os.Lstat(backup)
+			if result.MoveCopyError != nil || err != nil || !original.Mode().IsRegular() || !copyInfo.Mode().IsRegular() || os.SameFile(original, copyInfo) {
+				return fmt.Errorf("no independent backup of move %q", file.name)
+			}
+			saved, err := os.ReadFile(backup)
+			if err != nil || !bytes.Equal(saved, data) {
+				return fmt.Errorf("cannot confirm backup of move %q", file.name)
+			}
+		}
 		if count > 0 {
 			result.ImportedFile, result.ImportedLines = file.name, count
 			if err := e.appendRemark(compileMoves, "Imported player command file: "+path); err != nil {
 				return err
 			}
 			c := moveCompiler{Engine: e, MasterResult: result, date: e.ModuleDate, tags: make(map[string]int64)}
-			if err := c.verifyOpening(begin, beginGerman, routine, file.stamp, now); err != nil || !result.ReadyForCompilation {
+			if err := c.verifyOpening(begin, beginGerman, routine, file.stamp, now); err != nil || result.OpeningUnresolved {
 				return err
 			}
-			return c.compileOrders(end, endGerman)
-		}
-		// The VBA deletes empty (including comment-only) moves. Only remove
-		// a local input when this run preserved an identical backup.
-		backup := filepath.Join(e.backupDirectory(opts.BackupRoot, *result.BackupDay), "Moves", file.name)
-		original, err := os.Stat(path)
-		if err != nil {
-			return err
-		}
-		copyInfo, err := os.Stat(backup)
-		if result.MoveCopyError != nil || err != nil || os.SameFile(original, copyInfo) {
-			return fmt.Errorf("no independent backup of empty move %q", file.name)
-		}
-		saved, err := os.ReadFile(backup)
-		if err != nil || !bytes.Equal(saved, data) {
-			return fmt.Errorf("cannot confirm backup of empty move %q", file.name)
+			if result.ReadyForCompilation {
+				if err := c.compileOrders(end, endGerman); err != nil || result.UnresolvedLine != 0 {
+					return err
+				}
+				if opts.GamesRoot == "" {
+					return c.reportTotals()
+				}
+			} else if opts.GamesRoot == "" || result.PlayerVerified || e.StopOnErrors && result.Warning != "" {
+				return nil
+			}
+			return c.finishMove(filepath.Dir(opts.MoveDirectory), data)
 		}
 		if err := e.appendRemark(compileMoves, "Player input file is empty. File deleted: "+path); err != nil {
 			return err

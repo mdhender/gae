@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 8 {
+	if version == 9 {
 		return nil
 	}
-	if version < 0 || version > 8 {
+	if version < 0 || version > 9 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -164,7 +164,8 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`ALTER TABLE tfix_month ADD COLUMN ds_month_name TEXT;
+	if version < 8 {
+		_, err = tx.Exec(`ALTER TABLE tfix_month ADD COLUMN ds_month_name TEXT;
 	ALTER TABLE tfix_month ADD COLUMN ds_month_name_german TEXT;
 	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dd_syntax_error_line_size REAL DEFAULT 0.1;
 	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_alternative_language INTEGER DEFAULT 0;
@@ -191,8 +192,32 @@ func initializeStore(db *sql.DB) error {
 		ds_presentation_line TEXT, ds_presentation_line_german TEXT, fi_execution_report INTEGER DEFAULT 0,
 		fi_order_execution_status INTEGER DEFAULT 0, fi_simulation_process INTEGER DEFAULT 0,
 		fi_executing_game_object_type INTEGER DEFAULT 0
+	) STRICT;`)
+		if err != nil {
+			return err
+		}
+	}
+	// SeaJay defaults, including Testspieler=Yes. Currency uses 1/10000 units.
+	_, err = tx.Exec(`ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN db_test_mode INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_free_beginning_moves INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dc_move_line_cost INTEGER DEFAULT 300;
+	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dc_minimum_move_cost INTEGER DEFAULT 30000;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_free_mode INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_active INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_next_report_on_hold INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN dd_last_move_size REAL DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN dl_last_move_syntax_errors INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Spielteilnehmer ADD COLUMN db_Testspieler INTEGER DEFAULT 1;
+	CREATE TABLE tfix_Kontobewegungstyp (
+		id_Kontobewegungstyp INTEGER PRIMARY KEY, dn_factor INTEGER DEFAULT 1 CHECK(dn_factor IN (-1,1))
 	) STRICT;
-	PRAGMA user_version = 8;`)
+	CREATE TABLE tdta_Kontobewegungsarchiv (
+		id_Kontobewegung INTEGER PRIMARY KEY AUTOINCREMENT, fi_Bewegungstyp INTEGER DEFAULT 0,
+		fi_Spielteilnehmer INTEGER NOT NULL DEFAULT 0, fi_position INTEGER, dt_Datum INTEGER DEFAULT (unixepoch()),
+		dc_Zahlung INTEGER DEFAULT 0, dc_Umsatzsteueranteil INTEGER DEFAULT 0, ds_Anmerkung TEXT,
+		dc_Neuer_Kontostand INTEGER, db_berichtet INTEGER DEFAULT 0
+	) STRICT;
+	PRAGMA user_version = 9;`)
 	if err != nil {
 		return err
 	}

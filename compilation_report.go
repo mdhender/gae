@@ -130,9 +130,10 @@ func (c *moveCompiler) finishReport(end, german string) error {
 	if err := c.secondPass(); err != nil || c.UnresolvedLine != 0 {
 		return err
 	}
-	if err := c.reportOrder(reportText{end + "()", german + "()"}, reportText{"OK", "OK"}); err != nil {
-		return err
-	}
+	return c.reportOrder(reportText{end + "()", german + "()"}, reportText{"OK", "OK"})
+}
+
+func (c *moveCompiler) reportTotals() error {
 	rule := strings.Repeat("-", 45)
 	if err := c.appendReport(reportText{rule, rule}); err != nil {
 		return err

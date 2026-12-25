@@ -3,6 +3,8 @@ package gae
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -33,11 +35,29 @@ type MasterResult struct {
 	SyntaxErrors                int
 	OrderCount                  float64
 	SyntaxErrorCost             float64
+	AccountMovementID           int64
+	MoveRecorded                bool
+	ArchivedFile                string
 }
 
 // MasterProcess runs the first cycle through the first nonempty local move. Mail calls
 // only log diagnostics. BeginMasterProcess is the shorter entry-only path.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
+	if opts.GamesRoot != "" && opts.BackupRoot != "" {
+		if opts.MoveDirectory != "" {
+			return MasterResult{}, fmt.Errorf("specify GamesRoot or MoveDirectory, not both")
+		}
+		opts.MoveDirectory = filepath.Join(opts.GamesRoot, fmt.Sprintf("Game%03d", gameID), "Moves")
+		for _, dir := range []string{filepath.Dir(opts.MoveDirectory), opts.MoveDirectory} {
+			info, err := os.Lstat(dir)
+			if err != nil {
+				return MasterResult{}, err
+			}
+			if !info.IsDir() {
+				return MasterResult{}, fmt.Errorf("expected a directory, not a link or file: %s", dir)
+			}
+		}
+	}
 	entry, err := e.BeginMasterProcess(gameID, days, opts, now)
 	result := MasterResult{MasterEntry: entry}
 	if err != nil || !entry.Started || e.Scenario.ID <= 0 || (entry.Prompt != "" && opts.ConfirmGMTasks == nil) {

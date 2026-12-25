@@ -33,7 +33,10 @@ type MasterOptions struct {
 	ConfirmGMTasks func(MasterEntry) bool
 	// A blank BackupRoot stops before any filesystem work. Otherwise the
 	// GAE writes Game<id>/Day<day> beneath this dedicated backup root.
-	BackupRoot         string
+	BackupRoot string
+	// GamesRoot enables billing and archiving in the reference GameNNN layout.
+	// Use MoveDirectory instead for a standalone inbox that stops at the report.
+	GamesRoot          string
 	MoveDirectory      string
 	GenerateRandomSeed bool
 	// Timer supplies VBA Single seconds since midnight at seed generation.
