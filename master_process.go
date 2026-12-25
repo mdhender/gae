@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"time"
 )
 
@@ -16,6 +17,7 @@ type Engine struct {
 	StopOnErrors    bool
 	SimulationStart time.Time
 	ModuleDate      int32
+	random          *rand.Rand
 	statusText      string
 }
 
@@ -26,6 +28,14 @@ type MasterOptions struct {
 	// ConfirmGMTasks receives the prompt and any preceding mail request.
 	// Leave nil to stop at the prompt without choosing an answer.
 	ConfirmGMTasks func(MasterEntry) bool
+	// A blank BackupRoot stops before any filesystem work. Otherwise the
+	// GAE writes Game<id>/Day<day> beneath this dedicated backup root.
+	BackupRoot         string
+	MoveDirectory      string
+	GenerateRandomSeed bool
+	// Timer supplies VBA Single seconds since midnight at seed generation.
+	// A nil Timer reads the local clock.
+	Timer func() float32
 }
 
 // MasterEntry describes where execution stopped, not the result of a day.

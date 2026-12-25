@@ -6,15 +6,18 @@ import (
 	"time"
 )
 
-// MasterResult stops before Backup_All_DBs. A non-nil BackupDay identifies
-// the requested backup, including day zero. It does not imply success.
+// BackupDay identifies the requested backup, including day zero. Seed is
+// set only after Random_Reset. Neither implies the whole day succeeded.
 type MasterResult struct {
 	MasterEntry
-	BackupDay *int32
+	BackupDay     *int32
+	BackupError   error
+	MoveCopyError error
+	Seed          *int32
 }
 
-// MasterProcess runs the first cycle up to its previous-day backup, with
-// incoming mail disabled. BeginMasterProcess is the shorter entry-only path.
+// MasterProcess runs the first cycle through random reset with incoming mail
+// disabled. BeginMasterProcess is the shorter entry-only path.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	entry, err := e.BeginMasterProcess(gameID, days, opts, now)
 	result := MasterResult{MasterEntry: entry}
@@ -30,7 +33,10 @@ func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.
 	}
 	// Current_Date still uses the temporary global until after Random_Reset.
 	result.BackupDay = new(e.ModuleDate - 1)
-	return result, nil
+	if opts.BackupRoot != "" {
+		err = e.backupAndReset(&result, opts)
+	}
+	return result, err
 }
 
 func (e *Engine) prepareDay() error {
