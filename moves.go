@@ -24,6 +24,19 @@ func (e *Engine) skipMail(routine string, day int32) {
 
 const compileMoves = "morg_player_order_compilation: Compile_Moves"
 
+// Simulation_Warning executes Stop before returning to its caller. Unwind
+// nested report and order calls without discarding writes already made.
+var errCompilationStopped = errors.New("compilation stopped on warning")
+
+func (c *moveCompiler) warn(proc, text string, code int) error {
+	c.Warning = text
+	logged, err := c.writeSimulationLog(c.ModuleDate, true, proc, text, code)
+	if logged && c.StopOnErrors {
+		return errCompilationStopped
+	}
+	return err
+}
+
 func (e *Engine) importMoves(opts MasterOptions, result *MasterResult, now time.Time) error {
 	files, err := e.localMoveFiles(opts.MoveDirectory)
 	if err != nil {
@@ -70,7 +83,7 @@ func (e *Engine) importMoves(opts MasterOptions, result *MasterResult, now time.
 		default:
 			err = c.unverifiedSecondPass()
 		}
-		if err != nil || result.UnresolvedLine != 0 || e.StopOnErrors && result.Warning != "" {
+		if err != nil || result.UnresolvedLine != 0 {
 			return true, err
 		}
 		switch {
@@ -114,8 +127,7 @@ func (e *Engine) importMoves(opts MasterOptions, result *MasterResult, now time.
 		result.MoveResult = MoveResult{ImportedFile: file.name, ImportedLines: count}
 		stop, err := compile(file, path, data)
 		result.Moves = append(result.Moves, result.MoveResult)
-		// Simulation_Warning executes Stop when StopOnErrors is set.
-		if err != nil || stop || e.StopOnErrors && result.Warning != "" {
+		if err != nil || stop {
 			return err
 		}
 	}

@@ -96,8 +96,7 @@ func (e *moveCompiler) verifyOpening(begin, german, routine string, stamp int64,
 		return err
 	}
 	if !allowed {
-		result.Warning = "Player failed watchdog check at begin_Mys(...)"
-		return e.simulationLog(e.ModuleDate, true, compileMoves, result.Warning)
+		return e.warn(compileMoves, "Player failed watchdog check at begin_Mys(...)", 0)
 	}
 	line = strings.ReplaceAll(line, "%", "/100")
 	args := playerCall.FindStringSubmatch(line)
@@ -125,11 +124,11 @@ func (e *moveCompiler) verifyOpening(begin, german, routine string, stamp int64,
 		result.OpeningUnresolved = true
 		return nil
 	}
-	err = e.verifyPlayer(int16(game), int32(pos), args[3], int32(account), args[5], stamp, now, result)
+	err = e.verifyPlayer(int16(game), int32(pos), args[3], int32(account), args[5], stamp, now)
 	if err != nil || !result.PlayerVerified || result.NewerMoveFileExists {
 		return err
 	}
-	if err := e.checkCompilation(args[6], result); err != nil || !result.ReadyForCompilation {
+	if err := e.checkCompilation(args[6]); err != nil || !result.ReadyForCompilation {
 		return err
 	}
 	// Rebuild the corrected call with the password masked before it reaches the report.
@@ -141,10 +140,10 @@ func (e *moveCompiler) verifyOpening(begin, german, routine string, stamp int64,
 const getPlayer = "morg_player_order_compilation: Get_Compiling_Player"
 const canPlay = "morg_player_accounting: Account_Can_Play_Position"
 
-func (e *Engine) verifyPlayer(game int16, pos int32, name string, account int32, password string, stamp int64, now time.Time, result *MasterResult) error {
+func (e *moveCompiler) verifyPlayer(game int16, pos int32, name string, account int32, password string, stamp int64, now time.Time) error {
+	result := e.MasterResult
 	reject := func(proc, mail, text string) error {
-		result.Warning = text
-		if err := e.simulationLog(e.ModuleDate, true, proc, text); err != nil {
+		if err := e.warn(proc, text, 0); err != nil {
 			return err
 		}
 		if mail != "" {
@@ -180,7 +179,7 @@ func (e *Engine) verifyPlayer(game int16, pos int32, name string, account int32,
 		return reject(getPlayer, "Send_Email", fmt.Sprintf("Position #%d from game #%d is trying to compile move in game #%d.", pos, game, e.CurrentGame))
 	}
 	if login.String == "" {
-		if err := e.simulationLog(e.ModuleDate, true, "morg_player_order_compliation: Get_Compiling_Player", fmt.Sprintf("Player account #%d has no login name.", account)); err != nil {
+		if err := e.warn("morg_player_order_compliation: Get_Compiling_Player", fmt.Sprintf("Player account #%d has no login name.", account), 0); err != nil {
 			return err
 		}
 	}

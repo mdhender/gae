@@ -206,6 +206,40 @@ func TestMoveFileSequence(t *testing.T) {
 	}
 }
 
+// Source-derived: mstd_error.Simulation_Warning stops before returning to
+// Get_Compiling_Player, Fill_Template_Text, Compile_Line or Compile_Line_2nd_Pass.
+func TestStopAtCompilationWarning(t *testing.T) {
+	const account = `INSERT INTO tfix_order VALUES('SETA','Account','Konto','myr_SET_Account_parameter','SK',1,0,0,0,0);`
+	for _, tc := range []struct {
+		name, setup, body, warning string
+		pending                    int
+	}{
+		{"login", `UPDATE tkey_Spielteilnehmer SET ds_login_name=NULL`, "", "Player account #13 has no login name.", 0},
+		{"template", `DELETE FROM tkey_text WHERE id_text=511`, "", "Could not find text id #511 as a template text or there exist no template texts. Could not could not create filled in text", 0},
+		{"syntax", "", "Bogus(foo)", `Line 001 by position #42 contains a syntax error: Bogus("foo")`, 0},
+		{"missing tag", account + conditionalSetup, "Provided ORSU(absent) Do Account(42)", "Line 001 by position #42 contains a syntax error (discovered in 2nd compilation pass).", 1},
+		{"unnecessary pass", account + `INSERT INTO tdta_order_to_be_executed(fi_position,db_compile_on_2nd_pass,dl_compilation_report_line_number,ds_order_line,ds_condition_line) VALUES(42,1,91,'myr_SET_Account_parameter(0)','')`, "", "Unnecessary 2nd compilation pass made", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, opts := billingGame(t, tc.setup, "StartTurn(7,42,Max,13,other)\r"+tc.body+"\rFinishTurn()")
+			opts.StopOnErrors = true
+			got, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+			if err != nil || got.Warning != tc.warning || got.CompilationComplete || got.MoveRecorded || got.ArchivedFile != "" || got.PlayerVerified != (tc.name != "login") {
+				t.Fatalf("%+v: %v", got, err)
+			}
+			var last, report string
+			var pending, warnings, charges int
+			err = e.DB.QueryRow(`SELECT ds_entry_text,(SELECT count(*) FROM tdta_simulation_log WHERE db_error<>0),
+				(SELECT count(*) FROM tdta_order_to_be_executed WHERE db_compile_on_2nd_pass<>0),
+				(SELECT count(*) FROM tdta_Kontobewegungsarchiv),coalesce((SELECT dm_text FROM tdta_report),'')
+				FROM tdta_simulation_log ORDER BY id_simulation_log_entry DESC LIMIT 1`).Scan(&last, &warnings, &pending, &charges, &report)
+			if err != nil || last != tc.warning || warnings != 1 || pending != tc.pending || charges != 0 || strings.Contains(report, "2nd compilation pass done") || strings.Contains(report, "Bogus") {
+				t.Fatalf("last %q warnings %d pending %d charges %d report %q: %v", last, warnings, pending, charges, report, err)
+			}
+		})
+	}
+}
+
 // Source-derived: Compile_Moves 371-413. An obsolete move still runs the 2nd
 // pass for its position, gets no BMYS or EMYS report lines, and warns
 // instead of mailing when the owner's account is missing. Simulation_Warning

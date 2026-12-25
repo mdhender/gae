@@ -29,27 +29,21 @@ func (c *moveCompiler) recordMove() (string, error) {
 		LEFT JOIN tfix_Kontobewegungstyp t ON t.id_Kontobewegungstyp=2 WHERE p.id_position=?`, c.CurrentGame, c.PositionPlayed).
 		Scan(&owner, &sent, &freeMoves, &testGame, &testPlayer, &freeMode, &lineCost, &minimum, &factor)
 	if errors.Is(err, sql.ErrNoRows) {
-		c.Warning = fmt.Sprintf("Could not find position #%d in game #%d, could not bill move and update position.", c.PositionPlayed, c.CurrentGame)
-		err = c.simulationLog(c.ModuleDate, true, compileMoves, c.Warning)
-		if c.StopOnErrors {
-			return "", err
-		}
-		return c.ImportedFile, err
+		msg := fmt.Sprintf("Could not find position #%d in game #%d, could not bill move and update position.", c.PositionPlayed, c.CurrentGame)
+		return c.ImportedFile, c.warn(compileMoves, msg, 0)
 	}
 	if err != nil {
 		return "", err
 	}
 	if !lineCost.Valid {
-		c.Warning = "Invalid use of Null"
-		return "", c.writeSimulationLog(c.ModuleDate, true, compileMovesError, c.Warning, 94)
+		return "", c.warn(compileMovesError, "Invalid use of Null", 94)
 	}
 	size := c.OrderCount + c.SyntaxErrorCost
 	// CDbl converts the Currency rate to major units before multiplication.
 	// CCur rounds back to ten-thousandths before Maximum compares the minimum.
 	units := math.RoundToEven(size * (float64(lineCost.Int64) / 10000) * 10000)
 	if units >= 0x1p63 || units < -0x1p63 {
-		c.Warning = "Overflow"
-		return "", c.writeSimulationLog(c.ModuleDate, true, compileMovesError, c.Warning, 6)
+		return "", c.warn(compileMovesError, "Overflow", 6)
 	}
 	amount := int64(units)
 	if minimum.Valid {
@@ -59,20 +53,18 @@ func (c *moveCompiler) recordMove() (string, error) {
 	// Bill_Position still posts positive amounts even for a free move.
 	free := testGame || owner > 0 && testPlayer || freeMode || sent < freeMoves
 	if amount == math.MinInt64 {
-		c.Warning = "Overflow"
-		err = c.writeSimulationLog(c.ModuleDate, true, "morg_player_accounting: Bill_Position", c.Warning, 6)
+		err = c.warn("morg_player_accounting: Bill_Position", "Overflow", 6)
 	} else {
 		amount = max(amount, -amount) * factor
 		if !free || amount > 0 {
 			err = c.changeAccount(owner, amount)
 		}
 	}
-	if err != nil || c.StopOnErrors && c.Warning != "" {
+	if err != nil {
 		return "", err
 	}
 	if sent == math.MaxInt32 {
-		c.Warning = "Overflow"
-		return "", c.writeSimulationLog(c.ModuleDate, true, compileMovesError, c.Warning, 6)
+		return "", c.warn(compileMovesError, "Overflow", 6)
 	}
 	sent++
 	_, err = c.DB.Exec(`UPDATE tkey_Mystic_Realms_position SET db_next_report_on_hold=0,db_early_move_already_confirmed=0,
@@ -96,16 +88,15 @@ func (c *moveCompiler) changeAccount(owner int32, amount int64) error {
 	err := c.DB.QueryRow(`SELECT dc_Aktueller_Kontostand FROM qsel_Spielteilnehmer WHERE id_Spielteilnehmer=?`, owner).Scan(&balance)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		c.Warning = fmt.Sprintf("Could not find account #%d for billing move costs of %s", owner, formatCurrency(amount))
-		if err := c.simulationLog(c.ModuleDate, true, "morg_player_accounting: Compile_Moves", c.Warning); err != nil || c.StopOnErrors {
+		msg := fmt.Sprintf("Could not find account #%d for billing move costs of %s", owner, formatCurrency(amount))
+		if err := c.warn("morg_player_accounting: Compile_Moves", msg, 0); err != nil {
 			return err
 		}
 	case err != nil:
 		return err
 	default:
 		if balance.Valid && (amount > 0 && balance.Int64 > math.MaxInt64-amount || amount < 0 && balance.Int64 < math.MinInt64-amount) {
-			c.Warning = "Overflow"
-			if err := c.writeSimulationLog(c.ModuleDate, true, "morg_player_accounting: Change_Account", c.Warning, 6); err != nil || c.StopOnErrors {
+			if err := c.warn("morg_player_accounting: Change_Account", "Overflow", 6); err != nil {
 				return err
 			}
 			value := strconv.FormatFloat(float64(amount)/10000, 'f', -1, 64)

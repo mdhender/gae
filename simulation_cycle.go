@@ -111,6 +111,9 @@ func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.
 	e.skipMail("Set_Incoming_Mails_to_Processed", *result.IncomingMailDay)
 	e.skipMail("Get_All_EMails", e.ModuleDate)
 	err = e.importMoves(opts, &result, now)
+	if err == errCompilationStopped {
+		return result, nil
+	}
 	return result, err
 }
 
@@ -179,19 +182,21 @@ func (e *Engine) appendRemark(procedure, text string) error {
 }
 
 func (e *Engine) simulationLog(day int32, warning bool, procedure, text string) error {
-	return e.writeSimulationLog(day, warning, procedure, text, 0)
+	_, err := e.writeSimulationLog(day, warning, procedure, text, 0)
+	return err
 }
 
 // mstd_error.Simulation_Remark and Simulation_Warning share a global row
 // limit. Both counts 100000 and 100001 produce an overflow record.
-func (e *Engine) writeSimulationLog(day int32, warning bool, procedure, text string, code int) error {
+// The overflow branches return before Simulation_Warning reaches Stop.
+func (e *Engine) writeSimulationLog(day int32, warning bool, procedure, text string, code int) (bool, error) {
 	var count int
 	if err := e.DB.QueryRow(`SELECT COUNT(*) FROM tdta_simulation_log`).Scan(&count); err != nil {
-		return err
+		return false, err
 	}
 	switch {
 	case count > 100001:
-		return nil
+		return false, nil
 	case count >= 100000:
 		procedure = "mstd_error: Simulation_Remark"
 		if warning {
@@ -204,5 +209,5 @@ func (e *Engine) writeSimulationLog(day int32, warning bool, procedure, text str
 	_, err := e.DB.Exec(`INSERT INTO tdta_simulation_log
 		(fi_game, dl_module_day, db_error, ds_procedure, ds_entry_text, dl_error_code) VALUES (?, ?, ?, ?, substr(?, 1, 255), ?)`,
 		e.CurrentGame, day, warning, procedure, text, code)
-	return err
+	return count < 100000 && err == nil, err
 }

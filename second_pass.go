@@ -78,7 +78,7 @@ const secondPassError = "morg_order_compilation: Compile_Line_2nd_Pass"
 func (c *moveCompiler) recompile(p pendingOrder) error {
 	// Both fields are assigned to VBA Strings before either evaluation.
 	if !p.line.Valid || !p.condition.Valid {
-		return c.writeSimulationLog(c.ModuleDate, true, secondPassError, "Invalid use of Null", 94)
+		return c.warn(secondPassError, "Invalid use of Null", 94)
 	}
 	old := c.OrderCount
 	body, ok := storedCall(p.line.String)
@@ -98,7 +98,7 @@ func (c *moveCompiler) recompile(p pendingOrder) error {
 	}
 	if errors.Is(err, errBadParameters) {
 		// This early exit neither restores the count nor clears the flag.
-		return c.simulationLog(c.ModuleDate, true, "morg_player_order_compilation: Compile_2nd_Pass", "Unnecessary 2nd compilation pass made")
+		return c.warn("morg_player_order_compilation: Compile_2nd_Pass", "Unnecessary 2nd compilation pass made", 0)
 	}
 	if err != nil || c.UnresolvedLine != 0 {
 		c.OrderCount = old
@@ -109,7 +109,7 @@ func (c *moveCompiler) recompile(p pendingOrder) error {
 		c.SyntaxErrors++
 		c.OrderCount = old - cost
 		msg := fmt.Sprintf("Line %03d by position #%d contains a syntax error (discovered in 2nd compilation pass).", p.number, c.PositionPlayed)
-		if err := c.simulationLog(c.ModuleDate, true, "morg_player_order_compilation: Compile_Line_2nd_Pass", msg); err != nil {
+		if err := c.warn("morg_player_order_compilation: Compile_Line_2nd_Pass", msg, 0); err != nil {
 			return err
 		}
 		if _, err := c.DB.Exec(`DELETE FROM tdta_order_to_be_executed WHERE id_order_to_be_executed=?`, p.id); err != nil {
@@ -117,7 +117,7 @@ func (c *moveCompiler) recompile(p pendingOrder) error {
 		}
 		// Line 1428 reads the deleted dynaset row's line number. DAO raises
 		// 3021 before the missing-tag report text can be appended.
-		return c.writeSimulationLog(c.ModuleDate, true, secondPassError, "No current record.", 3021)
+		return c.warn(secondPassError, "No current record.", 3021)
 	}
 	_, err = c.DB.Exec(`UPDATE tdta_order_to_be_executed SET ds_order_line=?,ds_condition_line=?,db_compile_on_2nd_pass=0 WHERE id_order_to_be_executed=?`, body.eval, condition.eval, p.id)
 	if err != nil {

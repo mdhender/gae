@@ -108,7 +108,7 @@ const replaceNamesProc = "morg_player_order_compilation: Replace_Function_Names"
 func (c *moveCompiler) syntax(line, note reportText) error {
 	c.SyntaxErrors++
 	msg := fmt.Sprintf("Line %03d by position #%d contains a syntax error: %s", c.number, c.PositionPlayed, line.en)
-	if err := c.simulationLog(c.ModuleDate, true, compileLineProc, msg); err != nil {
+	if err := c.warn(compileLineProc, msg, 0); err != nil {
 		return err
 	}
 	return c.reportOrder(line, note)
@@ -138,7 +138,7 @@ func (c *moveCompiler) lookupOrder(name string) (orderDefinition, error) {
 			continue
 		}
 		if err == nil && count > 1 {
-			err = c.simulationLog(c.ModuleDate, true, replaceNamesProc, fmt.Sprintf("Multiple possibilities were found for order name '%s' in input line %d while compiling player position #%d", name, c.number, c.PositionPlayed))
+			err = c.warn(replaceNamesProc, fmt.Sprintf("Multiple possibilities were found for order name '%s' in input line %d while compiling player position #%d", name, c.number, c.PositionPlayed), 0)
 		}
 		return d, err
 	}
@@ -305,7 +305,7 @@ func (c *moveCompiler) prepareCall(m []string, raw string) (call orderCall, prob
 	}
 	if !allowed {
 		msg := fmt.Sprintf("WATCHDOG ALERT: Position #%d being played by player#%d attempted illegal function call in line: %s", c.PositionPlayed, c.PlayerAccount, raw)
-		return call, reportText{"illegal function call", "verbotener Befehlsaufruf"}, c.simulationLog(c.ModuleDate, true, compileLineProc, msg)
+		return call, reportText{"illegal function call", "verbotener Befehlsaufruf"}, c.warn(compileLineProc, msg, 0)
 	}
 	call.eval = prefix + eval + ")"
 	if checked != before || utf8.RuneCountInString(call.eval) > 255 {

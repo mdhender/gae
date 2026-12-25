@@ -13,11 +13,11 @@ import (
 
 // Get_Compiling_Player checks the requested date before looking at credit.
 // The latest send-in timestamp has already been written, even on failure.
-func (e *Engine) checkCompilation(arg string, result *MasterResult) error {
+func (e *moveCompiler) checkCompilation(arg string) error {
+	result := e.MasterResult
 	// Get_Compiling_Player_Err resumes at the exit, retaining earlier writes.
 	fail := func(code int, text string) error {
-		result.Warning = text
-		return e.writeSimulationLog(e.ModuleDate, true, "morg_order_compilation: Get_Compiling_Player", text, code)
+		return e.warn("morg_order_compilation: Get_Compiling_Player", text, code)
 	}
 	var owner, sent, last, cycle, start, simulationCycle int32
 	var confirmed, warned int
@@ -76,8 +76,8 @@ func (e *Engine) checkCompilation(arg string, result *MasterResult) error {
 		return err
 	}
 	if balance < limit {
-		result.Warning = fmt.Sprintf("Balance for player account #%d is at %s and is therefore below minimum account level of %s! Move compilation was postponed.", owner, formatCurrency(balance), formatCurrency(limit))
-		if err := e.simulationLog(e.ModuleDate, true, "morg_player_accounting: Check_Account_during_Compilation", result.Warning); err != nil {
+		text := fmt.Sprintf("Balance for player account #%d is at %s and is therefore below minimum account level of %s! Move compilation was postponed.", owner, formatCurrency(balance), formatCurrency(limit))
+		if err := e.warn("morg_player_accounting: Check_Account_during_Compilation", text, 0); err != nil {
 			return err
 		}
 		if warned == 0 {

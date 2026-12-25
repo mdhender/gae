@@ -77,8 +77,8 @@ func (c *moveCompiler) deleteObsolete(path string, confirmBackup func() error) e
 	if found {
 		c.skipMail("Send_Player_Message_Txt", c.ModuleDate)
 	} else {
-		c.Warning = fmt.Sprintf("Could not find account #%d, could not inform player of deletion of old files.", owner)
-		if err := c.simulationLog(c.ModuleDate, true, compileMoves, c.Warning); err != nil || c.StopOnErrors {
+		msg := fmt.Sprintf("Could not find account #%d, could not inform player of deletion of old files.", owner)
+		if err := c.warn(compileMoves, msg, 0); err != nil {
 			return err
 		}
 	}

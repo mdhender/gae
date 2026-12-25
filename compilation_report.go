@@ -54,7 +54,7 @@ func (c *moveCompiler) template(id int, values ...reportText) (reportText, error
 	for _, field := range []sql.NullString{en, de} {
 		if !field.Valid {
 			msg := fmt.Sprintf("Could not find text id #%d as a template text or there exist no template texts. Could not could not create filled in text", id)
-			if err := c.simulationLog(c.ModuleDate, true, "mstd_string_and_text: Fill_Template_Text", msg); err != nil {
+			if err := c.warn("mstd_string_and_text: Fill_Template_Text", msg, 0); err != nil {
 				return reportText{}, err
 			}
 		}
