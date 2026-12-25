@@ -85,6 +85,7 @@ func TestMasterProcessStartsOnce(t *testing.T) {
 			}
 			want := Engine{
 				DB:          e.DB,
+				ModuleDate:  1,
 				CurrentGame: 7, DebugOutput: true, SimulationStart: now,
 			}
 			if got != (MasterEntry{Started: true}) || e != want {

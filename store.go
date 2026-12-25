@@ -15,13 +15,45 @@ func OpenStore(path string) (*sql.DB, error) {
 	}
 	// Keep a single connection, including for private :memory: databases.
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS tkey_Mystic_Realms_game (
-		id_game INTEGER PRIMARY KEY,
-		fi_simulation_status INTEGER DEFAULT 0
-	) STRICT`)
-	if err != nil {
+	if err := initializeStore(db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("initialize game table: %w", err)
+		return nil, fmt.Errorf("initialize SQLite store: %w", err)
 	}
 	return db, nil
+}
+
+func initializeStore(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version == 1 {
+		return nil
+	}
+	if version != 0 {
+		return fmt.Errorf("unsupported schema version %d", version)
+	}
+	// Version zero includes the original two-column game table.
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS tkey_Mystic_Realms_game (
+		id_game INTEGER PRIMARY KEY,
+		fi_simulation_status INTEGER DEFAULT 0
+	) STRICT;
+	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_current_module_date INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN db_current_module_date_updated INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN ds_gamemaster_email TEXT;
+	CREATE TABLE tdta_gamemaster_task (
+		id_gamemaster_task INTEGER PRIMARY KEY,
+		fi_game INTEGER,
+		db_task_completed INTEGER NOT NULL
+	) STRICT;
+	PRAGMA user_version = 1;`)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }

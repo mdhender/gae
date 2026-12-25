@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -14,11 +15,13 @@ type Engine struct {
 	DebugOutput     bool
 	StopOnErrors    bool
 	SimulationStart time.Time
+	ModuleDate      int32
 }
 
 type MasterOptions struct {
-	DebugOutput  bool
-	StopOnErrors bool
+	DebugOutput           bool
+	StopOnErrors          bool
+	SuppressGMTaskWarning bool
 }
 
 // MasterEntry describes where execution stopped, not the result of a day.
@@ -26,10 +29,15 @@ type MasterEntry struct {
 	Started bool
 	Warning string
 	Prompt  string
+	Remark  string
+	// GM_Task_Warning calls Send_Email before prompting. Record the request
+	// without contacting a mail server.
+	EmailTo, EmailSubject, EmailBody string
 }
 
-// BeginMasterProcess runs msim_main.Master_Process through the first status
-// write. A started game remains running; no simulation cycle has run yet.
+// BeginMasterProcess runs through the first GM task check, assuming successful
+// scenario initialization. Started means the game is marked running, even if
+// execution has paused for a prompt. No simulation cycle has run yet.
 func (e *Engine) BeginMasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterEntry, error) {
 	const warning = "Program error has occured in <msim_main: Master_Process>.\r\n\r\n"
 	if days <= 0 {
@@ -41,7 +49,10 @@ func (e *Engine) BeginMasterProcess(gameID, days int16, opts MasterOptions, now 
 	e.StopOnErrors = opts.StopOnErrors
 
 	var status sql.NullInt16
-	err := e.DB.QueryRow(`SELECT fi_simulation_status FROM tkey_Mystic_Realms_game WHERE id_game = ?`, gameID).Scan(&status)
+	var date sql.NullInt32
+	var updated sql.NullInt64
+	err := e.DB.QueryRow(`SELECT fi_simulation_status, dl_current_module_date, db_current_module_date_updated
+		FROM tkey_Mystic_Realms_game WHERE id_game = ?`, gameID).Scan(&status, &date, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MasterEntry{Warning: fmt.Sprintf(warning+"Could not find game #%d. Could not continue Master Process", gameID)}, nil
 	}
@@ -62,5 +73,47 @@ func (e *Engine) BeginMasterProcess(gameID, days int16, opts MasterOptions, now 
 	if err != nil {
 		return MasterEntry{}, fmt.Errorf("set game %d running: %w", gameID, err)
 	}
-	return MasterEntry{Started: true}, nil
+	entry := MasterEntry{Started: true}
+	// Maximum(Null, 1) returns Null. Stop at the unresolved VBA error path
+	// rather than replacing a failed Long assignment with a guessed date.
+	if !date.Valid || (date.Int32 == math.MaxInt32 && updated.Int64 != 0) {
+		return entry, fmt.Errorf("game %d: module date assignment requires Master_Process_Err", gameID)
+	}
+	e.ModuleDate = max(date.Int32, 1)
+	if updated.Int64 != 0 {
+		e.ModuleDate++
+	}
+	err = e.checkGMTasks(&entry, opts.SuppressGMTaskWarning)
+	return entry, err
+}
+
+func (e *Engine) checkGMTasks(entry *MasterEntry, suppress bool) error {
+	// GM_Task_Warning counts unfinished tasks across all games. Only the
+	// form opened after a No response filters by fi_game.
+	var count int
+	if err := e.DB.QueryRow(`SELECT COUNT(id_gamemaster_task) FROM tdta_gamemaster_task WHERE db_task_completed = 0`).Scan(&count); err != nil {
+		return fmt.Errorf("count unfinished gamemaster tasks: %w", err)
+	}
+	if count == 0 {
+		return nil
+	}
+	message := "There is 1 uncompleted gamemaster task"
+	if count > 1 {
+		message = fmt.Sprintf("There are %d uncompleted gamemaster tasks", count)
+	}
+	if suppress {
+		entry.Remark = message + " which are being skipped."
+		return nil
+	}
+	var email sql.NullString
+	if err := e.DB.QueryRow(`SELECT ds_gamemaster_email FROM tkey_Mystic_Realms_game WHERE id_game = ?`, e.CurrentGame).Scan(&email); err != nil {
+		return fmt.Errorf("look up gamemaster email: %w", err)
+	}
+	if email.String != "" {
+		entry.EmailTo = email.String
+		entry.EmailSubject = "Mysticora simulation halted"
+		entry.EmailBody = message + "\r\nSimulation was halted."
+	}
+	entry.Prompt = message + ".\r\nContinue anyway?"
+	return nil
 }
