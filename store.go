@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 7 {
+	if version == 8 {
 		return nil
 	}
-	if version < 0 || version > 7 {
+	if version < 0 || version > 8 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -146,9 +146,10 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	// Jet Currency is a signed integer in ten-thousandths, including the
-	// default credit limit of -30. Never round before comparing balances.
-	_, err = tx.Exec(`ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_move_cycle INTEGER DEFAULT 15;
+	if version < 7 {
+		// Jet Currency is a signed integer in ten-thousandths, including the
+		// default credit limit of -30. Never round before comparing balances.
+		_, err = tx.Exec(`ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_move_cycle INTEGER DEFAULT 15;
 	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_simulation_cycle INTEGER DEFAULT 3;
 	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_scenario_date_start INTEGER DEFAULT 1;
 	ALTER TABLE tkey_Mystic_Realms_scenario ADD COLUMN dl_scenario_starting_year INTEGER DEFAULT 0;
@@ -158,8 +159,40 @@ func initializeStore(db *sql.DB) error {
 	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_low_account_warning_sent INTEGER DEFAULT 0;
 	ALTER TABLE tkey_Spielteilnehmer ADD COLUMN dc_Aktueller_Kontostand INTEGER DEFAULT 0;
 	ALTER TABLE tkey_Spielteilnehmer ADD COLUMN dc_Kreditrahmen INTEGER DEFAULT -300000;
-	ALTER TABLE tdta_simulation_log ADD COLUMN dl_error_code INTEGER DEFAULT 0;
-	PRAGMA user_version = 7;`)
+	ALTER TABLE tdta_simulation_log ADD COLUMN dl_error_code INTEGER DEFAULT 0;`)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`ALTER TABLE tfix_month ADD COLUMN ds_month_name TEXT;
+	ALTER TABLE tfix_month ADD COLUMN ds_month_name_german TEXT;
+	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dd_syntax_error_line_size REAL DEFAULT 0.1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_alternative_language INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN dl_default_retries INTEGER DEFAULT 3;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_default_order_urgency INTEGER DEFAULT 0;
+	ALTER TABLE tfix_order ADD COLUMN id_order_code_german TEXT COLLATE NOCASE;
+	ALTER TABLE tfix_order ADD COLUMN dd_line_cost REAL;
+	ALTER TABLE tfix_order ADD COLUMN db_date_parameter INTEGER;
+	ALTER TABLE tfix_order ADD COLUMN db_retry_parameter INTEGER;
+	ALTER TABLE tfix_order ADD COLUMN db_repeat_parameter INTEGER;
+	ALTER TABLE tfix_order ADD COLUMN db_executor_parameter INTEGER;
+	CREATE TABLE tfix_order_synonym(id_order_synonym TEXT PRIMARY KEY COLLATE NOCASE, fi_order TEXT) STRICT;
+	CREATE TABLE tkey_text(id_text INTEGER PRIMARY KEY, db_template_text INTEGER, dm_text TEXT, dm_text_german TEXT) STRICT;
+	CREATE TABLE tdta_report (
+		id_report INTEGER PRIMARY KEY AUTOINCREMENT, fi_game INTEGER, fi_player_position INTEGER,
+		dl_module_day INTEGER, fi_report_type INTEGER, db_public INTEGER, db_non_proportional_font INTEGER,
+		dm_text TEXT, dm_text_german TEXT
+	) STRICT;
+	CREATE TABLE tdta_order_to_be_executed (
+		id_order_to_be_executed INTEGER PRIMARY KEY AUTOINCREMENT, fi_game INTEGER, fi_position INTEGER,
+		fi_order TEXT, dl_module_day INTEGER, dl_retries_left INTEGER, dl_repeats_left INTEGER,
+		ds_condition_line TEXT, ds_order_line TEXT, dd_line_cost REAL, db_default_urgency INTEGER,
+		di_first_runtime_param_index INTEGER, db_compile_on_2nd_pass INTEGER, dl_compilation_report_line_number INTEGER,
+		ds_presentation_line TEXT, ds_presentation_line_german TEXT, fi_execution_report INTEGER DEFAULT 0,
+		fi_order_execution_status INTEGER DEFAULT 0, fi_simulation_process INTEGER DEFAULT 0,
+		fi_executing_game_object_type INTEGER DEFAULT 0
+	) STRICT;
+	PRAGMA user_version = 8;`)
 	if err != nil {
 		return err
 	}

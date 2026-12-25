@@ -62,7 +62,11 @@ func (e *Engine) importMoves(opts MasterOptions, result *MasterResult, now time.
 			if err := e.appendRemark(compileMoves, "Imported player command file: "+path); err != nil {
 				return err
 			}
-			return e.verifyOpening(begin, beginGerman, routine, file.stamp, now, result)
+			c := moveCompiler{Engine: e, MasterResult: result, date: e.ModuleDate, tags: make(map[string]bool)}
+			if err := c.verifyOpening(begin, beginGerman, routine, file.stamp, now); err != nil || !result.ReadyForCompilation {
+				return err
+			}
+			return c.compileOrders(end, endGerman)
 		}
 		// The VBA deletes empty (including comment-only) moves. Only remove
 		// a local input when this run preserved an identical backup.

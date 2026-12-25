@@ -89,7 +89,7 @@ func TestCalendarAndCompileEntry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			db := cycleStore(t, tc.day, tc.updated)
 			_, err := db.Exec(`UPDATE tkey_Mystic_Realms_scenario SET dl_scenario_starting_day=2;
-				DELETE FROM tfix_month; INSERT INTO tfix_month VALUES (7,5),(0,100),(2,3);
+				DELETE FROM tfix_month; INSERT INTO tfix_month(id_month,di_number_of_days) VALUES (7,5),(0,100),(2,3);
 				UPDATE tkey_Mystic_Realms_game SET dl_random_seed_used=42`)
 			if err != nil {
 				t.Fatal(err)

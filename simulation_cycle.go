@@ -27,9 +27,15 @@ type MasterResult struct {
 	CompileLater                bool
 	CompilationPostponementDate int32
 	ReadyForCompilation         bool
+	CompilationReportID         int64
+	CompilationComplete         bool // Through the report footnote, before billing or archiving.
+	UnresolvedLine              int  // Physical line after BMYS, zero if none.
+	SyntaxErrors                int
+	OrderCount                  float64
+	SyntaxErrorCost             float64
 }
 
-// MasterProcess runs the first cycle through local move verification. Mail calls
+// MasterProcess runs the first cycle through the first nonempty local move. Mail calls
 // only log diagnostics. BeginMasterProcess is the shorter entry-only path.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	entry, err := e.BeginMasterProcess(gameID, days, opts, now)

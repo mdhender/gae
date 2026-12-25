@@ -46,7 +46,7 @@ func TestCompilationDecision(t *testing.T) {
 			_, err := db.Exec(`UPDATE tfix_order SET ds_basic_routine='Get_Compiling_Player' WHERE id_order_code='BMYS';
  UPDATE tkey_Mystic_Realms_game SET dl_scenario_date_start=3;
  UPDATE tkey_Mystic_Realms_scenario SET dl_scenario_starting_day=3,dl_scenario_starting_year=2008;
- INSERT INTO tfix_month VALUES(2,20);
+ INSERT INTO tfix_month(id_month,di_number_of_days) VALUES(2,20);
  INSERT INTO tkey_Adressen VALUES(1,'Ada','Lovelace'),(2,'Max','Muster');
  INSERT INTO tkey_Spielteilnehmer(id_Spielteilnehmer,fi_Adresse,ds_login_name,ds_Kodewort,db_immer_Urlaubsvertretung_zulassen)
  VALUES(12,1,'ada','secret',1),(13,2,'max','other',0);

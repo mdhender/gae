@@ -1,0 +1,159 @@
+// Copyright (c) 2026 Michael D Henderson.
+// SPDX-License-Identifier: MIT
+
+package gae
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+type reportText struct{ en, de string }
+
+// mstd_report.Format_Compilation_Report_Line: Int(90 * .75) = 67.
+// The wrapped indent is InStr's one-based position of the first space.
+func reportLine(n int, line, comment string) string {
+	s := fmt.Sprintf("%03d: %s", n, line)
+	width, note := utf8.RuneCountInString(s), utf8.RuneCountInString(comment)
+	if width+note >= 90 || note > 22 || width >= 67 {
+		return s + "\r\n" + strings.Repeat(" ", strings.IndexByte(s, ' ')+1) + comment
+	}
+	return s + strings.Repeat(" ", 67-width) + comment
+}
+
+func (c *moveCompiler) appendReport(text reportText) error {
+	_, err := c.DB.Exec(`UPDATE tdta_report SET dm_text=coalesce(dm_text,'')||?,
+		dm_text_german=coalesce(dm_text_german,'')||? WHERE id_report=?`, text.en+"\r\n", text.de+"\r\n", c.CompilationReportID)
+	return err
+}
+
+func (c *moveCompiler) reportOrder(line, note reportText) error {
+	return c.appendReport(reportText{reportLine(c.number, line.en, note.en), reportLine(c.number, line.de, note.de)})
+}
+
+// Fill_Template_Text and the numbered insertions of Fill_Template_String.
+func (c *moveCompiler) template(id int, values ...reportText) (reportText, error) {
+	var en, de sql.NullString
+	err := c.DB.QueryRow(`SELECT dm_text,dm_text_german FROM tkey_text WHERE id_text=? AND db_template_text<>0`, id).Scan(&en, &de)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return reportText{}, err
+	}
+	for _, field := range []sql.NullString{en, de} {
+		if !field.Valid {
+			msg := fmt.Sprintf("Could not find text id #%d as a template text or there exist no template texts. Could not could not create filled in text", id)
+			if err := c.simulationLog(c.ModuleDate, true, "mstd_string_and_text: Fill_Template_Text", msg); err != nil {
+				return reportText{}, err
+			}
+		}
+	}
+	text := reportText{en.String, de.String}
+	for i, v := range values {
+		marker := fmt.Sprintf("<#%d>", i+1)
+		text.en = strings.ReplaceAll(text.en, marker, v.en)
+		text.de = strings.ReplaceAll(text.de, marker, v.de)
+	}
+	for _, s := range []*string{&text.en, &text.de} {
+		if strings.Contains(*s, "<#") {
+			return reportText{}, fmt.Errorf("unresolved special template in text #%d", id)
+		}
+		if strings.Contains(*s, ".") {
+			r := []rune(*s)
+			r[0] = unicode.ToUpper(r[0])
+			for i := 1; i+2 < len(r); i++ {
+				if r[i] == '.' && unicode.IsLower(r[i-1]) {
+					r[i+2] = unicode.ToUpper(r[i+2])
+				}
+			}
+			*s = string(r)
+		}
+	}
+	return text, nil
+}
+
+func reportHeader(title string) string {
+	if utf8.RuneCountInString(strings.TrimLeft(title, " ")) < 90 {
+		title = strings.Repeat(" ", max(0, (90-utf8.RuneCountInString(title))/2)) + strings.TrimLeft(title, " ")
+	}
+	return strings.Repeat("-", 90) + "\r\n" + title
+}
+
+func (c *moveCompiler) startReport(begin, german, call string) error {
+	var offset, year, days, prior int64
+	var en, de sql.NullString
+	err := c.DB.QueryRow(`SELECT dl_scenario_starting_day+?-2,dl_scenario_starting_year,
+		(SELECT sum(di_number_of_days) FROM tfix_month WHERE id_month>0),
+		(SELECT coalesce(sum(di_number_of_days),0) FROM tfix_month WHERE id_month>0 AND id_month<?),
+		ds_month_name,ds_month_name_german FROM tkey_Mystic_Realms_scenario,tfix_month WHERE id_scenario=? AND id_month=?`,
+		c.ModuleDate, c.ModuleMonth, c.Scenario.ID, c.ModuleMonth).Scan(&offset, &year, &days, &prior, &en, &de)
+	if err != nil {
+		return err
+	}
+	year += int64(math.Floor(float64(offset) / float64(days)))
+	day := (offset + 1) % days
+	if day == 0 {
+		day = days
+	}
+	date := reportText{fmt.Sprintf("%02d-%s-%d", day-prior, en.String, year), fmt.Sprintf("%02d-%s-%d", day-prior, de.String, year)}
+	// Add_to_Compilation_Report deliberately does not filter by game.
+	err = c.DB.QueryRow(`SELECT id_report FROM tdta_report WHERE fi_player_position=? AND dl_module_day=? AND fi_report_type=2`, c.PositionPlayed, c.ModuleDate).Scan(&c.CompilationReportID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = c.DB.QueryRow(`INSERT INTO tdta_report(fi_game,fi_player_position,dl_module_day,fi_report_type,db_public,db_non_proportional_font)
+			VALUES(?,?,?,2,0,1) RETURNING id_report`, c.CurrentGame, c.PositionPlayed, c.ModuleDate).Scan(&c.CompilationReportID)
+		if err != nil {
+			return err
+		}
+		title, err := c.template(509, date)
+		if err != nil {
+			return err
+		}
+		if err := c.appendReport(reportText{reportHeader(title.en), reportHeader(title.de)}); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return c.reportOrder(reportText{begin + call, german + call}, reportText{"OK default date=" + date.en, "OK Standarddatum=" + date.de})
+}
+
+func costText(cost float64) reportText {
+	s := fmt.Sprintf("%.2f", cost)
+	return reportText{s, strings.ReplaceAll(s, ".", ",")}
+}
+
+func (c *moveCompiler) finishReport(end, german string) error {
+	var pending bool
+	if err := c.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM tdta_order_to_be_executed WHERE fi_position=? AND db_compile_on_2nd_pass<>0)`, c.PositionPlayed).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return errors.New("unresolved Compile_Line_2nd_Pass for queued orders")
+	}
+	if err := c.reportOrder(reportText{end + "()", german + "()"}, reportText{"OK", "OK"}); err != nil {
+		return err
+	}
+	rule := strings.Repeat("-", 45)
+	if err := c.appendReport(reportText{rule, rule}); err != nil {
+		return err
+	}
+	var rate float64
+	if err := c.DB.QueryRow(`SELECT dd_syntax_error_line_size FROM tkey_Mystic_Realms_game WHERE id_game=?`, c.CurrentGame).Scan(&rate); err != nil {
+		return err
+	}
+	c.SyntaxErrorCost = float64(c.SyntaxErrors) * rate
+	n := strconv.Itoa(c.SyntaxErrors)
+	foot, err := c.template(511, reportText{n, n}, costText(c.SyntaxErrorCost), costText(c.OrderCount), costText(c.SyntaxErrorCost+c.OrderCount))
+	if err != nil {
+		return err
+	}
+	if err := c.appendReport(foot); err != nil {
+		return err
+	}
+	c.CompilationComplete = true
+	return nil
+}

@@ -12,6 +12,8 @@ func TestUpgradeTaskStore(t *testing.T) {
 	db := testStore(t, path)
 	_, err := db.Exec(`INSERT INTO tkey_Mystic_Realms_game (id_game) VALUES (7);
 		INSERT INTO tdta_gamemaster_task (fi_game, db_task_completed) VALUES (7,0);
+		DROP TABLE tfix_order_synonym; DROP TABLE tkey_text; DROP TABLE tdta_report; DROP TABLE tdta_order_to_be_executed;
+		ALTER TABLE tkey_Mystic_Realms_game DROP COLUMN dd_syntax_error_line_size;
 		DROP VIEW qsel_Spielteilnehmer; DROP TABLE tkey_Adressen; DROP TABLE tkey_Spielteilnehmer;
 		DROP TABLE tkey_Mystic_Realms_position; DROP TABLE tfix_watchdog_word;
 		DROP TABLE ttmp_move_file; DROP TABLE ttmp_move_line; DROP TABLE tfix_order;

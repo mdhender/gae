@@ -18,23 +18,24 @@ func keywordPattern(word string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)` + regexp.QuoteMeta(word))
 }
 
-func (e *Engine) openingLine(begin, german, routine string) (string, error) {
+var moveQuotes = strings.NewReplacer("'", "''", `"`, "'")
+
+func (e *moveCompiler) openingLine(begin, german, routine string) (string, error) {
 	if begin == "" || german == "" {
 		return "", errors.New("empty BMYS keyword")
 	}
 	keywords := []*regexp.Regexp{keywordPattern(begin), keywordPattern(german)}
-	rows, err := e.DB.Query(`SELECT dm_line FROM ttmp_move_line WHERE dm_line IS NOT NULL ORDER BY id_line`)
+	rows, err := e.DB.Query(`SELECT id_line,dm_line FROM ttmp_move_line WHERE dm_line IS NOT NULL ORDER BY id_line`)
 	if err != nil {
 		return "", err
 	}
 	defer rows.Close()
-	quotes := strings.NewReplacer("'", "''", `"`, "'")
 	for rows.Next() {
 		var line string
-		if err := rows.Scan(&line); err != nil {
+		if err := rows.Scan(&e.openingID, &line); err != nil {
 			return "", err
 		}
-		line = quotes.Replace(line)
+		line = moveQuotes.Replace(line)
 		// Compile_Moves prefers English even if German occurs earlier on the line.
 		for _, keyword := range keywords {
 			if match := keyword.FindStringIndex(line); match != nil {
@@ -84,7 +85,8 @@ const playerText = `('(?:[^']|'')*'|[\pL_][\pL_0-9 ]*)`
 
 var playerCall = regexp.MustCompile(`(?i)^Get_Compiling_Player *\( *([+-]?\d+) *, *([+-]?\d+) *, *` + playerText + ` *, *([+-]?\d+) *, *` + playerText + ` *(?:, *([+-]?\d+(?:\.\d+)?|'[^']*') *)?\)$`)
 
-func (e *Engine) verifyOpening(begin, german, routine string, stamp int64, now time.Time, result *MasterResult) error {
+func (e *moveCompiler) verifyOpening(begin, german, routine string, stamp int64, now time.Time) error {
+	result := e.MasterResult
 	line, err := e.openingLine(begin, german, routine)
 	if err != nil || line == "" {
 		return err
@@ -127,7 +129,13 @@ func (e *Engine) verifyOpening(begin, german, routine string, stamp int64, now t
 	if err != nil || !result.PlayerVerified || result.NewerMoveFileExists {
 		return err
 	}
-	return e.checkCompilation(args[6], result)
+	if err := e.checkCompilation(args[6], result); err != nil || !result.ReadyForCompilation {
+		return err
+	}
+	// Rebuild the corrected call with the password masked before it reaches the report.
+	indices := playerCall.FindStringSubmatchIndex(line)
+	call := line[len(routine):indices[6]] + `"` + args[3] + `"` + line[indices[7]:indices[10]] + `"***"` + line[indices[11]:]
+	return e.startReport(begin, german, strings.ReplaceAll(call, "'", `"`))
 }
 
 const getPlayer = "morg_player_order_compilation: Get_Compiling_Player"
