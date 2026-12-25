@@ -2,7 +2,10 @@ module github.com/mdhender/gae
 
 go 1.27.5
 
-require modernc.org/sqlite v1.64.0
+require (
+	github.com/maloquacious/semver v0.4.1
+	modernc.org/sqlite v1.64.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
