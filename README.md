@@ -11,6 +11,12 @@ Preserve execution order whenever it affects the outcome, including the order of
 Do not consult game rules, design documents or manuals to infer intent, settle discrepancies or fill gaps during reconstruction.
 When the evidence is inconclusive, record the uncertainty and describe a test that would distinguish the possible outcomes.
 
+## GAE datastore
+
+The Go engine stores game data in SQLite through `database/sql` and the pure Go driver `modernc.org/sqlite`.
+The engine and its compatibility tests run without CGO, Microsoft Access or SQL Server.
+The [original schemas](reference/schemas/README.md) guide the SQLite schema. Where database semantics differ, the reference build defines the expected behavior.
+
 ## Reference build
 
 The original engine runs Visual Basic for Applications (VBA) in Microsoft Access and stores the game world in SQL Server.

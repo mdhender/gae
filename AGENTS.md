@@ -4,6 +4,11 @@
 - Fix discrepancies in the GAE, even when the GAE's result seems more reasonable.
 - Do not consult game rules, manuals or design documents to infer intent, resolve discrepancies or fill gaps.
 
+## Datastore
+
+- Use SQLite through Go's `database/sql` and `modernc.org/sqlite` for the GAE. Keep Access and SQL Server as reference sources only.
+- Exercise database behavior against disposable SQLite databases in compatibility tests. Use a temporary file when checking persistence across connections.
+
 ## Establish expected behavior
 
 - Keep `../channing/` read-only.
