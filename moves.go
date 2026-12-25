@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/text/encoding/charmap"
 )
@@ -23,7 +24,7 @@ func (e *Engine) skipMail(routine string, day int32) {
 
 const compileMoves = "morg_player_order_compilation: Compile_Moves"
 
-func (e *Engine) importMoves(opts MasterOptions, result *MasterResult) error {
+func (e *Engine) importMoves(opts MasterOptions, result *MasterResult, now time.Time) error {
 	files, err := e.localMoveFiles(opts.MoveDirectory)
 	if err != nil {
 		return err
@@ -58,9 +59,10 @@ func (e *Engine) importMoves(opts MasterOptions, result *MasterResult) error {
 		}
 		if count > 0 {
 			result.ImportedFile, result.ImportedLines = file.name, count
-			// Stop before player verification. The next file must not clear
-			// this input table until the current file has been compiled.
-			return e.appendRemark(compileMoves, "Imported player command file: "+path)
+			if err := e.appendRemark(compileMoves, "Imported player command file: "+path); err != nil {
+				return err
+			}
+			return e.verifyOpening(begin, beginGerman, routine, file.stamp, now, result)
 		}
 		// The VBA deletes empty (including comment-only) moves. Only remove
 		// a local input when this run preserved an identical backup.

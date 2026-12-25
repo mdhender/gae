@@ -15,13 +15,18 @@ type MasterResult struct {
 	MoveCopyError error
 	Seed          *int32
 	// IncomingMailDay records the date passed to the mail stub.
-	IncomingMailDay *int32
-	MoveFileCount   int
-	ImportedFile    string
-	ImportedLines   int
+	IncomingMailDay     *int32
+	MoveFileCount       int
+	ImportedFile        string
+	ImportedLines       int
+	OpeningUnresolved   bool // Unsupported Access expression or routine; input remains staged.
+	PlayerVerified      bool // Before compilation date checks and billing.
+	PlayerAccount       int32
+	PositionPlayed      int32
+	NewerMoveFileExists bool
 }
 
-// MasterProcess runs the first cycle through local move import. Mail calls
+// MasterProcess runs the first cycle through local move verification. Mail calls
 // only log diagnostics. BeginMasterProcess is the shorter entry-only path.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	entry, err := e.BeginMasterProcess(gameID, days, opts, now)
@@ -66,7 +71,7 @@ func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.
 	result.IncomingMailDay = new(e.ModuleDate - 1)
 	e.skipMail("Set_Incoming_Mails_to_Processed", *result.IncomingMailDay)
 	e.skipMail("Get_All_EMails", e.ModuleDate)
-	err = e.importMoves(opts, &result)
+	err = e.importMoves(opts, &result, now)
 	return result, err
 }
 

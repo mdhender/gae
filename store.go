@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 5 {
+	if version == 6 {
 		return nil
 	}
-	if version < 0 || version > 5 {
+	if version < 0 || version > 6 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -98,7 +98,8 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`CREATE TABLE ttmp_move_file (
+	if version < 5 {
+		_, err = tx.Exec(`CREATE TABLE ttmp_move_file (
 		ds_move_file_name TEXT,
 		dt_creation_date INTEGER,
 		fi_incoming INTEGER DEFAULT 0
@@ -113,7 +114,33 @@ func initializeStore(db *sql.DB) error {
 		ds_order_name_german TEXT,
 		ds_basic_routine TEXT
 	) STRICT;
-	PRAGMA user_version = 5;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	// Move timestamps use Unix seconds like ttmp_move_file. Holiday dates
+	// use local calendar dates (YYYY-MM-DD), independent of module time.
+	_, err = tx.Exec(`CREATE TABLE tfix_watchdog_word (
+		id_keyword TEXT PRIMARY KEY COLLATE NOCASE CHECK(length(id_keyword)>0),
+		db_prevent_execution INTEGER NOT NULL
+	) STRICT;
+	CREATE TABLE tkey_Adressen (
+		id_Adress_Nr INTEGER PRIMARY KEY, ds_Vorname TEXT, ds_Nachname TEXT
+	) STRICT;
+	CREATE TABLE tkey_Spielteilnehmer (
+		id_Spielteilnehmer INTEGER PRIMARY KEY, fi_Adresse INTEGER,
+		ds_login_name TEXT, ds_Kodewort TEXT,
+		db_immer_Urlaubsvertretung_zulassen INTEGER NOT NULL DEFAULT 0,
+		dt_Urlaubsbeginn TEXT, dt_Urlaubsende TEXT
+	) STRICT;
+	CREATE VIEW qsel_Spielteilnehmer AS SELECT a.*, s.* FROM tkey_Adressen a
+		JOIN tkey_Spielteilnehmer s ON a.id_Adress_Nr=s.fi_Adresse;
+	CREATE TABLE tkey_Mystic_Realms_position (
+		id_position INTEGER PRIMARY KEY, fi_Spielteilnehmer INTEGER,
+		fi_Urlaubsvertretung INTEGER, dt_last_move_sendin_date INTEGER
+	) STRICT;
+	PRAGMA user_version = 6;`)
 	if err != nil {
 		return err
 	}
