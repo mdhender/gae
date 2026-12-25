@@ -33,3 +33,8 @@
 - Check VBA and database semantics where they affect outcomes, especially `Null` versus `Empty`, numeric coercion, rounding and error handling.
 - Change expected results only when reference evidence justifies the change.
   Report any differences that remain unverified.
+
+## Markdown style
+
+- Use one line per sentence in Markdown files, including in list items.
+  This makes diffs easier to review.
