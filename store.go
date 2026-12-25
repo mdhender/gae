@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 4 {
+	if version == 5 {
 		return nil
 	}
-	if version < 0 || version > 4 {
+	if version < 0 || version > 5 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -74,7 +74,8 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`CREATE TABLE tfix_database_parameters (
+	if version < 4 {
+		_, err = tx.Exec(`CREATE TABLE tfix_database_parameters (
 		id_database_parameter INTEGER PRIMARY KEY,
 		fi_scenario INTEGER,
 		ds_database_name TEXT
@@ -92,8 +93,27 @@ func initializeStore(db *sql.DB) error {
 	CREATE TABLE tfix_month (
 		id_month INTEGER PRIMARY KEY,
 		di_number_of_days INTEGER
+	) STRICT;`)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`CREATE TABLE ttmp_move_file (
+		ds_move_file_name TEXT,
+		dt_creation_date INTEGER,
+		fi_incoming INTEGER DEFAULT 0
 	) STRICT;
-	PRAGMA user_version = 4;`)
+	CREATE TABLE ttmp_move_line (
+		id_line INTEGER PRIMARY KEY AUTOINCREMENT,
+		dm_line TEXT
+	) STRICT;
+	CREATE TABLE tfix_order (
+		id_order_code TEXT PRIMARY KEY COLLATE NOCASE,
+		ds_order_name TEXT,
+		ds_order_name_german TEXT,
+		ds_basic_routine TEXT
+	) STRICT;
+	PRAGMA user_version = 5;`)
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/maloquacious/semver v0.4.1
+	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.64.0
 )
 

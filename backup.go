@@ -16,9 +16,12 @@ import (
 
 const preparation = "msim_main: Simulation_Cycle_Preparation"
 
+func (e *Engine) backupDirectory(root string, day int32) string {
+	return filepath.Join(root, fmt.Sprintf("Game%d", e.CurrentGame), fmt.Sprintf("Day%d", day))
+}
+
 func (e *Engine) backupAndReset(result *MasterResult, opts MasterOptions) error {
-	root := filepath.Join(opts.BackupRoot, fmt.Sprintf("Game%d", e.CurrentGame))
-	dir := filepath.Join(root, fmt.Sprintf("Day%d", *result.BackupDay))
+	dir := e.backupDirectory(opts.BackupRoot, *result.BackupDay)
 	if err := e.snapshot(dir); err != nil {
 		result.BackupError = err
 		result.Warning = "Halted simulation because database backup to " + dir + " failed"
@@ -44,7 +47,7 @@ func (e *Engine) backupAndReset(result *MasterResult, opts MasterOptions) error 
 	if err := e.appendRemark(preparation, "Compressing old game day backup directories..."); err != nil {
 		return err
 	}
-	if err := e.archiveOldDays(root, result); err != nil || (result.Warning != "" && e.StopOnErrors) {
+	if err := e.archiveOldDays(filepath.Dir(dir), result); err != nil || (result.Warning != "" && e.StopOnErrors) {
 		return err
 	}
 	return e.resetForDay(result, opts)

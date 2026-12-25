@@ -14,18 +14,23 @@ type MasterResult struct {
 	BackupError   error
 	MoveCopyError error
 	Seed          *int32
-	// IncomingMailDay is the pending Set_Incoming_Mails_to_Processed
-	// argument. No mail has been changed at this boundary.
+	// IncomingMailDay records the date passed to the mail stub.
 	IncomingMailDay *int32
+	MoveFileCount   int
+	ImportedFile    string
+	ImportedLines   int
 }
 
-// MasterProcess runs the first cycle into Compile_Moves with incoming mail
-// disabled. BeginMasterProcess is the shorter entry-only path.
+// MasterProcess runs the first cycle through local move import. Mail calls
+// only log diagnostics. BeginMasterProcess is the shorter entry-only path.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	entry, err := e.BeginMasterProcess(gameID, days, opts, now)
 	result := MasterResult{MasterEntry: entry}
 	if err != nil || !entry.Started || e.Scenario.ID <= 0 || (entry.Prompt != "" && opts.ConfirmGMTasks == nil) {
 		return result, err
+	}
+	if opts.ReceiveEmailAtStart {
+		e.skipMail("Receive_All_Mail", e.ModuleDate)
 	}
 	e.statusText = fmt.Sprintf("Starting simulation cycle 1 which will simulate module date #%d", e.ModuleDate)
 	if err := e.simulationLog(e.ModuleDate, false, "msim_main: Simulation_Cycle_Main", e.statusText); err != nil {
@@ -58,11 +63,11 @@ func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.
 		err = e.simulationLog(e.ModuleDate, true, "morg_player_order_compilation: Compile_Moves", result.Warning)
 		return result, err
 	}
-	// The recovered engine calls but does not define Set_Incoming_Mails_to_Processed.
-	// To distinguish exact-day from through-day updates, capture incoming rows
-	// for D-2, D-1 and D immediately before and after that call on day D.
 	result.IncomingMailDay = new(e.ModuleDate - 1)
-	return result, nil
+	e.skipMail("Set_Incoming_Mails_to_Processed", *result.IncomingMailDay)
+	e.skipMail("Get_All_EMails", e.ModuleDate)
+	err = e.importMoves(opts, &result)
+	return result, err
 }
 
 func (e *Engine) prepareDay() error {

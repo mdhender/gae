@@ -27,6 +27,7 @@ type MasterOptions struct {
 	DebugOutput           bool
 	StopOnErrors          bool
 	SuppressGMTaskWarning bool
+	ReceiveEmailAtStart   bool
 	// ConfirmGMTasks receives the prompt and any preceding mail request.
 	// Leave nil to stop at the prompt without choosing an answer.
 	ConfirmGMTasks func(MasterEntry) bool
@@ -128,6 +129,7 @@ func (e *Engine) checkGMTasks(entry *MasterEntry, opts MasterOptions) error {
 			return fmt.Errorf("look up gamemaster email: %w", err)
 		}
 		if email.String != "" {
+			e.skipMail("Send_Email", e.ModuleDate)
 			entry.EmailTo = email.String
 			entry.EmailSubject = "Mysticora simulation halted"
 			entry.EmailBody = message + "\r\nSimulation was halted."

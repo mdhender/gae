@@ -114,7 +114,9 @@ func TestSnapshotBeforeSeed(t *testing.T) {
 		}
 	}
 	checkTrace(t, snapshot, "status=1,msim_main: Simulation_Cycle_Main@13,date=13/0")
-	checkTrace(t, db, "status=1,msim_main: Simulation_Cycle_Main@13,date=13/0,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Main@13")
+	// Fill_Move_File_Table (600) and Transfer_Text_to_Input_Table (532)
+	// log the file count and successful import after the snapshot.
+	checkTrace(t, db, "status=1,msim_main: Simulation_Cycle_Main@13,date=13/0,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Main@13,morg_order_compilation: Fill_Move_File_Table@13,morg_player_order_compilation: Compile_Moves@13")
 }
 
 // msim_main.Simulation_Cycle_Preparation, Simulation_Cycle_Main and

@@ -23,6 +23,8 @@ func testWorld(t *testing.T, path string) *sql.DB {
 	db := testStore(t, path)
 	_, err := db.Exec(`INSERT INTO tfix_database_parameters VALUES (1,3,'world');
 		INSERT INTO tkey_Mystic_Realms_scenario (id_scenario,ds_database_name) VALUES (3,'world');
+		INSERT INTO tfix_order (id_order_code,ds_order_name,ds_order_name_german,ds_basic_routine)
+		VALUES ('BMYS','StartTurn','Anfang','VerifyTurn'), ('EMYS','FinishTurn','Ende',NULL);
 		INSERT INTO tfix_month (id_month,di_number_of_days) VALUES (1,30)`)
 	if err != nil {
 		t.Fatal(err)
