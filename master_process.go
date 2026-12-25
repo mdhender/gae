@@ -16,20 +16,25 @@ type Engine struct {
 	StopOnErrors    bool
 	SimulationStart time.Time
 	ModuleDate      int32
+	statusText      string
 }
 
 type MasterOptions struct {
 	DebugOutput           bool
 	StopOnErrors          bool
 	SuppressGMTaskWarning bool
+	// ConfirmGMTasks receives the prompt and any preceding mail request.
+	// Leave nil to stop at the prompt without choosing an answer.
+	ConfirmGMTasks func(MasterEntry) bool
 }
 
 // MasterEntry describes where execution stopped, not the result of a day.
 type MasterEntry struct {
-	Started bool
-	Warning string
-	Prompt  string
-	Remark  string
+	Started    bool
+	Warning    string
+	Prompt     string
+	Remark     string
+	TaskFilter string
 	// GM_Task_Warning calls Send_Email before prompting. Record the request
 	// without contacting a mail server.
 	EmailTo, EmailSubject, EmailBody string
@@ -83,11 +88,11 @@ func (e *Engine) BeginMasterProcess(gameID, days int16, opts MasterOptions, now 
 	if updated.Int64 != 0 {
 		e.ModuleDate++
 	}
-	err = e.checkGMTasks(&entry, opts.SuppressGMTaskWarning)
+	err = e.checkGMTasks(&entry, opts)
 	return entry, err
 }
 
-func (e *Engine) checkGMTasks(entry *MasterEntry, suppress bool) error {
+func (e *Engine) checkGMTasks(entry *MasterEntry, opts MasterOptions) error {
 	// GM_Task_Warning counts unfinished tasks across all games. Only the
 	// form opened after a No response filters by fi_game.
 	var count int
@@ -101,19 +106,25 @@ func (e *Engine) checkGMTasks(entry *MasterEntry, suppress bool) error {
 	if count > 1 {
 		message = fmt.Sprintf("There are %d uncompleted gamemaster tasks", count)
 	}
-	if suppress {
-		entry.Remark = message + " which are being skipped."
-		return nil
+	if !opts.SuppressGMTaskWarning {
+		var email sql.NullString
+		if err := e.DB.QueryRow(`SELECT ds_gamemaster_email FROM tkey_Mystic_Realms_game WHERE id_game = ?`, e.CurrentGame).Scan(&email); err != nil {
+			return fmt.Errorf("look up gamemaster email: %w", err)
+		}
+		if email.String != "" {
+			entry.EmailTo = email.String
+			entry.EmailSubject = "Mysticora simulation halted"
+			entry.EmailBody = message + "\r\nSimulation was halted."
+		}
+		entry.Prompt = message + ".\r\nContinue anyway?"
+		if opts.ConfirmGMTasks == nil {
+			return nil
+		}
+		if !opts.ConfirmGMTasks(*entry) {
+			entry.TaskFilter = fmt.Sprintf("fi_game=%d AND db_task_completed=False", e.CurrentGame)
+			return e.stopFirstCycle(entry)
+		}
 	}
-	var email sql.NullString
-	if err := e.DB.QueryRow(`SELECT ds_gamemaster_email FROM tkey_Mystic_Realms_game WHERE id_game = ?`, e.CurrentGame).Scan(&email); err != nil {
-		return fmt.Errorf("look up gamemaster email: %w", err)
-	}
-	if email.String != "" {
-		entry.EmailTo = email.String
-		entry.EmailSubject = "Mysticora simulation halted"
-		entry.EmailBody = message + "\r\nSimulation was halted."
-	}
-	entry.Prompt = message + ".\r\nContinue anyway?"
-	return nil
+	entry.Remark = message + " which are being skipped."
+	return e.appendRemark("msim_main: GM_Task_Warning", entry.Remark)
 }

@@ -1,0 +1,122 @@
+package gae
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+)
+
+// MasterResult stops before Backup_All_DBs. A non-nil BackupDay identifies
+// the requested backup, including day zero. It does not imply success.
+type MasterResult struct {
+	MasterEntry
+	BackupDay *int32
+}
+
+// MasterProcess runs the first cycle up to its previous-day backup, with
+// incoming mail disabled. BeginMasterProcess is the shorter entry-only path.
+func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
+	entry, err := e.BeginMasterProcess(gameID, days, opts, now)
+	result := MasterResult{MasterEntry: entry}
+	if err != nil || !entry.Started || (entry.Prompt != "" && opts.ConfirmGMTasks == nil) {
+		return result, err
+	}
+	e.statusText = fmt.Sprintf("Starting simulation cycle 1 which will simulate module date #%d", e.ModuleDate)
+	if err := e.simulationLog(e.ModuleDate, false, "msim_main: Simulation_Cycle_Main", e.statusText); err != nil {
+		return result, err
+	}
+	if err := e.prepareDay(); err != nil {
+		return result, err
+	}
+	// Current_Date still uses the temporary global until after Random_Reset.
+	result.BackupDay = new(e.ModuleDate - 1)
+	return result, nil
+}
+
+func (e *Engine) prepareDay() error {
+	var day int32
+	var updated sql.NullInt64
+	err := e.DB.QueryRow(`SELECT dl_current_module_date, db_current_module_date_updated
+		FROM tkey_Mystic_Realms_game WHERE id_game = ?`, e.CurrentGame).Scan(&day, &updated)
+	if err != nil {
+		return fmt.Errorf("read preparation date: %w", err)
+	}
+	if !updated.Valid {
+		return fmt.Errorf("game %d: CBool(Null) requires Simulation_Cycle_Preparation_Err", e.CurrentGame)
+	}
+	switch {
+	case updated.Int64 != 0 && day > 0:
+		day++
+	case day <= 1:
+		text := fmt.Sprintf("This is the very first day of game #%d", e.CurrentGame)
+		if err := e.appendRemark("msim_main: Simulation_Cycle_Preparation", text); err != nil {
+			return err
+		}
+		day = 1
+	default:
+		return nil
+	}
+	_, err = e.DB.Exec(`UPDATE tkey_Mystic_Realms_game SET dl_current_module_date = ?,
+		db_current_module_date_updated = 0 WHERE id_game = ?`, day, e.CurrentGame)
+	if err != nil {
+		return fmt.Errorf("prepare game %d: %w", e.CurrentGame, err)
+	}
+	return nil
+}
+
+func (e *Engine) stopFirstCycle(entry *MasterEntry) error {
+	e.StopOnErrors = false
+	const text = "Master process failed because simulation cycle 1 was unsuccessful"
+	// Master_Process temporarily subtracts one for the failure log. With no
+	// positive date, Simulation_Warning calls Warning and then Current_Date.
+	if e.ModuleDate == 1 {
+		entry.Warning = "Program error has occured in <mstd_error: Simulation_Warning>.\r\n\r\nThere is no module date or game id yet!\r\nCould not record the following simulation warning:\r\n" + text + "\r\nin msim_main: Master_Process"
+		var day int32
+		if err := e.DB.QueryRow(`SELECT dl_current_module_date FROM tkey_Mystic_Realms_game WHERE id_game = ?`, e.CurrentGame).Scan(&day); err != nil {
+			return err
+		}
+		e.ModuleDate = day + 1
+	} else {
+		entry.Warning = text
+		if err := e.simulationLog(e.ModuleDate-1, true, "msim_main: Master_Process", text); err != nil {
+			return err
+		}
+	}
+	if _, err := e.DB.Exec(`UPDATE tkey_Mystic_Realms_game SET fi_simulation_status = 0 WHERE id_game = ?`, e.CurrentGame); err != nil {
+		return fmt.Errorf("clear game %d running status: %w", e.CurrentGame, err)
+	}
+	entry.Started = false
+	return nil
+}
+
+// Simulation_Remark prefixes follow-up remarks with the last new status text.
+func (e *Engine) appendRemark(procedure, text string) error {
+	if e.statusText != "" {
+		text = e.statusText + ": " + text
+	}
+	return e.simulationLog(e.ModuleDate, false, procedure, text)
+}
+
+// mstd_error.Simulation_Remark and Simulation_Warning share a global row
+// limit. Both counts 100000 and 100001 produce an overflow record.
+func (e *Engine) simulationLog(day int32, warning bool, procedure, text string) error {
+	var count int
+	if err := e.DB.QueryRow(`SELECT COUNT(*) FROM tdta_simulation_log`).Scan(&count); err != nil {
+		return err
+	}
+	switch {
+	case count > 100001:
+		return nil
+	case count >= 100000:
+		procedure = "mstd_error: Simulation_Remark"
+		if warning {
+			procedure = "mstd_error: Simulation_Warning"
+		}
+		warning = true
+		text = "Simulation Log overflow. Maximum number of entries reached."
+	}
+	_, err := e.DB.Exec(`INSERT INTO tdta_simulation_log
+		(fi_game, dl_module_day, db_error, ds_procedure, ds_entry_text) VALUES (?, ?, ?, ?, substr(?, 1, 255))`,
+		e.CurrentGame, day, warning, procedure, text)
+	return err
+}

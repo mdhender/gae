@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 1 {
+	if version == 2 {
 		return nil
 	}
-	if version != 0 {
+	if version < 0 || version > 2 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -39,7 +39,8 @@ func initializeStore(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS tkey_Mystic_Realms_game (
+	if version == 0 {
+		_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS tkey_Mystic_Realms_game (
 		id_game INTEGER PRIMARY KEY,
 		fi_simulation_status INTEGER DEFAULT 0
 	) STRICT;
@@ -50,8 +51,20 @@ func initializeStore(db *sql.DB) error {
 		id_gamemaster_task INTEGER PRIMARY KEY,
 		fi_game INTEGER,
 		db_task_completed INTEGER NOT NULL
+	) STRICT;`)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`CREATE TABLE tdta_simulation_log (
+		id_simulation_log_entry INTEGER PRIMARY KEY,
+		fi_game INTEGER,
+		dl_module_day INTEGER,
+		db_error INTEGER,
+		ds_entry_text TEXT,
+		ds_procedure TEXT
 	) STRICT;
-	PRAGMA user_version = 1;`)
+	PRAGMA user_version = 2;`)
 	if err != nil {
 		return err
 	}
