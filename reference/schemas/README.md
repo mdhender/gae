@@ -72,7 +72,7 @@ A dash marks an absent or inapplicable value; it does not establish `False`, `Nu
 [Differences](differences.tsv) compares names case-insensitively and checks shared field order.
 Jet comparisons also check the field properties listed above.
 SQL Server comparisons check types and character widths for `char`, `varchar` and `nvarchar`.
-Both check primary key column order, excluding sort direction. 
+Both check primary key column order, excluding sort direction.
 MySQL comparisons check only field names and order.
 Zero differences does not establish identical constraints or runtime behavior.
 Three engine non-primary indexes have no readable key columns in libmdb: one each on `tdta_order_to_be_executed`, `tdta_spell_in_effect` and `tfix_character_trait`.
