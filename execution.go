@@ -230,12 +230,22 @@ func (c *serialOrders) executeSingle(o queuedOrder) error {
 		if kind == 1 {
 			return fmt.Errorf("unresolved wrong-position account report for order #%d", o.id)
 		}
-		if call.routine == "myr_set_account_parameter" {
-			return fmt.Errorf("unresolved Set_Account_Parameter for order #%d", o.id)
+		if len(args)%2 != 0 {
+			// Set_Parameter_Init runs before either routine looks up its owner.
+			status, err = c.parameterReport(report, 2, reportText{"Wrong number or arguments given.", "Falsche Anzahl von Parametern gegeben."})
+		} else if call.routine == "myr_set_account_parameter" {
+			status, err = c.setAccount(o, args)
+		} else {
+			status, err = c.setPosition(o, report, args)
 		}
-		status, err = c.setPosition(o, report, args)
 		if err != nil {
 			return err
+		}
+		if status == 0 {
+			if err := c.warn(proc, line.String+" returned a value of 0", 0); err != nil {
+				return err
+			}
+			status = 1
 		}
 	}
 	if report == 0 {

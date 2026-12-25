@@ -44,7 +44,7 @@ func TestMoveOpening(t *testing.T) {
 			_, err := db.Exec(`UPDATE tfix_order SET ds_basic_routine='Get_Compiling_Player' WHERE id_order_code='BMYS';
  INSERT INTO tfix_watchdog_word VALUES ('blocked',1);
  INSERT INTO tkey_Mystic_Realms_game(id_game) VALUES(8);
- INSERT INTO tkey_Adressen VALUES (1,'Ada','Lovelace'),(2,'Max','Muster');
+ INSERT INTO tkey_Adressen(id_Adress_Nr,ds_Vorname,ds_Nachname) VALUES (1,'Ada','Lovelace'),(2,'Max','Muster');
  INSERT INTO tkey_Spielteilnehmer(id_Spielteilnehmer,fi_Adresse,ds_login_name,ds_Kodewort,dt_Urlaubsbeginn,dt_Urlaubsende)
  VALUES (12,1,'countess','secret','2008-02-01','2008-02-06'),(13,2,'max','other',NULL,NULL);
  INSERT INTO tkey_Mystic_Realms_position(id_position,fi_Spielteilnehmer,fi_Urlaubsvertretung,dt_last_move_sendin_date)

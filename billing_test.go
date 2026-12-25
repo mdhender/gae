@@ -18,7 +18,7 @@ func billingGame(t *testing.T, setup, move string) (*Engine, MasterOptions) {
 	t.Helper()
 	db := cycleStore(t, 5, 0)
 	_, err := db.Exec(`UPDATE tfix_order SET ds_basic_routine='Get_Compiling_Player' WHERE id_order_code='BMYS';
- INSERT INTO tkey_Adressen VALUES(1,'Ada','Lovelace'),(2,'Max','Muster');
+ INSERT INTO tkey_Adressen(id_Adress_Nr,ds_Vorname,ds_Nachname) VALUES(1,'Ada','Lovelace'),(2,'Max','Muster');
  INSERT INTO tkey_Spielteilnehmer(id_Spielteilnehmer,fi_Adresse,ds_login_name,ds_Kodewort,db_immer_Urlaubsvertretung_zulassen,db_Testspieler,dc_Aktueller_Kontostand)
  VALUES(12,1,'ada','secret',1,0,50000),(13,2,'max','other',0,1,70000);
  INSERT INTO tkey_Mystic_Realms_position(id_position,fi_Spielteilnehmer,fi_Urlaubsvertretung,db_next_report_on_hold,db_early_move_already_confirmed,db_active)

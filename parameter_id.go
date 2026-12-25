@@ -13,14 +13,17 @@ import (
 // SETP_Param_Data_Integrity_Special and Set_Parameter_ID_Check. The
 // substitute uses the same map lookup as the default map, even though the
 // result goes into fi_Urlaubsvertretung. Neither lookup filters by game.
-func (c *simulationCycle) positionID(param int64, raw string) (int64, bool, reportText, error) {
+func (c *simulationCycle) parameterID(field, raw string) (int64, bool, reportText, error) {
 	query := `SELECT id_map,ds_map_name,ds_map_name_german,NULL FROM tkey_map`
 	gender, noun := "1", "Karte"
-	switch param {
-	case 2, 3:
+	switch field {
+	case "fi_Land":
+		query = `SELECT id_land,ds_land_name,ds_land_name_german,NULL FROM tfix_Laender`
+		gender, noun = "3", "Land"
+	case "fi_send_report_mode", "fi_receive_move_mode":
 		query = `SELECT id_mailing_mode,ds_mailing_mode_name,ds_mailing_mode_name_german,NULL FROM tfix_mailing_mode`
 		gender, noun = "2", "Versandmodus"
-	case 4:
+	case "fi_compression_format":
 		query = `SELECT id_compression_format,ds_compression_format_name,ds_compression_format_name_german,ds_compression_extension FROM tfix_compression_format`
 		gender, noun = "3", "Kompressionsverfahren"
 	}
@@ -31,7 +34,7 @@ func (c *simulationCycle) positionID(param int64, raw string) (int64, bool, repo
 		var err error
 		id, err = strconv.ParseInt(number, 10, 16)
 		if err != nil {
-			return 0, false, reportText{}, fmt.Errorf("unresolved SETP CInt lookup %q", raw)
+			return 0, false, reportText{}, fmt.Errorf("unresolved %s CInt lookup %q", field, raw)
 		}
 	} else if strings.ContainsAny(raw, "*?#['") {
 		return 0, false, reportText{}, fmt.Errorf("unresolved Access LIKE pattern %q", raw)
@@ -71,17 +74,18 @@ func (c *simulationCycle) positionID(param int64, raw string) (int64, bool, repo
 	// Capture two matching names with opposite insertion and ID order
 	// to establish which row the unordered Jet snapshot returns first.
 	if matches > 1 || matches == 0 && extensions > 1 {
-		return 0, false, reportText{}, fmt.Errorf("unresolved ambiguous SETP prefix %q", raw)
+		return 0, false, reportText{}, fmt.Errorf("unresolved ambiguous %s prefix %q", field, raw)
 	}
 	if matches == 1 {
-		if param == 9 && (id < 0 || id > 255) {
+		if field == "fi_default_map" && (id < 0 || id > 255) {
 			return 0, false, reportText{}, fmt.Errorf("unresolved SETP map byte overflow %d", id)
 		}
 		return id, true, reportText{}, nil
 	}
 	problem := "1"
 	value := strconv.FormatInt(id, 10)
-	if !numeric {
+	// SETA_Param_Data_Integrity_Special sets NO_EQUAL_NAME even for IDs.
+	if !numeric || field == "fi_Land" {
 		problem = "2"
 		// A second search by extension replaces v_value but never resets
 		// the False integrity flag from the failed name search.
@@ -94,6 +98,6 @@ func (c *simulationCycle) positionID(param int64, raw string) (int64, bool, repo
 	if err != nil {
 		return 0, false, reportText{}, err
 	}
-	text, err := fillNumbered(9856, template, true, reportText{gender, gender}, reportText{positionFields[param][3:], noun}, reportText{problem, problem}, reportText{value, value}, reportText{"1", "1"}, reportText{"3", "3"})
+	text, err := fillNumbered(9856, template, true, reportText{gender, gender}, reportText{field[3:], noun}, reportText{problem, problem}, reportText{value, value}, reportText{"1", "1"}, reportText{"3", "3"})
 	return 0, false, text, err
 }

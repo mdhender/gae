@@ -17,7 +17,7 @@ func compileMove(t *testing.T, setup, body string) (*sql.DB, MasterResult, repor
 	_, err := db.Exec(`UPDATE tfix_order SET ds_basic_routine='Get_Compiling_Player' WHERE id_order_code='BMYS';
 	UPDATE tkey_Mystic_Realms_scenario SET dl_scenario_starting_year=2008,dl_scenario_starting_day=29;
 	UPDATE tfix_month SET ds_month_name='First',ds_month_name_german='Erster';
-	INSERT INTO tkey_Adressen VALUES(1,'Ada','Lovelace');
+	INSERT INTO tkey_Adressen(id_Adress_Nr,ds_Vorname,ds_Nachname) VALUES(1,'Ada','Lovelace');
 	INSERT INTO tkey_Spielteilnehmer(id_Spielteilnehmer,fi_Adresse,ds_login_name,ds_Kodewort) VALUES(12,1,'ada','secret');
 	INSERT INTO tkey_Mystic_Realms_position(id_position,fi_Spielteilnehmer,db_default_order_urgency) VALUES(42,12,-1);
 	INSERT INTO tfix_order(id_order_code,ds_order_name,ds_order_name_german,ds_basic_routine,id_order_code_german,dd_line_cost,

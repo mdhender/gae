@@ -188,6 +188,57 @@ func TestExecutionConditions(t *testing.T) {
 	}
 }
 
+// Set_Account_Parameter (816-850), myr_SET_Account_parameter (7844-7854)
+// and Execute_Single_Order (186-192). The failed backup or timestamp
+// leaves the linked report blank. Only a resumed call converts 0 to 1.
+func TestAccountFailures(t *testing.T) {
+	const setup = positionSetup + `
+		INSERT INTO tfix_Laender(id_land,ds_land_name,ds_land_name_german) VALUES(4,'Germany','Deutschland');
+		INSERT INTO tkey_text(id_text,dm_text,dm_text_german) VALUES(9903,'<#1> <#2>','<#2> <#1>'),
+		(9910,'country','Land'),(9902,'<#2> <#4> <#5>','<#5> <#4> <#2>');`
+	for _, tc := range []struct {
+		name, pairs, codes, uses string
+		stop                     bool
+	}{
+		{"stop before edit", "1,False,8,99", "3265", "", true},
+		{"address after invalid switch", "1,wrong,7,Berlin", "3265,0", "9857,9903", false},
+		{"country prefix", "8,Deu", "3265,0", "", false},
+		{"parameter exceeds CInt", "32768,1", "6,0", "", false},
+		{"timestamp without edit", "8,99,1,wrong", "3020,0", "9856,9857,9902,9903,9910", false},
+		{"missing date country", `2,"03/04/2008"`, "3021,0", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, opts := billingGame(t, setup, "StartTurn(7,42,Max,13,other)\rAccount(42,"+tc.pairs+")\rFinishTurn()")
+			opts.StopOnErrors = tc.stop
+			r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+			if err != nil || !r.MoveRecorded {
+				t.Fatalf("%+v: %v", r, err)
+			}
+			var codes, uses, line string
+			var ok bool
+			err = e.DB.QueryRow(`SELECT ds_order_line, fi_order_execution_status=? AND dm_text IS NULL AND dm_text_german IS NULL
+				AND db_immer_Urlaubsvertretung_zulassen<>0 AND fi_Land=0 AND dt_Urlaubsbeginn IS NULL,
+				(SELECT group_concat(dl_error_code ORDER BY id_simulation_log_entry) FROM tdta_simulation_log WHERE db_error<>0),
+				(SELECT coalesce(group_concat(id_text ORDER BY id_text),'') FROM tkey_text WHERE id_text>=9856 AND dl_times_used=1)
+				FROM tdta_order_to_be_executed JOIN tdta_report ON id_report=fi_execution_report
+				JOIN tkey_Mystic_Realms_position ON id_position=fi_player_position JOIN qsel_Spielteilnehmer ON id_Spielteilnehmer=fi_Spielteilnehmer`, !tc.stop).Scan(&line, &ok, &codes, &uses)
+			want := line + " returned a value of 0"
+			if tc.stop {
+				want = "Item not found in this collection."
+			}
+			if err != nil || !ok || codes != tc.codes || uses != tc.uses || r.Warning != want {
+				t.Fatalf("state %t codes %q uses %q warning %q: %v", ok, codes, uses, r.Warning, err)
+			}
+			if tc.codes == "3020,0" {
+				// Seed 100: split, three shuffles and one country template.
+				if next := int(e.Rnd() * (1 << 24)); next != 2921460 {
+					t.Fatalf("next draw %d", next)
+				}
+			}
+		})
+	}
+}
+
 // Execute_Parallel_Orders handles an empty executor before any condition.
 // Unlike the missing-location branch, even a repeat consumes a retry.
 func TestEmptyExecutor(t *testing.T) {

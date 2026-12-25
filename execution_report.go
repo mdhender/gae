@@ -105,11 +105,6 @@ var positionFields = map[int64]string{
 func (c *simulationCycle) setPosition(o queuedOrder, report int, args []string) (int, error) {
 	status := 7
 	var text reportText
-	if len(args)%2 != 0 {
-		status = 2
-		text = reportText{"Wrong number or arguments given.", "Falsche Anzahl von Parametern gegeben."}
-		args = nil
-	}
 	accepted := 0
 	for i := 0; i < len(args); i += 2 {
 		param, ok := literalLong(strings.Trim(args[i], "' "))
@@ -135,7 +130,7 @@ func (c *simulationCycle) setPosition(o queuedOrder, report int, args []string) 
 		switch {
 		case foreign:
 			var err error
-			n, valid, problem, err = c.positionID(param, raw)
+			n, valid, problem, err = c.parameterID(field, raw)
 			if err != nil {
 				return 0, err
 			}
@@ -216,6 +211,10 @@ func (c *simulationCycle) setPosition(o queuedOrder, report int, args []string) 
 			status = 6
 		}
 	}
+	return c.parameterReport(report, status, text)
+}
+
+func (c *simulationCycle) parameterReport(report, status int, text reportText) (int, error) {
 	const proc = "mstd_report: Add_Text_to_Report"
 	if report <= 0 {
 		return status, c.warn(proc, fmt.Sprintf("Invalid report #%d given", report), 0)

@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 14 {
+	if version == 15 {
 		return nil
 	}
-	if version < 0 || version > 14 {
+	if version < 0 || version > 15 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -372,8 +372,9 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	// SeaJay position defaults. Language and urgency already exist in v8.
-	_, err = tx.Exec(`CREATE TABLE tfix_mailing_mode(id_mailing_mode INTEGER PRIMARY KEY, ds_mailing_mode_name TEXT, ds_mailing_mode_name_german TEXT) STRICT;
+	if version < 14 {
+		// SeaJay position defaults. Language and urgency already exist in v8.
+		_, err = tx.Exec(`CREATE TABLE tfix_mailing_mode(id_mailing_mode INTEGER PRIMARY KEY, ds_mailing_mode_name TEXT, ds_mailing_mode_name_german TEXT) STRICT;
 	CREATE TABLE tfix_compression_format(id_compression_format INTEGER PRIMARY KEY, ds_compression_format_name TEXT, ds_compression_format_name_german TEXT, ds_compression_extension TEXT) STRICT;
 	ALTER TABLE tkey_map ADD COLUMN ds_map_name TEXT;
 	ALTER TABLE tkey_map ADD COLUMN ds_map_name_german TEXT;
@@ -393,7 +394,14 @@ func initializeStore(db *sql.DB) error {
 	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_show_group_data INTEGER DEFAULT 1;
 	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_group_events_by_object INTEGER DEFAULT 1;
 	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_sort_objects_by_id INTEGER DEFAULT 1;
-	PRAGMA user_version = 14;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`ALTER TABLE tkey_Adressen ADD COLUMN fi_Land INTEGER DEFAULT 0;
+	CREATE TABLE tfix_Laender(id_land INTEGER PRIMARY KEY, ds_land_name TEXT, ds_land_name_german TEXT, ds_date_format TEXT DEFAULT 'yyyy-mm-dd') STRICT;
+	PRAGMA user_version = 15;`)
 	if err != nil {
 		return err
 	}
