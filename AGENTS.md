@@ -1,0 +1,20 @@
+# Mysticora GAE reconstruction
+
+- Match the February 6, 2008 `Myr_Exe.mdb` [reference build](README.md#reference-build), including its bugs, wrong results and failures.
+- Fix discrepancies in the GAE, even when the GAE's result seems more reasonable.
+- Do not consult game rules, manuals or design documents to infer intent, resolve discrepancies or fill gaps.
+
+## Establish expected behavior
+
+- Keep `../channing/` read-only. Use the [VBA inventory procedure](inventory-vba.md) to identify reference source and distinguish it from historical exports.
+- Prefer reproducible observations from the reference build over interpretations of its code. Check the inputs, configuration and build identity before resolving a conflict.
+- Trace the relevant VBA routines, Access queries and database operations. Use older builds and unverified turns only as leads.
+- When evidence is insufficient, record the competing outcomes and the smallest reference run that would distinguish them. Leave the behavior unresolved rather than guessing.
+
+## Test compatibility
+
+- For each reconstructed behavior, add a regression test that cites the reference routine or captured run. Distinguish source-derived expectations from observed results.
+- Reproduce the starting state, orders, configuration and random inputs. Preserve processing order and random draws, including those consumed on failed paths.
+- Compare reports, errors and resulting state as well as return values. If an order fails after changing a balance, assert both the error and the balance.
+- Check VBA and database semantics where they affect outcomes, especially `Null` versus `Empty`, numeric coercion, rounding and error handling.
+- Change expected results only when reference evidence justifies the change. Report any differences that remain unverified.
