@@ -26,7 +26,7 @@ func TestBackupRetention(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(moves, "order"), []byte("original"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	db := testStore(t, filepath.Join(t.TempDir(), "active.db"))
+	db := testWorld(t, filepath.Join(t.TempDir(), "active.db"))
 	if _, err := db.Exec(`INSERT INTO tkey_Mystic_Realms_game(id_game,dl_random_seed_used) VALUES(7,42)`); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestSnapshotBeforeSeed(t *testing.T) {
 		}
 	}
 	checkTrace(t, snapshot, "status=1,msim_main: Simulation_Cycle_Main@13,date=13/0")
-	checkTrace(t, db, "status=1,msim_main: Simulation_Cycle_Main@13,date=13/0,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Preparation@13")
+	checkTrace(t, db, "status=1,msim_main: Simulation_Cycle_Main@13,date=13/0,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Preparation@13,msim_main: Simulation_Cycle_Main@13")
 }
 
 // msim_main.Simulation_Cycle_Preparation, Simulation_Cycle_Main and

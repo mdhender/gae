@@ -12,6 +12,7 @@ func TestUpgradeTaskStore(t *testing.T) {
 	db := testStore(t, path)
 	_, err := db.Exec(`INSERT INTO tkey_Mystic_Realms_game (id_game) VALUES (7);
 		INSERT INTO tdta_gamemaster_task (fi_game, db_task_completed) VALUES (7,0);
+		DROP TABLE tfix_month; DROP TABLE tfix_database_parameters; DROP TABLE tkey_Mystic_Realms_scenario;
 		ALTER TABLE tkey_Mystic_Realms_game DROP COLUMN dl_random_seed_used;
 		DROP TABLE tdta_simulation_log; PRAGMA user_version=1`)
 	if err != nil {
@@ -20,7 +21,7 @@ func TestUpgradeTaskStore(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	e := Engine{DB: testStore(t, path)}
+	e := Engine{DB: testWorld(t, path)}
 	got, err := e.MasterProcess(7, 1, MasterOptions{SuppressGMTaskWarning: true}, time.Unix(0, 0))
 	if err != nil || got.Remark == "" || got.BackupDay == nil {
 		t.Fatalf("upgraded run %+v, error %v", got, err)
@@ -53,7 +54,7 @@ func TestSimulationLogOverflow(t *testing.T) {
 // Capture writes, including updates that leave the same value in the row.
 func cycleStore(t *testing.T, day, updated int) *sql.DB {
 	t.Helper()
-	db := testStore(t, ":memory:")
+	db := testWorld(t, ":memory:")
 	_, err := db.Exec(`INSERT INTO tkey_Mystic_Realms_game
 		(id_game, dl_current_module_date, db_current_module_date_updated, ds_gamemaster_email)
 		VALUES (7, ?, ?, 'gm@example.invalid');

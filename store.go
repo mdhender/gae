@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 3 {
+	if version == 4 {
 		return nil
 	}
-	if version < 0 || version > 3 {
+	if version < 0 || version > 4 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -69,8 +69,31 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_random_seed_used INTEGER DEFAULT 0;
-	PRAGMA user_version = 3;`)
+	if version < 3 {
+		if _, err := tx.Exec(`ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_random_seed_used INTEGER DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`CREATE TABLE tfix_database_parameters (
+		id_database_parameter INTEGER PRIMARY KEY,
+		fi_scenario INTEGER,
+		ds_database_name TEXT
+	) STRICT;
+	CREATE TABLE tkey_Mystic_Realms_scenario (
+		id_scenario INTEGER PRIMARY KEY,
+		ds_database_name TEXT,
+		ds_original_database_name TEXT,
+		ds_game_files_directory TEXT,
+		dn_magic_factor REAL DEFAULT 1,
+		di_magic_fluctuation_seed INTEGER NOT NULL DEFAULT 0,
+		dn_magic_fluctuation_variable REAL DEFAULT 2,
+		dl_scenario_starting_day INTEGER DEFAULT 1
+	) STRICT;
+	CREATE TABLE tfix_month (
+		id_month INTEGER PRIMARY KEY,
+		di_number_of_days INTEGER
+	) STRICT;
+	PRAGMA user_version = 4;`)
 	if err != nil {
 		return err
 	}

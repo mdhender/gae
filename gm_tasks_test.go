@@ -9,7 +9,7 @@ import (
 
 // Source-derived from February 2008 msim_main.Master_Process (100-115),
 // mstd_math.Maximum and msim_main.GM_Task_Warning (447-477). The scenario
-// reload is assumed successful; stop at the prompt before answering it.
+// reload uses a matching fixture; stop at the prompt before answering it.
 func TestMasterProcessGMTasks(t *testing.T) {
 	const email = "gm@example.invalid"
 	for _, tc := range []struct {
@@ -30,7 +30,7 @@ func TestMasterProcessGMTasks(t *testing.T) {
 			Started: true, Remark: "There is 1 uncompleted gamemaster task which are being skipped."}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := testStore(t, ":memory:")
+			db := testWorld(t, ":memory:")
 			_, err := db.Exec(`INSERT INTO tkey_Mystic_Realms_game
 				(id_game, dl_current_module_date, db_current_module_date_updated, ds_gamemaster_email)
 				VALUES (7, ?, ?, ?), (8, 4, 0, 'other@example.invalid')`, tc.date, tc.updated, tc.email)
@@ -71,7 +71,7 @@ func TestMasterProcessGMTasks(t *testing.T) {
 func TestModuleDateAssignmentFailure(t *testing.T) {
 	for name, date := range map[string]any{"null": nil, "overflow": 2147483647} {
 		t.Run(name, func(t *testing.T) {
-			db := testStore(t, ":memory:")
+			db := testWorld(t, ":memory:")
 			_, err := db.Exec(`INSERT INTO tkey_Mystic_Realms_game
 				(id_game, dl_current_module_date, db_current_module_date_updated) VALUES (7, ?, 1)`, date)
 			if err != nil {

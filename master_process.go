@@ -17,6 +17,8 @@ type Engine struct {
 	StopOnErrors    bool
 	SimulationStart time.Time
 	ModuleDate      int32
+	ModuleMonth     int16
+	Scenario        Scenario
 	random          *rand.Rand
 	statusText      string
 }
@@ -50,8 +52,8 @@ type MasterEntry struct {
 	EmailTo, EmailSubject, EmailBody string
 }
 
-// BeginMasterProcess runs through the first GM task check, assuming successful
-// scenario initialization. Started means the game is marked running, even if
+// BeginMasterProcess runs through scenario reload and the first GM task check.
+// Started means the game is marked running, even if
 // execution has paused for a prompt. No simulation cycle has run yet.
 func (e *Engine) BeginMasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterEntry, error) {
 	const warning = "Program error has occured in <msim_main: Master_Process>.\r\n\r\n"
@@ -89,6 +91,10 @@ func (e *Engine) BeginMasterProcess(gameID, days int16, opts MasterOptions, now 
 		return MasterEntry{}, fmt.Errorf("set game %d running: %w", gameID, err)
 	}
 	entry := MasterEntry{Started: true}
+	entry.Prompt, err = e.reloadScenario()
+	if err != nil || entry.Prompt != "" {
+		return entry, err
+	}
 	// Maximum(Null, 1) returns Null. Stop at the unresolved VBA error path
 	// rather than replacing a failed Long assignment with a guessed date.
 	if !date.Valid || (date.Int32 == math.MaxInt32 && updated.Int64 != 0) {

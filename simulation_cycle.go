@@ -14,14 +14,17 @@ type MasterResult struct {
 	BackupError   error
 	MoveCopyError error
 	Seed          *int32
+	// IncomingMailDay is the pending Set_Incoming_Mails_to_Processed
+	// argument. No mail has been changed at this boundary.
+	IncomingMailDay *int32
 }
 
-// MasterProcess runs the first cycle through random reset with incoming mail
+// MasterProcess runs the first cycle into Compile_Moves with incoming mail
 // disabled. BeginMasterProcess is the shorter entry-only path.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	entry, err := e.BeginMasterProcess(gameID, days, opts, now)
 	result := MasterResult{MasterEntry: entry}
-	if err != nil || !entry.Started || (entry.Prompt != "" && opts.ConfirmGMTasks == nil) {
+	if err != nil || !entry.Started || e.Scenario.ID <= 0 || (entry.Prompt != "" && opts.ConfirmGMTasks == nil) {
 		return result, err
 	}
 	e.statusText = fmt.Sprintf("Starting simulation cycle 1 which will simulate module date #%d", e.ModuleDate)
@@ -33,10 +36,33 @@ func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.
 	}
 	// Current_Date still uses the temporary global until after Random_Reset.
 	result.BackupDay = new(e.ModuleDate - 1)
-	if opts.BackupRoot != "" {
-		err = e.backupAndReset(&result, opts)
+	if opts.BackupRoot == "" {
+		return result, nil
 	}
-	return result, err
+	if err := e.backupAndReset(&result, opts); err != nil || result.Seed == nil {
+		return result, err
+	}
+	month, err := e.currentMonth()
+	if err != nil {
+		return result, err
+	}
+	e.ModuleMonth = month
+	e.statusText = "Compiling Moves (cycle 1)"
+	if err := e.simulationLog(e.ModuleDate, false, "msim_main: Simulation_Cycle_Main", e.statusText); err != nil {
+		return result, err
+	}
+	// The caller supplies the resolved Directory_Move_Files path. The
+	// reference exits Compile_Moves on an empty string, not an empty folder.
+	if opts.MoveDirectory == "" {
+		result.Warning = "Could not find move files path. Move compilation cancelled."
+		err = e.simulationLog(e.ModuleDate, true, "morg_player_order_compilation: Compile_Moves", result.Warning)
+		return result, err
+	}
+	// The recovered engine calls but does not define Set_Incoming_Mails_to_Processed.
+	// To distinguish exact-day from through-day updates, capture incoming rows
+	// for D-2, D-1 and D immediately before and after that call on day D.
+	result.IncomingMailDay = new(e.ModuleDate - 1)
+	return result, nil
 }
 
 func (e *Engine) prepareDay() error {

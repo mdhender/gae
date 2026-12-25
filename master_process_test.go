@@ -17,6 +17,19 @@ func testStore(t *testing.T, path string) *sql.DB {
 	return db
 }
 
+// A synthetic, matching scenario for tests that exercise other routines.
+func testWorld(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db := testStore(t, path)
+	_, err := db.Exec(`INSERT INTO tfix_database_parameters VALUES (1,3,'world');
+		INSERT INTO tkey_Mystic_Realms_scenario (id_scenario,ds_database_name) VALUES (3,'world');
+		INSERT INTO tfix_month (id_month,di_number_of_days) VALUES (1,30)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
 // Source-derived, February 2008: msim_main.Master_Process (62-101),
 // mstd_error.Warning (45-53) and mstd_current_game_status.Current_Game (127-142).
 // These are not observations from a live Access run.
@@ -74,7 +87,7 @@ func TestMasterProcessStartsOnce(t *testing.T) {
 	for name, status := range map[string]any{"idle": 0, "null": nil} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "game.db")
-			e := Engine{DB: testStore(t, path), StopOnErrors: true}
+			e := Engine{DB: testWorld(t, path), StopOnErrors: true}
 			_, err := e.DB.Exec(`INSERT INTO tkey_Mystic_Realms_game (id_game, fi_simulation_status) VALUES (7, ?), (8, 0)`, status)
 			if err != nil {
 				t.Fatal(err)
@@ -85,6 +98,7 @@ func TestMasterProcessStartsOnce(t *testing.T) {
 			}
 			want := Engine{
 				DB:          e.DB,
+				Scenario:    Scenario{ID: 3, MagicFactor: 1, FluctuationVariable: 2, LunarPhaseBase: 2},
 				ModuleDate:  1,
 				CurrentGame: 7, DebugOutput: true, SimulationStart: now,
 			}
