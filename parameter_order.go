@@ -18,9 +18,15 @@ func literalLong(s string) (int64, bool) {
 	return int64(n), err == nil && n >= math.MinInt32 && n <= math.MaxInt32
 }
 
+type parameterOrder struct {
+	code                  string
+	day, retries, repeats int64
+	first                 int
+}
+
 // Get_Compiletime_Params consumes enabled slots until a string starts the
 // runtime arguments. Empty and Null consume a slot but select its default.
-func (c *moveCompiler) parameterOrder(code string, args []string, line reportText, call, tag string) error {
+func (c *moveCompiler) parameters(code string, args []string, order *parameterOrder) error {
 	var cost float64
 	var date, retry, repeat, executor bool
 	err := c.DB.QueryRow(`SELECT dd_line_cost,db_date_parameter<>0,db_retry_parameter<>0,
@@ -30,9 +36,6 @@ func (c *moveCompiler) parameterOrder(code string, args []string, line reportTex
 	}
 	if executor {
 		return c.unresolved()
-	}
-	bad := func() error {
-		return c.syntax(line, reportText{"syntax error in order parameters", "Syntaxfehler in Befehlsparametern"})
 	}
 	day := int64(c.ModuleDate)
 	var retries, repeats int64
@@ -62,7 +65,7 @@ func (c *moveCompiler) parameterOrder(code string, args []string, line reportTex
 				return err
 			}
 			if day < 0 {
-				return bad()
+				return errBadParameters
 			}
 		} else {
 			n, ok := literalLong(arg)
@@ -85,43 +88,49 @@ func (c *moveCompiler) parameterOrder(code string, args []string, line reportTex
 	}
 	// myr_SET_Account_parameter checks a position first. Both routines then
 	// check pairs of positive Long parameter IDs and required Variant values.
+	c.OrderCount += float64(repeats+1) * cost
 	first := i
 	for i < len(args) || code == "SETA" && i == first {
 		if i >= len(args) || args[i] == "Null" {
-			return bad()
+			return errBadParameters
 		}
 		id, ok := literalLong(strings.Trim(args[i], "' "))
 		if !ok {
 			return c.unresolved()
 		}
 		if id <= 0 {
-			return bad()
+			return errBadParameters
 		}
 		if code == "SETA" && i == first {
 			i++
 			continue
 		}
 		if i+1 >= len(args) || args[i+1] == "Null" {
-			return bad()
+			return errBadParameters
 		}
 		i += 2
 	}
-	old := c.OrderCount
-	note := c.countOrder(float64(repeats+1)*cost, reportText{"OK", "OK"})
-	_, err = c.DB.Exec(`INSERT INTO tdta_order_to_be_executed(fi_game,fi_position,fi_order,dl_module_day,
+	*order = parameterOrder{code, max(day, 0), max(retries, 0), repeats, first}
+	return nil
+}
+
+func (c *moveCompiler) queueOrder(order parameterOrder, body, condition orderCall, tag string, cost float64, note reportText) error {
+	line := body.display
+	var id int64
+	err := c.DB.QueryRow(`INSERT INTO tdta_order_to_be_executed(fi_game,fi_position,fi_order,dl_module_day,
 		dl_retries_left,dl_repeats_left,ds_order_line,dd_line_cost,db_default_urgency,di_first_runtime_param_index,
-		db_compile_on_2nd_pass,dl_compilation_report_line_number,ds_presentation_line,ds_presentation_line_german)
-		VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,?)`, c.CurrentGame, c.PositionPlayed, code, max(day, 0), max(retries, 0), repeats,
-		call, c.OrderCount-old, c.urgent, first, c.number, line.en, line.de)
+		db_compile_on_2nd_pass,dl_compilation_report_line_number,ds_presentation_line,ds_presentation_line_german,ds_condition_line)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,nullif(?,'')) RETURNING id_order_to_be_executed`, c.CurrentGame, c.PositionPlayed, order.code, order.day, order.retries, order.repeats,
+		body.eval, cost, c.urgent, order.first, body.pending || condition.pending, c.number, line.en, line.de, condition.eval).Scan(&id)
 	if err != nil {
 		return err
 	}
 	if key := strings.ToLower(strings.TrimLeft(tag, " ")); key != "" {
-		if c.tags[key] {
+		if c.tags[key] != 0 {
 			note.en += "; duplicate tag found - not recorded"
 			note.de += "; dopplelte Markierung gefunden - nicht gespeichert"
 		} else {
-			c.tags[key] = true
+			c.tags[key] = id
 			note.en += "; tag recorded (" + tag + ")"
 			note.de += "; Markierung gespeichert (" + tag + ")"
 		}

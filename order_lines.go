@@ -17,12 +17,13 @@ import (
 type moveCompiler struct {
 	*Engine
 	*MasterResult
-	openingID      int64
-	number         int
-	date           int32
-	german, urgent bool
-	retries        int32
-	tags           map[string]bool
+	openingID        int64
+	number           int
+	date             int32
+	german, urgent   bool
+	retries          int32
+	tags             map[string]int64
+	ifWord, thenWord reportText
 }
 
 func (c *moveCompiler) compileOrders(end, german string) error {
@@ -30,6 +31,15 @@ func (c *moveCompiler) compileOrders(end, german string) error {
 		FROM tkey_Mystic_Realms_position WHERE id_position=?`, c.PositionPlayed).Scan(&c.german, &c.urgent, &c.retries)
 	if err != nil {
 		return err
+	}
+	for _, keyword := range []struct {
+		code string
+		word *reportText
+	}{{"IF", &c.ifWord}, {"THEN", &c.thenWord}} {
+		err := c.DB.QueryRow(`SELECT coalesce(ds_order_name,''),coalesce(ds_order_name_german,'') FROM tfix_order WHERE id_order_code=?`, keyword.code).Scan(&keyword.word.en, &keyword.word.de)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 	}
 	// Release the store's single connection before Compile_Line writes anything.
 	rows, err := c.DB.Query(`SELECT dm_line FROM ttmp_move_line WHERE id_line>? AND dm_line IS NOT NULL ORDER BY id_line LIMIT 10001`, c.openingID)
@@ -135,7 +145,7 @@ func (c *moveCompiler) lookupOrder(name string) (orderDefinition, error) {
 // Access expression is a reconstruction boundary, not a player syntax error.
 var literalOrder = regexp.MustCompile(`^( *)([\pL_][\pL_0-9]*)( *)\(([^()]*)\)$`)
 var numberArg = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$`)
-var textArg = regexp.MustCompile(`^[\pL_][\pL_0-9 ]*$`)
+var textArg = regexp.MustCompile(`^[\pL_][\pL_0-9 ]*:?$`)
 var quotedArg = regexp.MustCompile(`^'(?:[^']|'')*'$`)
 var displayQuotes = strings.NewReplacer("''", "'", "'", `"`)
 
@@ -149,8 +159,8 @@ func literalArgs(s string) (display, eval string, args []string, ok bool) {
 		switch {
 		case v == "" && len(p) <= 2, strings.EqualFold(v, "Null"):
 			v = "Null"
-		case numberArg.MatchString(v), quotedArg.MatchString(v):
-		case textArg.MatchString(v) && !strings.EqualFold(v, "True") && !strings.EqualFold(v, "False"):
+		case numberArg.MatchString(v), quotedArg.MatchString(v), strings.EqualFold(v, "True"), strings.EqualFold(v, "False"):
+		case textArg.MatchString(v):
 			v = "'" + v + "'"
 			parts[i] = v
 		default:
@@ -168,14 +178,51 @@ func literalArgs(s string) (display, eval string, args []string, ok bool) {
 }
 
 func (c *moveCompiler) unresolved() error {
+	if c.number == 0 {
+		return errors.New("unsupported queued expression without a compilation line number")
+	}
 	c.UnresolvedLine = c.number
 	return nil
 }
 
-func (c *moveCompiler) compileLine(raw string) error {
-	line, tag := raw, ""
+func stripTag(line string) (string, string) {
 	if label, rest, found := strings.Cut(line, ":"); found && utf8.RuneCountInString(label) <= 30 && !strings.Contains(label, "(") && strings.Contains(rest, "(") {
-		tag, line = label, strings.TrimLeft(rest, " ")
+		return strings.TrimLeft(rest, " "), label
+	}
+	return line, ""
+}
+
+// Get_Conditional consumes the opening parenthesis in IF(, but does not
+// strip a matching closing one. English THEN takes priority over German.
+func (c *moveCompiler) splitCondition(line string) (string, string) {
+	trimmed := strings.TrimLeft(line, " ")
+	for _, suffix := range []string{" ", "("} {
+		for _, word := range []string{c.ifWord.en, c.ifWord.de} {
+			prefix := word + suffix
+			if word == "" || len(trimmed) < len(prefix) || !strings.EqualFold(trimmed[:len(prefix)], prefix) {
+				continue
+			}
+			rest := trimmed[len(prefix):]
+			for _, then := range []string{c.thenWord.en, c.thenWord.de} {
+				if then == "" {
+					continue
+				}
+				if at := keywordPattern(" " + then + " ").FindStringIndex(rest); at != nil {
+					return strings.TrimLeft(rest[at[1]:], " "), strings.Trim(rest[:at[0]], " ")
+				}
+			}
+			return line, ""
+		}
+	}
+	return line, ""
+}
+
+func (c *moveCompiler) compileLine(raw string) error {
+	line, tag := stripTag(raw)
+	line, condition := c.splitCondition(line)
+	line, inner := stripTag(line)
+	if tag == "" {
+		tag = inner
 	}
 	m := literalOrder.FindStringSubmatch(line)
 	if m == nil {
@@ -194,67 +241,74 @@ func (c *moveCompiler) compileLine(raw string) error {
 		}
 		return c.unresolved()
 	}
+	body, problem, err := c.prepareCall(m, raw)
+	if err != nil || c.UnresolvedLine != 0 {
+		return err
+	}
+	if problem.en != "" {
+		return c.syntax(body.display, reportText{"syntax error: " + problem.en, "Syntaxfehler: " + problem.de})
+	}
+	return c.compileCalls(body, condition, raw, tag)
+}
+
+type orderCall struct {
+	routine, eval   string
+	args            []string
+	display         reportText
+	tagged, pending bool
+}
+
+func (c *moveCompiler) prepareCall(m []string, raw string) (call orderCall, problem reportText, err error) {
 	display, eval, args, ok := literalArgs(m[4])
 	if !ok {
-		return c.unresolved()
+		return call, problem, c.unresolved()
 	}
+	call.args = args
 	d, err := c.lookupOrder(m[2])
 	if errors.Is(err, sql.ErrNoRows) {
 		name := m[2]
 		if strings.ContainsAny(name, "0123456789") {
-			return c.unresolved()
+			return call, problem, c.unresolved()
 		}
 		if err := c.appendRemark(replaceNamesProc, fmt.Sprintf("Could not recognize order named '%s' in input line %d while compiling player position #%d", name, c.number, c.PositionPlayed)); err != nil {
-			return err
+			return call, problem, err
 		}
 		note, err := c.template(508, reportText{name, name})
 		if err != nil {
-			return err
+			return call, problem, err
 		}
 		if note.en == "" {
 			note = reportText{"unknown order", "unbekannter Befehl"}
 		}
 		s := m[1] + name + m[3] + "(" + display + ")"
-		return c.syntax(reportText{s, s}, reportText{"syntax error: " + note.en, "Syntaxfehler: " + note.de})
+		call.display = reportText{s, s}
+		return call, note, nil
 	}
 	if err != nil {
-		return err
+		return call, problem, err
 	}
-	presentation := reportText{m[1] + d.name.en + "(" + display + ")", m[1] + d.name.de + "(" + display + ")"}
+	call.display = reportText{m[1] + d.name.en + "(" + display + ")", m[1] + d.name.de + "(" + display + ")"}
+	call.routine = strings.ToLower(d.routine)
 	prefix := m[1] + d.routine + m[3] + "("
 	before := prefix + moveQuotes.Replace(display) + ")"
 	checked, allowed, err := c.watchdog(before)
 	if err != nil {
-		return err
+		return call, problem, err
 	}
 	if !allowed {
 		msg := fmt.Sprintf("WATCHDOG ALERT: Position #%d being played by player#%d attempted illegal function call in line: %s", c.PositionPlayed, c.PlayerAccount, raw)
-		if err := c.simulationLog(c.ModuleDate, true, compileLineProc, msg); err != nil {
-			return err
-		}
-		return c.syntax(presentation, reportText{"syntax error: illegal function call", "Syntaxfehler: verbotener Befehlsaufruf"})
+		return call, reportText{"illegal function call", "verbotener Befehlsaufruf"}, c.simulationLog(c.ModuleDate, true, compileLineProc, msg)
 	}
-	call := prefix + eval + ")"
-	if checked != before || utf8.RuneCountInString(call) > 255 {
-		return c.unresolved()
+	call.eval = prefix + eval + ")"
+	if checked != before || utf8.RuneCountInString(call.eval) > 255 {
+		return call, problem, c.unresolved()
 	}
-	switch strings.ToLower(d.routine) {
-	case "myr_set_date":
-		return c.setDate(args, presentation)
-	case "myr_set_position_parameter":
-		return c.parameterOrder("SETP", args, presentation, call, tag)
-	case "myr_set_account_parameter":
-		return c.parameterOrder("SETA", args, presentation, call, tag)
-	default:
-		return c.unresolved()
-	}
+	return call, problem, nil
 }
 
-func (c *moveCompiler) countOrder(cost float64, note reportText) reportText {
-	old := c.OrderCount
-	c.OrderCount += cost
+func countNote(cost float64, note reportText) reportText {
 	// mstd_math.Round uses Fix and Frac, not CLng's ties-to-even conversion.
-	n := math.Round((c.OrderCount-old)*100) / 100
+	n := math.Round(cost*100) / 100
 	value := costText(n)
 	if n == math.Trunc(n) {
 		s := strconv.FormatFloat(n, 'f', 0, 64)
@@ -263,7 +317,7 @@ func (c *moveCompiler) countOrder(cost float64, note reportText) reportText {
 	return reportText{note.en + "; no. of orders=" + value.en, note.de + "; Befehlsanzahl=" + value.de}
 }
 
-func (c *moveCompiler) setDate(args []string, line reportText) error {
+func (c *moveCompiler) setDate(args []string) error {
 	if len(args) > 1 {
 		return c.unresolved()
 	}
@@ -288,13 +342,8 @@ func (c *moveCompiler) setDate(args []string, line reportText) error {
 		return c.unresolved()
 	}
 	if date <= 0 {
-		return c.syntax(line, reportText{"syntax error in expression parameters", "Syntaxfehler in Ausdruckparametern"})
+		return errBadParameters
 	}
 	c.date = int32(date)
-	var cost float64
-	if err := c.DB.QueryRow(`SELECT dd_line_cost FROM tfix_order WHERE id_order_code='SD'`).Scan(&cost); err != nil {
-		return err
-	}
-	s := strconv.FormatInt(date, 10)
-	return c.reportOrder(line, c.countOrder(cost, reportText{"OK result=" + s, "OK Ergebnis=" + s}))
+	return nil
 }

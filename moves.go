@@ -62,7 +62,7 @@ func (e *Engine) importMoves(opts MasterOptions, result *MasterResult, now time.
 			if err := e.appendRemark(compileMoves, "Imported player command file: "+path); err != nil {
 				return err
 			}
-			c := moveCompiler{Engine: e, MasterResult: result, date: e.ModuleDate, tags: make(map[string]bool)}
+			c := moveCompiler{Engine: e, MasterResult: result, date: e.ModuleDate, tags: make(map[string]int64)}
 			if err := c.verifyOpening(begin, beginGerman, routine, file.stamp, now); err != nil || !result.ReadyForCompilation {
 				return err
 			}

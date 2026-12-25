@@ -127,12 +127,8 @@ func costText(cost float64) reportText {
 }
 
 func (c *moveCompiler) finishReport(end, german string) error {
-	var pending bool
-	if err := c.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM tdta_order_to_be_executed WHERE fi_position=? AND db_compile_on_2nd_pass<>0)`, c.PositionPlayed).Scan(&pending); err != nil {
+	if err := c.secondPass(); err != nil || c.UnresolvedLine != 0 {
 		return err
-	}
-	if pending {
-		return errors.New("unresolved Compile_Line_2nd_Pass for queued orders")
 	}
 	if err := c.reportOrder(reportText{end + "()", german + "()"}, reportText{"OK", "OK"}); err != nil {
 		return err
