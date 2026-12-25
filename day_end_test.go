@@ -90,6 +90,108 @@ func TestSupplyPasses(t *testing.T) {
 	}
 }
 
+// Source-derived: msim_day_end.Effects_Of_Supply_Kernel (2143-2165),
+// msim_economy.Get_Money_From and mstd_math.Round. A failed payment uses
+// text 650 even though the caller discards the message.
+func TestLodging(t *testing.T) {
+	for _, tc := range []struct {
+		name, setup, stop       string
+		food, coins, uses, next int
+	}{
+		{"free meal", `UPDATE tkey_building SET dn_entry_fee=NULL`, "", 3, 2, 0, 2821683},
+		{"not an inn", `UPDATE tfix_building_type SET db_serve_food=0`, "", 2, 2, 0, 2821683},
+		{"too expensive", `UPDATE tkey_building SET dn_entry_fee=7`, "", 2, 2, 1, 2821683},
+		{"missing failure text", `UPDATE tkey_building SET dn_entry_fee=7; DELETE FROM tkey_text`, "Unknown text #650", 3, 2, 0, 10252336},
+		{"exact payment", `UPDATE tkey_building SET dn_entry_fee=6`, "Character_Report_Exactness_Bonus", 3, 0, 0, 10252336},
+		{"indivisible remainder", `UPDATE tkey_item SET db_divisible=0 WHERE id_item=1`, "shilling change", 3, 1, 0, 10252336},
+		{"missing building", `DELETE FROM tkey_building`, "Unknown building #5 given", 3, 2, 0, 10252336},
+		{"ownerless town", `UPDATE tkey_building SET fi_map=0,fi_habitation=4; INSERT INTO tkey_habitation(id_habitation) VALUES(4)`, "Ownerless habitation #4 found", 3, 2, 0, 10252336},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testStore(t, ":memory:")
+			_, err := db.Exec(`INSERT INTO tkey_character(id_character,cf_ordering_game,fi_building,dn_time_left) VALUES(1,7,5,0);
+		INSERT INTO tkey_building(id_building,fi_map,fi_building_type,dn_entry_fee) VALUES(5,1,6,5);
+		INSERT INTO tfix_building_type VALUES(6,0,1);
+		INSERT INTO tkey_item(id_item,db_divisible,db_edible,dn_food_supply_value,db_money,dn_money_value) VALUES(1,1,0,0,1,3),(2,1,1,1,0,0);
+		INSERT INTO trel_character_x_item(fi_character,fi_item,dl_amount) VALUES(1,1,2),(1,2,3);
+		INSERT INTO tkey_text(id_text,dm_text,dm_text_german) VALUES(650,'<#1> cannot pay.','<#1> kann nicht zahlen.');` + tc.setup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := simulationCycle{&Engine{DB: db, CurrentGame: 7, StopOnErrors: true, random: randomReset(42)}, &MasterResult{}}
+			err = c.effectsOfSupply()
+			if err == errSimulationStopped {
+				if c.Warning != tc.stop {
+					t.Fatalf("warning: %q", c.Warning)
+				}
+			} else if (err == nil) != (tc.stop == "") || err != nil && !strings.Contains(err.Error(), tc.stop) {
+				t.Fatalf("got %v want %q", err, tc.stop)
+			}
+			var food, coins, uses int
+			err = db.QueryRow(`SELECT (SELECT dl_amount FROM trel_character_x_item WHERE fi_item=2),
+			coalesce((SELECT dl_amount FROM trel_character_x_item WHERE fi_item=1),0),coalesce((SELECT dl_times_used FROM tkey_text WHERE id_text=650),0)`).Scan(&food, &coins, &uses)
+			if err != nil || food != tc.food || coins != tc.coins || uses != tc.uses {
+				t.Fatalf("food %d coins %d uses %d: %v", food, coins, uses, err)
+			}
+			if next := int(c.Rnd() * (1 << 24)); next != tc.next {
+				t.Fatalf("next draw %d", next)
+			}
+		})
+	}
+}
+
+// Source-derived: Get_Money_From moves backward through the dynaset.
+// The fee is 2 * 6 = 12. Spend 10, then truncate -2/3 to -0.66.
+func TestLodgingDenominations(t *testing.T) {
+	db := testStore(t, ":memory:")
+	_, err := db.Exec(`INSERT INTO tkey_character(id_character,cf_ordering_game,db_separated_soul,fi_soul_in_building,fi_body_map,dn_time_left) VALUES(1,7,1,5,2,0);
+		INSERT INTO tkey_race(id_race,dn_food_consumption_factor) VALUES(1,2);
+		INSERT INTO tkey_building(id_building,fi_map,fi_building_type,dn_entry_fee) VALUES(5,1,6,6);
+		INSERT INTO tfix_building_type VALUES(6,1,0);
+		INSERT INTO tkey_item(id_item,db_divisible,db_money,dn_money_value) VALUES(1,1,1,3),(3,0,1,10);
+		INSERT INTO trel_character_x_item(fi_character,fi_item,dl_amount) VALUES(1,1,5),(1,3,1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := simulationCycle{&Engine{DB: db, CurrentGame: 7, random: randomReset(42)}, &MasterResult{}}
+	if err := c.effectsOfSupply(); err == nil || !strings.Contains(err.Error(), "Character_Report_Exactness_Bonus") {
+		t.Fatalf("payment: %v", err)
+	}
+	var ok bool
+	err = db.QueryRow(`SELECT count(*)=1 AND min(fi_item)=1 AND min(dl_amount)=4 AND abs(min(dn_fraction)-0.34)<0.000001 FROM trel_character_x_item`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("money: %t, %v", ok, err)
+	}
+}
+
+// Source-derived: Effects_Of_Supply_Read_Possession_Lists (1768-1792).
+// The group's building offers free lodging only to direct occupants. Both
+// the grouped character and the soldiers must draw on the building instead.
+func TestBuildingStores(t *testing.T) {
+	db := testStore(t, ":memory:")
+	_, err := db.Exec(`INSERT INTO tkey_character(id_character,cf_ordering_game_position,fi_group,fi_soul_in_group,dn_time_left) VALUES(1,42,10,10,0);
+		INSERT INTO tkey_group(id_group,fi_building,fi_leading_character,cf_ordering_game) VALUES(10,5,1,7);
+		INSERT INTO tkey_soldier_type(id_soldier_type) VALUES(1);
+		INSERT INTO tkey_soldier_unit(id_soldier_unit,fi_group,fi_soldier_type,dl_amount,fi_owning_character) VALUES(7,10,1,2,1);
+		INSERT INTO tkey_building(id_building,fi_map,fi_building_type,fi_personal_possession,fi_titular_possession) VALUES(5,1,6,1,99);
+		INSERT INTO tfix_building_type VALUES(6,1,0);
+		INSERT INTO tkey_item(id_item,db_edible,db_divisible,dn_food_supply_value) VALUES(2,1,1,1);
+		INSERT INTO trel_group_x_item VALUES(10,2,0,0.25,1);
+		INSERT INTO trel_building_x_item VALUES(5,2,4,0,1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := simulationCycle{&Engine{DB: db, CurrentGame: 7, random: randomReset(42)}, &MasterResult{}}
+	if err := c.effectsOfSupply(); err != nil || c.Warning != "" {
+		t.Fatalf("%v: %s", err, c.Warning)
+	}
+	var ok bool
+	err = db.QueryRow(`SELECT dl_amount=1 AND dn_fraction=0.25 AND NOT EXISTS(SELECT 1 FROM trel_group_x_item) FROM trel_building_x_item`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("stores: %t, %v", ok, err)
+	}
+}
+
 // Source-derived: Effects_Of_Supply_Kernel and Change_Item_Amount. The
 // unsupported paths below stop after the debit, before creating a report.
 func TestSupplyStops(t *testing.T) {

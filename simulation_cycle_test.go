@@ -16,6 +16,7 @@ func TestUpgradeTaskStore(t *testing.T) {
 		DROP TABLE tdta_simulation_process; DROP TABLE tfix_Laender; DROP TABLE tfix_mailing_mode; DROP TABLE tfix_compression_format;
 		DROP TABLE tfix_report_type; DROP TABLE tfix_duty_type; DROP TABLE tdta_character_duty; DROP TABLE tdta_group_duty;
 		DROP TABLE tkey_habitation; DROP TABLE tkey_estate; DROP TABLE tkey_building; DROP TABLE tkey_dungeon;
+		DROP TABLE tfix_building_type; DROP TABLE trel_building_x_item;
 		DROP TABLE ttmp_character_day_begin; DROP TABLE ttmp_soldier_unit_day_begin;
 		DROP TABLE tkey_map; DROP TABLE tkey_plane; DROP TABLE tkey_area; DROP TABLE tkey_people; DROP TABLE tkey_race;
 		DROP TABLE trel_race_x_terrain_type; DROP TABLE tkey_soldier_type; DROP TABLE tkey_rural_pop_group; DROP TABLE tkey_urban_pop_group;

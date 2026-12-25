@@ -3,10 +3,13 @@
 
 package gae
 
-import "fmt"
+import (
+	"database/sql"
+	"fmt"
+)
 
 type supplyRecipient struct {
-	id, race, group, people int
+	id, race, group, people, building, buildingOwner int
 }
 
 // msim_day_end.Effects_Of_Supply (2883-2984), all NPC flags false.
@@ -113,8 +116,24 @@ func (c *simulationCycle) supplyPerson(r supplyRecipient, character bool) error 
 	if err != nil {
 		return err
 	}
+	if loc.kind == 5 {
+		r.building = int(loc.id)
+		// Location_Of_Until(..., HABITATION) continues past the building.
+		if oddJob {
+			err = c.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM tkey_building WHERE id_building=? AND fi_map<=0 AND fi_habitation>0)`, r.building).Scan(&oddJob)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	if oddJob && (loc.kind == 13 || loc.kind == 5) {
 		return fmt.Errorf("unresolved automatic odd job for character #%d", r.id)
+	}
+	if r.building > 0 {
+		r.buildingOwner, err = c.supplyBuildingOwner(r.building)
+		if err != nil {
+			return err
+		}
 	}
 	var noFood bool
 	var specials, item, counter int
@@ -159,12 +178,30 @@ func (c *simulationCycle) supplyPerson(r supplyRecipient, character bool) error 
 	if noFood && specials == 0 {
 		return nil
 	}
-	if loc.kind == 5 {
-		return fmt.Errorf("unresolved lodging and building supplies at building #%d", loc.id)
-	}
 	if !noFood {
 		need := factor * float32(r.people)
-		left, err := c.consumeFood(r, character, need, 0)
+		left := need
+		if character && r.building > 0 && need > 0 {
+			// Lodging uses the immediate Location_Of, unlike the fourth
+			// inventory. A group or dungeon in this building doesn't qualify.
+			var fee float32
+			err = c.DB.QueryRow(`SELECT coalesce(b.dn_entry_fee,0) FROM tkey_character c
+				JOIN tkey_building b ON b.id_building=CASE WHEN c.db_separated_soul THEN c.fi_soul_in_building ELSE c.fi_building END
+				JOIN tfix_building_type t ON t.id_building_type=b.fi_building_type
+				WHERE c.id_character=? AND b.id_building=? AND (t.db_lodging<>0 OR t.db_serve_food<>0)`, r.id, r.building).Scan(&fee)
+			if err == nil {
+				if charge := need * fee; charge > 0 {
+					if err := c.chargeLodging(r.id, float64(charge)); err != nil {
+						return err
+					}
+				} else {
+					left = 0
+				}
+			} else if err != sql.ErrNoRows {
+				return err
+			}
+		}
+		left, err = c.consumeFood(r, character, left, 0)
 		if err != nil {
 			return err
 		}
@@ -190,31 +227,59 @@ func (c *simulationCycle) supplyPerson(r supplyRecipient, character bool) error 
 }
 
 // Effects_Of_Supply_Check_For_Food visits the backpack, group, then an
-// eligible parent group. A special supply replaces the edible predicate.
+// eligible parent group and building. A special supply replaces the edible predicate.
 func (c *simulationCycle) consumeFood(r supplyRecipient, character bool, left float32, special int) (float32, error) {
 	if character && left > 0 {
 		if err := c.eatFrom("character", r.id, special, &left); err != nil {
 			return left, err
 		}
 	}
-	if r.group <= 0 || left <= 0 {
-		return left, nil
-	}
-	if err := c.eatFrom("group", r.group, special, &left); err != nil || left <= 0 {
-		return left, err
-	}
-	var parent int
-	var same bool
-	err := c.DB.QueryRow(`SELECT g.fi_parent_group,coalesce(g.cf_ordering_game_position>0 AND g.cf_ordering_game_position=p.cf_ordering_game_position,0)
+	if r.group > 0 && left > 0 {
+		if err := c.eatFrom("group", r.group, special, &left); err != nil || left <= 0 {
+			return left, err
+		}
+		var parent int
+		var same bool
+		err := c.DB.QueryRow(`SELECT g.fi_parent_group,coalesce(g.cf_ordering_game_position>0 AND g.cf_ordering_game_position=p.cf_ordering_game_position,0)
 		FROM tkey_group g LEFT JOIN tkey_group p ON p.id_group=g.fi_parent_group WHERE g.id_group=?`, r.group).Scan(&parent, &same)
-	if err != nil || parent <= 0 {
-		return left, err
+		if err != nil {
+			return left, err
+		}
+		if parent > 0 {
+			if !same {
+				return left, fmt.Errorf("unresolved supply alliance for groups #%d and #%d", r.group, parent)
+			}
+			if err := c.eatFrom("group", parent, special, &left); err != nil {
+				return left, err
+			}
+		}
 	}
-	if !same {
-		return left, fmt.Errorf("unresolved supply alliance for groups #%d and #%d", r.group, parent)
+	if r.buildingOwner > 0 && left > 0 {
+		// Game_Position_Of compares the soldier unit's owner, but the
+		// possession list requires the group to have a leader as well.
+		payer := r.id
+		if !character {
+			var leader int
+			err := c.DB.QueryRow(`SELECT s.fi_owning_character,g.fi_leading_character FROM tkey_soldier_unit s
+				JOIN tkey_group g ON g.id_group=s.fi_group WHERE s.id_soldier_unit=?`, r.id).Scan(&payer, &leader)
+			if err != nil || leader <= 0 {
+				return left, err
+			}
+		}
+		var same bool
+		err := c.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM tkey_character o JOIN tkey_character p ON p.cf_ordering_game_position=o.cf_ordering_game_position
+			WHERE o.id_character=? AND p.id_character=? AND o.cf_ordering_game_position>0)`, r.buildingOwner, payer).Scan(&same)
+		if err != nil {
+			return left, err
+		}
+		if !same {
+			return left, fmt.Errorf("unresolved supply alliance for building #%d", r.building)
+		}
+		if err := c.eatFrom("building", r.building, special, &left); err != nil {
+			return left, err
+		}
 	}
-	err = c.eatFrom("group", parent, special, &left)
-	return left, err
+	return left, nil
 }
 
 func (c *simulationCycle) eatFrom(owner string, id, special int, left *float32) error {
@@ -260,20 +325,7 @@ func (c *simulationCycle) eatFrom(owner string, id, special int, left *float32) 
 		if !s.divisible {
 			debit = float32(int(*left + 1)) // Int(need + 1), even for integral need
 		}
-		whole := int(debit)
-		s.amount -= whole
-		s.fraction -= debit - float32(whole)
-		if s.fraction < 0 {
-			s.amount--
-			s.fraction++
-		}
-		where := ` WHERE fi_` + owner + `=? AND fi_item=?`
-		if s.amount < 0 || s.amount == 0 && s.fraction <= 0 {
-			_, err = c.DB.Exec(`DELETE FROM `+table+where, id, s.item)
-		} else {
-			_, err = c.DB.Exec(`UPDATE `+table+` SET dl_amount=?,dn_fraction=?`+where, s.amount, s.fraction, id, s.item)
-		}
-		if err != nil {
+		if err := c.debitItem(owner, id, s.item, s.amount, s.fraction, float64(debit)); err != nil {
 			return err
 		}
 		if !s.divisible {
@@ -284,4 +336,24 @@ func (c *simulationCycle) eatFrom(owner string, id, special int, left *float32) 
 		*left = max(0, *left-available)
 	}
 	return nil
+}
+
+// mstd_item_and_possession_list.Change_Item_Amount: Fix and Frac are
+// applied separately, with the fraction stored in a Single before borrowing.
+func (c *simulationCycle) debitItem(owner string, id, item, amount int, fraction float32, debit float64) error {
+	whole := int(debit)
+	amount -= whole
+	fraction = float32(float64(fraction) - (debit - float64(whole)))
+	if fraction < 0 {
+		amount--
+		fraction++
+	}
+	table := "trel_" + owner + "_x_item"
+	where := ` WHERE fi_` + owner + `=? AND fi_item=?`
+	if amount < 0 || amount == 0 && fraction <= 0 {
+		_, err := c.DB.Exec(`DELETE FROM `+table+where, id, item)
+		return err
+	}
+	_, err := c.DB.Exec(`UPDATE `+table+` SET dl_amount=?,dn_fraction=?`+where, amount, fraction, id, item)
+	return err
 }

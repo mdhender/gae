@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 18 {
+	if version == 19 {
 		return nil
 	}
-	if version < 0 || version > 18 {
+	if version < 0 || version > 19 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -453,7 +453,8 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`ALTER TABLE tkey_race ADD COLUMN dn_food_consumption_factor REAL DEFAULT 1;
+	if version < 18 {
+		_, err = tx.Exec(`ALTER TABLE tkey_race ADD COLUMN dn_food_consumption_factor REAL DEFAULT 1;
 	CREATE TABLE tkey_mutation(id_mutation INTEGER PRIMARY KEY, db_need_no_food INTEGER DEFAULT 0, fi_special_supply INTEGER DEFAULT 0) STRICT;
 	ALTER TABLE trel_character_x_mutation ADD COLUMN db_momentarily_ineffective INTEGER DEFAULT 0;
 	ALTER TABLE trel_character_x_mutation ADD COLUMN dy_counter INTEGER DEFAULT 1;
@@ -465,7 +466,20 @@ func initializeStore(db *sql.DB) error {
 	ALTER TABLE tkey_item ADD COLUMN dn_spoil_chance REAL DEFAULT 0;
 	ALTER TABLE tkey_item ADD COLUMN db_money INTEGER DEFAULT 0;
 	ALTER TABLE tkey_item ADD COLUMN dn_money_value REAL DEFAULT 0;
-	PRAGMA user_version = 18;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`CREATE TABLE tfix_building_type(id_building_type INTEGER PRIMARY KEY, db_lodging INTEGER DEFAULT 0, db_serve_food INTEGER DEFAULT 0) STRICT;
+	ALTER TABLE tkey_building ADD COLUMN fi_building_type INTEGER DEFAULT 0;
+	ALTER TABLE tkey_building ADD COLUMN dn_entry_fee REAL DEFAULT 0;
+	ALTER TABLE tkey_title ADD COLUMN db_prototype INTEGER DEFAULT 0;
+	ALTER TABLE tkey_habitation ADD COLUMN fi_government_type INTEGER DEFAULT 3;
+	ALTER TABLE tkey_soldier_unit ADD COLUMN fi_owning_character INTEGER DEFAULT 0;
+	CREATE TABLE trel_building_x_item(fi_building INTEGER, fi_item INTEGER, dl_amount INTEGER DEFAULT 0, dn_fraction REAL DEFAULT 0,
+		dn_item_condition REAL DEFAULT 1, PRIMARY KEY(fi_building,fi_item)) STRICT;
+	PRAGMA user_version = 19;`)
 	if err != nil {
 		return err
 	}
