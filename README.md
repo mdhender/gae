@@ -14,15 +14,16 @@ When the evidence is inconclusive, record the uncertainty and describe a test th
 ## Reference build
 
 The original engine runs Visual Basic for Applications (VBA) in Microsoft Access and stores the game world in SQL Server.
-The archive at `../channing/` contains three copies of the engine.
+The [VBA inventory](vba-findings.md) identified four copies of the engine under `../channing/`.
 
 | Location under `channing/` | Date | Uncompressed size |
 |---|---|---:|
 | mysticora.com/mysticora.com/downloads/Myr_Exe.zip | Feb 6, 2008 | 125.7 MiB |
 | mysproj/Backup/Myr_Exe.zip | Feb 1, 2006 | 133.4 MiB |
+| mysproj/Backup/Mys2005109.zip (`Myr_Exe.mdb` member) | Oct 9, 2005 | 57.2 MiB |
 | mysproj/Myr_Exe (do not use!).mdb | Mar 22, 2004 | 66 MiB |
 
-Use the 2004 and 2006 builds for historical comparison only.
+Use the 2004, 2005 and 2006 builds for historical comparison only.
 If a historical turn or report disagrees with the reference build, check its provenance before treating it as a regression test.
 
 ## VBA source
