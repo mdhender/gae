@@ -21,17 +21,17 @@ def sha(path):
         return hashlib.file_digest(file, 'sha256').hexdigest()
 
 
-def catalog(table):
+def catalog(table, mdb=MDB):
     csv.field_size_limit(128 << 20)
-    with subprocess.Popen(['mdb-export', '-b', 'hex', '-T', '%Y-%m-%d %H:%M:%S', MDB, table],
+    with subprocess.Popen(['mdb-export', '-b', 'hex', '-T', '%Y-%m-%d %H:%M:%S', mdb, table],
                           stdout=subprocess.PIPE, text=True, encoding='utf8') as proc:
         yield from csv.DictReader(proc.stdout)
     if proc.returncode:
         raise RuntimeError(f'cannot export {table}')
 
 
-def write(name, header, rows):
-    with (ROOT / name).open('w', encoding='utf8', newline='') as out:
+def write(name, header, rows, folder=ROOT):
+    with (folder / name).open('w', encoding='utf8', newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(header.split())
         for row in sorted(rows):

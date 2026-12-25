@@ -1,0 +1,619 @@
+snapshot	table	ordinal	column	definition	engine
+Setup-2008	tdta_USD_rate	1	id_USD_rate	tinyint(4) NOT NULL auto_increment	MyISAM
+Setup-2008	tdta_USD_rate	2	dd_USD_rate	double(16,4) NOT NULL default '1.0000'	MyISAM
+Setup-2008	tfix_setup_file	1	id_file	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tfix_setup_file	2	ds_file_name	varchar(30) NOT NULL default ''	MyISAM
+Setup-2008	tfix_setup_language	1	id_setup_language	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tfix_setup_language	2	ds_setup_language_name	varchar(30) NOT NULL default ''	MyISAM
+Setup-2008	tfix_setup_language	3	ds_field_postfix	varchar(20) NOT NULL default ''	MyISAM
+Setup-2008	tfix_setup_text	1	id_setup_text	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tfix_setup_text	2	fi_file	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_skill_class_relation	1	id_skill_class_relation	tinyint(3) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_skill_class_relation	2	ds_skill_class_relation_name	char(10) NOT NULL default ''	MyISAM
+Setup-2008	tfix_stp_conf_age_phase	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_age_phase	2	id_age_phase	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_age_phase	3	ds_age_phase_name	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_age_phase	4	ds_age_phase_name_german	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_age_phase	5	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_building_type	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_building_type	2	id_building_type	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_building_type	3	ds_type_name	varchar(35) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_building_type	4	ds_type_name_german	varchar(35) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_building_type	5	do_picture	longblob	MyISAM
+Setup-2008	tfix_stp_conf_building_type	6	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_character_class	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_character_class	2	id_character_class	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_character_class	3	ds_character_class_name	varchar(20) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_character_class	4	ds_character_class_name_german	varchar(20) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_character_class	5	dm_class_description	longtext	MyISAM
+Setup-2008	tfix_stp_conf_character_class	6	dm_class_description_german	longtext	MyISAM
+Setup-2008	tfix_stp_conf_character_class	7	do_picture	longblob	MyISAM
+Setup-2008	tfix_stp_conf_character_class	8	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_character_trait	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_character_trait	2	id_character_trait	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_character_trait	3	fi_opposite_trait	int(11) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_character_trait	4	ds_character_trait_name	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_character_trait	5	ds_character_trait_name_german	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_character_trait	6	dm_effect_information	longtext	MyISAM
+Setup-2008	tfix_stp_conf_character_trait	7	dm_effect_information_german	longtext	MyISAM
+Setup-2008	tfix_stp_conf_character_trait	8	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_compression_format	1	id_compression_format	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_compression_format	2	ds_compression_format_name	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_compression_format	3	ds_compression_format_name_german	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_compression_format	4	ds_compression_extension	char(3) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_file_format	1	id_file_format	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_file_format	2	ds_file_format_name	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_file_format	3	ds_file_format_name_german	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_file_format	4	ds_file_extension	char(3) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_file_format	5	db_MyR_raw_data_output_supported	tinyint(4) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_file_format	6	db_MyR_formatted_report_output_supported	tinyint(4) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_file_format	7	ds_raw_data_remark	varchar(255) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_file_format	8	ds_raw_data_remark_german	varchar(255) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_file_format	9	ds_formatted_report_remark	varchar(255) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_file_format	10	ds_formatted_report_remark_german	varchar(255) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_game_object	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_game_object	2	id_game_object	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_game_object	3	ds_game_object_name	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_game_object	4	ds_game_object_name_german	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_game_object	5	db_simple_input_format	tinyint(4) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_game_object	6	ds_input_letters	char(2) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_game_object	7	ds_input_letters_german	char(2) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_game_object	8	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_game_object	9	db_combined_purchase	tinyint(4) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_game_object	10	dm_special_rule	longtext	MyISAM
+Setup-2008	tfix_stp_conf_game_object	11	dm_special_rule_german	longtext	MyISAM
+Setup-2008	tfix_stp_conf_kredikartenfirma_checkparams	1	id_checkparam	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tfix_stp_conf_kredikartenfirma_checkparams	2	fi_Kreditkartenfirma	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_kredikartenfirma_checkparams	3	ds_prefix	char(10) NOT NULL default ''	MyISAM
+Setup-2008	tfix_stp_conf_kredikartenfirma_checkparams	4	di_length	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_kreditkartenfirma	1	id_Kreditkartenfirma	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_kreditkartenfirma	2	ds_Kreditkartenfirmanamen	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_kreditkartenfirma	3	ds_salt_word	char(10) NOT NULL default ''	MyISAM
+Setup-2008	tfix_stp_conf_laender	1	id_land	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_laender	2	ds_land_name	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_laender	3	ds_land_name_german	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_laender	4	db_use_USD	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_laender	5	di_sequence	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_mailing_mode	1	id_mailing_mode	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_mailing_mode	2	ds_mailing_mode_name	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_mailing_mode	3	ds_mailing_mode_name_german	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_mailing_mode	4	dc_report_basic_surcharge	decimal(20,4) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_mailing_mode	5	dc_move_basic_surcharge	decimal(20,4) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_mailing_mode	6	dc_report_MB_surcharge	decimal(20,4) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_mailing_mode	7	dc_move_line_surcharge	decimal(20,4) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_month	1	fi_scenario	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_month	2	id_month	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_month	3	ds_month_name	varchar(20) NOT NULL default ''	MyISAM
+Setup-2008	tfix_stp_conf_month	4	ds_month_name_german	varchar(20) NOT NULL default ''	MyISAM
+Setup-2008	tfix_stp_conf_month	5	di_number_of_days	smallint(6) NOT NULL default '30'	MyISAM
+Setup-2008	tfix_stp_conf_sex	1	id_sex	tinyint(3) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_sex	2	ds_sex	char(15) NOT NULL default ''	MyISAM
+Setup-2008	tfix_stp_conf_sex	3	ds_sex_german	char(15) NOT NULL default ''	MyISAM
+Setup-2008	tfix_stp_conf_skill	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_skill	2	id_skill	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_skill	3	ds_skill_name	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_skill	4	ds_skill_name_german	varchar(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_skill	5	dm_skill_description	longtext	MyISAM
+Setup-2008	tfix_stp_conf_skill	6	dm_skill_description_german	longtext	MyISAM
+Setup-2008	tfix_stp_conf_skill	7	db_literacy_needed	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_social_class	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_social_class	2	id_social_class	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_social_class	3	ds_social_class_general_name	char(25) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_social_class	4	ds_social_class_general_name_german	char(25) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_social_class	5	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_soldier_experience_level	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_soldier_experience_level	2	id_soldier_experience_level	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_soldier_experience_level	3	ds_soldier_experience_level_name	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_soldier_experience_level	4	ds_soldier_experience_level_name_german	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_soldier_experience_level	5	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_tillage_type	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_tillage_type	2	id_tillage_type	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	tfix_stp_conf_tillage_type	3	ds_tillage_type_name	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_tillage_type	4	ds_tillage_type_name_german	char(50) default NULL	MyISAM
+Setup-2008	tfix_stp_conf_tillage_type	5	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_email_text	1	id_email_text	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_email_text	2	ds_subject	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_email_text	3	ds_subject_german	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_email_text	4	dm_body	mediumtext	MyISAM
+Setup-2008	tkey_email_text	5	dm_body_german	mediumtext	MyISAM
+Setup-2008	tkey_stp_conf_faith	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_faith	2	id_faith	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_faith	3	ds_faith_name	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_faith	4	ds_faith_name_german	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_faith	5	db_fanatic	tinyint(4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_faith	6	fi_spiritual_leaders_class	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_faith	7	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	1	id_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_game	2	fi_simulation_status	smallint(6) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	3	db_test_mode	tinyint(4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	4	dt_real_date_start	datetime default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	5	dl_scenario_date_start	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	6	dl_current_module_date	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	7	db_postclimax	tinyint(4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	8	db_accept_new_positions	tinyint(4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	9	dt_next_entry_real_date_new_positions	datetime default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	10	dl_next_entry_date_new_positions	int(11) default '0'	MyISAM
+Setup-2008	tkey_stp_conf_game	11	dl_entry_date_auto_increment	int(11) default '0'	MyISAM
+Setup-2008	tkey_stp_conf_game	12	dn_setup_points	float(10,2) default '100.00'	MyISAM
+Setup-2008	tkey_stp_conf_game	13	dn_setup_point_progression	float(10,2) default '0.10'	MyISAM
+Setup-2008	tkey_stp_conf_game	14	dl_max_positions_per_player	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	15	dl_max_total_positions	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	16	dn_setup_location_knowledge_radius	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	17	dl_production_cycle	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	18	dl_simulation_cycle	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	19	dl_working_days_per_week	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	20	dl_report_cycle	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	21	dl_move_cycle	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	22	dl_free_beginning_moves	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	23	dc_setup_cost	decimal(20,4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	24	dc_report_MB_cost	decimal(20,4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	25	dc_move_line_cost	decimal(20,4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	26	dd_syntax_error_line_size	double(16,4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	27	dc_minimum_report_cost	decimal(20,4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	28	dc_minimum_move_cost	decimal(20,4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	29	dc_translation_fee	decimal(20,4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	30	ds_gamemaster_name	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	31	dm_global_message	longtext	MyISAM
+Setup-2008	tkey_stp_conf_game	32	dm_global_message_german	longtext	MyISAM
+Setup-2008	tkey_stp_conf_game	33	dn_combined_purchases_maximum	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	34	dn_class_level_basic_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	35	dn_class_level_cost_exponent	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	36	dn_basic_skill_level_basic_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	37	dn_basic_skill_level_cost_exponent	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	38	dn_related_skill_level_basic_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	39	dn_related_skill_level_cost_exponent	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	40	dn_unrelated_skill_level_basic_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	41	dn_unrelated_skill_level_cost_exponent	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	42	dn_attribute_bonus_threshold	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	43	dn_attribute_bonus_above_threshold_basic_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	44	dn_attribute_bonus_above_threshold_cost_exponent	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	45	dn_attribute_bonus_below_threshold_basic_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	46	dn_attribute_bonus_below_threshold_cost_exponent	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	47	dn_attribute_minimum	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	48	dn_morality_choice_minimum	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	49	dn_morality_choice_maximum	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	50	dn_divine_grace_point_non_fanatic_base_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	51	dn_divine_grace_point_fanatic_base_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	52	dn_free_divine_grace_non_fanatic_spiritual_leader	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	53	dn_free_divine_grace_fanatic_spiritual_leader	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	54	dn_main_character_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	55	dn_character_wrong_social_class_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	56	dn_character_monthly_wage_cost_per_money	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	57	dn_main_character_purchase_minimum	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	58	dn_non_main_character_purchase_minimum	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	59	dn_character_negative_points_limit	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	60	dn_character_loyalty_bonus_factor	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	61	dn_habitation_is_free_town_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	62	dn_habitation_gives_up_legal_charter_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	63	dn_additional_rural_population_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	64	dn_additional_urban_population_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	65	dn_habitation_wall_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	66	dn_habitation_harbor_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	67	dn_money_cost	float(8,4) NOT NULL default '0.0000'	MyISAM
+Setup-2008	tkey_stp_conf_game	68	dl_army_minimum_soldiers	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	69	dl_estate_included_population	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	70	fi_estate_included_building_type	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	71	dl_habitation_included_population	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	72	fi_habitation_included_building_type	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_game	73	dn_language_cost_basic	float(10,2) NOT NULL default '2.00'	MyISAM
+Setup-2008	tkey_stp_conf_game	74	dn_language_cost_fluent	float(10,2) NOT NULL default '4.00'	MyISAM
+Setup-2008	tkey_stp_conf_game	75	dt_timestamp	timestamp NOT NULL default CURRENT_TIMESTAMP	MyISAM
+Setup-2008	tkey_stp_conf_item	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_item	2	id_item	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_item	3	ds_item_name	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_item	4	ds_item_name_german	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_item	5	dn_weight	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_item	6	dn_price	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_item	7	db_estate_special_produce	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_item	8	db_divisible	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_language	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_language	2	id_language	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_language	3	fi_background_text	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_language	4	ds_language_name	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_language	5	ds_language_name_german	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_language	6	db_ancient	tinyint(4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_language	7	ds_real_world_equivalent	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_language	8	ds_real_world_equivalent_german	char(50) NOT NULL default ''	MyISAM
+Setup-2008	tkey_stp_conf_module	1	id_module	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_module	2	ds_module_name	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_module	3	ds_module_name_german	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_module	4	ds_module_subtitle	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_module	5	ds_module_subtitle_german	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_module	6	dm_module_text	longtext	MyISAM
+Setup-2008	tkey_stp_conf_module	7	dm_module_text_german	longtext	MyISAM
+Setup-2008	tkey_stp_conf_module	8	dh_module_booklet	longtext	MyISAM
+Setup-2008	tkey_stp_conf_module	9	dh_module_booklet_german	longtext	MyISAM
+Setup-2008	tkey_stp_conf_module	10	dh_module_interactive_map	longtext NOT NULL	MyISAM
+Setup-2008	tkey_stp_conf_module	11	dh_module_interactive_map_german	longtext NOT NULL	MyISAM
+Setup-2008	tkey_stp_conf_module	12	do_module_maplet	longblob NOT NULL	MyISAM
+Setup-2008	tkey_stp_conf_module	13	ds_module_author	varchar(255) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_people	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_people	2	id_people	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_people	3	fi_language	tinyint(3) unsigned default NULL	MyISAM
+Setup-2008	tkey_stp_conf_people	4	fi_dominant_faith	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_people	5	ds_people_name	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_people	6	ds_people_name_german	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_people	7	db_nomadic	tinyint(4) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_people	8	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_race	2	id_race	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_race	3	ds_race_name	char(35) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	4	ds_race_name_german	char(35) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	5	dn_size	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	6	dn_charisma	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	7	dn_intelligence	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	8	dn_supernaturalism	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	9	dn_willpower	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	10	dn_morality	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	11	dn_consistency	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	12	dn_agility	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	13	dn_beauty	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	14	dn_constitution	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	15	dn_life	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	16	dn_quickness	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	17	dn_strength	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	18	dn_perception	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	19	dn_weight	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	20	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_race	21	dn_loyalty	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_realm	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_realm	2	id_realm	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_realm	3	fi_dominant_people	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_realm	4	ds_realm_name	char(50) NOT NULL default ''	MyISAM
+Setup-2008	tkey_stp_conf_realm	5	ds_realm_name_german	char(50) NOT NULL default ''	MyISAM
+Setup-2008	tkey_stp_conf_realm	6	ds_other_realm_name	char(50) NOT NULL default ''	MyISAM
+Setup-2008	tkey_stp_conf_realm	7	ds_other_realm_name_german	char(50) NOT NULL default ''	MyISAM
+Setup-2008	tkey_stp_conf_scenario	1	id_scenario	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_scenario	2	ds_scenario_name	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	3	ds_scenario_name_german	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	4	ds_scenario_subtitle	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	5	ds_scenario_subtitle_german	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	6	dm_scenario_text	longtext	MyISAM
+Setup-2008	tkey_stp_conf_scenario	7	dm_scenario_text_german	longtext	MyISAM
+Setup-2008	tkey_stp_conf_scenario	8	ds_year_name	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	9	ds_year_name_german	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	10	dn_days_per_lunar_cycle	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	11	dl_scenario_starting_year	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	12	dl_scenario_starting_day	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	13	cf_days_per_year	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_scenario	14	dm_scenario_author	longtext	MyISAM
+Setup-2008	tkey_stp_conf_soldier_type	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_soldier_type	2	id_soldier_type	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_soldier_type	3	fi_race	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_soldier_type	4	fi_people_restriction	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_soldier_type	5	ds_soldier_type_name	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_soldier_type	6	ds_soldier_type_name_german	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_soldier_type	7	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_spell_symbol	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_spell_symbol	2	id_spell_symbol	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_conf_spell_symbol	3	fi_skill	tinyint(3) unsigned default NULL	MyISAM
+Setup-2008	tkey_stp_conf_spell_symbol	4	ds_spell_symbol_name	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_spell_symbol	5	ds_spell_symbol_description	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_spell_symbol	6	ds_spell_symbol_description_german	char(50) default NULL	MyISAM
+Setup-2008	tkey_stp_conf_spell_symbol	7	dn_complexity	float(10,2) NOT NULL default '0.00'	MyISAM
+Setup-2008	tkey_stp_conf_spell_symbol	8	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	1	id_account	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_account	2	ds_login_name	varchar(12) NOT NULL default ''	MyISAM
+Setup-2008	tkey_stp_play_account	3	dt_last_login_datetime	datetime NOT NULL default '0000-00-00 00:00:00'	MyISAM
+Setup-2008	tkey_stp_play_account	4	ds_Kodewort	varchar(12) NOT NULL default ''	MyISAM
+Setup-2008	tkey_stp_play_account	5	ds_Kodewortfrage	varchar(255) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	6	dt_Beginn_der_Kundschaft	datetime NOT NULL default '0000-00-00 00:00:00'	MyISAM
+Setup-2008	tkey_stp_play_account	7	db_Testspieler	tinyint(4) default '0'	MyISAM
+Setup-2008	tkey_stp_play_account	8	dt_Datum_der_Aktualisierung	timestamp NOT NULL default CURRENT_TIMESTAMP on update CURRENT_TIMESTAMP	MyISAM
+Setup-2008	tkey_stp_play_account	9	dm_Anmerkung	longtext	MyISAM
+Setup-2008	tkey_stp_play_account	10	ds_Kreditkartennummer	varchar(20) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	11	fi_Kreditkartenunternehmen	tinyint(3) unsigned default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	12	ds_Name_auf_Kreditkarte	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	13	di_Verfallmonat	smallint(6) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	14	di_Verfalljahr	smallint(6) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	15	ds_Anrede	varchar(20) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	16	ds_Vorname	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	17	ds_Zweiter_Vorname	varchar(30) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	18	ds_Nachname	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	19	ds_Strasse	varchar(255) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	20	ds_Postleitzahl	varchar(20) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	21	ds_Stadt	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	22	fi_Land	smallint(6) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	23	ds_Telefon_privat	varchar(30) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	24	ds_Telefon_geschaeftlich	varchar(30) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	25	ds_Telefon_mobil	varchar(30) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	26	ds_Telefon_alternativ	varchar(30) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	27	ds_Telefon_FAX	varchar(30) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	28	ds_EMail_Adresse	varchar(100) NOT NULL default ''	MyISAM
+Setup-2008	tkey_stp_play_account	29	ds_EMail_Adresse_alternativ	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	30	ds_ICQ	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	31	dt_Geburtsdatum	datetime default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	32	fi_Staatsangehoerigkeit	smallint(6) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	33	ds_Bundesland	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_play_account	34	db_admin	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_account	35	db_development	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_account	36	db_commercial_data_submitted	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_account	37	db_free_data_downloaded	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_account	38	db_commercial_data_downloaded	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_account	39	fi_setup_language	tinyint(4) NOT NULL default '1'	MyISAM
+Setup-2008	tkey_stp_play_account	40	db_delete	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_building	1	id_building	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_building	2	fi_building_type	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_building	3	fi_personal_possession	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_building	4	fi_appearance_picture	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_building	5	fi_appearance_text	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_building	6	fi_entry_text	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_building	7	ds_building_name	char(80) default NULL	MyISAM
+Setup-2008	tkey_stp_play_building	8	ds_building_name_german	char(80) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	1	id_character	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_character	2	fi_appearance_text	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	3	fi_appearance_picture	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	4	fi_background_text	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	5	fi_character_class	smallint(6) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	6	fi_faith	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	7	fi_greeting_text	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	8	fi_origin_habitation	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	9	fi_origin_region	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	10	fi_people	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	11	fi_sex	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_character	12	fi_social_class	tinyint(3) unsigned default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	13	fi_race	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	14	fi_controlling_character	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	15	fi_age_phase	tinyint(3) unsigned default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	16	ds_appellation	char(20) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	17	dn_class_level	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	18	db_fanatic	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_character	19	ds_family_name	char(30) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	20	ds_first_name	char(20) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	21	dn_size	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	22	cf_name_presented	char(100) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	23	cf_name_presented_german	char(100) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	24	db_use_appellation_in_name	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_character	25	db_use_appellation_as_prefix	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_character	26	db_use_first_name	tinyint(4) NOT NULL default '-1'	MyISAM
+Setup-2008	tkey_stp_play_character	27	db_use_family_name	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_character	28	db_use_origin	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_character	29	db_use_title	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_character	30	db_use_title_as_prefix	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_character	31	dn_charisma	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	32	dn_intelligence	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	33	dn_supernaturalism	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	34	dn_willpower	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	35	dn_morality	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	36	dn_consistency	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	37	dn_loyalty	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	38	dn_agility	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	39	dn_beauty	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	40	dn_constitution	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	41	dn_life	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	42	dn_quickness	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	43	dn_strength	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	44	dn_perception	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	45	dn_weight	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	46	dd_divine_grace	double(16,4) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	47	dn_monthly_pay	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	48	ds_special_entry	char(255) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	49	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	50	dn_descriptors_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	51	dn_descriptors_negative_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	52	dn_languages_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	53	dn_attributes_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	54	dn_attributes_negative_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	55	dn_skills_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	56	dn_spell_symbols_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	57	dn_traits_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	58	dn_traits_negative_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	59	dn_items_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_character	60	dn_negative_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	1	id_estate	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_estate	2	fi_appearance_picture	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	3	fi_appearance_text	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	4	fi_ruler_residence	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	5	fi_current_ruling_character	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	6	fi_special_produce	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	7	fi_tillage_type	tinyint(3) unsigned default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	8	ds_estate_name	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	9	dl_inhabitants	int(11) default '500'	MyISAM
+Setup-2008	tkey_stp_play_estate	10	fi_people	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	11	fi_race	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	12	fi_faith	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_estate	13	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_group	1	id_group	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_group	2	fi_leading_character	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_group	3	ds_group_name	char(70) default NULL	MyISAM
+Setup-2008	tkey_stp_play_group	4	ds_group_name_german	char(70) default NULL	MyISAM
+Setup-2008	tkey_stp_play_group	5	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_habitation	1	id_habitation	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_habitation	2	ds_habitation_name	varchar(50) default NULL	MyISAM
+Setup-2008	tkey_stp_play_habitation	3	fi_current_ruling_character	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_habitation	4	fi_ruler_residence	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_habitation	5	fi_appearance_picture	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_habitation	6	fi_appearance_text	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_habitation	7	fi_entry_text	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_habitation	8	fi_background_text	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_habitation	9	db_habitation_is_free_town	tinyint(4) default '0'	MyISAM
+Setup-2008	tkey_stp_play_habitation	10	db_habitation_gives_up_legal_charter	tinyint(4) default '0'	MyISAM
+Setup-2008	tkey_stp_play_habitation	11	db_has_wall	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_habitation	12	db_has_harbor	tinyint(4) default '0'	MyISAM
+Setup-2008	tkey_stp_play_habitation	13	dl_inhabitants	int(11) default '500'	MyISAM
+Setup-2008	tkey_stp_play_habitation	14	fi_people	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_habitation	15	fi_race	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_habitation	16	fi_faith	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_habitation	17	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_habitation	18	db_available_as_origin	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_habitation	19	dn_setup_cost	float(10,2) default '80.00'	MyISAM
+Setup-2008	tkey_stp_play_picture	1	id_picture	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_picture	2	fi_author_account	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_picture	3	do_picture	longblob	MyISAM
+Setup-2008	tkey_stp_play_picture	4	ds_filename_extension	varchar(10) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	1	id_position	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_position	2	fi_game	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	3	fi_account	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	4	dn_setup_points_used	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	5	db_free_mode	tinyint(4) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	6	fi_send_report_mode	smallint(6) default '3'	MyISAM
+Setup-2008	tkey_stp_play_position	7	fi_receive_move_mode	smallint(6) default '3'	MyISAM
+Setup-2008	tkey_stp_play_position	8	fi_compression_format	smallint(6) default '1'	MyISAM
+Setup-2008	tkey_stp_play_position	9	db_password_protect_compressed	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	10	db_alternative_language	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_position	11	dl_default_retries	int(11) default '3'	MyISAM
+Setup-2008	tkey_stp_play_position	12	db_default_order_urgency	tinyint(4) default '0'	MyISAM
+Setup-2008	tkey_stp_play_position	13	db_translate_messages	tinyint(4) default '0'	MyISAM
+Setup-2008	tkey_stp_play_position	14	db_numeric_report	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	15	db_show_compiler_report	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	16	db_show_position_data	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	17	db_show_character_data	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	18	db_show_building_data	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	19	db_show_habitation_data	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	20	db_show_estate_data	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	21	db_show_group_data	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	22	db_group_events_by_object	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	23	db_sort_objects_by_id	tinyint(4) default '-1'	MyISAM
+Setup-2008	tkey_stp_play_position	24	db_hold_report_until_move_sent_in	tinyint(4) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	25	fi_main_character	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	26	ds_position_name	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	27	ds_position_name_german	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	28	fi_coat_of_arms_picture	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	29	fi_coat_of_arms_text	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	30	dm_setup_location_description	longtext	MyISAM
+Setup-2008	tkey_stp_play_position	31	dh_community_link	varchar(100) default NULL	MyISAM
+Setup-2008	tkey_stp_play_position	32	db_submitted	tinyint(4) default '0'	MyISAM
+Setup-2008	tkey_stp_play_region	1	id_region	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_region	2	ds_region_name	char(50) NOT NULL default ''	MyISAM
+Setup-2008	tkey_stp_play_region	3	fi_current_ruling_character	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_region	4	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_region	5	fi_people	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	tkey_stp_play_region	6	db_available_as_origin	tinyint(4) NOT NULL default '-1'	MyISAM
+Setup-2008	tkey_stp_play_soldier_unit	1	id_soldier_unit	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_soldier_unit	2	fi_group	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_soldier_unit	3	fi_soldier_type	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_soldier_unit	4	dl_amount	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_soldier_unit	5	fi_experience_level	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_soldier_unit	6	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	tkey_stp_play_text	1	id_text	int(11) NOT NULL auto_increment	MyISAM
+Setup-2008	tkey_stp_play_text	2	fi_author_account	int(11) default NULL	MyISAM
+Setup-2008	tkey_stp_play_text	3	dm_text	longtext	MyISAM
+Setup-2008	tkey_stp_play_text	4	dm_text_german	longtext	MyISAM
+Setup-2008	trel_email_x_position	1	fi_position	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_email_x_position	2	fi_email_text	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_email_x_position	3	dt_timestamp	timestamp NOT NULL default CURRENT_TIMESTAMP on update CURRENT_TIMESTAMP	MyISAM
+Setup-2008	trel_setup_text_x_setup_language	1	fi_setup_text	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_setup_text_x_setup_language	2	fi_setup_language	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_setup_text_x_setup_language	3	ds_setup_translation	text NOT NULL	MyISAM
+Setup-2008	trel_stp_conf_character_class_x_social_class	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_character_class_x_social_class	2	fi_character_class	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_character_class_x_social_class	3	fi_social_class	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_module_in_scenario	1	fi_scenario	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_module_in_scenario	2	fi_module	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_module_in_scenario	3	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_race_x_people	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_race_x_people	2	fi_people	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_race_x_people	3	fi_race	tinyint(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_race_x_sex	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_race_x_sex	2	fi_sex	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_race_x_sex	3	fi_race	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_race_x_sex	4	dn_setup_cost	float(10,2) default NULL	MyISAM
+Setup-2008	trel_stp_conf_skill_x_character_class	1	fi_game	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_skill_x_character_class	2	fi_skill	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_skill_x_character_class	3	fi_character_class	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_conf_skill_x_character_class	4	fi_skill_class_relation	tinyint(3) unsigned default NULL	MyISAM
+Setup-2008	trel_stp_play_character_x_character_trait	1	fi_character	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_character_trait	2	fi_character_trait	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_item	1	fi_character	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_item	2	fi_item	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_item	3	dd_amount	double(16,4) default NULL	MyISAM
+Setup-2008	trel_stp_play_character_x_language	1	fi_character	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_language	2	fi_language	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_language	3	db_literate	tinyint(4) default NULL	MyISAM
+Setup-2008	trel_stp_play_character_x_language	4	db_fluent	tinyint(4) default NULL	MyISAM
+Setup-2008	trel_stp_play_character_x_skill	1	fi_character	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_skill	2	fi_skill	tinyint(3) unsigned NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_skill	3	dn_effective_skill_level	float(10,2) default '1.00'	MyISAM
+Setup-2008	trel_stp_play_character_x_skill	4	db_granted_by_class_level	tinyint(4) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_spell_symbol	1	fi_character	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_character_x_spell_symbol	2	fi_spell_symbol	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_group_x_item	1	fi_group	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_group_x_item	2	fi_item	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_group_x_item	3	dd_amount	double(16,4) default NULL	MyISAM
+Setup-2008	trel_stp_play_position_x_file_format	1	fi_position	int(11) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_position_x_file_format	2	fi_file_format	smallint(6) NOT NULL default '0'	MyISAM
+Setup-2008	trel_stp_play_position_x_file_format	3	db_get_raw_data_output	tinyint(4) default NULL	MyISAM
+Setup-2008	trel_stp_play_position_x_file_format	4	db_get_formatted_report_output	tinyint(4) default NULL	MyISAM
+Website-2020	tdta_guestbook	1	id_guestbook	int(11) NOT NULL AUTO_INCREMENT	MyISAM
+Website-2020	tdta_guestbook	2	ds_name	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	MyISAM
+Website-2020	tdta_guestbook	3	ds_email	varchar(100) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	MyISAM
+Website-2020	tdta_guestbook	4	ds_homepage	varchar(150) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	MyISAM
+Website-2020	tdta_guestbook	5	dm_text	longtext CHARACTER SET latin1 COLLATE latin1_german1_ci	MyISAM
+Website-2020	tdta_guestbook	6	dm_webmaster_comment	longtext CHARACTER SET latin1 COLLATE latin1_german1_ci	MyISAM
+Website-2020	tdta_guestbook	7	dt_entry_date	timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP	MyISAM
+Website-2020	tdta_move_news	1	id_move_news	int(11) NOT NULL AUTO_INCREMENT	MyISAM
+Website-2020	tdta_move_news	2	dt_date	datetime NOT NULL	MyISAM
+Website-2020	tdta_move_news	3	ds_game	varchar(100) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	MyISAM
+Website-2020	tdta_move_news	4	ds_game_german	varchar(100) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	MyISAM
+Website-2020	tdta_move_news	5	di_game_number	smallint(6) NOT NULL DEFAULT '0'	MyISAM
+Website-2020	tdta_move_news	6	dl_game_date	int(11) NOT NULL DEFAULT '0'	MyISAM
+Website-2020	tdta_move_news	7	ds_game_date_text	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	MyISAM
+Website-2020	tdta_move_news	8	ds_game_date_text_german	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	MyISAM
+Website-2020	tdta_move_news	9	dl_moves_sent_out	int(11) NOT NULL DEFAULT '0'	MyISAM
+Website-2020	tdta_news	1	id_news	int(11) NOT NULL AUTO_INCREMENT	MyISAM
+Website-2020	tdta_news	2	dt_date	datetime NOT NULL	MyISAM
+Website-2020	tdta_news	3	dm_text	text CHARACTER SET latin1 COLLATE latin1_general_cs NOT NULL	MyISAM
+Website-2020	tdta_news	4	dm_text_german	text CHARACTER SET latin1 COLLATE latin1_german1_ci NOT NULL	MyISAM
+Website-2020	tdta_newsletter	1	id_newsletter	int(11) NOT NULL AUTO_INCREMENT	MyISAM
+Website-2020	tdta_newsletter	2	ds_email	char(100) CHARACTER SET latin1 COLLATE latin1_german1_ci NOT NULL	MyISAM
+Website-2020	tdta_newsletter	3	db_subscribe	tinyint(4) DEFAULT '0'	MyISAM
+Website-2020	tdta_newsletter	4	db_unsubscribe	tinyint(4) DEFAULT '0'	MyISAM
+Website-2020	tdta_newsletter	5	dt_entry_date	datetime DEFAULT '0000-00-00 00:00:00'	MyISAM
+Website-2020	tdta_newsletter	6	db_alternative_language	tinyint(4) NOT NULL DEFAULT '0'	MyISAM
+Website-2020	tdta_newsletter_text	1	id_newsletter_text	int(11) NOT NULL AUTO_INCREMENT	MyISAM
+Website-2020	tdta_newsletter_text	2	dt_created	datetime DEFAULT '0000-00-00 00:00:00'	MyISAM
+Website-2020	tdta_newsletter_text	3	dm_newsletter_text	text CHARACTER SET latin1 COLLATE latin1_german1_ci NOT NULL	MyISAM
+Website-2020	tdta_newsletter_text	4	dm_newsletter_text_german	text CHARACTER SET latin1 COLLATE latin1_german1_ci NOT NULL	MyISAM
+Website-2020	tfix_link_category	1	id_link_category	int(10) NOT NULL	InnoDB
+Website-2020	tfix_link_category	2	ds_link_category_name	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tfix_link_category	3	ds_link_category_name_german	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tfix_link_category	4	dl_sort_order	int(10) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_link	1	id_link	int(10) NOT NULL AUTO_INCREMENT	InnoDB
+Website-2020	tkey_link	2	fi_link_category	int(10) DEFAULT NULL	InnoDB
+Website-2020	tkey_link	3	ds_link	varchar(255) CHARACTER SET latin1 COLLATE latin1_general_cs DEFAULT NULL	InnoDB
+Website-2020	tkey_link	4	ds_link_title	varchar(150) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_link	5	ds_link_title_german	varchar(150) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_link	6	dm_description	longtext CHARACTER SET latin1 COLLATE latin1_german1_ci	InnoDB
+Website-2020	tkey_link	7	dm_description_german	longtext CHARACTER SET latin1 COLLATE latin1_german1_ci	InnoDB
+Website-2020	tkey_link	8	do_snapshot_pic	longblob	InnoDB
+Website-2020	tkey_link	9	dl_times_viewed	int(10) DEFAULT NULL	InnoDB
+Website-2020	tkey_link	10	dl_sort_order	int(10) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_link	11	dt_last_update	timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP	InnoDB
+Website-2020	tkey_link	12	db_german	tinyint(4) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page	1	id_page	int(10) NOT NULL AUTO_INCREMENT	InnoDB
+Website-2020	tkey_page	2	fi_parent_page	int(10) DEFAULT NULL	InnoDB
+Website-2020	tkey_page	3	fi_module	int(10) DEFAULT NULL	InnoDB
+Website-2020	tkey_page	4	fi_game	int(10) DEFAULT NULL	InnoDB
+Website-2020	tkey_page	5	fi_article_category	int(10) DEFAULT NULL	InnoDB
+Website-2020	tkey_page	6	fi_author	int(10) DEFAULT NULL	InnoDB
+Website-2020	tkey_page	7	ds_page_name	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci NOT NULL	InnoDB
+Website-2020	tkey_page	8	ds_browser_title	varchar(255) CHARACTER SET latin1 COLLATE latin1_general_cs DEFAULT NULL	InnoDB
+Website-2020	tkey_page	9	ds_browser_title_german	varchar(255) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_page	10	dm_content	longtext CHARACTER SET latin1 COLLATE latin1_german1_ci	InnoDB
+Website-2020	tkey_page	11	dm_content_german	longtext CHARACTER SET latin1 COLLATE latin1_general_cs	InnoDB
+Website-2020	tkey_page	12	ds_menu_pic_file	varchar(50) CHARACTER SET latin1 COLLATE latin1_general_cs DEFAULT NULL	InnoDB
+Website-2020	tkey_page	13	ds_link_text	varchar(100) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_page	14	ds_link_text_german	varchar(100) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_page	15	db_back_link	tinyint(1) NOT NULL DEFAULT '-1'	InnoDB
+Website-2020	tkey_page	16	db_fixed_height	tinyint(1) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page	17	db_footer	tinyint(1) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page	18	dt_last_changed	timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP	InnoDB
+Website-2020	tkey_page	19	db_type_homepage	tinyint(1) NOT NULL DEFAULT '-1'	InnoDB
+Website-2020	tkey_page	20	db_type_article	tinyint(1) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page	21	db_type_game_world_background	tinyint(1) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page	22	db_type_game_world_news	tinyint(1) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page	23	db_homepage_menu	tinyint(1) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page	24	db_bottom_banner	tinyint(1) NOT NULL DEFAULT '-1'	InnoDB
+Website-2020	tkey_page	25	dl_menu_order	int(10) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page	26	ds_keywords	varchar(255) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_page	27	ds_keywords_german	varchar(255) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_page	28	db_load_file	tinyint(4) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page_article_category	1	id_page_article_category	int(10) NOT NULL AUTO_INCREMENT	InnoDB
+Website-2020	tkey_page_article_category	2	ds_category_name	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_page_article_category	3	ds_category_name_german	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_page_article_category	4	dl_sort_order	int(10) NOT NULL DEFAULT '0'	InnoDB
+Website-2020	tkey_page_author	1	id_page_author	int(10) NOT NULL AUTO_INCREMENT	InnoDB
+Website-2020	tkey_page_author	2	ds_first_name	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_page_author	3	ds_last_name	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_page_author	4	ds_alias	varchar(50) CHARACTER SET latin1 COLLATE latin1_german1_ci DEFAULT NULL	InnoDB
+Website-2020	tkey_spam_site	1	id_spam_site	varchar(50) NOT NULL DEFAULT ''	MyISAM

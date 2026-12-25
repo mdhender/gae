@@ -1,0 +1,5 @@
+source	table	comparison	column	difference
+Myr_NM1	tkey_building	NM_orig-2008	fi_creation_origin	baseline-only
+Myr_NM1	trel_setup_game_object	NM1-2005	dm_special_rule	text vs ntext
+Myr_NM1	trel_setup_game_object	NM1-2005	dm_special_rule_german	text vs ntext
+SeaJay.mdb	tkey_Mystic_Realms_game	SeaJay-2006	-	common column order

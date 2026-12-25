@@ -80,6 +80,8 @@ For each day, `Simulation_Cycle_Main` calls these routines in order:
 
 ## Supporting databases
 
+The [schema inventory](reference/schemas/README.md) maps engine tables to archived catalogs and records where they disagree.
+
 The following archives are in `../channing/mysticora.com/mysticora.com/downloads/`.
 
 | Archive | Size | Purpose |

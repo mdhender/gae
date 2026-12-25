@@ -1,0 +1,12 @@
+snapshot	member	zip_timestamp	sha256	tables	fields
+Mail-2008	mysticora.com/mysticora.com/downloads/Myr_Mail_db.zip!Myr_Mail_db_200805110200.BAK	2008-05-11T02:00:08	398dcd00bbd5d56419f11af140dcea40c9f0dbdbf1929f31b28ae34895fdd01f	9	57
+Myr_Mail_front	mysticora.com/mysticora.com/downloads/Myr_Mail.zip!Myr_Mail.mdb	2008-02-06T01:21:36	0eae11b381274233f8d8929c782ee788a24e76020c5bef261b131b42463e2fc1	12	107
+Myr_Pics	mysticora.com/mysticora.com/downloads/Myr_Pics.zip!Myr_Pics.mdb	2007-12-10T03:40:38	b4550ec284a4acfb0768d8dd474cec24125f84774bbdd32bc67609a067d3c775	2	8
+Myr_Setup_front	mysticora.com/mysticora.com/downloads/Myr_Setup_front.zip!Myr_Setup_front.mdb	2008-02-06T00:51:32	329ffbccf2705b63271b2ea217b241ff7de4428728666ab494340feff8f3d71c	123	1078
+NM1-2005	mysproj/Backup/Mys2005109.zip!MYSPROJ/Backup/Databases/MSSQL/Myr_NM1_db_200510090200.BAK	2005-10-09T02:01:10	559eefca898f4d2d29157d29c133136c48283a3238d7978850da683548c96c90	334	2971
+NM_orig-2008	mysticora.com/mysticora.com/downloads/Myr_NM_orig_db.zip!Myr_NM_orig_db_200805110200.BAK	2008-05-11T02:00:34	a29890f9646f6f12dcca1a61dd9b427cb78bd4fa30265124f8c3ec6767d83c2c	334	2970
+SeaJay	mysticora.com/mysticora.com/downloads/SeaJay.zip!SeaJay.mdb	2008-06-04T21:37:24	b45811a7de3686b9e183b588b15950a04f1ad66bb8a963421afcdb420645a1dc	26	397
+SeaJay-2006	mysproj/Backup/SeaJay.zip!SeaJay.mdb	2006-02-01T00:35:50	b6d1e61aa3d72efffb29e32878978bbea1421c36a7fb83106df42ea3e9bee3f7	27	419
+Setup-2008	mysticora.com/mysticora.com/downloads/Setup_Website_Database.zip!myr_setup.sql	2008-06-04T21:58:26	ba281ce64763dba423a5ba33b8107ebf093e7eeaabb04336437861acba3234d9	59	535
+Website-2020	mysticora.com/myr_website.sql.zip!myr_website.sql	2020-02-21T12:42:52	54961d78fd10a7ce2fd4eacf4d68896da739429f85356e1fd01d403b0623c048	11	83
+engine	mysticora.com/mysticora.com/downloads/Myr_Exe.zip!Myr_Exe.mdb	2008-02-06T01:21:38	f362be97e0da7268c2d26ea44e9afcb1018fa82c6007df32f9d24c9c6e5da31e	473	4383
