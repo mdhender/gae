@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 6 {
+	if version == 7 {
 		return nil
 	}
-	if version < 0 || version > 6 {
+	if version < 0 || version > 7 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -119,9 +119,10 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	// Move timestamps use Unix seconds like ttmp_move_file. Holiday dates
-	// use local calendar dates (YYYY-MM-DD), independent of module time.
-	_, err = tx.Exec(`CREATE TABLE tfix_watchdog_word (
+	if version < 6 {
+		// Move timestamps use Unix seconds like ttmp_move_file. Holiday dates
+		// use local calendar dates (YYYY-MM-DD), independent of module time.
+		_, err = tx.Exec(`CREATE TABLE tfix_watchdog_word (
 		id_keyword TEXT PRIMARY KEY COLLATE NOCASE CHECK(length(id_keyword)>0),
 		db_prevent_execution INTEGER NOT NULL
 	) STRICT;
@@ -140,7 +141,25 @@ func initializeStore(db *sql.DB) error {
 		id_position INTEGER PRIMARY KEY, fi_Spielteilnehmer INTEGER,
 		fi_Urlaubsvertretung INTEGER, dt_last_move_sendin_date INTEGER
 	) STRICT;
-	PRAGMA user_version = 6;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	// Jet Currency is a signed integer in ten-thousandths, including the
+	// default credit limit of -30. Never round before comparing balances.
+	_, err = tx.Exec(`ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_move_cycle INTEGER DEFAULT 15;
+	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_simulation_cycle INTEGER DEFAULT 3;
+	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_scenario_date_start INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_scenario ADD COLUMN dl_scenario_starting_year INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN dl_number_of_moves_sent_in INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN dl_last_move_game_date INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_early_move_already_confirmed INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_low_account_warning_sent INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Spielteilnehmer ADD COLUMN dc_Aktueller_Kontostand INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Spielteilnehmer ADD COLUMN dc_Kreditrahmen INTEGER DEFAULT -300000;
+	ALTER TABLE tdta_simulation_log ADD COLUMN dl_error_code INTEGER DEFAULT 0;
+	PRAGMA user_version = 7;`)
 	if err != nil {
 		return err
 	}

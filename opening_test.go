@@ -47,7 +47,8 @@ func TestMoveOpening(t *testing.T) {
  INSERT INTO tkey_Adressen VALUES (1,'Ada','Lovelace'),(2,'Max','Muster');
  INSERT INTO tkey_Spielteilnehmer(id_Spielteilnehmer,fi_Adresse,ds_login_name,ds_Kodewort,dt_Urlaubsbeginn,dt_Urlaubsende)
  VALUES (12,1,'countess','secret','2008-02-01','2008-02-06'),(13,2,'max','other',NULL,NULL);
- INSERT INTO tkey_Mystic_Realms_position VALUES(42,12,13,100);` + tc.setup)
+ INSERT INTO tkey_Mystic_Realms_position(id_position,fi_Spielteilnehmer,fi_Urlaubsvertretung,dt_last_move_sendin_date)
+ VALUES(42,12,13,100);` + tc.setup)
 			if err != nil {
 				t.Fatal(err)
 			}

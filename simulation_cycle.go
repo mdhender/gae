@@ -15,15 +15,18 @@ type MasterResult struct {
 	MoveCopyError error
 	Seed          *int32
 	// IncomingMailDay records the date passed to the mail stub.
-	IncomingMailDay     *int32
-	MoveFileCount       int
-	ImportedFile        string
-	ImportedLines       int
-	OpeningUnresolved   bool // Unsupported Access expression or routine; input remains staged.
-	PlayerVerified      bool // Before compilation date checks and billing.
-	PlayerAccount       int32
-	PositionPlayed      int32
-	NewerMoveFileExists bool
+	IncomingMailDay             *int32
+	MoveFileCount               int
+	ImportedFile                string
+	ImportedLines               int
+	OpeningUnresolved           bool // Unsupported Access expression or routine; input remains staged.
+	PlayerVerified              bool // Before compilation date checks and billing.
+	PlayerAccount               int32
+	PositionPlayed              int32
+	NewerMoveFileExists         bool
+	CompileLater                bool
+	CompilationPostponementDate int32
+	ReadyForCompilation         bool
 }
 
 // MasterProcess runs the first cycle through local move verification. Mail calls
@@ -139,9 +142,13 @@ func (e *Engine) appendRemark(procedure, text string) error {
 	return e.simulationLog(e.ModuleDate, false, procedure, text)
 }
 
+func (e *Engine) simulationLog(day int32, warning bool, procedure, text string) error {
+	return e.writeSimulationLog(day, warning, procedure, text, 0)
+}
+
 // mstd_error.Simulation_Remark and Simulation_Warning share a global row
 // limit. Both counts 100000 and 100001 produce an overflow record.
-func (e *Engine) simulationLog(day int32, warning bool, procedure, text string) error {
+func (e *Engine) writeSimulationLog(day int32, warning bool, procedure, text string, code int) error {
 	var count int
 	if err := e.DB.QueryRow(`SELECT COUNT(*) FROM tdta_simulation_log`).Scan(&count); err != nil {
 		return err
@@ -155,10 +162,11 @@ func (e *Engine) simulationLog(day int32, warning bool, procedure, text string) 
 			procedure = "mstd_error: Simulation_Warning"
 		}
 		warning = true
+		code = 0
 		text = "Simulation Log overflow. Maximum number of entries reached."
 	}
 	_, err := e.DB.Exec(`INSERT INTO tdta_simulation_log
-		(fi_game, dl_module_day, db_error, ds_procedure, ds_entry_text) VALUES (?, ?, ?, ?, substr(?, 1, 255))`,
-		e.CurrentGame, day, warning, procedure, text)
+		(fi_game, dl_module_day, db_error, ds_procedure, ds_entry_text, dl_error_code) VALUES (?, ?, ?, ?, substr(?, 1, 255), ?)`,
+		e.CurrentGame, day, warning, procedure, text, code)
 	return err
 }

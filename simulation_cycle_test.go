@@ -16,6 +16,9 @@ func TestUpgradeTaskStore(t *testing.T) {
 		DROP TABLE tkey_Mystic_Realms_position; DROP TABLE tfix_watchdog_word;
 		DROP TABLE ttmp_move_file; DROP TABLE ttmp_move_line; DROP TABLE tfix_order;
 		DROP TABLE tfix_month; DROP TABLE tfix_database_parameters; DROP TABLE tkey_Mystic_Realms_scenario;
+		ALTER TABLE tkey_Mystic_Realms_game DROP COLUMN dl_move_cycle;
+		ALTER TABLE tkey_Mystic_Realms_game DROP COLUMN dl_simulation_cycle;
+		ALTER TABLE tkey_Mystic_Realms_game DROP COLUMN dl_scenario_date_start;
 		ALTER TABLE tkey_Mystic_Realms_game DROP COLUMN dl_random_seed_used;
 		DROP TABLE tdta_simulation_log; PRAGMA user_version=1`)
 	if err != nil {

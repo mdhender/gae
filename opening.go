@@ -82,7 +82,7 @@ func (e *Engine) watchdog(line string) (string, bool, error) {
 // the corrected expression and the resulting warning or player globals.
 const playerText = `('(?:[^']|'')*'|[\pL_][\pL_0-9 ]*)`
 
-var playerCall = regexp.MustCompile(`(?i)^Get_Compiling_Player *\( *([+-]?\d+) *, *([+-]?\d+) *, *` + playerText + ` *, *([+-]?\d+) *, *` + playerText + ` *\)$`)
+var playerCall = regexp.MustCompile(`(?i)^Get_Compiling_Player *\( *([+-]?\d+) *, *([+-]?\d+) *, *` + playerText + ` *, *([+-]?\d+) *, *` + playerText + ` *(?:, *([+-]?\d+(?:\.\d+)?|'[^']*') *)?\)$`)
 
 func (e *Engine) verifyOpening(begin, german, routine string, stamp int64, now time.Time, result *MasterResult) error {
 	line, err := e.openingLine(begin, german, routine)
@@ -123,7 +123,11 @@ func (e *Engine) verifyOpening(begin, german, routine string, stamp int64, now t
 		result.OpeningUnresolved = true
 		return nil
 	}
-	return e.verifyPlayer(int16(game), int32(pos), args[3], int32(account), args[5], stamp, now, result)
+	err = e.verifyPlayer(int16(game), int32(pos), args[3], int32(account), args[5], stamp, now, result)
+	if err != nil || !result.PlayerVerified || result.NewerMoveFileExists {
+		return err
+	}
+	return e.checkCompilation(args[6], result)
 }
 
 const getPlayer = "morg_player_order_compilation: Get_Compiling_Player"
