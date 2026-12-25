@@ -34,6 +34,13 @@
 - Change expected results only when reference evidence justifies the change.
   Report any differences that remain unverified.
 
+## Validate changes locally
+
+- Run `go test ./...` locally to validate changes.
+- This project does not use CI.
+  Do not create GitHub Actions workflows or other CI configuration.
+- Do not subscribe to CI or workflow results after pushing.
+
 ## Markdown style
 
 - Use one line per sentence in Markdown files, including in list items.
