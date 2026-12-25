@@ -95,7 +95,7 @@ func TestDayBeginRecovery(t *testing.T) {
 		CREATE TABLE writes(event TEXT);
 		CREATE TRIGGER claim AFTER UPDATE ON tdta_organizational_threads BEGIN
 		INSERT INTO writes VALUES(NEW.fi_gobject_type||':'||NEW.db_being_executed||NEW.db_finished); END;
-		CREATE TRIGGER character_flush AFTER UPDATE ON tkey_character BEGIN INSERT INTO writes VALUES('character'); END;
+		CREATE TRIGGER character_flush AFTER UPDATE OF dd_current_freshness ON tkey_character BEGIN INSERT INTO writes VALUES('character'); END;
 		CREATE TRIGGER soldier_flush AFTER UPDATE ON tkey_soldier_unit BEGIN INSERT INTO writes VALUES('soldier'); END;`, "StartTurn(7,42,Max,13,other)\rFinishTurn()")
 	r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
 	if err != nil || r.Warning != "" {

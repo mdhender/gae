@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 16 {
+	if version == 17 {
 		return nil
 	}
-	if version < 0 || version > 16 {
+	if version < 0 || version > 17 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -406,7 +406,8 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`CREATE TABLE tdta_simulation_process(
+	if version < 16 {
+		_, err = tx.Exec(`CREATE TABLE tdta_simulation_process(
 		id_simulation_process INTEGER PRIMARY KEY AUTOINCREMENT, db_being_executed INTEGER NOT NULL DEFAULT 0,
 		db_finished INTEGER NOT NULL DEFAULT 0 CHECK(db_finished=0 OR db_being_executed<>0)
 	) STRICT;
@@ -421,7 +422,32 @@ func initializeStore(db *sql.DB) error {
 	ALTER TABLE tkey_building ADD COLUMN fi_y_coord INTEGER DEFAULT 0;
 	ALTER TABLE tkey_dungeon ADD COLUMN fi_x_coord INTEGER DEFAULT 0;
 	ALTER TABLE tkey_dungeon ADD COLUMN fi_y_coord INTEGER DEFAULT 0;
-	PRAGMA user_version = 16;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`CREATE TABLE trel_Mystic_Realms_module_in_scenario(fi_scenario INTEGER DEFAULT 0, fi_game INTEGER DEFAULT 0 CHECK(fi_game>=0)) STRICT;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN fi_game INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN fi_main_character INTEGER DEFAULT 0;
+	CREATE TABLE tkey_title(id_title INTEGER PRIMARY KEY, fi_title_holder INTEGER DEFAULT 0, cf_ordering_game_position INTEGER DEFAULT 0) STRICT;
+	ALTER TABLE tkey_character ADD COLUMN fi_controlling_character INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN cf_ordering_game_position INTEGER DEFAULT 0;
+	ALTER TABLE tkey_group ADD COLUMN fi_leading_character INTEGER DEFAULT 0;
+	ALTER TABLE tkey_group ADD COLUMN cf_ordering_game_position INTEGER DEFAULT 0;
+	ALTER TABLE tkey_building ADD COLUMN fi_personal_possession INTEGER DEFAULT 0;
+	ALTER TABLE tkey_building ADD COLUMN fi_titular_possession INTEGER DEFAULT 0;
+	ALTER TABLE tkey_building ADD COLUMN cf_ordering_game_position INTEGER DEFAULT 0;
+	ALTER TABLE tkey_building ADD COLUMN cf_ordering_game INTEGER DEFAULT 0;
+	ALTER TABLE tkey_building ADD COLUMN cf_physical_game INTEGER DEFAULT 0;
+	ALTER TABLE tkey_dungeon ADD COLUMN cf_physical_game INTEGER DEFAULT 0;
+	ALTER TABLE tkey_estate ADD COLUMN fi_current_ruler INTEGER DEFAULT 0;
+	ALTER TABLE tkey_estate ADD COLUMN cf_ordering_game_position INTEGER DEFAULT 0;
+	ALTER TABLE tkey_estate ADD COLUMN cf_ordering_game INTEGER DEFAULT 0;
+	ALTER TABLE tkey_habitation ADD COLUMN fi_current_ruler INTEGER DEFAULT 0;
+	ALTER TABLE tkey_habitation ADD COLUMN cf_ordering_game_position INTEGER DEFAULT 0;
+	ALTER TABLE tkey_habitation ADD COLUMN cf_ordering_game INTEGER DEFAULT 0;
+	PRAGMA user_version = 17;`)
 	if err != nil {
 		return err
 	}

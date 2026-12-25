@@ -59,7 +59,7 @@ func TestParallelStop(t *testing.T) {
 	err = e.DB.QueryRow(`SELECT db_being_executed<>0 AND db_finished=0 AND fi_simulation_status=2
 		AND dl_default_retries=5 AND fi_execution_report>0 AND fi_order_execution_status=0
 		FROM tdta_order_to_be_executed JOIN tdta_simulation_process ON id_simulation_process=fi_simulation_process
-		JOIN tkey_Mystic_Realms_game ON id_game=fi_game JOIN tkey_Mystic_Realms_position ON id_position=fi_position
+		JOIN tkey_Mystic_Realms_game ON id_game=tdta_order_to_be_executed.fi_game JOIN tkey_Mystic_Realms_position ON id_position=fi_position
 		WHERE id_order_to_be_executed=2`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("stopped process %t: %v", ok, err)
