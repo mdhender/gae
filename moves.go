@@ -39,12 +39,52 @@ func (e *Engine) importMoves(opts MasterOptions, result *MasterResult, now time.
 	if err := e.DB.QueryRow(`SELECT ds_order_name, ds_order_name_german FROM tfix_order WHERE id_order_code='EMYS'`).Scan(&end, &endGerman); err != nil {
 		return fmt.Errorf("load EMYS: %w", err)
 	}
-	for i, file := range files {
-		// No incoming ID breaks ties for local files. Capture the first row
-		// of the Access join with two equally dated files before picking one.
-		if i+1 < len(files) && files[i+1].stamp == file.stamp {
-			return fmt.Errorf("unresolved Access move order for %q and %q", file.name, files[i+1].name)
+	// Only fi_incoming is indexed, and local files all have the default 0, so
+	// Jet's sort decides the order of equally dated files. Until a reference
+	// run captures it, keep Fill_Move_File_Table's insertion order and say so.
+	for i := 1; i < len(files); i++ {
+		if files[i].stamp == files[i-1].stamp {
+			slog.Warn("Unresolved Access move order: processing equally dated files in directory order", "game", e.CurrentGame, "day", e.ModuleDate, "first", files[i-1].name, "then", files[i].name)
 		}
+	}
+	// Compile_Moves 252-497 compiles each nonempty file before the next one
+	// clears ttmp_move_line, then resets the position and player globals.
+	compile := func(file localMove, path string, data []byte) (bool, error) {
+		if err := e.appendRemark(compileMoves, "Imported player command file: "+path); err != nil {
+			return true, err
+		}
+		c := moveCompiler{Engine: e, MasterResult: result, date: e.ModuleDate, tags: make(map[string]int64)}
+		if err := c.verifyOpening(begin, beginGerman, routine, file.stamp, now); err != nil || result.OpeningUnresolved {
+			return true, err
+		}
+		var err error
+		switch {
+		case result.ReadyForCompilation:
+			err = c.compileOrders(end, endGerman)
+		case result.PlayerVerified:
+			// Lines 371-381 run the 2nd pass for gl_Position_Being_Played even
+			// when Get_Compiling_Player postponed or rejected an older move.
+			if err = c.loadSettings(); err == nil {
+				err = c.secondPass()
+			}
+		default:
+			err = c.unverifiedSecondPass()
+		}
+		if err != nil || result.UnresolvedLine != 0 || e.StopOnErrors && result.Warning != "" {
+			return true, err
+		}
+		switch {
+		case result.NewerMoveFileExists:
+			return false, c.deleteObsolete(path, func() error { return e.confirmBackup(opts, result, path, data) })
+		case result.ReadyForCompilation && opts.GamesRoot == "":
+			return false, c.reportTotals()
+		case opts.GamesRoot == "" || result.PlayerVerified && !result.ReadyForCompilation:
+			// Update_Incoming_Table needs an incoming record. Local files have none.
+			return false, nil
+		}
+		return false, c.finishMove(filepath.Dir(opts.MoveDirectory), data)
+	}
+	for _, file := range files {
 		if _, err := e.DB.Exec(`DELETE FROM ttmp_move_line`); err != nil {
 			return err
 		}
@@ -57,49 +97,50 @@ func (e *Engine) importMoves(opts MasterOptions, result *MasterResult, now time.
 		if err != nil {
 			return err
 		}
-		// Never consume a local file without an independent, identical backup.
 		if count == 0 || opts.GamesRoot != "" {
-			backup := filepath.Join(e.backupDirectory(opts.BackupRoot, *result.BackupDay), "Moves", file.name)
-			original, err := os.Lstat(path)
-			if err != nil {
+			if err := e.confirmBackup(opts, result, path, data); err != nil {
 				return err
-			}
-			copyInfo, err := os.Lstat(backup)
-			if result.MoveCopyError != nil || err != nil || !original.Mode().IsRegular() || !copyInfo.Mode().IsRegular() || os.SameFile(original, copyInfo) {
-				return fmt.Errorf("no independent backup of move %q", file.name)
-			}
-			saved, err := os.ReadFile(backup)
-			if err != nil || !bytes.Equal(saved, data) {
-				return fmt.Errorf("cannot confirm backup of move %q", file.name)
 			}
 		}
-		if count > 0 {
-			result.ImportedFile, result.ImportedLines = file.name, count
-			if err := e.appendRemark(compileMoves, "Imported player command file: "+path); err != nil {
+		if count == 0 {
+			if err := e.appendRemark(compileMoves, "Player input file is empty. File deleted: "+path); err != nil {
 				return err
 			}
-			c := moveCompiler{Engine: e, MasterResult: result, date: e.ModuleDate, tags: make(map[string]int64)}
-			if err := c.verifyOpening(begin, beginGerman, routine, file.stamp, now); err != nil || result.OpeningUnresolved {
+			if err := os.Remove(path); err != nil {
 				return err
 			}
-			if result.ReadyForCompilation {
-				if err := c.compileOrders(end, endGerman); err != nil || result.UnresolvedLine != 0 {
-					return err
-				}
-				if opts.GamesRoot == "" {
-					return c.reportTotals()
-				}
-			} else if opts.GamesRoot == "" || result.PlayerVerified || e.StopOnErrors && result.Warning != "" {
-				return nil
-			}
-			return c.finishMove(filepath.Dir(opts.MoveDirectory), data)
+			continue
 		}
-		if err := e.appendRemark(compileMoves, "Player input file is empty. File deleted: "+path); err != nil {
+		result.MoveResult = MoveResult{ImportedFile: file.name, ImportedLines: count}
+		stop, err := compile(file, path, data)
+		result.Moves = append(result.Moves, result.MoveResult)
+		// Simulation_Warning executes Stop when StopOnErrors is set.
+		if err != nil || stop || e.StopOnErrors && result.Warning != "" {
 			return err
 		}
-		if err := os.Remove(path); err != nil {
-			return err
-		}
+	}
+	return nil
+}
+
+// Never consume a local file without an independent, identical backup.
+func (e *Engine) confirmBackup(opts MasterOptions, result *MasterResult, path string, data []byte) error {
+	name := filepath.Base(path)
+	backup := filepath.Join(e.backupDirectory(opts.BackupRoot, *result.BackupDay), "Moves", name)
+	original, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	copyInfo, err := os.Lstat(backup)
+	if result.MoveCopyError != nil || err != nil || !original.Mode().IsRegular() || !copyInfo.Mode().IsRegular() || os.SameFile(original, copyInfo) {
+		return fmt.Errorf("no independent backup of move %q", name)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(current, data) {
+		return fmt.Errorf("move changed during compilation: %s", path)
+	}
+	saved, err := os.ReadFile(backup)
+	if err != nil || !bytes.Equal(saved, data) {
+		return fmt.Errorf("cannot confirm backup of move %q", name)
 	}
 	return nil
 }
@@ -131,7 +172,7 @@ func (e *Engine) localMoveFiles(dir string) ([]localMove, error) {
 			return nil, err
 		}
 	}
-	rows, err := e.DB.Query(`SELECT ds_move_file_name,dt_creation_date FROM ttmp_move_file ORDER BY dt_creation_date DESC,fi_incoming DESC`)
+	rows, err := e.DB.Query(`SELECT ds_move_file_name,dt_creation_date FROM ttmp_move_file ORDER BY dt_creation_date DESC,fi_incoming DESC,rowid`)
 	if err != nil {
 		return nil, err
 	}

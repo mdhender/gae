@@ -50,6 +50,18 @@ func (c *moveCompiler) secondPass() error {
 	return c.appendReport(reportText{"2nd compilation pass done.\r\n", "2. Kompilierungsdurchlauf beendet.\r\n"})
 }
 
+// Without a verified player, Compile_Moves runs the 2nd pass for position 0,
+// left by the previous file's reset, with that file's language, urgency and
+// retries. Capture such a run before reproducing it.
+func (c *moveCompiler) unverifiedSecondPass() error {
+	var queued bool
+	err := c.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM tdta_order_to_be_executed WHERE fi_position=0 AND db_compile_on_2nd_pass<>0)`).Scan(&queued)
+	if err == nil && queued {
+		err = errors.New("unresolved 2nd pass for position 0 after an unverified move")
+	}
+	return err
+}
+
 // Pass two gets VBA routine names, not player keywords. Never run arbitrary
 // stored text or repeat the watchdog and name replacement from pass one.
 func storedCall(s string) (orderCall, bool) {

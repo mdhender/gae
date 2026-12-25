@@ -64,6 +64,34 @@ func (c *moveCompiler) finishMove(game string, imported []byte) error {
 	return nil
 }
 
+// Compile_Moves 393-413 informs the position owner, not the submitting
+// substitute, then deletes the older move. It never reaches billing.
+func (c *moveCompiler) deleteObsolete(path string, confirmBackup func() error) error {
+	var owner int32
+	var found bool
+	err := c.DB.QueryRow(`SELECT p.fi_Spielteilnehmer,EXISTS(SELECT 1 FROM qsel_Spielteilnehmer WHERE id_Spielteilnehmer=p.fi_Spielteilnehmer)
+		FROM tkey_Mystic_Realms_position p WHERE p.id_position=?`, c.PositionPlayed).Scan(&owner, &found)
+	if err != nil {
+		return err
+	}
+	if found {
+		c.skipMail("Send_Player_Message_Txt", c.ModuleDate)
+	} else {
+		c.Warning = fmt.Sprintf("Could not find account #%d, could not inform player of deletion of old files.", owner)
+		if err := c.simulationLog(c.ModuleDate, true, compileMoves, c.Warning); err != nil || c.StopOnErrors {
+			return err
+		}
+	}
+	if err := confirmBackup(); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	c.ObsoleteDeleted = true
+	return c.appendRemark(compileMoves, "Deleted obsolete move file: "+path)
+}
+
 var archiveSuffix = regexp.MustCompile(`-(?:[aA]|[0-9]{1,2})$`)
 
 // mod_file.New_Filename splits at the first dot and starts retries at zero.

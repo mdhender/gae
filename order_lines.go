@@ -27,19 +27,8 @@ type moveCompiler struct {
 }
 
 func (c *moveCompiler) compileOrders(end, german string) error {
-	err := c.DB.QueryRow(`SELECT db_alternative_language<>0,db_default_order_urgency<>0,dl_default_retries
-		FROM tkey_Mystic_Realms_position WHERE id_position=?`, c.PositionPlayed).Scan(&c.german, &c.urgent, &c.retries)
-	if err != nil {
+	if err := c.loadSettings(); err != nil {
 		return err
-	}
-	for _, keyword := range []struct {
-		code string
-		word *reportText
-	}{{"IF", &c.ifWord}, {"THEN", &c.thenWord}} {
-		err := c.DB.QueryRow(`SELECT coalesce(ds_order_name,''),coalesce(ds_order_name_german,'') FROM tfix_order WHERE id_order_code=?`, keyword.code).Scan(&keyword.word.en, &keyword.word.de)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
 	}
 	// Release the store's single connection before Compile_Line writes anything.
 	rows, err := c.DB.Query(`SELECT dm_line FROM ttmp_move_line WHERE id_line>? AND dm_line IS NOT NULL ORDER BY id_line LIMIT 10001`, c.openingID)
@@ -92,6 +81,25 @@ func (c *moveCompiler) compileOrders(end, german string) error {
 	}
 	// At EOF an unfinished continuation is lost and EMYS reuses the last number.
 	return c.finishReport(end, german)
+}
+
+// Get_Compiling_Player sets the position globals once the player is verified.
+func (c *moveCompiler) loadSettings() error {
+	err := c.DB.QueryRow(`SELECT db_alternative_language<>0,db_default_order_urgency<>0,dl_default_retries
+		FROM tkey_Mystic_Realms_position WHERE id_position=?`, c.PositionPlayed).Scan(&c.german, &c.urgent, &c.retries)
+	if err != nil {
+		return err
+	}
+	for _, keyword := range []struct {
+		code string
+		word *reportText
+	}{{"IF", &c.ifWord}, {"THEN", &c.thenWord}} {
+		err := c.DB.QueryRow(`SELECT coalesce(ds_order_name,''),coalesce(ds_order_name_german,'') FROM tfix_order WHERE id_order_code=?`, keyword.code).Scan(&keyword.word.en, &keyword.word.de)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	return nil
 }
 
 const compileLineProc = "morg_player_order_compilation: Compile_Line"

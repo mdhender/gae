@@ -17,8 +17,17 @@ type MasterResult struct {
 	MoveCopyError error
 	Seed          *int32
 	// IncomingMailDay records the date passed to the mail stub.
-	IncomingMailDay             *int32
-	MoveFileCount               int
+	IncomingMailDay *int32
+	MoveFileCount   int
+	// MoveResult describes the last nonempty move file. Moves lists every
+	// nonempty file in processing order, including the last.
+	MoveResult
+	Moves []MoveResult
+}
+
+// MoveResult follows one nonempty move file through Compile_Moves.
+// Warnings are reported in MasterEntry.Warning.
+type MoveResult struct {
 	ImportedFile                string
 	ImportedLines               int
 	OpeningUnresolved           bool // Unsupported Access expression or routine; input remains staged.
@@ -38,9 +47,10 @@ type MasterResult struct {
 	AccountMovementID           int64
 	MoveRecorded                bool
 	ArchivedFile                string
+	ObsoleteDeleted             bool
 }
 
-// MasterProcess runs the first cycle through the first nonempty local move. Mail calls
+// MasterProcess runs the first cycle through compiling the local moves. Mail calls
 // only log diagnostics. BeginMasterProcess is the shorter entry-only path.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	if opts.GamesRoot != "" && opts.BackupRoot != "" {

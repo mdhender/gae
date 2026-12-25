@@ -27,7 +27,14 @@ func reportLine(n int, line, comment string) string {
 	return s + strings.Repeat(" ", 67-width) + comment
 }
 
+// Add_to_Compilation_Report creates the report on first use, so a 2nd pass
+// after a rejected opening still gets a header.
 func (c *moveCompiler) appendReport(text reportText) error {
+	if c.CompilationReportID == 0 {
+		if _, err := c.openReport(); err != nil {
+			return err
+		}
+	}
 	_, err := c.DB.Exec(`UPDATE tdta_report SET dm_text=coalesce(dm_text,'')||?,
 		dm_text_german=coalesce(dm_text_german,'')||? WHERE id_report=?`, text.en+"\r\n", text.de+"\r\n", c.CompilationReportID)
 	return err
@@ -84,6 +91,15 @@ func reportHeader(title string) string {
 }
 
 func (c *moveCompiler) startReport(begin, german, call string) error {
+	date, err := c.openReport()
+	if err != nil {
+		return err
+	}
+	return c.reportOrder(reportText{begin + call, german + call}, reportText{"OK default date=" + date.en, "OK Standarddatum=" + date.de})
+}
+
+// openReport finds or creates the compilation report and returns the date.
+func (c *moveCompiler) openReport() (reportText, error) {
 	var offset, year, days, prior int64
 	var en, de sql.NullString
 	err := c.DB.QueryRow(`SELECT dl_scenario_starting_day+?-2,dl_scenario_starting_year,
@@ -92,7 +108,7 @@ func (c *moveCompiler) startReport(begin, german, call string) error {
 		ds_month_name,ds_month_name_german FROM tkey_Mystic_Realms_scenario,tfix_month WHERE id_scenario=? AND id_month=?`,
 		c.ModuleDate, c.ModuleMonth, c.Scenario.ID, c.ModuleMonth).Scan(&offset, &year, &days, &prior, &en, &de)
 	if err != nil {
-		return err
+		return reportText{}, err
 	}
 	year += int64(math.Floor(float64(offset) / float64(days)))
 	day := (offset + 1) % days
@@ -106,19 +122,15 @@ func (c *moveCompiler) startReport(begin, german, call string) error {
 		err = c.DB.QueryRow(`INSERT INTO tdta_report(fi_game,fi_player_position,dl_module_day,fi_report_type,db_public,db_non_proportional_font)
 			VALUES(?,?,?,2,0,1) RETURNING id_report`, c.CurrentGame, c.PositionPlayed, c.ModuleDate).Scan(&c.CompilationReportID)
 		if err != nil {
-			return err
+			return reportText{}, err
 		}
 		title, err := c.template(509, date)
 		if err != nil {
-			return err
+			return reportText{}, err
 		}
-		if err := c.appendReport(reportText{reportHeader(title.en), reportHeader(title.de)}); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
+		return date, c.appendReport(reportText{reportHeader(title.en), reportHeader(title.de)})
 	}
-	return c.reportOrder(reportText{begin + call, german + call}, reportText{"OK default date=" + date.en, "OK Standarddatum=" + date.de})
+	return date, err
 }
 
 func costText(cost float64) reportText {
