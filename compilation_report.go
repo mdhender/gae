@@ -59,7 +59,10 @@ func (c *moveCompiler) template(id int, values ...reportText) (reportText, error
 			}
 		}
 	}
-	text := reportText{en.String, de.String}
+	return fillNumbered(id, reportText{en.String, de.String}, true, values...)
+}
+
+func fillNumbered(id int, text reportText, capitalize bool, values ...reportText) (reportText, error) {
 	for i, v := range values {
 		marker := fmt.Sprintf("<#%d>", i+1)
 		text.en = strings.ReplaceAll(text.en, marker, v.en)
@@ -71,7 +74,9 @@ func (c *moveCompiler) template(id int, values ...reportText) (reportText, error
 		}
 		if strings.Contains(*s, ".") {
 			r := []rune(*s)
-			r[0] = unicode.ToUpper(r[0])
+			if capitalize {
+				r[0] = unicode.ToUpper(r[0])
+			}
 			for i := 1; i+2 < len(r); i++ {
 				if r[i] == '.' && unicode.IsLower(r[i-1]) {
 					r[i+2] = unicode.ToUpper(r[i+2])

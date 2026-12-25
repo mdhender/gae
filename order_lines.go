@@ -19,7 +19,7 @@ type moveCompiler struct {
 	openingID        int64
 	number           int
 	date             int32
-	german, urgent   bool
+	german           bool
 	retries          int32
 	tags             map[string]int64
 	ifWord, thenWord reportText

@@ -69,7 +69,7 @@ func (c *simulationCycle) warn(proc, text string, code int) error {
 	return err
 }
 
-// MasterProcess runs the first cycle through selection of the first order.
+// MasterProcess runs the first cycle through supported player orders.
 // Mail calls only log diagnostics.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	if opts.GamesRoot != "" && opts.BackupRoot != "" {

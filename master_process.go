@@ -21,6 +21,7 @@ type Engine struct {
 	Scenario        Scenario
 	random          *rand.Rand
 	statusText      string
+	urgent          bool // gb_Order_Urgency survives compilation into execution.
 	auraScenario    int16
 	auraFactor      float64
 	auraAddend      float64

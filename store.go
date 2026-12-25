@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 12 {
+	if version == 13 {
 		return nil
 	}
-	if version < 0 || version > 12 {
+	if version < 0 || version > 13 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -334,7 +334,8 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`CREATE TABLE tfix_duty_type(id_duty_type INTEGER PRIMARY KEY, dn_daily_time_cost REAL DEFAULT 0) STRICT;
+	if version < 12 {
+		_, err = tx.Exec(`CREATE TABLE tfix_duty_type(id_duty_type INTEGER PRIMARY KEY, dn_daily_time_cost REAL DEFAULT 0) STRICT;
 	CREATE TABLE tdta_character_duty(fi_character INTEGER PRIMARY KEY, fi_duty_type INTEGER DEFAULT 0) STRICT;
 	CREATE TABLE tdta_group_duty(fi_group INTEGER PRIMARY KEY, fi_duty_type INTEGER DEFAULT 4) STRICT;
 	ALTER TABLE tkey_character ADD COLUMN fi_soul_map INTEGER DEFAULT 0;
@@ -355,7 +356,17 @@ func initializeStore(db *sql.DB) error {
 	CREATE TABLE tkey_dungeon(id_dungeon INTEGER PRIMARY KEY, fi_map INTEGER DEFAULT 0, fi_habitation INTEGER DEFAULT 0, fi_building INTEGER DEFAULT 0) STRICT;
 	ALTER TABLE tfix_order ADD COLUMN db_parallel_execution INTEGER DEFAULT 1;
 	ALTER TABLE tfix_order ADD COLUMN di_execution_priority INTEGER DEFAULT 10;
-	PRAGMA user_version = 12;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`ALTER TABLE tdta_order_to_be_executed ADD COLUMN dd_no_of_preparation_days REAL DEFAULT 0;
+	ALTER TABLE tdta_order_to_be_executed ADD COLUMN fi_user_error_type INTEGER DEFAULT 0;
+	ALTER TABLE tkey_text ADD COLUMN dl_times_used INTEGER DEFAULT 0;
+	ALTER TABLE tdta_order_to_be_executed ADD COLUMN dl_executing_game_object_id INTEGER DEFAULT 0;
+	CREATE TABLE tfix_report_type(id_report_type INTEGER PRIMARY KEY, db_use_non_proportional_font INTEGER DEFAULT 0) STRICT;
+	PRAGMA user_version = 13;`)
 	if err != nil {
 		return err
 	}
