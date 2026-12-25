@@ -253,6 +253,7 @@ func TestObsoleteMove(t *testing.T) {
 		warning     string
 	}{
 		{"pending 2nd pass", `INSERT INTO tfix_order VALUES('SETA','Account','Konto','myr_SET_Account_parameter','SK',1,0,0,0,0);
+ INSERT INTO tkey_Mystic_Realms_position(id_position) VALUES(43);
  INSERT INTO tdta_order_to_be_executed(fi_game,fi_position,db_compile_on_2nd_pass,dl_compilation_report_line_number,ds_order_line,ds_condition_line)
  VALUES(7,42,1,91,'myr_SET_Account_parameter(42)',''),(7,43,1,92,'unsupported()','');`, false, ""},
 		{"owner account missing", missingOwner, false, warning},

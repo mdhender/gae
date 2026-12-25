@@ -84,7 +84,7 @@ func TestRecordMove(t *testing.T) {
 				t.Fatalf("size %v: %v", size, err)
 			}
 			var remark string
-			err = e.DB.QueryRow(`SELECT ds_entry_text FROM tdta_simulation_log ORDER BY id_simulation_log_entry DESC LIMIT 1`).Scan(&remark)
+			err = e.DB.QueryRow(`SELECT ds_entry_text FROM tdta_simulation_log WHERE ds_procedure=? ORDER BY id_simulation_log_entry DESC LIMIT 1`, compileMoves).Scan(&remark)
 			if err != nil || !strings.HasSuffix(remark, "A new move has been compiled and recorded for position #42 through player #13 in game #7.") {
 				t.Fatalf("remark %q: %v", remark, err)
 			}

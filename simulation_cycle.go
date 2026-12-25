@@ -50,8 +50,8 @@ type MoveResult struct {
 	ObsoleteDeleted             bool
 }
 
-// MasterProcess runs the first cycle through compiling the local moves. Mail calls
-// only log diagnostics. BeginMasterProcess is the shorter entry-only path.
+// MasterProcess runs the first cycle through preparing the day-begin threads,
+// before executing them. Mail calls only log diagnostics.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	if opts.GamesRoot != "" && opts.BackupRoot != "" {
 		if opts.MoveDirectory != "" {
@@ -104,16 +104,24 @@ func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.
 	// reference exits Compile_Moves on an empty string, not an empty folder.
 	if opts.MoveDirectory == "" {
 		result.Warning = "Could not find move files path. Move compilation cancelled."
-		err = e.simulationLog(e.ModuleDate, true, "morg_player_order_compilation: Compile_Moves", result.Warning)
-		return result, err
+		logged, err := e.writeSimulationLog(e.ModuleDate, true, compileMoves, result.Warning, 0)
+		if err != nil || logged && e.StopOnErrors {
+			return result, err
+		}
+	} else {
+		result.IncomingMailDay = new(e.ModuleDate - 1)
+		e.skipMail("Set_Incoming_Mails_to_Processed", *result.IncomingMailDay)
+		e.skipMail("Get_All_EMails", e.ModuleDate)
+		err = e.importMoves(opts, &result, now)
+		if err == errCompilationStopped {
+			return result, nil
+		}
+		// Standalone inboxes stop at the report, before billing and resets.
+		if err != nil || result.OpeningUnresolved || result.UnresolvedLine != 0 || opts.GamesRoot == "" {
+			return result, err
+		}
 	}
-	result.IncomingMailDay = new(e.ModuleDate - 1)
-	e.skipMail("Set_Incoming_Mails_to_Processed", *result.IncomingMailDay)
-	e.skipMail("Get_All_EMails", e.ModuleDate)
-	err = e.importMoves(opts, &result, now)
-	if err == errCompilationStopped {
-		return result, nil
-	}
+	err = e.beginDayResets(&result)
 	return result, err
 }
 

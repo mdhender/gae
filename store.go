@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 9 {
+	if version == 10 {
 		return nil
 	}
-	if version < 0 || version > 9 {
+	if version < 0 || version > 10 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -197,8 +197,9 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	// SeaJay defaults, including Testspieler=Yes. Currency uses 1/10000 units.
-	_, err = tx.Exec(`ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN db_test_mode INTEGER DEFAULT 0;
+	if version < 9 {
+		// SeaJay defaults, including Testspieler=Yes. Currency uses 1/10000 units.
+		_, err = tx.Exec(`ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN db_test_mode INTEGER DEFAULT 0;
 	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dl_free_beginning_moves INTEGER DEFAULT 0;
 	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dc_move_line_cost INTEGER DEFAULT 300;
 	ALTER TABLE tkey_Mystic_Realms_game ADD COLUMN dc_minimum_move_cost INTEGER DEFAULT 30000;
@@ -217,7 +218,41 @@ func initializeStore(db *sql.DB) error {
 		dc_Zahlung INTEGER DEFAULT 0, dc_Umsatzsteueranteil INTEGER DEFAULT 0, ds_Anmerkung TEXT,
 		dc_Neuer_Kontostand INTEGER, db_berichtet INTEGER DEFAULT 0
 	) STRICT;
-	PRAGMA user_version = 9;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	// Myr_NM1 linked columns and keys, with NM_orig-2008 defaults.
+	_, err = tx.Exec(`CREATE TABLE tkey_character (
+		id_character INTEGER PRIMARY KEY, cf_ordering_game INTEGER DEFAULT 0, cf_physical_game INTEGER DEFAULT 0,
+		dd_current_freshness REAL DEFAULT 1, dd_current_health REAL DEFAULT 1
+	) STRICT;
+	CREATE TABLE tkey_group (
+		id_group INTEGER PRIMARY KEY, cf_ordering_game INTEGER DEFAULT 0, cf_physical_game INTEGER DEFAULT 0
+	) STRICT;
+	CREATE TABLE tkey_soldier_unit (
+		id_soldier_unit INTEGER PRIMARY KEY, fi_group INTEGER DEFAULT 0, dn_freshness REAL DEFAULT 1, dn_unwounded REAL DEFAULT 1
+	) STRICT;
+	CREATE TABLE tfix_ailment (
+		id_ailment INTEGER PRIMARY KEY, dn_fatigue_reduction REAL DEFAULT 0, dn_health_loss REAL DEFAULT 0
+	) STRICT;
+	CREATE TABLE trel_character_x_ailment (
+		fi_character INTEGER, fi_ailment INTEGER, dl_ailment_duration INTEGER DEFAULT 0,
+		di_multiple_application INTEGER DEFAULT 0, db_momentarily_ineffective INTEGER DEFAULT 0,
+		PRIMARY KEY(fi_character,fi_ailment)
+	) STRICT;
+	CREATE TABLE trel_soldier_unit_x_ailment (
+		fi_soldier_unit INTEGER, fi_ailment INTEGER, dl_ailment_duration INTEGER DEFAULT 0,
+		db_momentarily_ineffective INTEGER DEFAULT 0, PRIMARY KEY(fi_soldier_unit,fi_ailment)
+	) STRICT;
+	CREATE TABLE tdta_organizational_threads (
+		fi_game INTEGER, fi_Mystic_Realms_simulation_status INTEGER, fi_gobject_type INTEGER,
+		dl_lower_bound INTEGER, dl_upper_bound INTEGER DEFAULT 0,
+		db_being_executed INTEGER DEFAULT 0, db_finished INTEGER DEFAULT 0,
+		PRIMARY KEY(fi_game,fi_Mystic_Realms_simulation_status,fi_gobject_type,dl_lower_bound)
+	) STRICT;
+	PRAGMA user_version = 10;`)
 	if err != nil {
 		return err
 	}
