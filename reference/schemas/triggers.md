@@ -40,8 +40,10 @@ Do not model a rejection as a guaranteed early return or assume all cleanup pers
 ## Reading the trigger inventory
 
 Find the source table and event in [sql-triggers.tsv](sql-triggers.tsv), then follow `trigger` and numeric `step` in [sql-trigger-effects.tsv](sql-trigger-effects.tsv).
-Step order applies within one trigger only. The names of sibling triggers do not establish their firing order.
-Pair `columns` with `target_columns` positionally. All pairs must match.
+Step order applies within one trigger only.
+The names of sibling triggers do not establish their firing order.
+Pair `columns` with `target_columns` positionally.
+All pairs must match.
 For updates, any column in `update_of` activates the step when named in the statement, even if its value stays the same.
 
 | Event | Triggers | Checks with rollback | Direct writes |
@@ -50,36 +52,64 @@ For updates, any column in `update_of` activates the step when named in the stat
 | UPDATE | 316 | 811 parent checks and 3 restrictions (44446) | 808 key propagations |
 | DELETE | 136 | 596 restrictions (44445) | 214 child deletes |
 
-- `require` compares the number of `inserted` rows with the count after joining the target. A mismatch raises the listed error and rolls back the transaction. A Null equality does not supply a match.
-- `require-if-not-null` adds a scalar `IS NOT NULL` test on the inserted field. Only the building insert uses it.
+- `require` compares the number of `inserted` rows with the count after joining the target.
+   A mismatch raises the listed error and rolls back the transaction.
+   A Null equality does not supply a match.
+- `require-if-not-null` adds a scalar `IS NOT NULL` test on the inserted field.
+   Only the building insert uses it.
 - `restrict` raises the listed error and rolls back if any target row matches a key in `deleted`, the old row set.
 - `delete` removes all target rows matching old keys.
-- `propagate` matches targets to old keys and assigns the corresponding columns from `inserted`. None of the 808 statements pairs individual old rows with new rows. A multi-row statement can supply several candidate new keys to a target. Do not infer a one-to-one mapping.
+- `propagate` matches targets to old keys and assigns the corresponding columns from `inserted`.
+   None of the 808 statements pairs individual old rows with new rows.
+   A multi-row statement can supply several candidate new keys to a target.
+   Do not infer a one-to-one mapping.
 
 ## Cases a foreign-key-only implementation would miss
 
-- [Building bookkeeping](sql-trigger-effects.tsv#L1091) exempts a single Null on insert. The scalar `SELECT fi_bookkeeping FROM inserted` can fail for multiple rows. The [update check](sql-trigger-effects.tsv#L1122) has no Null exemption. Neither version's building triggers check `fi_creation_origin`.
-- [Spell symbol priorities](sql-trigger-effects.tsv#L2233-L2235) use `UPDATE(fi_method_priority)` for three checks. Changing only `fi_max_gob_count_priority` or `fi_effect_radius_priority` does not activate its corresponding trigger check. Both fields also have native foreign keys.
-- [Order constants](sql-trigger-effects.tsv#L2947-L2950) retain checks on both order and constant IDs in May even though the two matching 2005 foreign keys are absent. Eight steps across the child and both parent tables still use those relationships.
-- Two steps lack matching foreign keys in either snapshot: [character ID checks itself](sql-trigger-effects.tsv#L1295) and [item ID propagates to itself](sql-trigger-effects.tsv#L1733). Neither names a separate child table.
+- [Building bookkeeping](sql-trigger-effects.tsv#L1091) exempts a single Null on insert.
+  The scalar `SELECT fi_bookkeeping FROM inserted` can fail for multiple rows.
+  The [update check](sql-trigger-effects.tsv#L1122) has no Null exemption.
+  Neither version's building triggers check `fi_creation_origin`.
+- [Spell symbol priorities](sql-trigger-effects.tsv#L2233-L2235) use `UPDATE(fi_method_priority)` for three checks.
+  Changing only `fi_max_gob_count_priority` or `fi_effect_radius_priority` does not activate its corresponding trigger check.
+  Both fields also have native foreign keys.
+- [Order constants](sql-trigger-effects.tsv#L2947-L2950) retain checks on both order and constant IDs in May even though the two matching 2005 foreign keys are absent.
+  Eight steps across the child and both parent tables still use those relationships.
+- Two steps lack matching foreign keys in either snapshot: [character ID checks itself](sql-trigger-effects.tsv#L1295) and [item ID propagates to itself](sql-trigger-effects.tsv#L1733).
+  Neither names a separate child table.
 
 ## What the backups establish
 
 The [extractor](../../tools/triggers.py) reads the definitions assembled from `syscomments` by [schema_inventory.py](../../schema_inventory.py).
 It reconstructs each complete SQL block from its joins, guards, assignments and error clause, rejects unmatched syntax, and checks all columns in both catalogs.
-The [raw hashes](sql-constraints.tsv) agree for 702 definitions. Three building definitions differ only in outer whitespace. Two `trel_setup_game_object` headers change from `[trel_setup_game_object]` to `dbo.trel_setup_game_object`.
-All bodies agree after trimming outer whitespace. Only [the building insert](sql-triggers.tsv#L257) changes raw `sysobjects` status. The inventory records those words without inferring activation.
+The [raw hashes](sql-constraints.tsv) agree for 702 definitions.
+Three building definitions differ only in outer whitespace.
+Two `trel_setup_game_object` headers change from `[trel_setup_game_object]` to `dbo.trel_setup_game_object`.
+All bodies agree after trimming outer whitespace.
+Only [the building insert](sql-triggers.tsv#L257) changes raw `sysobjects` status.
+The inventory records those words without inferring activation.
 
-The `fk_2005` and `fk_2008` columns match [native relationships](sql-relations.tsv) by both tables and the complete column mapping. A dash means no match.
-3,229 steps match a foreign key in both snapshots. A match alone says nothing about enforcement.
-These are `FOR` triggers. An enforced constraint can reject a statement before the trigger runs, or a native cascade can already have changed its targets.
+The `fk_2005` and `fk_2008` columns match [native relationships](sql-relations.tsv) by both tables and the complete column mapping.
+A dash means no match.
+3,229 steps match a foreign key in both snapshots.
+A match alone says nothing about enforcement.
+These are `FOR` triggers.
+An enforced constraint can reject a statement before the trigger runs, or a native cascade can already have changed its targets.
 
 ## Smallest reference checks
 
-Use an isolated copy of the February installation. Record enabled constraints, cascade settings, trigger order, nesting and recursion before each test.
+Use an isolated copy of the February installation.
+Record enabled constraints, cascade settings, trigger order, nesting and recursion before each test.
 Capture server errors, DAO errors, warnings, affected counts and all relevant rows before and after, including writes after rollback.
 
-1. Delete one orphaned order with a teaching row and teacher restriction. Compare with an order that has no dependents. Check for refusal, direct cleanup and nested cleanup separately.
-2. Reset one queued order with and without process 0. Record whether selection begins and which error reaches VBA.
-3. Delete a report linked to a building, a travel record and a character. The travel check sits between the two link deletions. Inspect both links and the report afterward.
-4. Insert a building with Null bookkeeping, then update the column to Null. Repeat the insert as one two-row statement. Distinguish native constraints, trigger errors and scalar-subquery failure.
+1. Delete one orphaned order with a teaching row and teacher restriction.
+   Compare with an order that has no dependents.
+   Check for refusal, direct cleanup and nested cleanup separately.
+2. Reset one queued order with and without process 0.
+   Record whether selection begins and which error reaches VBA.
+3. Delete a report linked to a building, a travel record and a character.
+   The travel check sits between the two link deletions.
+   Inspect both links and the report afterward.
+4. Insert a building with Null bookkeeping, then update the column to Null.
+   Repeat the insert as one two-row statement.
+   Distinguish native constraints, trigger errors and scalar-subquery failure.
