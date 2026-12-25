@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 11 {
+	if version == 12 {
 		return nil
 	}
-	if version < 0 || version > 11 {
+	if version < 0 || version > 12 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -258,9 +258,10 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	// msim_day_begin uses local Jet tables for pending edits. In particular,
-	// a new character edit starts with soul health 1, not the original value.
-	_, err = tx.Exec(`CREATE TABLE ttmp_character_day_begin (
+	if version < 11 {
+		// msim_day_begin uses local Jet tables for pending edits. In particular,
+		// a new character edit starts with soul health 1, not the original value.
+		_, err = tx.Exec(`CREATE TABLE ttmp_character_day_begin (
 		id_character INTEGER PRIMARY KEY, dd_current_freshness REAL DEFAULT 1 CHECK(dd_current_freshness BETWEEN 0 AND 1),
 		dd_current_soul_health REAL DEFAULT 1 CHECK(dd_current_soul_health<=1),
 		dd_current_health REAL DEFAULT 1 CHECK(dd_current_health BETWEEN -1 AND 1),
@@ -328,7 +329,33 @@ func initializeStore(db *sql.DB) error {
 		PRIMARY KEY(fi_character,fi_item)) STRICT;
 	CREATE TABLE trel_group_x_item(fi_group INTEGER, fi_item INTEGER, dl_amount INTEGER DEFAULT 0, dn_fraction REAL DEFAULT 0,
 		dn_item_condition REAL DEFAULT 1, PRIMARY KEY(fi_group,fi_item)) STRICT;
-	PRAGMA user_version = 11;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`CREATE TABLE tfix_duty_type(id_duty_type INTEGER PRIMARY KEY, dn_daily_time_cost REAL DEFAULT 0) STRICT;
+	CREATE TABLE tdta_character_duty(fi_character INTEGER PRIMARY KEY, fi_duty_type INTEGER DEFAULT 0) STRICT;
+	CREATE TABLE tdta_group_duty(fi_group INTEGER PRIMARY KEY, fi_duty_type INTEGER DEFAULT 4) STRICT;
+	ALTER TABLE tkey_character ADD COLUMN fi_soul_map INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_soul_in_group INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_soul_in_habitation INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_soul_in_building INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_soul_in_dungeon INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_group INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_habitation INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_building INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_dungeon INTEGER DEFAULT 0;
+	ALTER TABLE tkey_group ADD COLUMN fi_habitation INTEGER DEFAULT 0;
+	ALTER TABLE tkey_group ADD COLUMN fi_building INTEGER DEFAULT 0;
+	ALTER TABLE tkey_group ADD COLUMN fi_dungeon INTEGER DEFAULT 0;
+	CREATE TABLE tkey_habitation(id_habitation INTEGER PRIMARY KEY, fi_map INTEGER DEFAULT 0) STRICT;
+	CREATE TABLE tkey_estate(id_estate INTEGER PRIMARY KEY, fi_map INTEGER DEFAULT 1) STRICT;
+	CREATE TABLE tkey_building(id_building INTEGER PRIMARY KEY, fi_map INTEGER DEFAULT 0, fi_habitation INTEGER DEFAULT 0, fi_estate INTEGER DEFAULT 0) STRICT;
+	CREATE TABLE tkey_dungeon(id_dungeon INTEGER PRIMARY KEY, fi_map INTEGER DEFAULT 0, fi_habitation INTEGER DEFAULT 0, fi_building INTEGER DEFAULT 0) STRICT;
+	ALTER TABLE tfix_order ADD COLUMN db_parallel_execution INTEGER DEFAULT 1;
+	ALTER TABLE tfix_order ADD COLUMN di_execution_priority INTEGER DEFAULT 10;
+	PRAGMA user_version = 12;`)
 	if err != nil {
 		return err
 	}

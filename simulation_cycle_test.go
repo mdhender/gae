@@ -12,6 +12,8 @@ func TestUpgradeTaskStore(t *testing.T) {
 	db := testStore(t, path)
 	_, err := db.Exec(`INSERT INTO tkey_Mystic_Realms_game (id_game) VALUES (7);
 		INSERT INTO tdta_gamemaster_task (fi_game, db_task_completed) VALUES (7,0);
+		DROP TABLE tfix_duty_type; DROP TABLE tdta_character_duty; DROP TABLE tdta_group_duty;
+		DROP TABLE tkey_habitation; DROP TABLE tkey_estate; DROP TABLE tkey_building; DROP TABLE tkey_dungeon;
 		DROP TABLE ttmp_character_day_begin; DROP TABLE ttmp_soldier_unit_day_begin;
 		DROP TABLE tkey_map; DROP TABLE tkey_plane; DROP TABLE tkey_area; DROP TABLE tkey_people; DROP TABLE tkey_race;
 		DROP TABLE trel_race_x_terrain_type; DROP TABLE tkey_soldier_type; DROP TABLE tkey_rural_pop_group; DROP TABLE tkey_urban_pop_group;
@@ -170,6 +172,47 @@ func TestDayBeginNull(t *testing.T) {
 			var edits string
 			if err := e.DB.QueryRow(`SELECT group_concat(id) FROM edits`).Scan(&edits); err != nil || edits != "2" {
 				t.Fatalf("duration edits %q: %v", edits, err)
+			}
+		})
+	}
+}
+
+// Source-derived: Execute_Orders_Main, Get_Acting_Positions, Shuffle_Positions
+// and Execute_Single_Set_Of_Orders. Seed 100 gives .219 and .739 for the
+// split, then ranks 5974 and 7083. Check the draw after the first dispatch.
+func TestFirstOrder(t *testing.T) {
+	const setup = `UPDATE tkey_Mystic_Realms_game SET dl_random_seed_used=100;
+		INSERT INTO tkey_Mystic_Realms_position(id_position) VALUES(43);
+		INSERT INTO tfix_order(id_order_code,db_executor_parameter,db_parallel_execution,di_execution_priority)
+		VALUES('LOW',0,1,0),('HIGH',1,0,10),('EXID',1,1,1),('OTHER',1,1,0);
+		INSERT INTO tdta_order_to_be_executed(fi_game,fi_position,fi_order,dl_module_day,fi_order_execution_status,dl_retries_left,dl_repeats_left)
+		VALUES(7,42,'LOW',6,0,0,0),(8,42,'LOW',1,4,0,0),(7,42,'LOW',1,2,0,1),
+		(7,42,'LOW',1,7,1,0),(7,42,'OTHER',1,3,0,0),(7,42,'UNKNOWN',1,0,0,0),`
+	for _, tc := range []struct {
+		name, orders, want string
+		next               int
+	}{
+		// The last position's single high-priority order puts BOTH in half one.
+		{"last position supplies high count", `(7,43,'HIGH',1,4,0,0),(7,42,'LOW',5,2,1,0),(7,42,'EXID',2,3,0,0)`, "unresolved Execute_Single_Order for order #8", 8440389},
+		// Seed 3 reverses the two positions on the first shuffle.
+		{"second position first", `(7,42,'HIGH',4,0,0,0),(7,43,'HIGH',4,4,0,0); UPDATE tkey_Mystic_Realms_game SET dl_random_seed_used=3`, "unresolved Execute_Single_Order for order #8", 16362821},
+		{"revoked dungeon exit", `(7,42,'exid',3,3,0,0)`, "unresolved Get_Executing_GOB for order #7", 3680817},
+		{"parallel before second half", `(7,42,'LOW',5,0,0,0),(7,42,'exid',3,3,0,0),(7,42,'EXID',2,6,0,1)`, "unresolved Get_Executing_GOB for order #9", 10023475},
+		{"second shuffle", `(7,42,'LOW',5,5,0,1)`, "unresolved Execute_Single_Order for order #7", 11883562},
+		{"condition before execution", `(7,42,'HIGH',5,0,0,0); UPDATE tdta_order_to_be_executed SET ds_condition_line='check()'`, "unresolved Is_Orders_Conditional_OK for order #7", 10023475},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, opts := billingGame(t, setup+tc.orders+`; UPDATE tdta_order_to_be_executed SET fi_simulation_process=17;`, "StartTurn(7,42,Max,13,other)\rFinishTurn()")
+			r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+			if err == nil || err.Error() != tc.want || r.Warning != "" {
+				t.Fatalf("%+v: %v", r, err)
+			}
+			if next := int(e.Rnd() * (1 << 24)); next != tc.next {
+				t.Fatalf("next draw %d, want %d", next, tc.next)
+			}
+			var remaining int
+			if err := e.DB.QueryRow(`SELECT count(*) FROM tdta_order_to_be_executed WHERE fi_simulation_process<>0`).Scan(&remaining); err != nil || remaining != 0 {
+				t.Fatalf("%d still assigned: %v", remaining, err)
 			}
 		})
 	}

@@ -33,6 +33,61 @@ const dayWorld = `INSERT INTO tkey_plane(id_plane) VALUES(1);
 	INSERT INTO ttmp_soldier_unit_day_begin(id_soldier_unit) VALUES(6);
 	INSERT INTO ttmp_character_day_begin(id_character) VALUES(9);`
 
+// Subtract_Time_For_Duties (948-1003) and Game_Of. The soul group
+// supplies two charges even for a body on a different map from that group.
+func TestDutyTime(t *testing.T) {
+	e, opts := billingGame(t, dayWorld+`
+		INSERT INTO tfix_duty_type VALUES(1,0.5),(2,0.25),(4,0.125);
+		INSERT INTO tkey_group(id_group,fi_parent_group,fi_map) VALUES(14,12,3);
+		INSERT INTO tdta_group_duty VALUES(14,2),(12,4),(13,1),(99,1);
+		INSERT INTO tdta_character_duty VALUES(7,1),(8,1),(9,1);
+		UPDATE tkey_character SET fi_soul_in_group=14;
+		INSERT INTO tkey_character(id_character,cf_physical_game,fi_body_map,db_separated_soul,fi_soul_in_group,dn_time_left)
+		VALUES(10,7,3,1,14,1),(11,7,2,1,13,1),(12,7,2,0,99,1),(13,7,2,0,14,NULL);
+		INSERT INTO tkey_estate VALUES(20,2);
+		INSERT INTO tkey_building(id_building,fi_estate) VALUES(21,20);
+		INSERT INTO tkey_dungeon(id_dungeon,fi_building) VALUES(22,21);
+		INSERT INTO tkey_character(id_character,cf_physical_game,fi_dungeon,fi_soul_in_group) VALUES(14,7,22,99);`, "StartTurn(7,42,Max,13,other)\rFinishTurn()")
+	r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+	if err != nil || r.Warning != "" {
+		t.Fatalf("%+v: %v", r, err)
+	}
+	var characters, soldiers string
+	err = e.DB.QueryRow(`SELECT group_concat(coalesce(dn_time_left,'null') ORDER BY id_character),
+		(SELECT group_concat(dn_time_left ORDER BY id_soldier_unit) FROM tkey_soldier_unit) FROM tkey_character`).Scan(&characters, &soldiers)
+	// #7 recovers to .5, reaches zero, then goes negative. Dead #9 still pays.
+	if err != nil || characters != "-0.25,0.125,-0.5,0.625,1.0,0.5,null,0.5" || soldiers != "0.875,0.0" {
+		t.Fatalf("characters %s soldiers %s: %v", characters, soldiers, err)
+	}
+}
+
+// Game_Of assigns QDLookup's Null to Long even before checking time.
+// Simulation_Warning may stop before the soldier pass and process reset.
+func TestDutyLocationWarning(t *testing.T) {
+	for _, stop := range []bool{true, false} {
+		e, opts := billingGame(t, dayWorld+`
+		INSERT INTO tfix_duty_type VALUES(1,0.25);
+		INSERT INTO tdta_character_duty VALUES(7,1);
+		INSERT INTO tdta_group_duty VALUES(12,1),(99,1);
+		INSERT INTO tkey_character(id_character,cf_physical_game,fi_soul_in_group,dn_time_left) VALUES(10,7,99,-1);
+		INSERT INTO tdta_order_to_be_executed(fi_game,fi_position,fi_simulation_process) VALUES(8,42,9);`, "StartTurn(7,42,Max,13,other)\rFinishTurn()")
+		opts.StopOnErrors = stop
+		r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+		if err != nil || r.Warning != "Invalid use of Null" {
+			t.Fatalf("%+v: %v", r, err)
+		}
+		var character, soldier float64
+		var process, code int
+		err = e.DB.QueryRow(`SELECT (SELECT dn_time_left FROM tkey_character WHERE id_character=7),
+			(SELECT dn_time_left FROM tkey_soldier_unit WHERE id_soldier_unit=5),
+			(SELECT fi_simulation_process FROM tdta_order_to_be_executed WHERE fi_game=8),
+			dl_error_code FROM tdta_simulation_log WHERE ds_procedure='mstd_game_object: Game_Of'`).Scan(&character, &soldier, &process, &code)
+		if err != nil || code != 94 || character != 0.25 || stop && (soldier != 1 || process != 9) || !stop && (soldier != 0.75 || process != 0) {
+			t.Fatalf("stop=%t: %g %g process %d code %d: %v", stop, character, soldier, process, code, err)
+		}
+	}
+}
+
 // Execute_Parallel_Day_Begin_Threads, Regain_Freshness, Regain_Health,
 // Increase_Daily_Time and Flush_Local_Tables_To_Main_Tables.
 func TestDayBeginRecovery(t *testing.T) {

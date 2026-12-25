@@ -69,8 +69,8 @@ func (c *simulationCycle) warn(proc, text string, code int) error {
 	return err
 }
 
-// MasterProcess runs the first cycle through the day-begin ranges, before
-// Subtract_Time_For_Duties. Mail calls only log diagnostics.
+// MasterProcess runs the first cycle through selection of the first order.
+// Mail calls only log diagnostics.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	if opts.GamesRoot != "" && opts.BackupRoot != "" {
 		if opts.MoveDirectory != "" {
@@ -140,7 +140,13 @@ func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.
 			return result, err
 		}
 	}
-	err = e.beginDayResets(&result)
+	cycle := simulationCycle{e, &result}
+	if err = cycle.beginDayResets(); err == nil {
+		err = cycle.startOrders()
+	}
+	if err == errSimulationStopped {
+		return result, nil
+	}
 	return result, err
 }
 

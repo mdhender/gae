@@ -9,8 +9,8 @@ import (
 	"fmt"
 )
 
-// msim_main.Simulation_Cycle_Main step 3, through the master range loop.
-func (e *Engine) beginDayResets(result *MasterResult) error {
+// msim_main.Simulation_Cycle_Main step 3.
+func (e *simulationCycle) beginDayResets() error {
 	const proc = "msim_day_begin: Beginning_of_Simulation_Day_Resets"
 	e.statusText = "Beginning-of-day Resets (cycle 1)"
 	if err := e.simulationLog(e.ModuleDate, false, "msim_main: Simulation_Cycle_Main", e.statusText); err != nil {
@@ -69,9 +69,7 @@ func (e *Engine) beginDayResets(result *MasterResult) error {
 			}
 		}
 		if invalid {
-			result.Warning = "Invalid use of Null"
-			_, err := e.writeSimulationLog(e.ModuleDate, true, proc, result.Warning, 94)
-			return err
+			return e.warn(proc, "Invalid use of Null", 94)
 		}
 	}
 
@@ -112,15 +110,13 @@ func (e *Engine) beginDayResets(result *MasterResult) error {
 	if _, err = e.DB.Exec(`UPDATE tkey_Mystic_Realms_game SET fi_simulation_status=3 WHERE id_game=?`, e.CurrentGame); err != nil {
 		return err
 	}
-	checks := simulationCycle{e, result}
-	if err := checks.executeDayRanges(); err != nil {
-		if err == errSimulationStopped {
-			return nil
-		}
+	if err := e.executeDayRanges(); err != nil {
 		return err
 	}
-	_, err = e.DB.Exec(`UPDATE tkey_Mystic_Realms_game SET fi_simulation_status=1 WHERE id_game=?`, e.CurrentGame)
-	return err
+	if _, err = e.DB.Exec(`UPDATE tkey_Mystic_Realms_game SET fi_simulation_status=1 WHERE id_game=?`, e.CurrentGame); err != nil {
+		return err
+	}
+	return e.subtractDutyTime()
 }
 
 // Execute_Parallel_Day_Begin_Threads, master only. A claimed range stays

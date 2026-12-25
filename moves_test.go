@@ -209,7 +209,8 @@ func TestMoveFileSequence(t *testing.T) {
 // Source-derived: mstd_error.Simulation_Warning stops before returning to
 // Get_Compiling_Player, Fill_Template_Text, Compile_Line or Compile_Line_2nd_Pass.
 func TestStopAtCompilationWarning(t *testing.T) {
-	const account = `INSERT INTO tfix_order VALUES('SETA','Account','Konto','myr_SET_Account_parameter','SK',1,0,0,0,0);`
+	const account = `INSERT INTO tfix_order(id_order_code,ds_order_name,ds_order_name_german,ds_basic_routine,id_order_code_german,dd_line_cost,
+		db_date_parameter,db_retry_parameter,db_repeat_parameter,db_executor_parameter) VALUES('SETA','Account','Konto','myr_SET_Account_parameter','SK',1,0,0,0,0);`
 	for _, tc := range []struct {
 		name, setup, body, warning string
 		pending                    int
@@ -252,7 +253,8 @@ func TestObsoleteMove(t *testing.T) {
 		stop        bool
 		warning     string
 	}{
-		{"pending 2nd pass", `INSERT INTO tfix_order VALUES('SETA','Account','Konto','myr_SET_Account_parameter','SK',1,0,0,0,0);
+		{"pending 2nd pass", `INSERT INTO tfix_order(id_order_code,ds_order_name,ds_order_name_german,ds_basic_routine,id_order_code_german,dd_line_cost,
+		db_date_parameter,db_retry_parameter,db_repeat_parameter,db_executor_parameter) VALUES('SETA','Account','Konto','myr_SET_Account_parameter','SK',1,0,0,0,0);
  INSERT INTO tkey_Mystic_Realms_position(id_position) VALUES(43);
  INSERT INTO tdta_order_to_be_executed(fi_game,fi_position,db_compile_on_2nd_pass,dl_compilation_report_line_number,ds_order_line,ds_condition_line)
  VALUES(7,42,1,91,'myr_SET_Account_parameter(42)',''),(7,43,1,92,'unsupported()','');`, false, ""},

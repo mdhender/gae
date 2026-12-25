@@ -137,8 +137,8 @@ func TestMissingMovePath(t *testing.T) {
 	}
 	var logged string
 	err = db.QueryRow(`SELECT group_concat(ds_entry_text, '|' ORDER BY id_simulation_log_entry) FROM
-		(SELECT * FROM tdta_simulation_log ORDER BY id_simulation_log_entry DESC LIMIT 4)`).Scan(&logged)
-	if err != nil || logged != "Compiling Moves (cycle 1)|"+warning+"|Beginning-of-day Resets (cycle 1)|Beginning-of-day Resets (cycle 1): Beginning_of_Simulation_Day_Resets" {
+		(SELECT * FROM tdta_simulation_log ORDER BY id_simulation_log_entry DESC LIMIT 5)`).Scan(&logged)
+	if err != nil || logged != "Compiling Moves (cycle 1)|"+warning+"|Beginning-of-day Resets (cycle 1)|Beginning-of-day Resets (cycle 1): Beginning_of_Simulation_Day_Resets|Order Execution (cycle 1)" {
 		t.Fatalf("log %q, %v", logged, err)
 	}
 }

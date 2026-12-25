@@ -20,7 +20,8 @@ func compileMove(t *testing.T, setup, body string) (*sql.DB, MasterResult, repor
 	INSERT INTO tkey_Adressen VALUES(1,'Ada','Lovelace');
 	INSERT INTO tkey_Spielteilnehmer(id_Spielteilnehmer,fi_Adresse,ds_login_name,ds_Kodewort) VALUES(12,1,'ada','secret');
 	INSERT INTO tkey_Mystic_Realms_position(id_position,fi_Spielteilnehmer,db_default_order_urgency) VALUES(42,12,-1);
-	INSERT INTO tfix_order VALUES('SD','Set_Date','Datum','myr_Set_Date','DT',0.25,0,0,0,0),
+	INSERT INTO tfix_order(id_order_code,ds_order_name,ds_order_name_german,ds_basic_routine,id_order_code_german,dd_line_cost,
+		db_date_parameter,db_retry_parameter,db_repeat_parameter,db_executor_parameter) VALUES('SD','Set_Date','Datum','myr_Set_Date','DT',0.25,0,0,0,0),
 	('SETP','Position','Stelle','myr_SET_Position_parameter','SP',0.5,1,1,1,0),
 	('SETA','Account','Konto','myr_SET_Account_parameter','SK',1,0,0,0,0),
 	('ESC','Escape','Flucht','myr_ESCape','FL',1,0,0,0,1);
