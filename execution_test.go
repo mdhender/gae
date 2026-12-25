@@ -16,6 +16,80 @@ const retrySetup = conditionalSetup + `
 	INSERT INTO tfix_report_type VALUES(3,1);
 	INSERT INTO tkey_text(id_text,dm_text,dm_text_german) VALUES(9865,'retries','Versuche'),(9880,'<#2> <#3>: <#4>.','<#4> <#2> (<#3>).');`
 
+const positionSetup = retrySetup + `
+	INSERT INTO tkey_text(id_text,dm_text,dm_text_german) VALUES
+	(9856,'<#2>/<#3>/<#4>','<#2>/<#3>/<#4>'),(9857,'bad <#2>','falsch <#2>'),
+	(9859,'sub <#1>=<#2>','Vertretung <#1>=<#2>'),(9860,'send <#1>','senden <#1>'),
+	(9861,'receive <#1>','Empfang <#1>'),(9862,'format','Format'),
+	(9864,'language <#1 off,"on, yes">','Sprache <#1 aus,ein>'),(9866,'urgent <#1>','eilig <#1>'),
+	(9867,'map','Karte'),(9878,'sort <#1>','Sortierung <#1>'),
+	(9879,'A<#1>:<#2><#3>.','a<#1>:<#2><#3>.'),(9881,'B<#1>:<#2><#3>.','b<#1>:<#2><#3>.');
+	UPDATE tkey_text SET dm_text='<#2> <#3>: <#4><#5>.',dm_text_german='<#2> <#3>: <#4><#5>.' WHERE id_text=9880;`
+
+// Set_Parameter_Status, SETP_Param_Text, Random_Select and Set_Parameter_Finalize.
+// Seed 100 draws B,B,B,A after split and shuffle, even on invalid input.
+func TestPositionSwitches(t *testing.T) {
+	e, opts := billingGame(t, positionSetup, "StartTurn(7,42,Max,13,other)\rPosition(0,4,2,6,-0.25,6,True,20,False,8,wrong)\rFinishTurn()")
+	r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+	if err != nil || r.Warning != "" {
+		t.Fatalf("%+v: %v", r, err)
+	}
+	var ok bool
+	var en, de string
+	err = e.DB.QueryRow(`SELECT db_alternative_language<>0 AND db_sort_objects_by_id=0 AND db_default_order_urgency=0
+		AND fi_order_execution_status=6 AND dl_retries_left=4 AND dl_repeats_left=1,dm_text,dm_text_german
+		FROM tdta_order_to_be_executed JOIN tdta_report ON id_report=fi_execution_report JOIN tkey_Mystic_Realms_position ON id_position=fi_player_position`).Scan(&ok, &en, &de)
+	if err != nil || !ok || en != "B2:language on, yes. B0:language on, yes. B3:sort 1. A0:urgent 2bad wrong." || de != "B2:Sprache ein. B0:Sprache ein. B3:Sortierung 1. A0:eilig 2falsch wrong." {
+		t.Fatalf("%t %q %q: %v", ok, en, de, err)
+	}
+	if next := int(e.Rnd() * (1 << 24)); next != 897177 {
+		t.Fatalf("next draw %d", next)
+	}
+}
+
+// SETP_Param_Text looks up the label before drawing for the main template.
+// A stop in the second lookup keeps the edit and consumes the draw.
+func TestPositionTemplateStop(t *testing.T) {
+	e, opts := billingGame(t, positionSetup+`DELETE FROM tkey_text WHERE id_text=9881;`, "StartTurn(7,42,Max,13,other)\rPosition(0,0,0,8,True,7,5)\rFinishTurn()")
+	opts.StopOnErrors = true
+	r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+	if err != nil || r.Warning != "Unknown text #9881" {
+		t.Fatalf("%+v: %v", r, err)
+	}
+	var ok bool
+	err = e.DB.QueryRow(`SELECT db_default_order_urgency<>0 AND dl_default_retries=3 AND fi_order_execution_status=0
+		AND (SELECT dl_times_used FROM tkey_text WHERE id_text=9866)=1
+		FROM tdta_order_to_be_executed JOIN tkey_Mystic_Realms_position ON id_position=fi_position`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("partial settings %t: %v", ok, err)
+	}
+	if next := int(e.Rnd() * (1 << 24)); next != 11883562 {
+		t.Fatalf("next draw %d", next)
+	}
+}
+
+// SETP_Param_Data_Integrity_Special validates the substitute against maps.
+// A compression extension match replaces the error argument, not the flag.
+func TestPositionLookups(t *testing.T) {
+	e, opts := billingGame(t, positionSetup+`
+		INSERT INTO tkey_map(id_map,fi_game,ds_map_name,ds_map_name_german) VALUES(22,8,'Coast','Küste'),(23,8,'Land','Land');
+		INSERT INTO tfix_mailing_mode VALUES(2,'Letter','Brief'),(3,'File','Datei');
+		INSERT INTO tfix_compression_format VALUES(1,'Plain','Klar','txt'),(2,'Archive','Archiv','zip');`,
+		"StartTurn(7,42,Max,13,other)\rPosition(0,0,1,1,23,9,K\xfcs,2,bri,3,2)\rPosition(0,0,1,4,zip)\rFinishTurn()")
+	r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+	if err != nil || r.Warning != "" || !r.MoveRecorded {
+		t.Fatalf("%+v: %v", r, err)
+	}
+	var ok bool
+	var states, en, de string
+	err = e.DB.QueryRow(`SELECT fi_Urlaubsvertretung=23 AND fi_default_map=22 AND fi_send_report_mode=2 AND fi_receive_move_mode=2 AND fi_compression_format=1,
+		group_concat(fi_order_execution_status ORDER BY id_order_to_be_executed),group_concat(dm_text,'|' ORDER BY id_order_to_be_executed),group_concat(dm_text_german,'|' ORDER BY id_order_to_be_executed)
+		FROM tdta_order_to_be_executed JOIN tdta_report ON id_report=fi_execution_report JOIN tkey_Mystic_Realms_position ON id_position=fi_player_position`).Scan(&ok, &states, &en, &de)
+	if err != nil || !ok || states != "7,5" || en != "B2:sub 3=23. map 2: Coast. B2:send Letter. B2:receive Letter.|format 0: Plaincompression_format/2/'2'." || de != "B2:Vertretung 3=23. Karte 2: Küste. B2:senden Brief. B2:Empfang Brief.|Format 0: KlarKompressionsverfahren/2/'2'." {
+		t.Fatalf("%t %q %q %q: %v", ok, states, en, de, err)
+	}
+}
+
 // Execute_Single_Set_Of_Orders, myr_ORder_SUccessful, SETP_Param_Text and
 // Execute_Single_Order. The second condition reads the first saved result.
 func TestExecutePositionMove(t *testing.T) {

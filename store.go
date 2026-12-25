@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 13 {
+	if version == 14 {
 		return nil
 	}
-	if version < 0 || version > 13 {
+	if version < 0 || version > 14 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -361,12 +361,39 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`ALTER TABLE tdta_order_to_be_executed ADD COLUMN dd_no_of_preparation_days REAL DEFAULT 0;
+	if version < 13 {
+		_, err = tx.Exec(`ALTER TABLE tdta_order_to_be_executed ADD COLUMN dd_no_of_preparation_days REAL DEFAULT 0;
 	ALTER TABLE tdta_order_to_be_executed ADD COLUMN fi_user_error_type INTEGER DEFAULT 0;
 	ALTER TABLE tkey_text ADD COLUMN dl_times_used INTEGER DEFAULT 0;
 	ALTER TABLE tdta_order_to_be_executed ADD COLUMN dl_executing_game_object_id INTEGER DEFAULT 0;
 	CREATE TABLE tfix_report_type(id_report_type INTEGER PRIMARY KEY, db_use_non_proportional_font INTEGER DEFAULT 0) STRICT;
-	PRAGMA user_version = 13;`)
+	`)
+		if err != nil {
+			return err
+		}
+	}
+	// SeaJay position defaults. Language and urgency already exist in v8.
+	_, err = tx.Exec(`CREATE TABLE tfix_mailing_mode(id_mailing_mode INTEGER PRIMARY KEY, ds_mailing_mode_name TEXT, ds_mailing_mode_name_german TEXT) STRICT;
+	CREATE TABLE tfix_compression_format(id_compression_format INTEGER PRIMARY KEY, ds_compression_format_name TEXT, ds_compression_format_name_german TEXT, ds_compression_extension TEXT) STRICT;
+	ALTER TABLE tkey_map ADD COLUMN ds_map_name TEXT;
+	ALTER TABLE tkey_map ADD COLUMN ds_map_name_german TEXT;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN fi_send_report_mode INTEGER DEFAULT 3;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN fi_receive_move_mode INTEGER DEFAULT 3;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN fi_compression_format INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN fi_default_map INTEGER;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_password_protect_compressed INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_translate_messages INTEGER DEFAULT 0;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_numeric_report INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_show_compiler_report INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_show_position_data INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_show_character_data INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_show_building_data INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_show_habitation_data INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_show_estate_data INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_show_group_data INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_group_events_by_object INTEGER DEFAULT 1;
+	ALTER TABLE tkey_Mystic_Realms_position ADD COLUMN db_sort_objects_by_id INTEGER DEFAULT 1;
+	PRAGMA user_version = 14;`)
 	if err != nil {
 		return err
 	}

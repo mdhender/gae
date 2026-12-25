@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -62,6 +63,11 @@ func (c *moveCompiler) template(id int, values ...reportText) (reportText, error
 	return fillNumbered(id, reportText{en.String, de.String}, true, values...)
 }
 
+// Fill_Special_Templates and Parse_Selection_List: flat numeric classifiers
+// use a one-based, comma-separated list with optional double quotes.
+var numberedChoice = regexp.MustCompile(`^<#([0-9]+)([ "][^<>\r\n]*)>`)
+var choiceItem = regexp.MustCompile(`^ *(?:"((?:[^"]|"")*)" *|([^,"]+))(?:,|$)`)
+
 func fillNumbered(id int, text reportText, capitalize bool, values ...reportText) (reportText, error) {
 	for i, v := range values {
 		marker := fmt.Sprintf("<#%d>", i+1)
@@ -69,8 +75,49 @@ func fillNumbered(id int, text reportText, capitalize bool, values ...reportText
 		text.de = strings.ReplaceAll(text.de, marker, v.de)
 	}
 	for _, s := range []*string{&text.en, &text.de} {
-		if strings.Contains(*s, "<#") {
-			return reportText{}, fmt.Errorf("unresolved special template in text #%d", id)
+		for {
+			start := strings.Index(*s, "<#")
+			if start < 0 {
+				break
+			}
+			m := numberedChoice.FindStringSubmatch((*s)[start:])
+			unknown := fmt.Errorf("unresolved special template in text #%d", id)
+			if m == nil {
+				return reportText{}, unknown
+			}
+			i, err := strconv.Atoi(m[1])
+			if err != nil || i < 1 || i > len(values) {
+				return reportText{}, unknown
+			}
+			value := values[i-1].en
+			if s == &text.de {
+				value = values[i-1].de
+			}
+			if strings.Contains(value, "<#") {
+				return reportText{}, unknown
+			}
+			if numberArg.MatchString(value) {
+				index, ok := literalLong(value)
+				if !ok {
+					return reportText{}, unknown
+				}
+				// Quoted entries retain spaces and commas. An index past
+				// the last entry keeps the last value (Value_In_Bounds).
+				list := strings.Trim(m[2], " ")
+				for list != "" {
+					item := choiceItem.FindStringSubmatch(list)
+					if item == nil {
+						return reportText{}, unknown
+					}
+					value = strings.ReplaceAll(item[1], `""`, `"`) + strings.Trim(item[2], " ")
+					if index <= 1 {
+						break
+					}
+					index--
+					list = list[len(item[0]):]
+				}
+			}
+			*s = strings.ReplaceAll(*s, m[0], value)
 		}
 		if strings.Contains(*s, ".") {
 			r := []rune(*s)

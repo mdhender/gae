@@ -13,7 +13,7 @@ import (
 // Synthetic direct-area world. Expectations below come from the February
 // VBA, not a captured Access run. Soldier IDs precede the character range.
 const dayWorld = `INSERT INTO tkey_plane(id_plane) VALUES(1);
-	INSERT INTO tkey_map VALUES(2,7,1),(3,8,1);
+	INSERT INTO tkey_map(id_map,fi_game,fi_plane) VALUES(2,7,1),(3,8,1);
 	INSERT INTO tkey_area VALUES(2,0,0,4);
 	INSERT INTO tkey_people(id_people) VALUES(11);
 	INSERT INTO tkey_race(id_race,db_magical) VALUES(1,0),(2,1);
