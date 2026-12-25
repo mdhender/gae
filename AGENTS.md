@@ -6,8 +6,10 @@
 
 ## Datastore
 
-- Use SQLite through Go's `database/sql` and `modernc.org/sqlite` for the GAE. Keep Access and SQL Server as reference sources only.
-- Exercise database behavior against disposable SQLite databases in compatibility tests. Use a temporary file when checking persistence across connections.
+- Use SQLite through Go's `database/sql` and `modernc.org/sqlite` for the GAE.
+  Keep Access and SQL Server as reference sources only.
+- Exercise database behavior against disposable SQLite databases in compatibility tests.
+  Use a temporary file when checking persistence across connections.
 
 ## Establish expected behavior
 
