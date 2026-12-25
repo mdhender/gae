@@ -13,7 +13,8 @@ No archived SQL ran.
 ## Which objects were enabled
 
 The SQL Server 2000 catalogs indicate **all 707 triggers were enabled in each world backup**: 255 insert, 316 update and 136 delete triggers.
-Most foreign keys were disabled. Enabling every declared relationship in the reconstruction would reject some writes before the original trigger checks could run.
+Most foreign keys were disabled.
+Enabling every declared relationship in the reconstruction would reject some writes before the original trigger checks could run.
 
 | Backup | Enabled triggers | Enabled FKs | Disabled FKs | Enabled FKs with matching trigger steps | Disabled FKs with matching trigger steps |
 |---|---:|---:|---:|---:|---:|
@@ -22,12 +23,14 @@ Most foreign keys were disabled. Enabling every declared relationship in the rec
 | Mail-2008 | 0 | 6 | 0 | 0 | 0 |
 
 In [sql-enforcement.tsv](sql-enforcement.tsv), `enabled` is 1 for an enabled object and 0 for a disabled one.
-Filter by `snapshot` and `kind` (`TR` or `F`). Join `object` to `trigger` in the [trigger list](sql-triggers.tsv) or `constraint` in the [relationships](sql-relations.tsv).
+Filter by `snapshot` and `kind` (`TR` or `F`).
+Join `object` to `trigger` in the [trigger list](sql-triggers.tsv) or `constraint` in the [relationships](sql-relations.tsv).
 For keys, `trigger_steps` lists `trigger:step` references to the [effect inventory](sql-trigger-effects.tsv), independent of whether the native key is enabled.
 One matching step does not imply that all four operations (child insert/update and parent update/delete) have equivalent checks.
 
 All 847 shared foreign keys retain their column mappings and enabled states.
-The 2005-only [building creation-origin key](sql-enforcement.tsv#L440) was enabled. The two [order-constant keys](sql-enforcement.tsv#L1251-L1252) were disabled.
+The 2005-only [building creation-origin key](sql-enforcement.tsv#L440) was enabled.
+The two [order-constant keys](sql-enforcement.tsv#L1251-L1252) were disabled.
 Five shared keys change other status bits: the story-to-building link, the two people-to-title links, the GM task execution status and the game-object subtable link.
 The enabled bit alone cannot establish identical cascade or validation settings.
 
@@ -120,21 +123,27 @@ Its change from `0x60000400` to `0x20000400` does not touch the trigger disable 
 The [reader](../../tools/sql2000.py) interprets the 32-bit `sysobjects.status` word at record offset 16 by object type:
 
 - For foreign keys, each backup's own `sysconstraints` view maps `(status & 256) != 0` to `CNST_DISABLE` for constraints including `F`.
-  The extractor checks that expression in `syscomments`. The view definition has SHA-256 `e851e95a20853b42773dfcd1b3fa3b5d4e2f8bcfca16904b2af9fb6f74eb9437` in all three catalogs.
+  The extractor checks that expression in `syscomments`.
+  The view definition has SHA-256 `e851e95a20853b42773dfcd1b3fa3b5d4e2f8bcfca16904b2af9fb6f74eb9437` in all three catalogs.
   Every disabled world key has status `0x900` or `0x902`.
-- For triggers, the constraint view does not apply. [Acosta's SQL Server 2000 listing procedure (2002)](https://www.sqlservercentral.com/scripts/sp-to-enable-disable-or-list-all-triggers-in%c2%a0-db) tests `status & 2048` for `TR`. No trigger has that bit set.
-  This is an offline inference from a version-specific source. Microsoft [does not support the status field as a public interface](https://learn.microsoft.com/en-us/sql/relational-databases/system-compatibility-views/sys-sysobjects-transact-sql).
+- For triggers, the constraint view does not apply.
+  [Acosta's SQL Server 2000 listing procedure (2002)](https://www.sqlservercentral.com/scripts/sp-to-enable-disable-or-list-all-triggers-in%c2%a0-db) tests `status & 2048` for `TR`.
+  No trigger has that bit set.
+  This is an offline inference from a version-specific source.
+  Microsoft [does not support the status field as a public interface](https://learn.microsoft.com/en-us/sql/relational-databases/system-compatibility-views/sys-sysobjects-transact-sql).
 
 The `fk_2005` and `fk_2008` columns match [native relationships](sql-relations.tsv) by both tables and the complete column mapping.
 A dash means no match.
-3,229 steps match a foreign key in both snapshots. Only 27 of these steps overlap enabled keys in each backup.
+3,229 steps match a foreign key in both snapshots.
+Only 27 of these steps overlap enabled keys in each backup.
 These are `FOR` triggers.
 An enforced constraint can reject a statement before the trigger runs, or a native cascade can already have changed its targets.
 
 ## Smallest reference checks
 
 To verify the masks independently, run these read-only queries in each isolated restored database and on the February installation.
-Compare by table and object name. A disabled value of 0 means enabled; leave `NULL` unresolved.
+Compare by table and object name.
+A disabled value of 0 means enabled; leave `NULL` unresolved.
 The physical catalog reader does not replay the transaction log or establish whether SQL Server validated existing rows, cascaded a particular write or fired nested triggers.
 
 ```sql
