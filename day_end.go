@@ -5,7 +5,7 @@ package gae
 
 import "fmt"
 
-// Simulation_Cycle_Main step 5, through Recalculate_Positional_Fields.
+// Simulation_Cycle_Main step 5, through the daily supply checks.
 func (c *simulationCycle) startDayEnd() error {
 	const proc = "msim_day_end: End_of_Simulation_Day_Checks"
 	c.statusText = "End-of-day checks (cycle 1)"
@@ -99,5 +99,8 @@ func (c *simulationCycle) startDayEnd() error {
 			return err
 		}
 	}
-	return c.appendRemark(proc, "End of Simulation Day Checks")
+	if err := c.appendRemark(proc, "End of Simulation Day Checks"); err != nil {
+		return err
+	}
+	return c.effectsOfSupply()
 }

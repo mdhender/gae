@@ -69,7 +69,7 @@ func (c *simulationCycle) warn(proc, text string, code int) error {
 	return err
 }
 
-// MasterProcess runs the first cycle through end-of-day positional fields.
+// MasterProcess runs the first cycle into end-of-day supply checks.
 // Mail calls only log diagnostics.
 func (e *Engine) MasterProcess(gameID, days int16, opts MasterOptions, now time.Time) (MasterResult, error) {
 	if opts.GamesRoot != "" && opts.BackupRoot != "" {

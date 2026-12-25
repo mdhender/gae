@@ -82,20 +82,11 @@ func (d *simulationCycle) recoverObject(kind, id int) error {
 		if !supported {
 			return fmt.Errorf("unresolved character #%d location or spirit space", id)
 		}
-		// Character_Trait_Value (1861-1896) adds the stored variation even
-		// when the match was the opposite trait. No active match gives 3.
-		var matches int
-		var variation float32
-		err = d.DB.QueryRow(`SELECT count(*),coalesce(max(CASE WHEN x.db_extreme<>0 THEN t.dn_extreme_variation ELSE t.dn_basic_variation END),0)
-			FROM trel_character_x_character_trait x JOIN tfix_character_trait t ON t.id_character_trait=x.fi_character_trait
-			WHERE x.fi_character=? AND x.db_momentarily_forgotten=0 AND (x.fi_character_trait=13 OR t.fi_opposite_trait=13)`, id).Scan(&matches, &variation)
+		ambition, err := d.characterTrait(id, 13)
 		if err != nil {
 			return err
 		}
-		if matches > 1 {
-			return fmt.Errorf("unresolved ambition trait order for character #%d", id)
-		}
-		gain = attributeEffect(3 + variation)
+		gain = attributeEffect(ambition)
 	} else {
 		// The second SQL assignment in Do_Soldier_Checks replaces the first.
 		// Game_Of checks the map even when the group passed the physical filter.
@@ -263,6 +254,20 @@ func (d *simulationCycle) recoverObject(kind, id int) error {
 		_, err = d.DB.Exec(`INSERT INTO ttmp_soldier_unit_day_begin(id_soldier_unit,dn_unwounded,dn_freshness,dn_time_left) VALUES(?,?,?,?)`, id, float32(health), freshness, float32(newTime))
 	}
 	return err
+}
+
+// Character_Trait_Value (1861-1896) adds the stored variation even
+// when the match was the opposite trait. No active match gives 3.
+func (d *simulationCycle) characterTrait(id, trait int) (float32, error) {
+	var matches int
+	var variation float32
+	err := d.DB.QueryRow(`SELECT count(*),coalesce(max(CASE WHEN x.db_extreme<>0 THEN t.dn_extreme_variation ELSE t.dn_basic_variation END),0)
+		FROM trel_character_x_character_trait x JOIN tfix_character_trait t ON t.id_character_trait=x.fi_character_trait
+		WHERE x.fi_character=? AND x.db_momentarily_forgotten=0 AND (x.fi_character_trait=? OR t.fi_opposite_trait=?)`, id, trait, trait).Scan(&matches, &variation)
+	if matches > 1 {
+		return 0, fmt.Errorf("unresolved trait #%d order for character #%d", trait, id)
+	}
+	return 3 + variation, err
 }
 
 // mstd_character.Attribute_Effect_Factor, medium=3, maximum=10000.

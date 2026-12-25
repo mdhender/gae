@@ -21,7 +21,7 @@ func TestUpgradeTaskStore(t *testing.T) {
 		DROP TABLE trel_race_x_terrain_type; DROP TABLE tkey_soldier_type; DROP TABLE tkey_rural_pop_group; DROP TABLE tkey_urban_pop_group;
 		DROP TABLE tfix_character_trait; DROP TABLE trel_character_x_character_trait; DROP TABLE tfix_special_ability; DROP TABLE trel_character_x_special_ability;
 		DROP TABLE trel_race_x_special_ability; DROP TABLE trel_character_x_mutation; DROP TABLE trel_mutation_x_special_ability;
-		DROP TABLE tkey_item; DROP TABLE trel_character_x_item; DROP TABLE trel_group_x_item;
+		DROP TABLE tkey_mutation; DROP TABLE tkey_item; DROP TABLE trel_character_x_item; DROP TABLE trel_group_x_item;
 		DROP TABLE tdta_organizational_threads; DROP TABLE trel_soldier_unit_x_ailment; DROP TABLE trel_character_x_ailment;
 		DROP TABLE tfix_ailment; DROP TABLE tkey_soldier_unit; DROP TABLE tkey_group; DROP TABLE tkey_character;
 		DROP TABLE tfix_Kontobewegungstyp; DROP TABLE tdta_Kontobewegungsarchiv;

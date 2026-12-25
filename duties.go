@@ -88,6 +88,10 @@ type location struct{ kind, id, x, y int64 }
 // Location_Of_Until calls Location_Of with warnings disabled. A missing
 // record returns the empty object. Map and plane are terminal, not areas.
 func (d *simulationCycle) orderLocation(kind, id int) (location, error) {
+	return d.locationUntil(kind, id, false)
+}
+
+func (d *simulationCycle) locationUntil(kind, id int, supply bool) (location, error) {
 	var world, x, y, group, habitation, building, dungeon, estate sql.NullInt64
 	var err error
 	switch kind {
@@ -136,6 +140,14 @@ func (d *simulationCycle) orderLocation(kind, id int) (location, error) {
 	}
 	if err == nil && world.Int64 <= 0 && habitation.Int64 <= 0 && building.Int64 <= 0 && dungeon.Int64 > 0 {
 		err = d.DB.QueryRow(`SELECT fi_map,fi_x_coord,fi_y_coord,fi_habitation,fi_building FROM tkey_dungeon WHERE id_dungeon=?`, dungeon.Int64).Scan(&world, &x, &y, &habitation, &building)
+	}
+	if supply && err == nil && world.Int64 <= 0 {
+		if habitation.Int64 > 0 {
+			return location{kind: 13, id: habitation.Int64}, nil
+		}
+		if building.Int64 > 0 {
+			return location{kind: 5, id: building.Int64}, nil
+		}
 	}
 	if err == nil && world.Int64 <= 0 && habitation.Int64 <= 0 && building.Int64 > 0 {
 		err = d.DB.QueryRow(`SELECT fi_map,fi_x_coord,fi_y_coord,fi_habitation,fi_estate FROM tkey_building WHERE id_building=?`, building.Int64).Scan(&world, &x, &y, &habitation, &estate)

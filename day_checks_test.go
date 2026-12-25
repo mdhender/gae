@@ -26,7 +26,7 @@ const dayWorld = `INSERT INTO tkey_plane(id_plane) VALUES(1);
 	VALUES(5,12,1,4,0.25,0.5,NULL,10,20),(6,13,1,4,0.1,0.2,0,10,20);
 	INSERT INTO tfix_ailment(id_ailment,dn_constitution_factor) VALUES(1,0.5);
 	INSERT INTO trel_soldier_unit_x_ailment(fi_soldier_unit,fi_ailment) VALUES(5,1);
-	INSERT INTO tkey_item VALUES(1,1);
+	INSERT INTO tkey_item(id_item,db_edible) VALUES(1,1);
 	INSERT INTO trel_group_x_item VALUES(12,1,4,0.5,1);
 	INSERT INTO tkey_character(id_character,cf_ordering_game,cf_physical_game,fi_body_map,fi_people,fi_race,dd_current_health,dd_current_freshness,dn_time_left,fi_travel_equipment)
 	VALUES(7,7,7,2,11,1,0.5,0.25,-0.5,9),(8,8,7,2,11,2,0.4,0.25,0.25,3),(9,7,7,2,11,1,0,0.25,0,4);
