@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from baseline import ROOT, catalog, write
-from tools import sql2000
+from tools import sql2000, triggers
 
 WORK = Path('.amp/in/schema')
 OUTPUT = Path('reference/schemas')
@@ -178,7 +178,7 @@ def main():
     flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libmdb'], text=True)
     subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', 'tools/jet_schema.c', *shlex.split(flags),
                     '-o', WORK / 'jet'], check=True)
-    manifest, rows = [], defaultdict(list)
+    manifest, rows, definitions = [], defaultdict(list), {}
     for label, location in ARCHIVES.items():
         archive, member = location.split('!')
         with zipfile.ZipFile(Path('../channing') / archive) as z:
@@ -193,7 +193,8 @@ def main():
             path.write_bytes(data)
             prefix, result = 'jet', jet(path)
         elif member.endswith('.BAK'):
-            prefix, result = 'sql', sql2000.extract(data)
+            prefix = 'sql'
+            *result, definitions[label] = sql2000.extract(data)
         else:
             prefix, result = 'mysql', mysql(data)
         manifest.append((label, location, timestamp, digest, len({r[0] for r in result[0]}), len(result[0])))
@@ -201,6 +202,11 @@ def main():
             rows[key].extend((label, *record) for record in records)
         del data
     compare(rows)
+    catalog_rows, effects = triggers.inventory(rows, definitions)
+    write('sql-triggers.tsv', 'table event trigger steps definition_change status_2005 status_2008',
+          catalog_rows, OUTPUT)
+    write('sql-trigger-effects.tsv', 'table event trigger step update_of action columns target target_columns error fk_2005 fk_2008',
+          effects, OUTPUT)
     for key, header in HEADERS.items():
         write(key+'.tsv', 'snapshot '+header, rows[key], OUTPUT)
     write('snapshots.tsv', 'snapshot member zip_timestamp sha256 tables fields', manifest, OUTPUT)

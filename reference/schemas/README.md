@@ -40,7 +40,7 @@ The [setup importer](../2008-02-06/vba/morg_download_setups.txt#L2272) writes `r
 The 2005 column has default `(1)` and references `tfix_creation_origin.id_creation_origin`.
 Preserve the field when tracing the importer.
 Do not assume the older default or foreign key applied in February.
-Five shared trigger names also have different definition hashes; a text difference alone does not establish a behavioral difference.
+Five trigger definitions have different hashes, but [all 707 trigger bodies agree](triggers.md) after trimming outer whitespace.
 
 To resolve the building discrepancy, capture the linked field list and import one setup that creates one building on a known February installation.
 Record the assigned value, any DAO/ODBC error and the persisted row or rollback.
@@ -64,6 +64,7 @@ A dash marks an absent or inapplicable value; it does not establish `False`, `Nu
 | [Jet columns](jet-columns.tsv), [indexes](jet-indexes.tsv), [relations](jet-relations.tsv) | One-based fields, libmdb sizes and escaped properties, index flags and directions, zero-based relationship positions. `RmtInfoLong` supplies the ODBC type, width and scale as three little-endian 16-bit values per field. Width is driver metadata, not storage bytes. Four mail account defaults are withheld. |
 | [SQL columns](sql-columns.tsv), [indexes](sql-indexes.tsv), [relations](sql-relations.tsv) | Native column IDs, storage bytes, precision, scale, raw status fields, default object names, index columns and one-based foreign key positions. Column IDs can have gaps. |
 | [SQL constraints](sql-constraints.tsv) | Checks (`C`), defaults (`D`) and triggers (`TR`). Hashes cover concatenated `syscomments` bytes. Only checks and defaults include expression text. |
+| [SQL triggers](sql-triggers.tsv), [ordered effects](sql-trigger-effects.tsv) | Events, definition differences, catalog status, update guards, joins, writes, rollback errors and matching foreign keys in each world backup. |
 | [MySQL columns](mysql-columns.tsv), [keys](mysql-keys.tsv) | Field definitions, storage engines, keys and constraints from dump DDL. No inserts or current counters. |
 
 [Differences](differences.tsv) compares names case-insensitively and checks shared field order.

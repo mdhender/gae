@@ -87,6 +87,7 @@ def records(data):
 
 def extract(data):
     names, tables, columns = {}, {}, {}
+    status = {}
     children, indexes, relations = [], [], []
     texts = defaultdict(dict)
     for obj, row, values in records(data):
@@ -99,6 +100,7 @@ def extract(data):
                 tables[key] = names[key]
             elif kind in ('TR', 'C', 'D', 'F', 'PK', 'UQ'):
                 children.append((key, kind, u32(row, 28)))
+                status[key] = u32(row, 16)
         elif obj == 3 and key in tables:
             col = u16(row, 16)
             require((key, col) not in columns, 'duplicate column ID')
@@ -131,7 +133,7 @@ def extract(data):
         require(parts and sorted(parts) == list(range(1, len(parts)+1)), f'missing definition {names[key]}')
         return b''.join(parts[i] for i in sorted(parts))
 
-    fields, keys, fks, constraints = [], [], [], []
+    fields, keys, fks, constraints, triggers = [], [], [], [], []
     for (table, ordinal), (name, kind, length, prec, scale, state, flags, default) in columns.items():
         fields.append((tables[table], ordinal, name, kind, length, prec, scale, state, flags,
                        names[default] if default else ''))
@@ -148,4 +150,7 @@ def extract(data):
             text = definition(key)
             constraints.append((tables[table], kind, names[key], sha256(text).hexdigest(),
                                 text.decode('utf-16le') if kind != 'TR' else ''))
-    return fields, keys, fks, constraints
+            if kind == 'TR':
+                # These generated definitions use single-byte Western European text.
+                triggers.append((tables[table], names[key], status[key], text.decode('cp1252')))
+    return fields, keys, fks, constraints, triggers
