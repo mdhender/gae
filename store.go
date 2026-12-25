@@ -27,10 +27,10 @@ func initializeStore(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 15 {
+	if version == 16 {
 		return nil
 	}
-	if version < 0 || version > 15 {
+	if version < 0 || version > 16 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	// Version zero includes the original two-column game table.
@@ -399,9 +399,29 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`ALTER TABLE tkey_Adressen ADD COLUMN fi_Land INTEGER DEFAULT 0;
-	CREATE TABLE tfix_Laender(id_land INTEGER PRIMARY KEY, ds_land_name TEXT, ds_land_name_german TEXT, ds_date_format TEXT DEFAULT 'yyyy-mm-dd') STRICT;
-	PRAGMA user_version = 15;`)
+	if version < 15 {
+		_, err = tx.Exec(`ALTER TABLE tkey_Adressen ADD COLUMN fi_Land INTEGER DEFAULT 0;
+	CREATE TABLE tfix_Laender(id_land INTEGER PRIMARY KEY, ds_land_name TEXT, ds_land_name_german TEXT, ds_date_format TEXT DEFAULT 'yyyy-mm-dd') STRICT;`)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`CREATE TABLE tdta_simulation_process(
+		id_simulation_process INTEGER PRIMARY KEY AUTOINCREMENT, db_being_executed INTEGER NOT NULL DEFAULT 0,
+		db_finished INTEGER NOT NULL DEFAULT 0 CHECK(db_finished=0 OR db_being_executed<>0)
+	) STRICT;
+	ALTER TABLE tkey_character ADD COLUMN fi_soul_x_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_character ADD COLUMN fi_soul_y_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_urban_pop_group ADD COLUMN fi_habitation INTEGER DEFAULT 0;
+	ALTER TABLE tkey_habitation ADD COLUMN fi_x_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_habitation ADD COLUMN fi_y_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_estate ADD COLUMN fi_x_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_estate ADD COLUMN fi_y_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_building ADD COLUMN fi_x_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_building ADD COLUMN fi_y_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_dungeon ADD COLUMN fi_x_coord INTEGER DEFAULT 0;
+	ALTER TABLE tkey_dungeon ADD COLUMN fi_y_coord INTEGER DEFAULT 0;
+	PRAGMA user_version = 16;`)
 	if err != nil {
 		return err
 	}

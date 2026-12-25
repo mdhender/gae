@@ -12,7 +12,7 @@ import (
 
 // Get_Current_Orders_Report for orders without an acting object. Create_Report
 // inserts position zero; the order link precedes the position update.
-func (c *serialOrders) executionReport(o queuedOrder, id, kind int) (int, error) {
+func (c *orderSet) executionReport(o queuedOrder, id, kind int) (int, error) {
 	if id == 0 {
 		var font sql.NullBool
 		err := c.DB.QueryRow(`SELECT db_use_non_proportional_font<>0 FROM tfix_report_type WHERE id_report_type=?`, kind).Scan(&font)
@@ -34,7 +34,7 @@ func (c *serialOrders) executionReport(o queuedOrder, id, kind int) (int, error)
 			return 0, err
 		}
 		// Requery_Orders_To_Be_Executed runs before saving this order's result.
-		c.rows, err = c.executableOrders(false)
+		c.rows, err = c.executableOrders(false, c.process)
 		if err != nil {
 			return 0, err
 		}

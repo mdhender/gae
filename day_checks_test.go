@@ -21,7 +21,7 @@ const dayWorld = `INSERT INTO tkey_plane(id_plane) VALUES(1);
 	INSERT INTO tkey_group(id_group,cf_ordering_game,cf_physical_game,fi_map) VALUES(12,7,7,2),(13,7,7,3);
 	INSERT INTO tkey_soldier_type(id_soldier_type) VALUES(1);
 	INSERT INTO tkey_rural_pop_group VALUES(10,11);
-	INSERT INTO tkey_urban_pop_group VALUES(20,22);
+	INSERT INTO tkey_urban_pop_group(id_urban_pop_group,fi_people) VALUES(20,22);
 	INSERT INTO tkey_soldier_unit(id_soldier_unit,fi_group,fi_soldier_type,dl_amount,dn_freshness,dn_unwounded,dn_time_left,fi_origin_rural_pop_group,fi_origin_urban_pop_group)
 	VALUES(5,12,1,4,0.25,0.5,NULL,10,20),(6,13,1,4,0.1,0.2,0,10,20);
 	INSERT INTO tfix_ailment(id_ailment,dn_constitution_factor) VALUES(1,0.5);
@@ -44,7 +44,7 @@ func TestDutyTime(t *testing.T) {
 		UPDATE tkey_character SET fi_soul_in_group=14;
 		INSERT INTO tkey_character(id_character,cf_physical_game,fi_body_map,db_separated_soul,fi_soul_in_group,dn_time_left)
 		VALUES(10,7,3,1,14,1),(11,7,2,1,13,1),(12,7,2,0,99,1),(13,7,2,0,14,NULL);
-		INSERT INTO tkey_estate VALUES(20,2);
+		INSERT INTO tkey_estate(id_estate,fi_map) VALUES(20,2);
 		INSERT INTO tkey_building(id_building,fi_estate) VALUES(21,20);
 		INSERT INTO tkey_dungeon(id_dungeon,fi_building) VALUES(22,21);
 		INSERT INTO tkey_character(id_character,cf_physical_game,fi_dungeon,fi_soul_in_group) VALUES(14,7,22,99);`, "StartTurn(7,42,Max,13,other)\rFinishTurn()")

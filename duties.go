@@ -66,50 +66,92 @@ func (d *simulationCycle) subtractDutyTime() error {
 // Game_Of follows Location_Of_Until(..., gci_MAP) with location warnings
 // disabled. The soul group used for billing need not be the actual location.
 func (d *simulationCycle) dutyGame(id int, soldier bool) (int16, error) {
-	var world, group, habitation, building, dungeon, estate sql.NullInt64
-	var err error
+	kind := 6
 	if soldier {
+		kind = 25
+	}
+	location, err := d.orderLocation(kind, id)
+	if err != nil {
+		return 0, err
+	}
+	var game sql.NullInt16
+	// Game_Of uses the returned ID even if a self-parent stopped the search.
+	err = d.DB.QueryRow(`SELECT fi_game FROM tkey_map WHERE id_map=?`, location.id).Scan(&game)
+	if err == sql.ErrNoRows || err == nil && !game.Valid {
+		return 0, d.warn("mstd_game_object: Game_Of", "Invalid use of Null", 94)
+	}
+	return game.Int16, err
+}
+
+type location struct{ kind, id, x, y int64 }
+
+// Location_Of_Until calls Location_Of with warnings disabled. A missing
+// record returns the empty object. Map and plane are terminal, not areas.
+func (d *simulationCycle) orderLocation(kind, id int) (location, error) {
+	var world, x, y, group, habitation, building, dungeon, estate sql.NullInt64
+	var err error
+	switch kind {
+	case 4, 15, 18: // Cached GOBs have no second or third ID.
+		return location{kind: int64(kind), id: int64(id)}, nil
+	case 5:
+		building.Int64 = int64(id)
+	case 8:
+		dungeon.Int64 = int64(id)
+	case 10, 24: // A rural population group shares its estate's ID.
+		estate.Int64 = int64(id)
+	case 12:
+		group.Int64 = int64(id)
+	case 13:
+		habitation.Int64 = int64(id)
+	case 29:
+		err = d.DB.QueryRow(`SELECT fi_habitation FROM tkey_urban_pop_group WHERE id_urban_pop_group=?`, id).Scan(&habitation)
+	case 25:
 		err = d.DB.QueryRow(`SELECT fi_group FROM tkey_soldier_unit WHERE id_soldier_unit=?`, id).Scan(&group)
-	} else {
+	case 6:
 		err = d.DB.QueryRow(`SELECT CASE WHEN db_separated_soul THEN fi_soul_map ELSE fi_body_map END,
+		CASE WHEN db_separated_soul THEN fi_soul_x_coord ELSE fi_body_x_coord END,
+		CASE WHEN db_separated_soul THEN fi_soul_y_coord ELSE fi_body_y_coord END,
 		CASE WHEN db_separated_soul THEN fi_soul_in_habitation ELSE fi_habitation END,
 		CASE WHEN db_separated_soul THEN fi_soul_in_building ELSE fi_building END,
 		CASE WHEN db_separated_soul THEN fi_soul_in_dungeon ELSE fi_dungeon END,
 		CASE WHEN db_separated_soul THEN fi_soul_in_group ELSE fi_group END FROM tkey_character WHERE id_character=?`, id).
-			Scan(&world, &habitation, &building, &dungeon, &group)
+			Scan(&world, &x, &y, &habitation, &building, &dungeon, &group)
 	}
 	seen := make(map[int64]bool)
 	for err == nil && world.Int64 <= 0 && habitation.Int64 <= 0 && building.Int64 <= 0 && dungeon.Int64 <= 0 && group.Int64 > 0 {
 		if seen[group.Int64] {
-			return 0, fmt.Errorf("unresolved location cycle at group #%d", group.Int64)
+			return location{}, fmt.Errorf("unresolved location cycle at group #%d", group.Int64)
 		}
 		seen[group.Int64] = true
-		err = d.DB.QueryRow(`SELECT fi_parent_group,fi_map,fi_habitation,fi_building,fi_dungeon FROM tkey_group WHERE id_group=?`, group.Int64).
-			Scan(&group, &world, &habitation, &building, &dungeon)
+		current := group.Int64
+		err = d.DB.QueryRow(`SELECT fi_parent_group,fi_map,fi_x_coord,fi_y_coord,fi_habitation,fi_building,fi_dungeon FROM tkey_group WHERE id_group=?`, current).
+			Scan(&group, &world, &x, &y, &habitation, &building, &dungeon)
+		if err == nil && group.Int64 == current {
+			// Is_Same_GObject stops the search on the group itself.
+			return location{kind: 12, id: current}, nil
+		}
 		if group.Int64 > 0 {
 			world, habitation, building, dungeon = sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}
 		}
 	}
 	if err == nil && world.Int64 <= 0 && habitation.Int64 <= 0 && building.Int64 <= 0 && dungeon.Int64 > 0 {
-		err = d.DB.QueryRow(`SELECT fi_map,fi_habitation,fi_building FROM tkey_dungeon WHERE id_dungeon=?`, dungeon.Int64).Scan(&world, &habitation, &building)
+		err = d.DB.QueryRow(`SELECT fi_map,fi_x_coord,fi_y_coord,fi_habitation,fi_building FROM tkey_dungeon WHERE id_dungeon=?`, dungeon.Int64).Scan(&world, &x, &y, &habitation, &building)
 	}
 	if err == nil && world.Int64 <= 0 && habitation.Int64 <= 0 && building.Int64 > 0 {
-		err = d.DB.QueryRow(`SELECT fi_map,fi_habitation,fi_estate FROM tkey_building WHERE id_building=?`, building.Int64).Scan(&world, &habitation, &estate)
+		err = d.DB.QueryRow(`SELECT fi_map,fi_x_coord,fi_y_coord,fi_habitation,fi_estate FROM tkey_building WHERE id_building=?`, building.Int64).Scan(&world, &x, &y, &habitation, &estate)
 	}
 	if err == nil && world.Int64 <= 0 {
 		if habitation.Int64 > 0 {
-			err = d.DB.QueryRow(`SELECT fi_map FROM tkey_habitation WHERE id_habitation=?`, habitation.Int64).Scan(&world)
+			err = d.DB.QueryRow(`SELECT fi_map,fi_x_coord,fi_y_coord FROM tkey_habitation WHERE id_habitation=?`, habitation.Int64).Scan(&world, &x, &y)
 		} else if estate.Int64 > 0 {
-			err = d.DB.QueryRow(`SELECT fi_map FROM tkey_estate WHERE id_estate=?`, estate.Int64).Scan(&world)
+			err = d.DB.QueryRow(`SELECT fi_map,fi_x_coord,fi_y_coord FROM tkey_estate WHERE id_estate=?`, estate.Int64).Scan(&world, &x, &y)
 		}
 	}
-	if err != nil && err != sql.ErrNoRows {
-		return 0, err
+	if err == sql.ErrNoRows || err == nil && world.Int64 <= 0 {
+		return location{}, nil
 	}
-	var game sql.NullInt16
-	err = d.DB.QueryRow(`SELECT fi_game FROM tkey_map WHERE id_map=?`, max(0, world.Int64)).Scan(&game)
-	if err == sql.ErrNoRows || err == nil && !game.Valid {
-		return 0, d.warn("mstd_game_object: Game_Of", "Invalid use of Null", 94)
+	if err == nil && (!x.Valid || !y.Valid) {
+		return location{}, fmt.Errorf("unresolved Null coordinates for object %d:%d", kind, id)
 	}
-	return game.Int16, err
+	return location{4, world.Int64, x.Int64, y.Int64}, err
 }
