@@ -107,6 +107,7 @@ HEADERS = {
     'sql-indexes': 'table index primary unique status ordered_columns',
     'sql-relations': 'table constraint position column parent parent_column',
     'sql-constraints': 'table kind object definition_sha256 expression',
+    'sql-enforcement': 'table kind object status enabled trigger_steps',
     'mysql-columns': 'table ordinal column definition engine',
     'mysql-keys': 'table definition',
 }
@@ -202,7 +203,11 @@ def main():
             rows[key].extend((label, *record) for record in records)
         del data
     compare(rows)
-    catalog_rows, effects = triggers.inventory(rows, definitions)
+    catalog_rows, effects, fk_steps = triggers.inventory(rows, definitions)
+    rows['sql-enforcement'] = [
+        (snapshot, table, kind, name, status, enabled, ','.join(sorted(fk_steps.get((snapshot, name), ()))))
+        for snapshot, table, kind, name, status, enabled in rows['sql-enforcement']
+    ]
     write('sql-triggers.tsv', 'table event trigger steps definition_change status_2005 status_2008',
           catalog_rows, OUTPUT)
     write('sql-trigger-effects.tsv', 'table event trigger step update_of action columns target target_columns error fk_2005 fk_2008',

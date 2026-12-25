@@ -133,7 +133,10 @@ def extract(data):
         require(parts and sorted(parts) == list(range(1, len(parts)+1)), f'missing definition {names[key]}')
         return b''.join(parts[i] for i in sorted(parts))
 
-    fields, keys, fks, constraints, triggers = [], [], [], [], []
+    # Verify the FK mask against the system view shipped in each backup.
+    view, = [key for key, name in names.items() if name == 'sysconstraints']
+    require(b'(status & 256)!=0\t-- CNST_DISABLE' in definition(view), 'unexpected sysconstraints view')
+    fields, keys, fks, constraints, enforcement, triggers = [], [], [], [], [], []
     for (table, ordinal), (name, kind, length, prec, scale, state, flags, default) in columns.items():
         fields.append((tables[table], ordinal, name, kind, length, prec, scale, state, flags,
                        names[default] if default else ''))
@@ -146,6 +149,11 @@ def extract(data):
             fks.append((tables[table], names[key], n, columns[table, src][0],
                         tables[parent], columns[parent, dst][0]))
     for key, kind, table in children:
+        if kind in ('F', 'TR'):
+            # SQL 2000 uses different bits by object type. See reference/schemas/triggers.md.
+            disabled = 0x100 if kind == 'F' else 0x800
+            enforcement.append((tables[table], kind, names[key], hex(status[key]),
+                                int(not (status[key] & disabled))))
         if kind in ('C', 'D', 'TR'):
             text = definition(key)
             constraints.append((tables[table], kind, names[key], sha256(text).hexdigest(),
@@ -153,4 +161,4 @@ def extract(data):
             if kind == 'TR':
                 # These generated definitions use single-byte Western European text.
                 triggers.append((tables[table], names[key], status[key], text.decode('cp1252')))
-    return fields, keys, fks, constraints, triggers
+    return fields, keys, fks, constraints, enforcement, triggers

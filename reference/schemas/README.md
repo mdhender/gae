@@ -3,6 +3,7 @@
 Use the **June 2008 SeaJay** catalog for administration tables and the **February engine's cached Myr_NM1 links** for the world tables visible to VBA.
 Neither world backup matches the engine exactly.
 These are offline catalog findings.
+Both world catalogs indicate [all 707 triggers were enabled, but most native foreign keys were disabled](triggers.md#which-objects-were-enabled).
 No reference run has established which server constraints, triggers or data were active in February.
 
 [Coverage](coverage.tsv) maps all 509 non-system tables in the [engine inventory](../2008-02-06/objects.tsv) to field definitions.
@@ -65,6 +66,7 @@ A dash marks an absent or inapplicable value; it does not establish `False`, `Nu
 | [SQL columns](sql-columns.tsv), [indexes](sql-indexes.tsv), [relations](sql-relations.tsv) | Native column IDs, storage bytes, precision, scale, raw status fields, default object names, index columns and one-based foreign key positions. Column IDs can have gaps. |
 | [SQL constraints](sql-constraints.tsv) | Checks (`C`), defaults (`D`) and triggers (`TR`). Hashes cover concatenated `syscomments` bytes. Only checks and defaults include expression text. |
 | [SQL triggers](sql-triggers.tsv), [ordered effects](sql-trigger-effects.tsv) | Events, definition differences, catalog status, update guards, joins, writes, rollback errors and matching foreign keys in each world backup. |
+| [SQL enforcement](sql-enforcement.tsv) | One row per trigger or foreign key per backup, with raw status, inferred enabled state and matching trigger steps for each key. |
 | [MySQL columns](mysql-columns.tsv), [keys](mysql-keys.tsv) | Field definitions, storage engines, keys and constraints from dump DDL. No inserts or current counters. |
 
 [Differences](differences.tsv) compares names case-insensitively and checks shared field order.

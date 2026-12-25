@@ -72,6 +72,7 @@ def inventory(rows, definitions):
         keys[s, child, parent, frozenset(pairs)].append(fk)
 
     triggers, effects = [], []
+    fk_steps = defaultdict(list)
     for (table, name), (status, text) in new.items():
         previous, original = old[table, name]
         event, steps = parse(table, name, text)
@@ -92,7 +93,9 @@ def inventory(rows, definitions):
                     key = s, table, target, frozenset(pairs)
                 else:
                     key = s, target, table, frozenset(zip(dst, src))
+                for fk in keys[key]:
+                    fk_steps[s, fk].append(f'{name}:{ordinal}')
                 matches.append(','.join(sorted(keys[key])))
             effects.append((table, event, name, ordinal, ','.join(guards), action, ','.join(src),
                             target, ','.join(dst), code, *matches))
-    return triggers, effects
+    return triggers, effects, fk_steps
