@@ -1,0 +1,2330 @@
+Attribute VB_Name = "morg_player_order_execution"
+'------------------------------------------------------------------------
+'
+' MODULE: morg_player_order_execution
+'
+' PURPOSE: contains all the functions necessary for the execution of
+'          the player orders
+'
+' HISTORY: 11.12.1996 Channing - created
+'          22.06.2000 Alexis - Execute_orders_main
+'          23.06.2000 Alexis - Execute_Single_Order
+'          24.06.2000 Alexis - created Is_Orders_Conditional_OK
+'          12.07.2000 Alexis - debugged
+'          15.07.2000 Alexis - Execute_Parallel_Orders, Execute_Parallel_Orders_Main
+'          18.07.2000 Alexis - did first debugging
+'          24.07.2000 Alexis - some more debugging
+'          01.08.2000 Alexis - some more debugging, b_stop_executing_parallel_orders
+'          03.08.2000 Channing - changed Execute_Parallel_Orders_Main
+'          04.08.2000 Channing - inserted use of new fi_game field in Execute_Orders_Main
+'          04.08.2000 Alexis - extended Preparation_Days_Over
+'          07.08.2000 Alexis - renamed and rewrote Set_GOBs_Time_Left to Reduce_GOBs_Time_Left, did Execute_Single_Order, Check_Parameters_Correctness
+'          09.08.2000 Channing - orders go into parallel process only if they have an executor
+'          11.08.2000 Alexis - created Create_User_Error_Description
+'          13.08.2000 Channing - removed Create_User_Error_Description
+'          14.08.2000 Alexis - moved in here GOB_By_Name and subs
+'          15.08.2000 Alexis - Reduce_GOBs_Time_Left
+'          16.08.2000 Alexis - rewrote code of GOB_By_Name and subs for use with levenstein distance, improved Preparation_Days_Over
+'          17.08.2000 Alexis - created Check_Earlimost_Order_Date
+'          22.08.2000 Alexis - improved Execute_Orders_SQL_string
+'          29.08.2000 Alexis - created Is_GOB_Available
+'          14.11.2000 Alexis - moved Reduce_GOBs_Time_Left and Get_GOBs_Time_Left to mstd_game_object
+'          12.12.2000 Alexis - debugged Is_GOB_Available
+'          12.03.2001 Alexis - changed some minor lines
+'
+'------------------------------------------------------------------------
+
+Option Compare Database
+Option Explicit
+
+' check out lines starting wih 'ERR?
+
+Const ci_DEFAULT_FIRST_RUNTIME_PARAMETER = 4
+
+' each (serial) order given has a certain minimum probability of being executed either before
+' or after the execution of the parallel orders
+Const cd_MINIMUM_PROBABILITY_OF_BEING_IN_EACH_HALF = 0.1
+
+' if no conditional line is given for the order, or the syntax is wrong, use this value
+Const cb_DEFAULT_RESULT_ORDERS_CONDITION_LINE = True
+
+' separates the gob-type descriptor from the gob name or id in the player's orders
+Const cs_GOB_TYPE_AND_NAME_SEPARATOR = "#"
+
+' REAL time for slave proccesses to wait in seconds
+Const cn_SLAVE_PROCESSES_WAITING_TIME_BETWEEN_CHECKS = 60
+
+' used in GOB_by_Name to determine if a name is far too wrong
+Const cl_MAXIMUM_ERROR_LEVEL_ALLOWED_IN_NAME_RECOGNITION = 4
+
+' the record in tdta_order_to_be_executed that is currently being executed
+Dim rs_order_being_executed As DAO.Recordset
+
+' used to interrupt/abort the execution of order for secondary parallel processes
+Dim b_stop_executing_parallel_orders As Boolean
+
+
+Global Const gcl_TIME_INTERVAL = 1001  ' use as special vbDate/vbDouble
+
+
+Private Type Positions_Execution_Type
+  l_position As Long                     ' positions which have orders for this day
+  l_mark As Long                         ' counter on which order records this position has its last order executed
+  
+  l_number_of_order As Long
+    l_number_of_high_priority_jobs As Long  ' number of serial orders which are to be executed in the
+                                            ' first half of orders
+  l_middle As Long
+  l_orders_done As Long
+  
+  l_order As Long                         ' use to shuffle field
+End Type
+
+Private Type Thread                       ' used to create parallel threads of orders
+  gob_area As Game_Object
+  id_thread As Long
+End Type
+
+Private Type Game_Object_Search_Record
+  gob As Game_Object
+  position As Long
+  err As Long
+End Type
+
+' ---- text ids ---
+Const cl_TEXT_BIG_BANG_MULTI_DAY_ORDER_STARTED = 67
+Const cl_TEXT_TEACHER_IS_NOT_AVAILABLE_YET = 70               ' date, name
+Const cl_TEXT_PUPIL_IS_NOT_AVAILABLE_YET = 71                 ' date, name
+Const cl_TEXT_GOB_STILL_IN_DUNGEON = 72                       ' date, name
+Const cl_TEXT_ORDER_RESULTED_IN_USER_ERROR = 90               ' date, order description
+'*****************************************************************************
+' name: <Set_Game_Simulation_Status>
+'
+' in: <l_game>
+'     <i_status>
+'
+' purpose: updates the current progress of simulation to the database
+'
+' history:  14.07.2000 Alexis - created
+'           08.08.2000 Channing - now using DSave
+'
+'*****************************************************************************
+Public Sub Set_Game_Simulation_Status(l_game As Long, i_status As Integer)
+On Local Error GoTo Set_Game_Simulation_Status_Err
+  
+  If Not DSave("fi_simulation_status", "tkey_Mystic_Realms_game", i_status, "id_game=" & l_game) Then
+    Simulation_Warning "Game #" & l_game & " not found in tkey_Mystic_Realms_game", "morg_player_order_execution: Set_Game_Simulation_Status", , , err.Number
+  End If
+  
+Set_Game_Simulation_Status_Exit:
+  Exit Sub
+
+Set_Game_Simulation_Status_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Set_Game_Simulation_Status", , , err.Number
+  Resume Set_Game_Simulation_Status_Exit
+  
+End Sub
+'*****************************************************************************
+' name: <Execute_Single_Order>
+'
+' in: <rs_total_orders> contains the recordset of the order in the table tdta_order_to_be_executed
+'
+' purpose: executes this order
+'
+' history:  23.06.2000 Alexis - created
+'           12.07.2000 Alexis - debugged
+'           16.07.2000 Alexis - debugged
+'           24.07.2000 Alexis - debugged
+'           01.08.2000 Alexis - debugged
+'           06.08.2000 Channing - simplified
+'           07.08.2000 Alexis - moved error handling to myr_* functions
+'           08.08.2000 Alexis - debugged
+'           09.08.2000 Channing - simplified
+'           14.08.2000 Alexis - resets preparation days after done
+'           18.12.2000 Alexis - added additional error handling
+'           01.05.2001 Alexis - additional error for orders with no linked report
+'           31.07.2001 Alexis - additional output of order number
+'           22.08.2001 Alexis - inserted usage of field di_failures_no_time, saves fi_executing_game_object_*
+'
+'*****************************************************************************
+Private Sub Execute_Single_Order(rs_total_orders As DAO.Recordset)
+On Local Error GoTo Execute_Single_Order_Err
+
+Dim l_last_report As Long
+Dim rs_total_orders_edit As DAO.Recordset
+
+  ' init "global" values
+  gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE ' execute order
+  gl_Position_Being_Played = rs_total_orders!fi_position 'set global variable
+  gi_Players_Default_Map = QDLookup("fi_default_map", "tkey_Mystic_Realms_position", "id_position=" & gl_Position_Being_Played, 0)
+  If gi_Players_Default_Map = 0 Then
+    gi_Players_Default_Map = QDLookup("dy_default_map", "tkey_Mystic_Realms_game", "id_game=" & Current_Game(), 0)
+    If gi_Players_Default_Map = 0 Then
+      gi_Players_Default_Map = Current_Map
+    End If
+  End If
+  gs_Position_Language = Current_Players_Language(gl_Position_Being_Played)
+  gb_Order_Executed_OK = True 'default value
+  Set rs_order_being_executed = rs_total_orders
+  
+  Simulation_Remark "Now executing order #" & rs_total_orders!id_order_to_be_executed & " " & rs_total_orders!ds_order_line, "morg_player_order_execution: Execute_Single_Order"
+  
+  ' set default return value
+  gi_Order_Returned_Result = gci_EXE_SYSTEM_ERROR
+  gi_Order_Returned_Error_Code = gci_EXE_USER_ERROR_OTHER_OR_NO_ERROR
+  gob_Order_Returned_Executor = Empty_Game_Object
+  
+  ' evaluate order
+  Evaluate_Player_Order rs_total_orders!ds_order_line
+  
+  DoEvents
+  If gi_Order_Returned_Result = gci_EXE_USER_ERROR Then
+    DoEvents
+  End If
+  
+  ' was there a system error?
+  If Not gb_Order_Executed_OK Then gi_Order_Returned_Result = gci_EXE_SYSTEM_ERROR
+  ' check if function returned a valid result
+  If Not Value_In_Set(gi_Order_Returned_Result, gci_EXE_SYSTEM_ERROR, gci_EXE_USER_ERROR, gci_EXE_REVOKED, gci_EXE_BEGUN_BUT_NOT_FINISHED, gci_EXE_FINISHED_UNSUCCESSFUL, gci_EXE_FINISHED_HALF_SUCCESSFUL, gci_EXE_FINISHED_SUCCESSFUL) Then
+    Simulation_Warning rs_total_orders!ds_order_line & " returned a value of " & gi_Order_Returned_Result, "morg_player_order_execution: Execute_Single_Order", , , err.Number
+    gi_Order_Returned_Result = gci_EXE_SYSTEM_ERROR
+  End If
+  
+  ' check wether a report was generated and linked to this order
+  If (gi_Order_Returned_Result <> gci_EXE_USER_ERROR) Or (gi_Order_Returned_Error_Code <> gci_EXE_USER_ERROR_NOT_ENOUGH_TIME) Then
+    If (Nz(rs_total_orders!fi_execution_report, 0) = 0) And (gi_Order_Returned_Result <> gci_EXE_BEGUN_BUT_NOT_FINISHED) Then
+      l_last_report = DMax("id_report", "tdta_report")
+      Simulation_Warning rs_total_orders!ds_order_line & " was not linked to a report. Maybe report #" & l_last_report & " should be used here?", "morg_player_order_execution: Execute_Single_Order", , , err.Number
+    End If
+  End If
+  
+  ' save the new result in the database
+  Set rs_total_orders_edit = Sim_DB.OpenRecordset("SELECT * FROM tdta_order_to_be_executed WHERE id_order_to_be_executed=" & rs_total_orders!id_order_to_be_executed, dbOpenDynaset, dbSeeChanges)
+  If rs_total_orders_edit.EOF Then
+    Simulation_Warning "Order to be executed #" & rs_total_orders!id_order_to_be_executed & " not found", "morg_player_order_execution: Execute_Single_Order"
+    Exit Sub
+  End If
+  rs_total_orders_edit.Edit
+  
+    ' save errors
+    If gi_Order_Returned_Result = gci_EXE_USER_ERROR Then
+      rs_total_orders_edit!fi_user_error_type = gi_Order_Returned_Error_Code
+      Select Case gi_Order_Returned_Error_Code
+        Case gci_EXE_USER_ERROR_NOT_ENOUGH_TIME
+          rs_total_orders_edit!di_failures_no_time = Nz(rs_total_orders_edit!di_failures_no_time, 0) + 1
+      End Select
+    End If
+  
+    ' save executing GOB
+    If Value_In_Set(gi_Order_Returned_Result, gci_EXE_USER_ERROR, gci_EXE_BEGUN_BUT_NOT_FINISHED, gci_EXE_FINISHED_UNSUCCESSFUL, gci_EXE_FINISHED_HALF_SUCCESSFUL, gci_EXE_FINISHED_SUCCESSFUL) Then
+      If GOB_Exists(gob_Order_Returned_Executor) Then
+        rs_total_orders_edit!fi_executing_game_object_type = gob_Order_Returned_Executor.type
+        rs_total_orders_edit!dl_executing_game_object_id = gob_Order_Returned_Executor.id
+      End If
+    End If
+  
+    ' reduce number of retries/repeats
+    Select Case gi_Order_Returned_Result
+      Case gci_EXE_USER_ERROR
+        ' reduce number of retries
+        rs_total_orders_edit!dl_retries_left = Value_In_Bounds(rs_total_orders_edit!dl_retries_left - 1, 0)
+        If gi_Order_Returned_Error_Code = gci_EXE_USER_ERROR_NOT_ENOUGH_TIME Then 'added by Channing on 03.12.2003
+          'leave always at least one retry if order failed due to lack of time
+          rs_total_orders_edit!dl_retries_left = Maximum(rs_total_orders_edit!dl_retries_left, 1)
+        End If
+      Case gci_EXE_FINISHED_HALF_SUCCESSFUL, gci_EXE_FINISHED_UNSUCCESSFUL, gci_EXE_FINISHED_SUCCESSFUL
+        ' reduce number of repeats
+        rs_total_orders_edit!dl_repeats_left = Value_In_Bounds(rs_total_orders_edit!dl_repeats_left - 1, 0)
+    End Select
+    
+    ' save the returned result - but leave unchanged if order failed due to lack of time
+    rs_total_orders_edit!fi_order_execution_status = gi_Order_Returned_Result
+    
+    ' reset number of preparation days done
+    If gi_Order_Returned_Result <> gci_EXE_BEGUN_BUT_NOT_FINISHED Then
+      rs_total_orders_edit!dd_no_of_preparation_days = 0
+    End If
+  
+  rs_total_orders_edit.Update
+  rs_total_orders_edit.Close
+  Set rs_total_orders_edit = Nothing
+
+  Set rs_order_being_executed = Nothing
+
+Execute_Single_Order_Exit:
+  Exit Sub
+
+Execute_Single_Order_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Execute_Single_Order", , , err.Number
+  Resume Execute_Single_Order_Exit
+  
+End Sub
+'*****************************************************************************
+' name: <Preparation_Days_Over>
+'
+' in: <d_days>             how much time the character has today;
+'                          *returns* total amount of time (plus preparation time) that was or is to be spent on this order
+'     <d_preparation_days> how many preparation days the character wants to spend
+'     <d_time>             *returns* a time stamp used to calculate how much time
+'     <gob_acting>         NOT USED - NEED TO REMOVE
+'     <gob_target>         NOT USED - NEED TO REMOVE
+'
+' out: a Boolean value, set to TRUE if the final number is reached
+'
+' purpose: accumulates time to the amount of preparation days until given number is reached.
+'          execution will/has to wait until that moment
+'
+' history:  03.08.2000 Alexis - created
+'           04.08.2000 Alexis - a text will be generated, if preparation started and will last
+'           14.08.2000 Alexis - implemented handling of negative time amounts
+'           16.08.2000 Alexis - improved report output
+'           14.03.2001 Alexis - debugged creating of report, but also set "b_create_report" permanently to "False"
+'           21.04.2001 Alexis - now the created report is saved to the order's record for further usage
+'           19.05.2001 Alexis - adapted function calls
+'           31.07.2001 Alexis - debugged
+'           03.10.2002 Channing - renamed parameters for easier understanding and removed old code
+'
+'*****************************************************************************
+Public Function Preparation_Days_Over(ByRef d_days As Double, ByVal d_preparation_days As Double, ByRef d_time As Double, gob_acting As Game_Object, gob_target As Game_Object) As Boolean
+On Local Error GoTo Preparation_Days_Over_Err
+  
+Dim d_only_this_day As Double
+Dim v_bookmark As Variant
+  
+  d_only_this_day = d_days
+  ' accumulate time
+  If d_days > 0 Then
+    d_days = rs_order_being_executed!dd_no_of_preparation_days + d_days 'accumulating time here!
+    ' save new number to database
+    Sim_DB.Execute "UPDATE tdta_order_to_be_executed SET dd_no_of_preparation_days=" & Str(d_days) & " WHERE id_order_to_be_executed=" & rs_order_being_executed!id_order_to_be_executed, dbFailOnError + dbSeeChanges
+    ' requery and return to correct focus
+    Requery_Orders_To_Be_Executed rs_order_being_executed
+  End If
+
+  Preparation_Days_Over = (d_days >= d_preparation_days)
+  
+  ' if time is not over reduce time used by the time used for preparation
+  If (Not Preparation_Days_Over) And (d_days > 0) Then
+    d_time = d_days + d_only_this_day
+  Else
+    d_time = d_only_this_day
+  End If
+
+Preparation_Days_Over_Exit:
+  Exit Function
+
+Preparation_Days_Over_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Preparation_Days_Over", , , err.Number
+  Resume Preparation_Days_Over_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Is_Orders_Conditional_OK>
+'
+' in: <rs>   the recordset to this order
+'
+' out: a Boolean value, set to TRUE if this order is allowed to be executed
+'
+' purpose: checks whether the conditional to this order is fulfilled or not
+'
+' history:  24.06.2000 Alexis - created
+'           24.07.2000 Alexis - debugged
+'           07.08.2000 Alexis - debugged
+'           09.08.2000 Channing - enabled use of default value through parameter
+'           10.08.2000 Alexis - debugged case of empty condition line
+'
+'*****************************************************************************
+Function Is_Orders_Conditional_OK(rs As DAO.Recordset) As Boolean
+On Local Error GoTo Is_Orders_Conditional_OK_Err
+
+  If Nz(rs!ds_condition_line, "") = "" Then
+    Is_Orders_Conditional_OK = cb_DEFAULT_RESULT_ORDERS_CONDITION_LINE
+    Exit Function
+  End If
+  
+  Dim b_conditional As Boolean
+
+  ' init "global" values
+  gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE ' execute order
+  gl_Position_Being_Played = rs!fi_position 'set global variable
+  Set rs_order_being_executed = rs
+  
+  b_conditional = Evaluate_Player_Order(rs!ds_condition_line, cb_DEFAULT_RESULT_ORDERS_CONDITION_LINE)
+
+Is_Orders_Conditional_OK_Exit:
+  Is_Orders_Conditional_OK = b_conditional
+  Exit Function
+
+Is_Orders_Conditional_OK_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Is_Orders_Conditional_OK", , , err.Number
+  Resume Is_Orders_Conditional_OK_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Shuffle_Positions>
+'
+' in: <positions()>     the array containing the positions
+'
+' purpose: shuffle positions in random order using straight selection as sorting algorithm
+'          (since this is a single routine and run time may make it neccessary, it is
+'           possible to implement heapsort or quicksort...)
+'
+' history:  12.07.2000 Alexis - created
+'
+'*****************************************************************************
+Private Sub Shuffle_Positions(positions() As Positions_Execution_Type)
+On Local Error GoTo Shuffle_Positions_Err
+  Dim position_swap As Positions_Execution_Type
+  Dim i As Integer
+  Dim l2 As Long
+  Dim i_mark As Integer
+  
+  For i = 1 To UBound(positions)
+    positions(i).l_order = Rnd * 10000
+  Next
+  For i = 1 To UBound(positions) - 1
+    i_mark = i
+    For l2 = i + 1 To UBound(positions)
+      If positions(l2).l_order < positions(i_mark).l_order Then i_mark = l2
+    Next
+    position_swap = positions(i): positions(i) = positions(i_mark): positions(i_mark) = position_swap
+  Next
+
+Shuffle_Positions_Exit:
+  Exit Sub
+
+Shuffle_Positions_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Shuffle_Positions", , , err.Number
+  Resume Shuffle_Positions_Exit
+  
+End Sub
+'*****************************************************************************
+' name: <Get_Acting_Positions>
+'
+' in: <rs_orders>         the array containing the orders
+'     <positions()>       all the positions
+'
+' purpose: extract all positions from the array of orders
+'
+' history:  12.07.2000 Alexis - created
+'
+'*****************************************************************************
+Private Sub Get_Acting_Positions(rs_orders As DAO.Recordset, positions() As Positions_Execution_Type)
+On Local Error GoTo Get_Acting_Positions_Err
+  Dim b_found As Boolean
+  Dim i As Integer
+  Dim l_pos As Long
+
+  ' get positions to work with
+  ReDim positions(0 To 0)
+  Do Until rs_orders.EOF
+    b_found = False
+    For i = 1 To UBound(positions)
+      b_found = (positions(i).l_position = rs_orders!fi_position)
+      If b_found Then
+        positions(i).l_number_of_order = positions(i).l_number_of_order + 1
+        l_pos = i
+        Exit For
+      End If
+    Next
+    If Not b_found Then ' add position, if not already saved
+      l_pos = UBound(positions) + 1
+      ReDim Preserve positions(0 To l_pos)
+      positions(l_pos).l_position = rs_orders!fi_position
+      positions(l_pos).l_number_of_order = 1
+      positions(l_pos).l_number_of_high_priority_jobs = 0
+    End If
+    If rs_orders!di_execution_priority > 0 Then
+      positions(l_pos).l_number_of_high_priority_jobs = positions(l_pos).l_number_of_high_priority_jobs + 1
+    End If
+    rs_orders.MoveNext
+  Loop
+  rs_orders.MoveFirst
+
+  ' init counters, &c
+  For i = 1 To UBound(positions)
+    positions(i).l_mark = 0
+    positions(i).l_orders_done = 0
+    ' used for serial orders
+    positions(i).l_middle = Int((Rnd - cd_MINIMUM_PROBABILITY_OF_BEING_IN_EACH_HALF) * _
+                              (positions(i).l_number_of_order - positions(l_pos).l_number_of_high_priority_jobs) / _
+                              (1 - 2 * cd_MINIMUM_PROBABILITY_OF_BEING_IN_EACH_HALF)) _
+                            + positions(l_pos).l_number_of_high_priority_jobs
+  Next
+
+Get_Acting_Positions_Exit:
+  Exit Sub
+
+Get_Acting_Positions_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Get_Acting_Positions", , , err.Number
+  Resume Get_Acting_Positions_Exit
+  
+End Sub
+'*****************************************************************************
+' name: <Execute_Single_Set_Of_Orders>
+'
+' in: <i_turn>                either 1 or 2: which half of serial orders is to be executed
+'     <rs_orders>             a recordset containing all the (serial) orders
+'     <positions()>           a list containing informations about the positions used
+'
+' purpose: either: prepare execution of serial orders and execute first half, or just execute second half
+'
+' history:  12.07.2000 Alexis - created
+'           24.07.2000 Alexis - debugged
+'           01.08.2000 Alexis - extended
+'
+'*****************************************************************************
+Private Sub Execute_Single_Set_Of_Orders(i_turn As Integer, rs_orders As DAO.Recordset, positions() As Positions_Execution_Type)
+On Local Error GoTo Execute_Single_Set_Of_Orders_Err
+  Dim i As Integer
+  Dim i_count As Integer
+  Dim b_found As Boolean
+  Dim b_found2 As Boolean
+  
+  ' make some security checks
+  If rs_orders.EOF Then Exit Sub
+
+  ' ***** do preparations for execution of serial orders
+  If i_turn = 1 Then Get_Acting_Positions rs_orders, positions()
+  If UBound(positions) = 0 Then Exit Sub
+    
+  ' execute current half of (serial) orders
+  Do
+    b_found = False
+    ' shuffle positions in random order
+    Shuffle_Positions positions()
+    ' do for all positions in random order
+    For i = 1 To UBound(positions)
+      ' find next serial order for current position
+      If (positions(i).l_mark < rs_orders.RecordCount) And _
+         ((positions(i).l_orders_done < positions(i).l_middle) Or (i_turn = 2)) Then
+        rs_orders.MoveFirst
+        rs_orders.Move positions(i).l_mark
+        b_found2 = False
+        Do Until rs_orders.EOF Or b_found2
+          ' look for next order which can be executed
+          If rs_orders!fi_position = positions(i).l_position Then
+            If (Is_Orders_Conditional_OK(rs_orders)) Then
+              ' execute oder
+              b_found = True
+              b_found2 = True
+              positions(i).l_mark = rs_orders.AbsolutePosition + 1
+              positions(i).l_orders_done = positions(i).l_orders_done + 1
+              Execute_Single_Order rs_orders
+            End If
+          End If
+          rs_orders.MoveNext
+        Loop
+        If rs_orders.EOF Then positions(i).l_mark = rs_orders.RecordCount
+      End If
+    Next
+  Loop While b_found And (Not b_stop_executing_parallel_orders)
+
+  rs_orders.MoveFirst
+
+Execute_Single_Set_Of_Orders_Exit:
+  Exit Sub
+
+Execute_Single_Set_Of_Orders_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Execute_Single_Set_Of_Orders", , , err.Number
+  Resume Execute_Single_Set_Of_Orders_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Get_Executing_GOB>
+'
+' in: <rs_order>  a recordset containing the order
+'
+' out: a Game_Object value, containing the acting GOB of this order
+'
+' purpose: used to determine the location of the order
+'
+' history:  15.07.2000 Alexis - created
+'           18.07.2000 Alexis - made functional
+'           07.08.2000 Alexis - improved speed
+'           29.08.2000 Alexis - improved
+'           23.08.2003 Channing - corrected method for gob-executor determination
+'                                 old method needs to be phased out
+'
+'*****************************************************************************
+Public Function Get_Executing_GOB(rs_order As DAO.Recordset) As Game_Object
+On Local Error GoTo Get_Executing_GOB_Err
+  
+  Dim i As Integer
+  Dim i_position As Integer
+  Dim s_gob_executing As String
+  Dim gob_executing As Game_Object
+  
+  ' set default return value
+  Get_Executing_GOB = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+  
+  ' check if already cached
+  If (Nz(rs_order!fi_executing_game_object_type, 0) > 0) And (Nz(rs_order!dl_executing_game_object_id, 0) > 0) Then
+    Get_Executing_GOB = Cvt_Gobject(rs_order!fi_executing_game_object_type, rs_order!dl_executing_game_object_id)
+  ' can only do, if executor is present
+  ElseIf CBool(rs_order!db_executor_parameter) Then
+    ' prepare call of order
+    gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR
+    gs_GOB_Order_Executing = ""
+    gob_Order_Returned_Executor = Empty_GOB
+    Set rs_order_being_executed = rs_order
+    Evaluate_Player_Order rs_order!ds_order_line ' call function to get gob
+    Set rs_order_being_executed = Nothing
+    If gs_GOB_Order_Executing = "" Then 'new method
+      If Is_Proper_Game_Object(gob_Order_Returned_Executor, False) Then
+        Get_Executing_GOB = gob_Order_Returned_Executor
+      Else
+        Simulation_Remark "Could not determine executor for order #" & rs_order!id_order_to_be_executed & ". This is either a player error, or else maybe order should be non-parallel?", "morg_player_order_execution: Get_Executing_GOB"
+      End If
+    Else 'old, outdated method which should become unnecessary eventually
+      ' get gob executing
+      If Len(gs_GOB_Order_Executing) > 0 Then
+        Select Case rs_order!fi_executor_parameter_type
+          Case gcl_ORDER_PARAMETER_TYPE_CHARACTER
+            Get_Executing_GOB = GOB_by_Name(gs_GOB_Order_Executing, , rs_order!fi_position, , Array(gci_CHARACTER))
+          Case gcl_ORDER_PARAMETER_TYPE_SOLDIER_UNIT
+            Get_Executing_GOB = GOB_by_Name(gs_GOB_Order_Executing, , rs_order!fi_position, , Array(gci_SOLDIER_UNIT))
+          Case gcl_ORDER_PARAMETER_TYPE_BUILDING
+            Get_Executing_GOB = GOB_by_Name(gs_GOB_Order_Executing, , rs_order!fi_position, , Array(gci_BUILDING))
+          Case gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP
+            Get_Executing_GOB = GOB_by_Name(gs_GOB_Order_Executing, , rs_order!fi_position, , Array(gci_CHARACTER, gci_GROUP))
+          Case gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP_OR_SOLDIER_UNIT
+            Get_Executing_GOB = GOB_by_Name(gs_GOB_Order_Executing, , rs_order!fi_position, , Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT))
+          Case gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING
+            Get_Executing_GOB = GOB_by_Name(gs_GOB_Order_Executing, , rs_order!fi_position, , Array(gci_CHARACTER, gci_BUILDING))
+          Case gcl_ORDER_PARAMETER_TYPE_GROUP
+            Get_Executing_GOB = GOB_by_Name(gs_GOB_Order_Executing, , rs_order!fi_position, , Array(gci_GROUP))
+          Case Else
+            Get_Executing_GOB = GOB_by_Name(gs_GOB_Order_Executing, , rs_order!fi_position)
+            If Not Is_Proper_Game_Object(Location_Of(Get_Executing_GOB)) Then
+              Simulation_Warning "Game object (" & Print_GOB(Get_Executing_GOB) & ") found as executor for order #" & rs_order!id_order_to_be_executed & " has no proper location.", "morg_player_order_execution: Get_Executing_GOB"
+            End If
+        End Select
+      End If
+    End If
+  Else
+    Simulation_Warning "Trying to find executing GOB in order #" & rs_order!id_order_to_be_executed & "(" & rs_order!ds_order_line & ")", "morg_player_order_execution: Get_Executing_GOB", , , err.Number
+  End If
+
+Get_Executing_GOB_Exit:
+  Exit Function
+
+Get_Executing_GOB_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Get_Executing_GOB", , , err.Number
+  Resume Get_Executing_GOB_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Execute_Parallel_Orders_Main>
+'
+' in: <b_master_process>      set to true, if this sub is called from the main pc simulating
+'                             the parallel stuff
+'
+'     the following are optional:
+'     <i_game>                only this game will be processed, needed only for secondary processes
+'
+' purpose:  looks for free threads and starts simulating their orders
+'
+' history:  15.07.2000 Alexis - created
+'           01.08.2000 Alexis - extended
+'           02.08.2000 Channing - made use of variable i_game
+'           03.08.2000 Channing - changed code due to new field in tdta_orders_being_executed
+'           03.08.2000 Channing - now can only simulate one game
+'           25.09.2000 Alexis - debugged quit criteria
+'
+'*****************************************************************************
+Public Sub Execute_Parallel_Orders_Main(b_master_process As Boolean, Optional ByVal i_game As Integer = 0)
+On Local Error GoTo Execute_Parallel_Orders_Main_Err
+
+  Dim rs_process As DAO.Recordset
+  Dim rs_order As DAO.Recordset
+  Dim positions() As Positions_Execution_Type
+  Dim s_sql As String
+  Dim s_sql_quit_criteria As String
+  
+  Dim b_quit As Boolean
+  
+  If b_master_process And i_game <= 0 Then
+    i_game = Current_Game
+  ElseIf Not b_master_process And i_game <= 0 Then
+    Simulation_Warning "Must give a specific game for parallel order execution.", "morg_player_order_execution: Execute_Parallel_Orders_Main"
+    Exit Sub
+  End If
+  
+  If Not b_master_process Then b_stop_executing_parallel_orders = False
+  
+  ' get the set of possible threads first
+  s_sql = "SELECT DISTINCTROW tdta_simulation_process.id_simulation_process " & _
+          "FROM tkey_Mystic_Realms_game INNER JOIN (tdta_simulation_process INNER JOIN tdta_order_to_be_executed ON tdta_simulation_process.id_simulation_process = tdta_order_to_be_executed.fi_simulation_process) ON tkey_Mystic_Realms_game.id_game = tdta_order_to_be_executed.fi_game " & _
+          "WHERE (tkey_Mystic_Realms_game.id_game=" & i_game & ") AND (tkey_Mystic_Realms_game.fi_simulation_status=" & gci_SIMULATION_STATUS_PARALLEL_ORDER_SIMULATION_RUNNING & ") AND (NOT tdta_simulation_process.db_being_executed) AND (tdta_order_to_be_executed.fi_simulation_process>0)"
+  s_sql_quit_criteria = "SELECT DISTINCTROW tdta_simulation_process.id_simulation_process " & _
+          "FROM tkey_Mystic_Realms_game INNER JOIN (tdta_simulation_process INNER JOIN tdta_order_to_be_executed ON tdta_simulation_process.id_simulation_process = tdta_order_to_be_executed.fi_simulation_process) ON tkey_Mystic_Realms_game.id_game = tdta_order_to_be_executed.fi_game " & _
+          "WHERE (tkey_Mystic_Realms_game.id_game=" & i_game & ") AND (tkey_Mystic_Realms_game.fi_simulation_status=" & gci_SIMULATION_STATUS_PARALLEL_ORDER_SIMULATION_RUNNING & ") AND (NOT tdta_simulation_process.db_finished)AND (tdta_order_to_be_executed.fi_simulation_process>0)"
+  ' then get the process records themselves
+  s_sql = "SELECT id_simulation_process, db_being_executed, db_finished FROM tdta_simulation_process WHERE (id_simulation_process IN (" & s_sql & "));"
+  s_sql_quit_criteria = "SELECT id_simulation_process, db_being_executed, db_finished FROM tdta_simulation_process WHERE (id_simulation_process IN (" & s_sql_quit_criteria & "));"
+  Set rs_process = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges, dbPessimistic)
+
+  Do
+    ' try to get some threads for work
+    Do Until rs_process.EOF
+      On Local Error GoTo Resume_Next_Record
+      rs_process.Edit     ' lock record
+      On Local Error GoTo Execute_Parallel_Orders_Main_Err
+      If Not rs_process!db_being_executed Then  ' check for execution flag
+        ' set execution flag
+        rs_process!db_being_executed = True
+        rs_process.Update
+        ' simulate thread
+          ' set global variables
+          If Not b_master_process Then
+            gi_Game = i_game
+            gl_Module_Date = Null_to_Zero(QDLookup("dl_current_module_date", "tkey_Mystic_Realms_game", "id_game=" & i_game))
+            gi_Module_Month = Get_Month(gl_Module_Date)
+          End If
+          ' get orders
+          Set rs_order = Sim_DB.OpenRecordset("SELECT tdta_order_to_be_executed.*, tfix_order.* " & _
+                                              "FROM tfix_order INNER JOIN tdta_order_to_be_executed ON tfix_order.id_order_code = tdta_order_to_be_executed.fi_order " & _
+                                              "WHERE (((tdta_order_to_be_executed.fi_simulation_process)=" & rs_process!id_simulation_process & "))" & _
+                                              "ORDER BY di_execution_priority, dl_module_day, id_order_to_be_executed;", dbOpenSnapshot, dbInconsistent)
+          If Not rs_order.EOF Then
+            ' get acting positions
+            Get_Acting_Positions rs_order, positions()
+            ' execute the orders in a standard way, don't initialize any values
+            Execute_Single_Set_Of_Orders 2, rs_order, positions()
+          End If
+          rs_order.Close
+          Erase positions()
+        ' set finished flag
+        rs_process.Edit
+        rs_process!db_finished = True
+      End If
+      rs_process.Update
+      
+Resume_Next_Record:
+      On Local Error GoTo Execute_Parallel_Orders_Main_Err
+      rs_process.MoveNext
+    Loop
+    If Not b_master_process Then
+      ' give other applications on this computer some time to work
+      Pause_Seconds cn_SLAVE_PROCESSES_WAITING_TIME_BETWEEN_CHECKS
+    End If
+    rs_process.Requery
+    ' check for end of this sub
+    If b_master_process Then
+      ' which ones are not FINISHED?
+      Set rs_order = Sim_DB.OpenRecordset(s_sql_quit_criteria, dbOpenSnapshot)
+      b_quit = rs_order.EOF
+      rs_order.Close
+    Else
+      b_quit = rs_process.EOF ' are there any more to be EXECUTED?
+    End If
+  Loop Until b_quit Or (b_stop_executing_parallel_orders And Not b_master_process) ' interrupt request only for secondary processes
+  
+  rs_process.Close
+  
+Execute_Parallel_Orders_Main_Exit:
+  Exit Sub
+
+Execute_Parallel_Orders_Main_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Execute_Parallel_Orders_Main", , , err.Number
+  Resume Execute_Parallel_Orders_Main_Exit
+  
+End Sub
+'*****************************************************************************
+' name: <Execute_Parallel_Orders_Stop>
+'
+' purpose: save exit for the execution of parallel order
+'
+' history:  01.08.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub Execute_Parallel_Orders_Stop()
+On Local Error GoTo Execute_Parallel_Orders_Stop_Err
+  
+  b_stop_executing_parallel_orders = True
+
+Execute_Parallel_Orders_Stop_Exit:
+  Exit Sub
+
+Execute_Parallel_Orders_Stop_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Execute_Parallel_Orders_Stop", , , err.Number
+  Resume Execute_Parallel_Orders_Stop_Exit
+  
+End Sub
+'*****************************************************************************
+' name: <Execute_Parallel_Orders>
+'
+' in: <rs_parallel_orders>      the set of parallel orders to be executed in this turn
+'
+' purpose: create threads for parallel work and start a process for parallel work, which is a little
+'          bit different then the slave parallel processes because it will return to this routine if
+'          ready
+'          this routine does NOT sort the single "threads" in the correct order with respect to the
+'          single positions executing their orders. This has to be done by the subs which do the
+'          actual work
+'
+' history:  12.07.2000 Alexis - created
+'           15.07.2000 Alexis - continued
+'           07.08.2000 Alexis - debugged case of wrong executing GOB
+'           08.08.2000 Alexis - debugging
+'           09.08.2000 Alexis - improved
+'
+'*****************************************************************************
+Private Sub Execute_Parallel_Orders(rs_orders As DAO.Recordset)
+On Local Error GoTo Execute_Parallel_Orders_Err
+
+  Dim rs_thread As DAO.Recordset
+  
+  Dim threads() As Thread
+  Dim gob_current_area As Game_Object
+  
+  Dim i As Integer
+  Dim i_found As Integer
+
+  ' init
+  If rs_orders.EOF Then Exit Sub
+  ReDim threads(0 To 0)
+  
+  rs_orders.Requery
+  
+  ' create threads in disjunct areas
+  Do Until rs_orders.EOF
+    ' get current area
+    gob_current_area = Get_Executing_GOB(rs_orders)
+    ' executing gob found?
+    If Is_Proper_Game_Object(gob_current_area, False) Then
+      gob_current_area = Location_Of_Until(gob_current_area, gci_AREA, gci_MAP, gci_PLANE)
+      ' is that order in an area?
+      If gob_current_area.type = gci_AREA Then
+        ' look for thread
+        i_found = 0
+        For i = 1 To UBound(threads)
+          If Is_Same_GObject(threads(i).gob_area, gob_current_area, False) Then i_found = i: Exit For
+        Next
+        If i_found = 0 Then   ' not found, create new thread
+          i_found = UBound(threads) + 1
+          ' new in memory
+          ReDim Preserve threads(0 To i_found)
+          threads(i_found).gob_area = gob_current_area
+          ' new in database
+          Set rs_thread = Sim_DB.OpenRecordset("tdta_simulation_process", dbOpenDynaset, dbSeeChanges)
+          rs_thread.AddNew
+          rs_thread!db_being_executed = 0
+          rs_thread.Update
+          rs_thread.Bookmark = rs_thread.LastModified
+          threads(i_found).id_thread = rs_thread!id_simulation_process    ' link memory to new database entry
+          rs_thread.Close
+        End If
+        ' insert into thread
+        rs_orders.Edit
+        rs_orders!fi_simulation_process = threads(i_found).id_thread
+        rs_orders.Update
+      ElseIf gob_current_area.type = gci_NO_GAME_OBJECT Then
+        rs_orders.Edit    ' given wrong executor
+        Select Case rs_orders!fi_order_execution_status
+          Case gci_EXE_USER_ERROR
+            rs_orders!dl_retries_left = Value_In_Bounds(rs_orders!dl_retries_left - 1, 0)
+          Case gci_EXE_FINISHED_HALF_SUCCESSFUL, gci_EXE_FINISHED_SUCCESSFUL, gci_EXE_FINISHED_UNSUCCESSFUL
+            rs_orders!dl_repeats_left = Value_In_Bounds(rs_orders!dl_repeats_left - 1, 0)
+        End Select
+        rs_orders!fi_order_execution_status = gci_EXE_USER_ERROR
+        rs_orders.Update
+      Else
+        Simulation_Warning "Parallel order #" & rs_orders!id_order_to_be_executed & "(" & rs_orders!ds_order_line & ") cannot be assigned to an area.", "morg_player_order_execution: Execute_Parallel_Orders", , , err.Number
+      End If
+    ElseIf gob_current_area.type = gci_NO_GAME_OBJECT Then
+      rs_orders.Edit
+      rs_orders!fi_order_execution_status = gci_EXE_USER_ERROR
+      rs_orders!dl_retries_left = Maximum(0, rs_orders!dl_retries_left - 1)
+      rs_orders.Update
+    Else
+      Simulation_Warning "Order #" & rs_orders!id_order_to_be_executed & "(" & rs_orders!ds_order_line & ") has no valid executing GOB", "morg_player_order_execution: Execute_Parallel_Orders", , , err.Number
+    End If
+    ' next order
+    rs_orders.MoveNext
+  Loop
+  
+  If UBound(threads) > 0 Then
+    ' start the threading of the parallel orders
+    Set_Game_Simulation_Status Current_Game, gci_SIMULATION_STATUS_PARALLEL_ORDER_SIMULATION_RUNNING
+    ' start main slave process
+    Execute_Parallel_Orders_Main True
+    ' stop the threading of the parallel orders
+    Set_Game_Simulation_Status Current_Game, gci_SIMULATION_STATUS_SIMULATION_RUNNING
+  End If
+  
+  Erase threads
+  
+Execute_Parallel_Orders_Exit:
+  Exit Sub
+
+Execute_Parallel_Orders_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Execute_Parallel_Orders", , , err.Number
+  Resume Execute_Parallel_Orders_Exit
+  
+End Sub
+'*****************************************************************************
+' name: <Execute_Orders_Main>
+'
+' purpose: main sub for executing player orders
+'
+' history:  22.06.2000 Alexis - created
+'           18.07.2000 Alexis - debugging
+'           01.08.2000 Alexis - extended
+'           03.08.2000 Alexis - debugged
+'           04.08.2000 Channing - inserted use of new field [tdta_orders_to_be_executed]![fi_game]
+'           09.08.2000 Channing - relocated SQL-string generation to separate function, set process-id to Null
+'           25.09.2000 Alexis - moved "Set_Game_Simulation_Status" to upper function
+'
+'*****************************************************************************
+Public Sub Execute_Orders_Main()
+On Local Error GoTo Execute_Orders_Main_Err
+
+  Dim rs_serial_orders As DAO.Recordset
+  Dim rs_parallel_orders As DAO.Recordset
+  Dim s_sql As String
+  
+  Dim l_date As Long
+  
+  Dim positions() As Positions_Execution_Type
+  
+  l_date = Current_Date
+  
+  ' set all process ids to Null
+  Sim_DB.Execute "UPDATE tdta_order_to_be_executed SET fi_simulation_process=0"
+  
+  ' get orders to work with
+  Set rs_serial_orders = Sim_DB.OpenRecordset(Execute_Orders_SQL_string(False, l_date), dbOpenDynaset, dbSeeChanges)
+  
+  Set rs_parallel_orders = Sim_DB.OpenRecordset(Execute_Orders_SQL_string(True, l_date), dbOpenDynaset, dbSeeChanges)
+  
+  b_stop_executing_parallel_orders = False
+  ' prepare execution of serial orders and execute first half
+  Execute_Single_Set_Of_Orders 1, rs_serial_orders, positions()
+  ' execute parallel part of orders
+  Execute_Parallel_Orders rs_parallel_orders
+  ' execute second half of serial orders
+  Execute_Single_Set_Of_Orders 2, rs_serial_orders, positions()
+
+  ' close stuff
+  Erase positions
+  rs_parallel_orders.Close
+  rs_serial_orders.Close
+
+Execute_Orders_Main_Exit:
+  Exit Sub
+
+Execute_Orders_Main_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Execute_Orders_Main", , , err.Number
+  Resume Execute_Orders_Main_Exit
+  
+End Sub
+'*****************************************************************************
+' name: <Create_Order_Executable_SQL>
+'
+' out: a String value,
+'
+' purpose: used to create the SQL-query which extracts the orders which are still to be
+'          executed from the ones which are ready
+'
+' history:  21.04.2001 Alexis - created
+'
+'*****************************************************************************
+Public Function Create_Order_Executable_SQL() As String
+On Local Error GoTo Create_Order_Executable_SQL_Err
+  ' take those orders:
+  ' - to run 1st time           (fi_order_execution_status=gci_EXE_PENDING_FIRST_TRY
+  ' - still running             (fi_order_execution_status=gci_EXE_BEGUN_BUT_NOT_FINISHED
+  ' - exit dungeon, if revoked  (fi_order_execution_status=gci_EXE_REVOKED AND fi_order=gcs_ORDER_CODE_EXPLORE_DUNGEON OR gcs_ORDER_CODE_EXIT_DUNGEON
+  ' - retries left              (fi_order_execution_status=gci_EXE_USER_ERROR AND dl_retries_left>0
+  ' - repeats left              (fi_order_execution_status=gci_EXE_FINISHED_UNSUCCESSFUL,gci_EXE_FINISHED_HALF_SUCCESSFUL,gci_EXE_FINISHED_SUCCESSFUL AND dl_repeats_left>0
+  Create_Order_Executable_SQL = "((fi_order_execution_status=" & gci_EXE_BEGUN_BUT_NOT_FINISHED & ")OR" & _
+          "(fi_order_execution_status=" & gci_EXE_PENDING_FIRST_TRY & ")OR" & _
+          "((fi_order_execution_status=" & gci_EXE_REVOKED & ")AND((fi_order='" & gcs_ORDER_CODE_EXPLORE_DUNGEON & "')OR((fi_order='" & gcs_ORDER_CODE_EXIT_DUNGEON & "'))))OR" & _
+          "((fi_order_execution_status=" & gci_EXE_USER_ERROR & ")AND(dl_retries_left>0))OR" & _
+          "(Value_In_Set(fi_order_execution_status," & gci_EXE_FINISHED_UNSUCCESSFUL & "," & gci_EXE_FINISHED_HALF_SUCCESSFUL & _
+          "," & gci_EXE_FINISHED_SUCCESSFUL & ") AND (dl_repeats_left>0))) "
+
+Create_Order_Executable_SQL_Exit:
+  Exit Function
+
+Create_Order_Executable_SQL_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Create_Order_Executable_SQL", , , err.Number
+  Resume Create_Order_Executable_SQL_Exit
+End Function
+'*****************************************************************************
+' name: <Execute_Orders_SQL_string>
+'
+' in: <b_parallel_execution>  choose either parallel or serially executable orders
+'     <l_date>                the highest module date of the orders
+'
+' out: a String value, to be used for data retrieval
+'
+' purpose: generate string in a central routine to ease debugging/future changes,
+'          if parallel, it will select all parallely executable orders with executors
+'          if serial, it will select all serially executable orders and all *without* executors
+'
+' history:  09.08.2000 Channing - created
+'           22.08.2000 Alexis - improved to continue Dungeon_Adventures even if revoked
+'           19.02.2001 Alexis - improved with "tfix_order.di_execution_priority"
+'
+'*****************************************************************************
+Private Function Execute_Orders_SQL_string(b_parallel_execution As Boolean, l_date As Long) As String
+On Local Error GoTo Execute_Orders_SQL_string_Err
+
+  If b_parallel_execution Then
+    Execute_Orders_SQL_string = "(db_parallel_execution<>0) AND (db_executor_parameter<>0)"
+  Else
+    Execute_Orders_SQL_string = "(db_parallel_execution=0) OR (db_executor_parameter=0)"
+  End If
+  
+  ' take those orders:
+  ' - to run 1st time           (fi_order_execution_status=gci_EXE_PENDING_FIRST_TRY
+  ' - still running             (fi_order_execution_status=gci_EXE_BEGUN_BUT_NOT_FINISHED
+  ' - exit dungeon, if revoked  (fi_order_execution_status=gci_EXE_REVOKED AND fi_order=gcs_ORDER_CODE_EXPLORE_DUNGEON OR gcs_ORDER_CODE_EXIT_DUNGEON
+  ' - retries left              (fi_order_execution_status=gci_EXE_USER_ERROR AND dl_retries_left>0
+  ' - repeats left              (fi_order_execution_status=gci_EXE_FINISHED_UNSUCCESSFUL,gci_EXE_FINISHED_HALF_SUCCESSFUL,gci_EXE_FINISHED_SUCCESSFUL AND dl_repeats_left>0
+  Execute_Orders_SQL_string = "SELECT tdta_order_to_be_executed.*, tfix_order.* " & _
+          "FROM tfix_order INNER JOIN tdta_order_to_be_executed ON tfix_order.id_order_code = tdta_order_to_be_executed.fi_order " & _
+          "WHERE (" & Execute_Orders_SQL_string & ")AND(dl_module_day<=" & l_date & ")AND(fi_game=" & Current_Game & ")" & _
+          "AND " & Create_Order_Executable_SQL() & _
+          "ORDER BY tfix_order.di_execution_priority, dl_module_day, id_order_to_be_executed"
+
+Execute_Orders_SQL_string_Exit:
+  Exit Function
+
+Execute_Orders_SQL_string_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Execute_Orders_SQL_string", , , err.Number
+  Resume Execute_Orders_SQL_string_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_First_Runtime_Parameter>
+'
+' in: <s_order_id>    for security purposes: the ID(type) of the order
+'
+' out: a Long value, containing the index of the first runtime parameter
+'
+' purpose: used as interface to some local vars here
+'
+' history:  01.01.2000 Channing - created
+'           09.08.2000 Channing - reduced to "shell"-function
+'           19.05.2001 Alexis - made s_order_id irrelevant
+'
+'*****************************************************************************
+Public Function Get_First_Runtime_Parameter() As Integer
+On Local Error GoTo Get_First_Runtime_Parameter_Err
+  
+  Get_First_Runtime_Parameter = Get_Executing_Orders_Property("di_first_runtime_param_index")
+  
+Get_First_Runtime_Parameter_Exit:
+  Exit Function
+
+Get_First_Runtime_Parameter_Err:
+  Simulation_Warning Error, "morg_order_execution: Get_First_Runtime_Parameter", , , err.Number
+  Resume Get_First_Runtime_Parameter_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Get_Current_Orders_Executing_Game_Position>
+'
+' out: a Long value,
+'
+' purpose: used to read, which position is the one, which the current order belongs to
+'
+' history:  05.03.2001 Alexis - created
+'           22.04.2001 Alexis - added optional vars for silent error handling
+'
+'*****************************************************************************
+Public Function Get_Current_Orders_Executing_Game_Position(Optional ByVal b_no_error As Boolean = False, Optional ByRef b_return_error As Boolean) As Long
+On Local Error GoTo Get_Current_Orders_Executing_Game_Position_Err
+  
+  Get_Current_Orders_Executing_Game_Position = 0
+  b_return_error = False
+  
+  If rs_order_being_executed Is Nothing Then
+    If Not b_no_error Then
+      Simulation_Warning "No current order being executed (recordset is not set!)", "morg_player_order_execution: Get_Current_Orders_Executing_Game_Position"
+    End If
+    b_return_error = True
+  ElseIf rs_order_being_executed.EOF Then
+    If Not b_no_error Then
+      Simulation_Warning "No current order being executed", "morg_player_order_execution: Get_Current_Orders_Executing_Game_Position"
+    End If
+    b_return_error = True
+  Else
+    Get_Current_Orders_Executing_Game_Position = rs_order_being_executed!fi_position
+  End If
+
+Get_Current_Orders_Executing_Game_Position_Exit:
+  Exit Function
+
+Get_Current_Orders_Executing_Game_Position_Err:
+  b_return_error = True
+  If Not b_no_error Then
+    Simulation_Warning Error, "morg_player_order_execution: Get_Current_Orders_Executing_Game_Position", , , err.Number
+  End If
+  Resume Get_Current_Orders_Executing_Game_Position_Exit
+End Function
+
+'*****************************************************************************
+' name: <Get_Current_Orders_Executing_Executor>
+'
+' out: a game object, the current executor
+'
+' purpose: used to read who the acting game object is of the current order
+'
+' history:  03.08.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Get_Current_Orders_Executing_Executor(Optional ByVal b_no_error As Boolean = False, Optional ByRef b_return_error As Boolean) As Game_Object
+On Local Error GoTo Get_Current_Orders_Executing_Executor_Err
+  
+  Get_Current_Orders_Executing_Executor = Empty_Game_Object
+  b_return_error = False
+  
+  If rs_order_being_executed Is Nothing Then
+    If Not b_no_error Then
+      Simulation_Warning "No current order being executed (recordset is not set!)", "morg_player_order_execution: Get_Current_Orders_Executing_Executor"
+    End If
+    b_return_error = True
+  ElseIf rs_order_being_executed.EOF Then
+    If Not b_no_error Then
+      Simulation_Warning "No current order being executed", "morg_player_order_execution: Get_Current_Orders_Executing_Executor"
+    End If
+    b_return_error = True
+  Else
+    If Nz(rs_order_being_executed!fi_executing_game_object_type, 0) > 0 And Nz(rs_order_being_executed!dl_executing_game_object_id, 0) > 0 Then
+      Get_Current_Orders_Executing_Executor = Cvt_Gobject(rs_order_being_executed!fi_executing_game_object_type, rs_order_being_executed!dl_executing_game_object_id)
+    End If
+  End If
+
+Get_Current_Orders_Executing_Executor_Exit:
+  Exit Function
+
+Get_Current_Orders_Executing_Executor_Err:
+  b_return_error = True
+  If Not b_no_error Then
+    Simulation_Warning Error, "morg_player_order_execution: Get_Current_Orders_Executing_Executor", , , err.Number
+  End If
+  Resume Get_Current_Orders_Executing_Executor_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Executing_Orders_Property>
+'
+' in: <s_order_id>    for security purposes: the ID(type) of the order
+'     <s_property>    the name of field in the tables tdta_orders_to_be_executed or tfix_orders
+'
+' out: a Long value, containing a game position
+'
+' purpose: used as interface to some local vars here
+'
+' history:  24.07.2000 Alexis - created
+'           27.01.2008 Channing - added case when rs_order_being_executed is not set
+'
+'*****************************************************************************
+Public Function Get_Executing_Orders_Property(s_property As String) As Variant
+On Local Error GoTo Get_Executing_Orders_Property_Err
+  
+  Get_Executing_Orders_Property = Null 'default value
+  If rs_order_being_executed Is Nothing Then
+    Simulation_Warning "No current order being executed.", "morg_player_order_execution: Get_First_Runtime_Parameter"
+  Else
+    If rs_order_being_executed.EOF Then
+      Simulation_Warning "No current order being executed", "morg_player_order_execution: Get_First_Runtime_Parameter"
+    Else
+      On Local Error GoTo Field_Not_Exists
+      Get_Executing_Orders_Property = rs_order_being_executed(s_property)
+    End If
+  End If
+
+Get_Executing_Orders_Property_Exit:
+  Exit Function
+  
+Field_Not_Exists:
+  Simulation_Warning "Order being processed has no property named """ & s_property & """", "morg_player_order_execution: Get_First_Runtime_Parameter"
+  Resume Get_Executing_Orders_Property_Exit
+  
+Get_Executing_Orders_Property_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Get_Executing_Orders_Property", , , err.Number
+  Resume Get_Executing_Orders_Property_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Get_Optional_Parameters>
+'
+' in: <v_params()>  the parameter list, as given by the player
+'     <i_index>     the index for use in the parameter list
+'
+'     the following are optional:
+'     <v_default>           the default value
+'     <l_data_type>         use constants to call convert functions: like vbInteger for integers
+'                           use vbDate to convert into game-world dates
+'     <b_check_for_error>    \
+'     <b_error>              / please use via Check_Parameters_Correctness!
+'     <b_real_world_date>   set to TRUE to handle real-world dates (otherwise game-world dates will be assumed)
+'                           the default value is FALSE
+'
+' out: as Variant containing the correct optional parameter value
+'
+' purpose: used to make it easier to access optional parameters in the myr_* functions
+'
+' history:  24.07.2000 Alexis - created
+'           06.08.2000 Channing - simplified code
+'           11.12.2000 Channing - if the parameter-value is "empty" then the default value will be used
+'           21.12.2000 Channing - converts game world dates now too
+'
+'*****************************************************************************
+Public Function Get_Optional_Parameters(v_params() As Variant, i_index As Integer, Optional v_default As Variant = Null, Optional l_data_type As Long = 0, Optional b_check_for_error As Boolean = False, Optional ByRef b_error As Boolean, Optional b_real_world_date As Boolean = False) As Variant
+On Local Error GoTo Get_Optional_Parameters_Err
+  
+  ' if calling from Check_Parameters_Correctness set b_error to not b_missing_is_ok
+  Get_Optional_Parameters = v_default
+  If UBound(v_params) < i_index Then Exit Function
+  If IsNull(v_params(i_index)) Or IsEmpty(v_params(i_index)) Or IsMissing(v_params(i_index)) Then Exit Function  'remove empty-condition here if it causes problems!!!
+  b_error = False
+  Get_Optional_Parameters = v_params(i_index)
+  
+  If l_data_type <> 0 Then
+    Select Case l_data_type
+    Case vbInteger
+      If IsNumeric(Get_Optional_Parameters) Then
+        Get_Optional_Parameters = CInt(Get_Optional_Parameters)
+      Else
+        Get_Optional_Parameters = CInt(Val(Get_Optional_Parameters))
+      End If
+    Case vbString
+      Get_Optional_Parameters = CStr(Get_Optional_Parameters)
+    Case vbLong
+      If IsNumeric(Get_Optional_Parameters) Then
+        Get_Optional_Parameters = CLng(Get_Optional_Parameters)
+      Else
+        Get_Optional_Parameters = CLng(Val(Get_Optional_Parameters))
+      End If
+    Case vbSingle
+      If IsNumeric(Get_Optional_Parameters) Then
+        Get_Optional_Parameters = CSng(Get_Optional_Parameters)
+      Else
+        Get_Optional_Parameters = CSng(Val(Get_Optional_Parameters))
+      End If
+    Case vbDouble
+      If IsNumeric(Get_Optional_Parameters) Then
+        Get_Optional_Parameters = CDbl(Get_Optional_Parameters)
+      Else
+        Get_Optional_Parameters = CDbl(Val(Get_Optional_Parameters))
+      End If
+    Case vbBoolean
+      If IsNumeric(Get_Optional_Parameters) Then
+        Get_Optional_Parameters = CBool(Get_Optional_Parameters)
+      Else
+        If VarType(Get_Optional_Parameters) = vbString Then
+          Select Case Get_Optional_Parameters
+          Case "yes", "true", "on", "ja", "wahr", "an"
+            Get_Optional_Parameters = True
+          Case "no", "false", "off", "nein", "falsch", "aus"
+            Get_Optional_Parameters = False
+          End Select
+        End If
+        If VarType(Get_Optional_Parameters) <> vbBoolean Then
+          Get_Optional_Parameters = CBool(Val(Get_Optional_Parameters))
+        End If
+      End If
+    Case gcl_TIME_INTERVAL
+      If IsNumeric(Get_Optional_Parameters) Then
+        Get_Optional_Parameters = CDbl(Get_Optional_Parameters)
+      Else
+        Get_Optional_Parameters = Parse_Time(CStr(Get_Optional_Parameters), b_error)
+      End If
+    Case vbDate
+      If b_real_world_date Then
+        Get_Optional_Parameters = CDate(Get_Optional_Parameters)
+      Else
+        Get_Optional_Parameters = Convert_to_Game_World_Date(v_params(i_index), b_error)
+        b_error = Not b_error
+      End If
+    Case Else
+      b_error = True
+      If Not b_check_for_error Then Simulation_Warning "Data type " & l_data_type & " not supported", "morg_player_expression_code: Get_Optional_Parameters", , , err.Number
+    End Select
+  End If
+
+Get_Optional_Parameters_Exit:
+  Exit Function
+
+Get_Optional_Parameters_Err:
+  If err.Number <> 9 Then 'array has no elements (i.e. player did not give any parameters at all)
+    b_error = True
+    If Not b_check_for_error Then Simulation_Warning Error, "morg_player_expression_code: Get_Optional_Parameters", , , err.Number
+  End If
+  Resume Get_Optional_Parameters_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Convert_to_Game_World_Date>
+'
+' in: <v_parameter> the date as given by a player
+'
+'     optional:
+'     <b_syntax_ok> returns FALSE if given string is neither a date nor a number
+'
+' out: a Long value,
+'
+' purpose: convert a player-given parameter into a game world date
+'          if the player input is a string then this will simply be converted
+'          if it is a number it will be interpreted as a relative date to be added to the current date
+'
+' history:  21.12.2000 Channing - created
+'           12.01.2001 Alexis - added parameter b_syntax_ok
+'
+'*****************************************************************************
+Private Function Convert_to_Game_World_Date(v_parameter As Variant, Optional ByRef b_syntax_ok As Boolean = True) As Long
+On Local Error GoTo Convert_to_Game_World_Date_Err
+
+  If VarType(v_parameter) = vbString Then
+    Convert_to_Game_World_Date = Datestring_to_Number(CStr(v_parameter), b_syntax_ok)
+  Else
+    Convert_to_Game_World_Date = Current_Date() + CLng(v_parameter)
+  End If
+
+Convert_to_Game_World_Date_Exit:
+  Exit Function
+
+Convert_to_Game_World_Date_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Convert_to_Game_World_Date", , , err.Number
+  Resume Convert_to_Game_World_Date_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Parse_Time>
+'
+' in: <s_time_string>
+'     <b_error>         set to TRUE if error occured
+'
+' out: a Double value
+'
+' purpose: used to convert strings like "1 hour" or "5 minutes" into a double (1=1day) value
+'
+' history:  30.09.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Parse_Time(s_time_string As String, ByRef b_error As Boolean) As Double
+On Local Error GoTo Parse_Time_Err
+
+  b_error = True
+  Parse_Time = 1
+
+Parse_Time_Exit:
+  Exit Function
+
+Parse_Time_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Parse_Time", , , err.Number
+  Resume Parse_Time_Exit
+End Function
+
+'*****************************************************************************
+' name: <Check_Parameters_Correctness>
+'
+' in: <v_params()>              the parameter list, as given by the player
+'     <i_index>                 the index for use in the parameter list
+'     <l_parameter_type>        the variable type the parameter needs to have
+'     <b_missing_is_ok>         parameter may be missing
+'     <b_zero_number_is_ok>     numbers may be zero
+'     <b_negative_number_is_ok> numbers may have a negative value
+'
+' out: a Boolean value, set to TRUE if parameter is accepted
+'
+' purpose:
+'
+' history:  02.08.2000 Alexis - created
+'           04.08.2000 Channing - added vbLong as possible type
+'           06.08.2000 Channing - simplified code to using only a single param variable
+'           07.08.2000 Channing - added options so that numbers may have zero and negative values
+'           07.08.2000 Alexis - now uses Get_Optional_Parameters as kernel
+'           09.08.2000 Channing - inserted "Trim"-test for strings
+'
+'*****************************************************************************
+Public Function Check_Parameters_Correctness(v_params() As Variant, i_index As Integer, l_parameter_type As Long, b_missing_is_ok As Boolean, Optional b_zero_number_is_ok As Boolean = False, Optional b_negative_number_is_ok As Boolean = False) As Boolean
+On Local Error GoTo Check_Parameters_Correctness_Err
+
+  Dim b_error As Boolean
+  Dim v As Variant
+
+  b_error = Not b_missing_is_ok
+  Check_Parameters_Correctness = b_missing_is_ok
+  ' check for missing parameters and converting to used data type
+  v = Get_Optional_Parameters(v_params, i_index, , l_parameter_type, True, b_error)
+  
+  If b_error Then Check_Parameters_Correctness = False: Exit Function
+  Check_Parameters_Correctness = True
+  
+  ' special tests for strings
+  If Trim(CStr(Nz(v, ""))) = "" Then Exit Function
+  
+  ' special tests for non-boolean numeric indices
+  If IsNumeric(v) And l_parameter_type <> vbBoolean Then
+    If Not b_zero_number_is_ok And v = 0 Then
+      Check_Parameters_Correctness = False
+      Exit Function
+    ElseIf Not b_negative_number_is_ok And v < 0 Then
+      Check_Parameters_Correctness = False
+      Exit Function
+    End If
+  End If
+
+Check_Parameters_Correctness_Exit:
+  Exit Function
+
+Check_Parameters_Correctness_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Check_Parameters_Correctness", , , err.Number
+  Resume Check_Parameters_Correctness_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Search_GOB_By_Name>
+'
+' in: <gsr_result>              receives the most suiting game object and returns even or better game object
+'     <i_gob_type>              a valid game object type
+'     <s_name>                  name or id-number
+'     <s_name_field_add_on>     postfix to field name (usu. "" or "_german")
+'
+'     the following are optional:
+'     <l_position>
+'
+' out: a Game_Object_List value,
+'
+'      if type is *not* an AREA
+'      the game_position of the GOBs is stored in the field .id2
+'      the levenstein distance is stored in the field .id3
+'
+' purpose: looks for an object of the given type with the specified name. At characters there must be either
+'          an id given, or the first letter should be correct either way
+'
+' history:  12.06.2000 Alexis - created
+'           19.06.2000 Alexis - implemented
+'           11.07.2000 Alexis - extended
+'           18.07.2000 Alexis - search doesn't include gobs of other positions, if at least one of desired
+'                               position is found
+'           09.08.2000 Channing - handling for areas
+'           10.08.2000 Alexis - debugged code
+'           16.08.2000 Alexis - rewrote code for use with levenstein distance
+'           17.08.2000 Alexis - searching for characters only names with the correct first letter are taking
+'           16.01.2001 Alexis - reorderd lines, thus debugging this function
+'           30.01.2001 Alexis - debugged: if a position is given, then characters of this position are preferred
+'           02.02.2001 Alexis - extended: characters may be called by their presentation names
+'           09.10.2001 Alexis - even if not a GOB is found, return type
+'           19.10.2001 Alexis - some improvements. Includes: direct hits are done and looked up first
+'
+'*****************************************************************************
+Private Sub Search_GOB_By_Name(ByRef gsr_result As Game_Object_Search_Record, i_gob_type As Integer, s_name As String, s_name_field_add_on As String, Optional l_position As Long = 0)
+On Local Error GoTo Search_GOB_By_Name_Err
+
+  Dim rs As DAO.Recordset
+  Dim s_table As String
+  Dim s_name_fields As String
+  Dim s_upcase_name_fields As String
+  Dim s_curr_name As String
+  Dim s_id_field As String
+  Dim i As Integer, i_char As Integer
+  Dim l_id As Long
+  Dim gsr_to_find As Game_Object_Search_Record
+  Dim b_simple_input_format As Boolean
+  
+  gsr_to_find.gob.type = i_gob_type
+  
+  ' get table name
+  Set rs = Sim_DB.OpenRecordset("SELECT tfix_game_object.id_game_object, tfix_game_object_table.ds_table_name, tfix_game_object.db_simple_input_format " & _
+                                "FROM tfix_game_object_table INNER JOIN tfix_game_object ON tfix_game_object_table.id_game_object_table = tfix_game_object.fi_main_table " & _
+                                "WHERE (((tfix_game_object.id_game_object)=" & i_gob_type & ") AND ((tfix_game_object.fi_main_table)>0));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    s_table = rs!ds_table_name
+    b_simple_input_format = rs!db_simple_input_format
+  Else
+    Simulation_Warning "GOB type " & Gobject_Type_Name(i_gob_type) & " cannot be searched because it has no main table entry.", "morg_player_expression_code: Search_GOB_By_Name"
+    rs.Close
+    Exit Sub
+  End If
+  rs.Close
+  
+  ' for complex input format, need individual handling
+  If Not b_simple_input_format Then
+    Select Case i_gob_type
+    Case gci_AREA
+      gsr_to_find.gob = Parse_Coordinate_String(s_name, True)
+      If gsr_to_find.gob.type = gci_AREA Then gsr_result = gsr_to_find
+    Case Else
+      Simulation_Warning "Complex input format not implemented for game object type " & Gobject_Type_Name(i_gob_type) & ".", "morg_player_expression_code: Search_GOB_By_Name"
+    End Select
+  ' look for id given
+  ElseIf IsNumeric(s_name) Then
+    ' get id-field
+    Set rs = Sim_DB.OpenRecordset("SELECT TOP 1 * FROM " & s_table, dbOpenSnapshot)
+      s_id_field = rs.Fields(0).name ' get primary key field
+    rs.Close
+    ' now finally look for existing id
+    l_id = Val(s_name)
+      ' Alexis - 19.10.2001   changed form of evaluation
+      ' return GOB of given id _EVEN_ if not existing
+      'gsr_to_find.gob = Cvt_GObject(i_gob_type, QDLookup(s_id_field, s_table, s_id_field & " = " & l_id, 0))
+      gsr_to_find.gob.id = l_id
+    gsr_to_find.position = -1
+    gsr_to_find.err = 0
+    ' found string?
+    GoSub Check_For_Better_Result
+    Exit Sub
+  ' look for name given
+  Else
+    Dim s_sql As String
+    
+    ' now check fields
+    s_name_fields = ""
+    s_upcase_name_fields = ""
+    Set rs = Sim_DB.OpenRecordset("SELECT TOP 1 * FROM " & s_table, dbOpenSnapshot)
+    s_id_field = rs.Fields(0).name ' get primary key field
+    ' look for fields containing names
+    If i_gob_type = gci_CHARACTER Then
+      ' for characters make special coding: all single names plus presentation name
+      s_name_fields = "ds_first_name,ds_family_name,ds_appellation,cf_name_presented" & s_name_field_add_on
+      s_upcase_name_fields = "UCase(ds_first_name),Ucase(ds_family_name),UCase(ds_appellation),UCase(cf_name_presented" & s_name_field_add_on & ")"
+    ElseIf i_gob_type = gci_ITEM Then
+      s_name_fields = "ds_item_name" & s_name_field_add_on & ",ds_plural_name" & s_name_field_add_on
+      s_upcase_name_fields = "UCase(ds_item_name" & s_name_field_add_on & "),UCase(ds_plural_name" & s_name_field_add_on & ")"
+    Else
+      ' otherwise look for each field containing the string "name" in it's name and begins with "ds_"
+      For i = 0 To rs.Fields.count - 1
+        If InStr(UCase$(rs.Fields(i).name), "NAME") > 0 And Left$(UCase$(rs.Fields(i).name), 2) = "DS" And _
+           Right$(UCase$(rs.Fields(i).name), Len(s_name_field_add_on)) = UCase$(s_name_field_add_on) Then
+          ' add field to list
+          If s_name_fields = "" Then
+            s_name_fields = rs.Fields(i).name
+            s_upcase_name_fields = "Ucase(" & rs.Fields(i).name & ")"
+          Else
+            s_name_fields = s_name_fields & "," & rs.Fields(i).name
+            s_upcase_name_fields = s_upcase_name_fields & ",Ucase(" & rs.Fields(i).name & ")"
+          End If
+        End If
+      Next
+      ' no fields containing names?
+      If s_name_fields = "" Then rs.Close: Exit Sub
+    End If
+    rs.Close
+    
+    Dim s_first_name As String
+    Dim s_family_name As String
+    Dim s_appellation As String
+    
+    ' check for a direct hit
+    'corrected by Channing on 25.10.2001:
+    s_sql = "SELECT " & s_id_field & " FROM " & s_table & " WHERE ((" & s_id_field & ">0)AND(""" & s_name & """ IN (" & s_upcase_name_fields & ")))"
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    If Not rs.EOF Then
+      rs.MoveLast
+      If rs.RecordCount = 1 Then
+        ' found string
+        gsr_result.gob = Cvt_Gobject(i_gob_type, rs(s_id_field))
+        gsr_result.position = -1
+        gsr_result.err = 0
+        Exit Sub
+      End If
+    End If
+    rs.Close
+    
+    ' add id_field
+    s_name_fields = s_name_fields & "," & s_id_field
+    ' generate look up string
+    s_sql = "SELECT " & s_name_fields & " FROM " & s_table & " WHERE (" & s_id_field & ">0)"
+    ' since there will be surely a lot of characters, limit charaters to those with correct first letter
+    '   if first letter is not of standard latin alphabet, look through all records
+    If (i_gob_type = gci_CHARACTER) And (UCase$(Left$(s_name, 1)) Like "[A-Z]") Then
+      s_sql = s_sql & "and((ds_first_name like '" & Left$(s_name, 1) & "*')OR" & _
+                      "(ds_appellation like '" & Left$(s_name, 1) & "*')OR" & _
+                      "(ds_family_name like '" & Left$(s_name, 1) & "*')OR" & _
+                      "(cf_name_presented" & s_name_field_add_on & " like '" & Left$(s_name, 1) & "*'))"
+    End If
+    s_sql = s_sql & " ORDER BY " & s_id_field
+    
+    ' now finally look for name
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    Do Until (rs.EOF) Or (gsr_result.gob.type = gci_AREA) 'Or ((gsr_result.type <> gci_NO_GAME_OBJECT) And (gsr_result.err = 0))
+      If i_gob_type = gci_CHARACTER Then
+        ' check for name of character
+        s_first_name = UCase$(Trim$(Null_to_Empty_String(rs!ds_first_name)))
+        s_family_name = UCase$(Trim$(Null_to_Empty_String(rs!ds_family_name)))
+        s_appellation = UCase$(Trim$(Null_to_Empty_String(rs!ds_appellation)))
+        If (InStr(s_name, " ") > 0) Then
+          s_curr_name = s_first_name & " " & s_family_name
+        ElseIf Len(s_first_name) > 0 Then
+          s_curr_name = s_first_name
+        ElseIf Len(s_appellation) > 0 Then
+          s_curr_name = s_appellation
+        Else
+          s_curr_name = s_family_name
+        End If
+        ' check for occurance
+        gsr_to_find.gob = Cvt_Gobject(i_gob_type, rs(s_id_field))
+        gsr_to_find.position = -1
+        gsr_to_find.err = Levenstein_Metric(s_name, s_curr_name, cl_MAXIMUM_ERROR_LEVEL_ALLOWED_IN_NAME_RECOGNITION)
+        ' found string?
+        GoSub Check_For_Better_Result
+        ' if at least one space then check also for presentation name
+        s_curr_name = UCase$(Trim$(Null_to_Empty_String(rs("cf_name_presented" & s_name_field_add_on))))
+        If (InStr(s_name, " ") > 0) And (InStr(s_curr_name, " ") > 0) Then
+          ' check for occurance
+          gsr_to_find.gob = Cvt_Gobject(i_gob_type, rs(s_id_field))
+          gsr_to_find.position = -1
+          gsr_to_find.err = Levenstein_Metric(s_name, s_curr_name, cl_MAXIMUM_ERROR_LEVEL_ALLOWED_IN_NAME_RECOGNITION)
+          ' found string?
+          GoSub Check_For_Better_Result
+        End If
+      Else
+        ' does string occur in these name fields?
+        For i = 0 To rs.Fields.count - 2  ' -2 because last field contains id
+          s_curr_name = UCase$(Null_to_Empty_String(rs.Fields(i)))
+          gsr_to_find.gob = Cvt_Gobject(i_gob_type, rs(s_id_field))
+          gsr_to_find.position = -1
+          gsr_to_find.err = Levenstein_Metric(s_name, s_curr_name, cl_MAXIMUM_ERROR_LEVEL_ALLOWED_IN_NAME_RECOGNITION)
+          ' found string?
+          GoSub Check_For_Better_Result
+        Next
+      End If
+      rs.MoveNext
+    Loop
+    rs.Close
+  End If
+
+Search_GOB_By_Name_Exit:
+  Exit Sub
+
+Search_GOB_By_Name_Err:
+  Simulation_Warning Error, "morg_player_expression_code: Search_GOB_By_Name", , , err.Number
+  Resume Search_GOB_By_Name_Exit
+
+Check_For_Better_Result:
+    ' checks whether the gob in "gsr_to_find" should replace gob in "gsr_result"
+    If gsr_to_find.err > cl_MAXIMUM_ERROR_LEVEL_ALLOWED_IN_NAME_RECOGNITION Then
+      Return                            ' names have nothing in common
+    ElseIf gsr_result.gob.type = gci_NO_GAME_OBJECT Then  ' if none found, use this
+      gsr_result = gsr_to_find
+    ElseIf (gsr_result.gob.id = 0) Then           ' if none found, use this
+      gsr_result = gsr_to_find
+    ElseIf gsr_to_find.gob.type = gci_AREA Then   ' areas have complex syntax and are correct, if recognized somewhere else
+      gsr_result = gsr_to_find
+    ElseIf gsr_to_find.err < gsr_result.err Then      ' if name is better, then use better name
+      gsr_result = gsr_to_find
+    ElseIf gsr_to_find.err = gsr_result.err Then
+      If l_position > 0 Then              ' if names are equal, prefer the one of the own position
+        If gsr_to_find.position = -1 Then
+          If GOB_Exists(gsr_to_find.gob) Then
+            gsr_to_find.position = Game_Position_Of(gsr_to_find.gob, True)
+          Else
+            gsr_to_find.position = 0
+          End If
+        End If
+        If gsr_result.position = -1 Then
+          If GOB_Exists(gsr_result.gob) Then
+            gsr_result.position = Game_Position_Of(gsr_result.gob, True)
+          Else
+            gsr_result.position = 0
+          End If
+        End If
+        If Not ((gsr_to_find.position = l_position) Xor (gsr_result.position = l_position)) Then
+          If gsr_to_find.gob.id < gsr_result.gob.id Then gsr_result = gsr_to_find   ' if both same position, take the lower ID
+        ElseIf gsr_to_find.position = l_position Then               ' only new has correct position
+          gsr_result = gsr_to_find
+        End If
+      ElseIf gsr_to_find.gob.id < gsr_result.gob.id Then      ' if no prefered position, take the lower ID
+        gsr_result = gsr_to_find
+      End If
+    End If
+  Return
+  
+End Sub
+'*****************************************************************************
+' name: <GOB_by_Name>
+'
+' in: <v_name>
+'
+'     the following are optional:
+'     <s_language>            if name is in other language, set this
+'     <v_position>            \ if set, then GOBs belonging to this position are preferred
+'     <v_game>                /
+'     <v_allowed_GOB_types>   if this VARIANT array is not empty, then only these gob types are allowed
+'                             the first entry in this list is the "default" type (i.e. used if no type identifier is given by player)
+'
+'     <b_syntax_check_only>   set this to TRUE to perform ONLY a syntax check
+'     <b_syntax_ok>           toggles to FALSE if syntax is not ok. This value must be set to true anywhere else
+'
+'     <b_zero_is_ok>          set to TRUE if parameter may be zero/no/invalid GOB
+'
+' out: a Game_Object value, being identified with this string
+'
+' purpose: used to give the players the possibility to identify GOBs with their name instead of their id numbers
+'          for details about the order of searching refer to the documentation "Execute Player Order"
+'
+' history:  12.06.2000 Alexis - created
+'           11.07.2000 Alexis - extended
+'           24.07.2000 Alexis - now possiblity to speed up search by giving v_allowed_GOB_types
+'           02.08.2000 Alexis - now includes possibility for syntax checking
+'           04.08.2000 Channing - if s_gob_type is empty then skip type check
+'           04.08.2000 Channing - added shortcut exits whenever syntax check fails for performance
+'           06.08.2000 Channing - now looks up the player's language in the player position data
+'           07.08.2000 Alexis - did debugging in the SQL parts
+'           10.08.2000 Alexis - debugged code
+'           14.08.2000 Alexis - if syntax checking, don't check for valid gob-type to let called function generate user error with text
+'           16.08.2000 Alexis - rewrote code for use with Levenstein distance and if explicit type is given, use only it
+'           18.08.2000 Alexis - rewrote some lines
+'           26.11.2000 Channing - renamed b_syntax_check to b_syntax_check_only
+'           26.11.2000 Channing - enabled searching through types in sequence of array (=> first type is the 'default' type)
+'           12.12.2000 Alexis - short cut exit if no name given
+'           15.12.2000 Alexis - debugged
+'
+'*****************************************************************************
+Public Function GOB_by_Name(v_name As Variant, Optional s_language As String = "", Optional v_position, Optional v_game, Optional v_allowed_GOB_types, Optional b_syntax_check_only As Boolean = False, Optional ByRef b_syntax_ok As Boolean, Optional b_zero_is_ok As Boolean = False) As Game_Object
+On Local Error GoTo GOB_by_Name_Err
+  
+Dim rs_gob_types As DAO.Recordset
+Dim rs_position As DAO.Recordset
+
+Dim i As Integer
+Dim i_type As Integer
+Dim v_type As Variant
+Dim l_position As Long
+
+Dim s_whole_name As String
+Dim s_name As String
+Dim s_gob_type As String
+Dim s_name_field_add_on As String
+
+  ' check if there is a name given, or not
+  If IsMissing(v_name) Then v_name = ""
+  If IsNumeric(v_name) Then
+    If v_name = 0 Then
+      GOB_by_Name = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+      Exit Function
+    End If
+  End If
+  If (Len(Nz(v_name, "")) = 0) Then
+    GOB_by_Name = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+    Exit Function
+  End If
+
+' if type is not an AREA
+' the game_position of the GOBs is stored in the field .id2
+' the levenstein distance is stored in the field .id3
+Dim gsr_result As Game_Object_Search_Record
+  
+  ' set defaults
+  If IsMissing(v_position) Then
+    l_position = gl_Position_Being_Played
+  Else
+    l_position = v_position
+  End If
+  If IsMissing(v_allowed_GOB_types) Then v_allowed_GOB_types = Array()
+  If IsMissing(v_game) Then v_game = Current_Game
+  If Not IsArray(v_allowed_GOB_types) Then v_allowed_GOB_types = Array(v_allowed_GOB_types)
+  s_name_field_add_on = ""
+  If s_language = "" And l_position > 0 Then
+    s_language = gs_Position_Language
+  End If
+  If s_language = gcs_GERMAN Then
+    s_name_field_add_on = gcs_GERMAN_POSTFIX
+  Else
+    s_name_field_add_on = ""
+  End If
+  GOB_by_Name = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+
+  ' prepare strings
+  s_whole_name = Create_Standard_String(v_name)
+  
+  ' go and look "manually"
+  i = InStr(s_whole_name, cs_GOB_TYPE_AND_NAME_SEPARATOR)
+  s_gob_type = Left(s_whole_name, Maximum(0, i - 1))
+  s_name = Mid(s_whole_name, i + 1)
+
+  ' check for existing type
+  If s_gob_type <> "" Then
+    v_type = QDLookup("id_game_object", "tfix_game_object", "ds_input_letters" & s_name_field_add_on & "='" & s_gob_type & "'")
+    If IsNull(v_type) And s_language = gcs_GERMAN Then 'check english language type indicator too for alternative language players
+      v_type = QDLookup("id_game_object", "tfix_game_object", "ds_input_letters='" & s_gob_type & "'")
+    End If
+    i_type = Nz(v_type, gci_NO_GAME_OBJECT)
+  Else
+    i_type = gci_NO_GAME_OBJECT 'no explicit game object given
+  End If
+
+  ' do very basic syntax checking
+  If b_syntax_check_only Then
+    ' giving empty strings is not allowd
+    If Nz(v_name, "") = "" Then
+      b_syntax_ok = False
+      Exit Function
+    End If
+    If s_name = "" Then
+      b_syntax_ok = False
+      Exit Function
+    End If
+    ' numbers below one aren't allowed either
+    If IsNumeric(s_name) Then
+      If Val(s_name) <= 0 Then
+        b_syntax_ok = b_zero_is_ok
+        Exit Function
+      End If
+    End If
+    ' is type is given, then must have a valid type
+    If s_gob_type <> "" Then
+      If IsNull(v_type) Then
+        b_syntax_ok = False
+        Exit Function
+      End If
+      If i_type <= gci_NO_GAME_OBJECT Then
+        b_syntax_ok = False
+        Exit Function
+      End If
+      If i_type > gci_MAX_GAME_OBJECT_TYPE_ID Then
+        b_syntax_ok = False
+        Exit Function
+      End If
+    End If
+    Exit Function
+  End If
+
+  ' simple case: the type is given (note that if the type is wrong an error message will be generated by the order routine, not here!)
+  If (i_type > gci_NO_GAME_OBJECT) Then
+    Search_GOB_By_Name gsr_result, i_type, s_name, s_name_field_add_on, l_position
+    
+  ' difficult case 1: need to go through all types - no restrictions
+  ElseIf UBound(v_allowed_GOB_types) < LBound(v_allowed_GOB_types) Then
+    Set rs_gob_types = Sim_DB.OpenRecordset("SELECT tfix_game_object.id_game_object FROM tfix_game_object WHERE (((tfix_game_object.fi_main_table)>0));", dbOpenSnapshot)
+    gsr_result.gob = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+    ' check all gob types until:
+    ' no more gob types -OR- area found (must have been recognized exactly) -OR- name found exactly
+    Do Until (rs_gob_types.EOF) Or (gsr_result.gob.type = gci_AREA) Or ((gsr_result.gob.type <> gci_NO_GAME_OBJECT) And (gsr_result.err = 0))
+      ' look for any gobs
+      Search_GOB_By_Name gsr_result, rs_gob_types!id_game_object, s_name, s_name_field_add_on, l_position
+      rs_gob_types.MoveNext
+    Loop
+    rs_gob_types.Close
+  
+  ' difficult case 2: need to go through all *allowed* types in sequence of the given array
+  Else
+    Set rs_gob_types = Sim_DB.OpenRecordset("SELECT tfix_game_object.id_game_object FROM tfix_game_object WHERE (((tfix_game_object.fi_main_table)>0));", dbOpenSnapshot)
+    gsr_result.gob = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+    ' check all allowed gob types:
+    For i = LBound(v_allowed_GOB_types) To UBound(v_allowed_GOB_types)
+      rs_gob_types.FindFirst "id_game_object=" & v_allowed_GOB_types(i)
+      If Not rs_gob_types.NoMatch Then
+        ' look for gobs of that type
+        Search_GOB_By_Name gsr_result, CInt(v_allowed_GOB_types(i)), s_name, s_name_field_add_on, l_position
+      Else
+        Simulation_Warning "Impossible game object type #" & i & " given.", "morg_player_order_execution: GOB_by_Name"
+      End If
+    Next
+  End If
+
+  If GOB_by_Name.type <> gci_AREA Then
+    ' is error below a certain limit?
+    If GOB_by_Name.id3 <= cl_MAXIMUM_ERROR_LEVEL_ALLOWED_IN_NAME_RECOGNITION Then
+      GOB_by_Name = gsr_result.gob
+    End If
+  Else  ' or is there no error?
+    GOB_by_Name = gsr_result.gob
+  End If
+
+  ' reset if no value returned
+  If GOB_by_Name.type = gci_NO_GAME_OBJECT Then GOB_by_Name = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+
+GOB_by_Name_Exit:
+  Exit Function
+
+GOB_by_Name_Err:
+  Simulation_Warning Error, "morg_player_expression_code: GOB_by_Name", , , err.Number
+  Resume GOB_by_Name_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Is_GOB_Available>
+'
+' in: <gob_main>
+'
+'     the following are optional:
+'     <b_add_text_if_not>
+'
+' out: a Boolean value, set to TRUE if the character/group is free to execute whatever order they want
+'                       means: they are not - training
+'                                           - teaching
+'                                           - inside a dungeon
+'
+' purpose: checks wether the GOB is currently doing a multi-day-order and thus unavailable to other
+'          orders (unless the Revoke_Order is used)
+'
+' history:  29.08.2000 Alexis - created
+'           12.12.2000 Alexis - debugged availability of pupils
+'           23.02.2001 Alexis - reincluded movement checks, but are disabled by default
+'           21.04.2001 Alexis - debugged locking of characters due to orders which are canceled or such that
+'           29.07.2001 Alexis - corrected created reports - are saved to execution record
+'           30.09.2001 Alexis - inserted "stop"s
+'           16.07.2003 Channing - minor corrections
+'
+'*****************************************************************************
+Public Function Is_GOB_Available(gob_main As Game_Object, Optional b_add_text_if_not As Boolean = True, _
+                                  Optional b_check_dungeon As Boolean = True, _
+                                  Optional b_check_training As Boolean = True, _
+                                  Optional b_check_doing_movement As Boolean = False) As Boolean
+On Local Error GoTo Is_GOB_Available_Err
+  
+  Dim gol As Game_Object_List
+  Dim rs As DAO.Recordset
+  Dim l_report As Long
+  Dim txt_name As Text_List
+  Dim l As Long
+  Dim s_fi_sql As String
+  
+  Dim gob_parent As Game_Object
+  Dim gob_check As Game_Object
+  
+  Is_GOB_Available = False
+  If Value_In_Set(gob_main.type, gci_NO_GAME_OBJECT, gci_AREA) Then Exit Function
+  s_fi_sql = "fi_" & Replace_Str(Gobject_Type_Name(gob_main.type), " ", "_")
+  
+  ' check for train
+  If b_check_training Then
+    If Value_In_Set(gob_main.type, gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT) Then
+      Set rs = Sim_DB.OpenRecordset("SELECT tdta_train.dl_module_date " & _
+                                    "FROM tdta_order_to_be_executed INNER JOIN tdta_train ON tdta_order_to_be_executed.id_order_to_be_executed = tdta_train.fi_order_to_be_executed " & _
+                                    "WHERE (" & s_fi_sql & "=" & gob_main.id & ") AND (" & Create_Order_Executable_SQL() & ");", dbOpenSnapshot)
+      If Not rs.EOF Then
+        rs.Close
+        If b_add_text_if_not Then
+          txt_name = Name_Of(gob_main)
+          l_report = Get_Current_Orders_Report(gob_main)
+          Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_PUPIL_IS_NOT_AVAILABLE_YET), _
+                                                                Array(Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH), txt_name.text), _
+                                                                Array(Datenumber_to_Fancystring(Current_Date, gcs_GERMAN), txt_name.text_german))
+        End If
+        Exit Function
+      End If
+      rs.Close
+    End If
+  End If
+  
+  gol = Cvt_GObject_to_Person_List(gob_main)
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      '     check for teach
+      ' and check for single dungeon adventure
+      If gol.member(l).type = gci_CHARACTER Then
+        If b_check_training Then
+          'If (Not IsNull(QDLookup("fi_teacher", "tdta_teach", "fi_teacher=" & gol.member(l).id))) Then
+          Set rs = Sim_DB.OpenRecordset("SELECT tdta_teach.dl_module_date " & _
+                                        "FROM tdta_order_to_be_executed INNER JOIN tdta_teach ON tdta_order_to_be_executed.id_order_to_be_executed = tdta_teach.fi_order_to_be_executed " & _
+                                        "WHERE (tdta_teach.fi_teacher=" & gol.member(l).id & ") AND (" & Create_Order_Executable_SQL() & ");", dbOpenSnapshot)
+          If Not rs.EOF Then
+            rs.Close
+            If b_add_text_if_not Then
+              txt_name = Name_Of(gol.member(l))
+              l_report = Get_Current_Orders_Report(gob_main)
+              Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_TEACHER_IS_NOT_AVAILABLE_YET), _
+                                                                    Array(Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH), txt_name.text), _
+                                                                    Array(Datenumber_to_Fancystring(Current_Date, gcs_GERMAN), txt_name.text_german))
+            End If
+            ' inserted by alexis for debugging on Sunday - Sep 30th 2001
+            Stop
+            Exit Function
+          End If
+          rs.Close
+        End If
+        If b_check_dungeon Then
+          If (Not IsNull(QDLookup("fi_character", "tdta_dungeon_adventure", "fi_character=" & gol.member(l).id))) Then
+            If b_add_text_if_not Then
+              txt_name = Name_Of(gol.member(l))
+              l_report = Create_Report(Report_Type_for_GOB(gob_main))
+              Link_Report gob_main, l_report
+              Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_GOB_STILL_IN_DUNGEON), _
+                                                                    Array(Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH), txt_name.text), _
+                                                                    Array(Datenumber_to_Fancystring(Current_Date, gcs_GERMAN), txt_name.text_german))
+            End If
+            ' inserted by alexis for debugging on Sunday - Sep 30th 2001
+            ' -- ensure that the report is linked to the position and the error is written! --
+            Stop
+            Exit Function
+          End If
+        End If
+      End If
+    Next
+  End If
+  
+  ' check for groups in dungeon adventure
+  If b_check_dungeon Then
+    gob_parent = gob_main
+    Do While Location_Of(gob_parent).type = gci_GROUP
+      gob_parent = Location_Of(gob_parent)
+    Loop
+     
+    If gob_parent.type = gci_GROUP Then
+      If (Not IsNull(QDLookup("fi_group", "tdta_dungeon_adventure", "fi_group=" & gob_parent.id))) Then
+        If b_add_text_if_not Then
+          txt_name = Name_Of(gob_parent)
+          l_report = Get_Current_Orders_Report(gob_main)
+          Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_GOB_STILL_IN_DUNGEON), _
+                                                                Array(Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH), txt_name.text), _
+                                                                Array(Datenumber_to_Fancystring(Current_Date, gcs_GERMAN), txt_name.text_german))
+        End If
+        ' inserted by alexis for debugging on Sunday - Sep 30th 2001
+        ' -- ensure that the report is linked to the position and the error is written! --
+        'result: error ist written and report linked (Channing - 03.09.2003) - therefore stop has been removed
+        'Stop
+        Exit Function
+      End If
+    End If
+  End If
+
+  If b_check_doing_movement Then
+    ' check for each group/character whether it is stuck in a movement command
+    Select Case gob_main.type
+      Case gci_CHARACTER
+        gob_check = gob_main
+        GoSub Check_If_GOB_Doing_Movement
+      Case gci_GROUP
+        gob_check = gob_main
+        GoSub Check_If_GOB_Doing_Movement
+        If gol.non_empty Then
+          For l = LBound(gol.member) To UBound(gol.member)
+            If gol.member(l).type = gci_CHARACTER Then 'only take characters because soldier units are handled by group
+              gob_check = gol.member(l)
+              GoSub Check_If_GOB_Doing_Movement
+            End If
+          Next
+        End If
+      Case gci_SOLDIER_UNIT
+        gob_check = Location_Of(gob_main)
+        GoSub Check_If_GOB_Doing_Movement
+    End Select
+  End If
+
+  ' return final value
+  Is_GOB_Available = True
+  
+Is_GOB_Available_Exit:
+  Exit Function
+
+Check_If_GOB_Doing_Movement:
+  ' return false, if the examined GOB is stuck in a movement
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_order_to_be_executed.fi_execution_report " & _
+                                "FROM tdta_order_to_be_executed INNER JOIN tdta_movement ON tdta_order_to_be_executed.id_order_to_be_executed = tdta_movement.fi_order_to_be_executed " & _
+                                "WHERE (tdta_movement.fi_" & Replace_Str(Gobject_Type_Name(gob_check.type), " ", "_") & "=" & gob_check.id & ")", dbOpenSnapshot)
+  If Not rs.EOF Then
+    If Nz(rs!fi_execution_report, 0) = gci_EXE_BEGUN_BUT_NOT_FINISHED Then
+      ' inserted by alexis for debugging on Sunday - Sep 30th 2001
+      Stop
+      Exit Function
+    End If
+  End If
+  rs.Close
+  Return
+
+Is_GOB_Available_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Is_GOB_Available", , , err.Number
+  Resume Is_GOB_Available_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Get_Current_Orders_Report>
+'
+' in: <gob_acting>      the acting game object, may no game objects or position
+'                       for positional orders
+'
+'     the following are optional:
+'     <l_position>           if set, then report belongs to this position and is linked only to it
+'     <i_create_report_type> if set to a value >0, then use this report type for the creating a report
+'                            otherwise use the report type dependent upon game object type
+'
+' out: a Long value, the report id to use
+'
+' purpose: used in the execution of player orders myr_*: returns an report id to use
+'
+' history:  19.12.2000 Alexis   - created
+'           21.12.2000 Channing - changed report-type to integer
+'           21.12.2000 Channing - redone changes by Alexis
+'           27.01.2001 Alexis   - added parameter l_position
+'           19.05.2001 Alexis   - inserted call of Append_CR_To_Report
+'           26.11.2001 Alexis   - added funcitonality to avoid unlinked reports
+'           30.07.2003 Channing - added report type parameter to force the report type when created
+'           19.08.2003 Channing - made position variable ByVal to remove one position variable
+'
+'*****************************************************************************
+Public Function Get_Current_Orders_Report(gob_acting As Game_Object, Optional ByVal l_position As Long = 0, Optional ByVal i_create_report_type As Integer = gci_REPORT_TYPE_NO_REPORT_TYPE) As Long
+On Local Error GoTo Get_Current_Orders_Report_Err
+  
+Dim rs As DAO.Recordset
+  
+  ' check
+  Get_Current_Orders_Report = Nz(Get_Executing_Orders_Property("fi_execution_report"), 0)
+  
+  ' if no value set, then create new report and return created value
+  If Get_Current_Orders_Report = 0 Then
+    ' create new report
+    If i_create_report_type = gci_REPORT_TYPE_NO_REPORT_TYPE Then
+      If Not Is_Proper_Game_Object(gob_acting, False) Or gob_acting.type = gci_POSITION Then
+        i_create_report_type = gci_REPORT_TYPE_POSITIONAL_ORDER_EXECUTION
+      Else
+        i_create_report_type = Report_Type_for_GOB(gob_acting)
+      End If
+    End If
+    Get_Current_Orders_Report = Create_Report(i_create_report_type)
+    ' save report number
+    Sim_DB.Execute "UPDATE tdta_order_to_be_executed SET fi_execution_report=" & Get_Current_Orders_Report & " WHERE id_order_to_be_executed=" & rs_order_being_executed!id_order_to_be_executed, dbFailOnError + dbSeeChanges
+    Requery_Orders_To_Be_Executed rs_order_being_executed
+    
+    ' also link report
+    If Is_Proper_Game_Object(gob_acting, False) And gob_acting.type <> gci_POSITION Then
+      If GOB_Exists(gob_acting) Then Link_Report gob_acting, Get_Current_Orders_Report
+    End If
+    ' check if position is set, then write value to database
+    If QDLookup("fi_player_position", "tdta_report", "id_report=" & Get_Current_Orders_Report, 0) = 0 Then
+      If l_position = 0 Then
+        If Not Is_Proper_Game_Object(gob_acting, False) Or gob_acting.type = gci_POSITION Then
+          l_position = gl_Position_Being_Played
+        Else
+          l_position = Game_Position_Of(gob_acting, True)
+        End If
+      End If
+      DSave "fi_player_position", "tdta_report", l_position, "id_report=" & Get_Current_Orders_Report
+    End If
+  End If
+  
+  Append_CR_To_Report Get_Current_Orders_Report
+
+Get_Current_Orders_Report_Exit:
+  Exit Function
+
+Get_Current_Orders_Report_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Get_Current_Orders_Report", , , err.Number
+  Resume Get_Current_Orders_Report_Exit
+End Function
+
+'*****************************************************************************
+' name: <Leading_Sentence_For_User_Error>
+'
+' in: <gob_location>  the location of the order - optional (set to no GOB if not known or none)
+'     <txt_executor>  the name of the executor - required - use general pronoun "one" (german: "man") if no specific executor
+'     <txt_target>    the name of the target - optional - if used, make sure there is a #2 template in the action text
+'     <txt_location>  the name of the location - optional (only use together with gob_location)
+'     <txt_action>    the name of the action being attempted - optional - must be in the form: "<#1> was trying to do something" or "<#1> was trying to do <#2>"
+'
+' out: a Text_List value, containing an order description
+'
+' purpose: used to create a sentence that describes the order resulting in a user error
+'          as good as possible to the player. Uses the field tfix_order.ds_order_description
+'
+' history:  23.01.2001 Alexis - created
+'           12.03.2001 Alexis - debugged & extended
+'           03.04.2001 Alexis - extended with parameter "txt_action"
+'           23.04.2001 Alexis - better detection whether the recordset is set or not
+'           19.05.2001 Alexis - adapted function calls
+'           24.11.2002 Channing - removed unused parameters, changed check for order recordset, added comments
+'
+'*****************************************************************************
+Public Function Leading_Sentence_For_User_Error(gob_location As Game_Object, txt_executor As Text_List, txt_target As Text_List, txt_location As Text_List, txt_action As Text_List) As Text_List
+On Local Error GoTo Leading_Sentence_For_User_Error_Err
+
+Dim b_recordset_is_set As Boolean
+Dim s_order_id As String
+Dim txt As Text_List
+  
+  '-- check wether there is a current record set --
+  b_recordset_is_set = True
+  If rs_order_being_executed Is Nothing Then
+    b_recordset_is_set = False
+  Else
+    If rs_order_being_executed.EOF Or rs_order_being_executed.BOF Then
+      b_recordset_is_set = False
+    Else
+      If Nz(rs_order_being_executed!fi_order, "") = "" Then
+        b_recordset_is_set = False
+      Else
+        s_order_id = rs_order_being_executed!fi_order
+      End If
+    End If
+  End If
+  '-- end of check --
+  
+  ' get order description
+  If Is_Empty_Text_List(txt_action) Then
+    If b_recordset_is_set Then
+      txt.text = Get_Executing_Orders_Property("ds_order_description")
+      txt.text_german = Get_Executing_Orders_Property("ds_order_description_german")
+    Else
+      Simulation_Warning "Missing description of current action", "morg_player_order_execution: Leading_Sentence_For_User_Error", , , err.Number
+      txt = Cvt_Text_List("<#1> was trying to do something, but couldn't remember what it was", _
+                          "<#1> irgendetwas etwas machen wollte, sich aber nicht mehr daran erinnen konnte, was")
+    End If
+  Else
+    txt = txt_action
+  End If
+  
+  ' insert names into description
+  txt = Fill_Template_Text_List(txt, Array(txt_executor.text, txt_target.text), _
+                                     Array(txt_executor.text_german, txt_target.text_german))
+
+  ' check location and insert if possible
+  If Value_In_Set(gob_location.type, gci_DUNGEON, gci_BUILDING, gci_HABITATION, gci_ESTATE, gci_AREA) Then
+    txt = Fill_Template_Text_List(Cvt_Text_List("<#1> in <#2>", "in <#2> <#1>"), Array(txt.text, txt_location.text), _
+                                     Array(txt.text_german, txt_location.text_german))
+  End If
+
+  Leading_Sentence_For_User_Error = Fill_Template_Text_List(Get_Text(cl_TEXT_ORDER_RESULTED_IN_USER_ERROR), _
+                                    Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt.text), _
+                                    Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt.text_german))
+
+Leading_Sentence_For_User_Error_Exit:
+  Exit Function
+
+Leading_Sentence_For_User_Error_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Leading_Sentence_For_User_Error", , , err.Number
+  Resume Leading_Sentence_For_User_Error_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Requery_Orders_To_Be_Executed>
+'
+' in: <rs_orders_to_be_executed>
+'
+' out: --
+'
+' purpose: does a requery and brings back the focus to the original record
+'
+' history:  03.11.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Requery_Orders_To_Be_Executed(rs_orders_to_be_executed As DAO.Recordset)
+On Local Error GoTo Requery_Orders_To_Be_Executed_Err
+
+Dim l_id_order_to_be_executed As Long
+
+  l_id_order_to_be_executed = rs_orders_to_be_executed!id_order_to_be_executed
+  rs_orders_to_be_executed.Requery
+  rs_orders_to_be_executed.FindFirst "id_order_to_be_executed=" & l_id_order_to_be_executed
+  If rs_orders_to_be_executed.NoMatch Then
+    Simulation_Warning "Could not find order #" & l_id_order_to_be_executed & " after requery", "morg_player_order_execution: Requery_Orders_To_Be_Executed"
+  End If
+  
+Requery_Orders_To_Be_Executed_Exit:
+  Exit Sub
+
+Requery_Orders_To_Be_Executed_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Requery_Orders_To_Be_Executed", , , err.Number
+  Resume Requery_Orders_To_Be_Executed_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Test_Order_to_Exe>
+'
+' in: <l_order_to_be_executed>  the id of the order to be executed
+'
+'     the following are optional:
+'     <v_game>                  if given, then the current game will be set to this
+'
+' purpose: used to test a single order. for debugging purposes only.
+'          is needed to set a lot of global variables
+'
+' history:  23.02.2001 Alexis - created
+'           25.02.2001 Channing - additional comments in header, parameter options for Prep_Debug
+'
+'*****************************************************************************
+Public Sub Test_Order_to_Exe(l_order_to_be_executed As Long, Optional v_game)
+On Local Error GoTo Test_Order_to_Exe_Err
+  
+  Dim rs As DAO.Recordset
+  Dim s_sql As String
+  Dim s_german_report As String
+  
+  If Not IsMissing(v_game) Then
+    gi_Game = v_game
+    Prep_Debug False, CInt(v_game)
+  Else
+    Prep_Debug False
+  End If
+  
+  s_sql = "SELECT tdta_order_to_be_executed.*, tfix_order.* " & _
+          "FROM tfix_order INNER JOIN tdta_order_to_be_executed ON tfix_order.id_order_code = tdta_order_to_be_executed.fi_order " & _
+          "WHERE id_order_to_be_executed=" & l_order_to_be_executed
+  
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    ' execute order
+    Execute_Single_Order rs
+    ' print some results
+    Debug.Print "Returned with exit code " & gi_Order_Returned_Result & "(" & Exe_Result(gi_Order_Returned_Result) & ")"
+    rs.Requery
+    If Not IsNull(rs!fi_execution_report) Then
+      Debug.Print "---------------------------------------------------------"
+      Debug.Print "English report (#" & rs!fi_execution_report & "):"
+      Debug.Print QDLookup("dm_text", "tdta_report", "id_report=" & rs!fi_execution_report, "")
+      Debug.Print "---------------------------------------------------------"
+      Debug.Print "German report (#" & rs!fi_execution_report & "):"
+      Debug.Print QDLookup("dm_text_german", "tdta_report", "id_report=" & rs!fi_execution_report, "")
+      Debug.Print "---------------------------------------------------------"
+    End If
+  Else
+    Debug.Print "Order #" & l_order_to_be_executed & " does not exist."
+  End If
+  rs.Close
+  
+Test_Order_to_Exe_Exit:
+  Exit Sub
+
+Test_Order_to_Exe_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Test_Order_to_Exe", , , err.Number
+  Resume Test_Order_to_Exe_Exit
+End Sub
+'*****************************************************************************
+' name: <Myr_Moves_Set_Simulation_Running>
+'
+' in: --
+'
+'     the following are optional:
+'     <s_myr_moves>                   the name of the ODBC/DSN to access the DB of myr_moves
+'
+' out: a Boolean value, set to true, if the value was successfully changed
+'                       also set to false if the value was in an unexpected state
+'
+' purpose: used to prevent players from entering moves into a running simulation
+'
+' history:  19.09.2002 Alexis - created
+'
+'*****************************************************************************
+Public Function Myr_Moves_Set_Simulation_Running(db_simulating As Boolean, Optional v_game, Optional s_myr_moves As String = gcs_MOVES_DATABASE_DSN) As Boolean
+On Local Error GoTo Myr_Moves_Set_Simulation_Running_Err
+
+  Dim db As Database
+  Dim rs As DAO.Recordset
+  
+  If IsMissing(v_game) Then v_game = Current_Game
+  
+  Myr_Moves_Set_Simulation_Running = False
+  Set db = OpenDatabase(s_myr_moves, dbDriverNoPrompt, False, "ODBC;DATABASE=" & LCase(s_myr_moves) & ";DSN=" & s_myr_moves & ";Trusted_Connection=Yes;")
+  Set rs = db.OpenRecordset("SELECT db_simulation_running FROM tkey_game WHERE id_game=" & v_game, dbOpenSnapshot)
+  If Not rs.EOF Then
+    If CBool(rs!db_simulation_running) Xor db_simulating Then
+      db.Execute "UPDATE tkey_game SET db_simulation_running=" & Abs(CInt(db_simulating)) & " WHERE id_game=" & v_game
+      Myr_Moves_Set_Simulation_Running = True
+    End If
+  End If
+  rs.Close
+  Set rs = Nothing
+  db.Close
+  Set db = Nothing
+
+Myr_Moves_Set_Simulation_Running_Exit:
+  Exit Function
+
+Myr_Moves_Set_Simulation_Running_Err:
+  Simulation_Warning Error, "morg_player_order_execution: Myr_Moves_Set_Simulation_Running", , , err.Number
+  Resume Myr_Moves_Set_Simulation_Running_Exit
+End Function
+

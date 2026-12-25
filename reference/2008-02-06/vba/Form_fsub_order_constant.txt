@@ -1,0 +1,14 @@
+Attribute VB_Name = "Form_fsub_order_constant"
+Attribute VB_Base = "0{2571152C-B8FB-4F25-B09B-C2509CD4EF0B}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_constants.Requery
+End Sub
+

@@ -1,0 +1,78 @@
+Attribute VB_Name = "Report_rsub_area_explored_map"
+Attribute VB_Base = "0{4B2BDBC5-246F-49BA-BF4E-45815C6994B6}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+'*****************************************************************************
+' name: <Detail_Format>
+'
+' in: <Cancel>
+'     <FormatCount>
+'
+' out: --
+'
+' purpose:
+'
+' history:  30.05.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Detail_Format(Cancel As Integer, FormatCount As Integer)
+On Local Error GoTo Detail_Format_Err
+
+Dim i_map As Integer
+Dim i_x_top_left As Integer
+Dim i_y_top_left As Integer
+Dim i_x As Integer
+Dim i_y As Integer
+Dim s_append As String
+Dim rs_habitation As DAO.Recordset
+Dim l_habitation As Long
+
+  If FormatCount = 1 Then
+    i_map = Me!fi_map
+    i_x_top_left = Me!fi_x_coord
+    i_y_top_left = Me!fi_y_coord
+    For i_y = i_y_top_left To i_y_top_left + gci_REPORT_MAP_WIDTH - 1
+      For i_x = i_x_top_left To i_x_top_left + gci_REPORT_MAP_WIDTH - 1
+        s_append = (i_y - i_y_top_left + 1) & "_" & (i_x - i_x_top_left + 1)
+        If Me("fi_terrain_" & s_append) > 0 Then
+          If Nz(DLookup("id_game_object_sighted", "tdta_report_area_sighting", "fi_report=" & Me!fi_report_area_explored & " AND fi_area_map=" & i_map & " AND fi_area_x_coord=" & i_x & " AND fi_area_y_coord=" & i_y & " AND fi_game_object_sighted_type=" & gci_DUNGEON), 0) > 0 Then
+            Me("img_dungeon_" & s_append).Visible = True
+          Else
+            Me("img_dungeon_" & s_append).Visible = False
+          End If
+          Set rs_habitation = Sim_DB.OpenRecordset("SELECT * FROM tdta_report_area_sighting WHERE fi_report=" & Me!fi_report_area_explored & " AND fi_area_map=" & i_map & " AND fi_area_x_coord=" & i_x & " AND fi_area_y_coord=" & i_y & " AND fi_game_object_sighted_type=" & gci_HABITATION, dbOpenSnapshot)
+          If rs_habitation.EOF Then
+            Me("img_town_" & s_append).Visible = False
+            Me("txt_town_" & s_append) = ""
+          Else
+            Me("img_town_" & s_append).Visible = True
+            Me("txt_town_" & s_append) = rs_habitation!ds_game_object_sighted_name & " " & Report_ID_Format(rs_habitation!id_game_object_sighted, gcs_ENGLISH)
+            rs_habitation.MoveLast
+            If rs_habitation.RecordCount > 1 Then
+              Me("txt_town_" & s_append) = Me("txt_town_" & s_append) & " [+" & rs_habitation.RecordCount - 1 & "]"
+            End If
+          End If
+          rs_habitation.Close
+        Else
+          Me("img_dungeon_" & s_append).Visible = False
+          Me("img_town_" & s_append).Visible = False
+          Me("txt_town_" & s_append) = ""
+        End If
+      Next
+    Next
+  End If
+
+Detail_Format_Exit:
+  Exit Sub
+
+Detail_Format_Err:
+  Simulation_Warning Error, "Report_rsub_area_explored_map: Detail_Format", , , err.Number
+  Resume Detail_Format_Exit
+
+End Sub

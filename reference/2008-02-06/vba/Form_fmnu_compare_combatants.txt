@@ -1,0 +1,199 @@
+Attribute VB_Name = "Form_fmnu_compare_combatants"
+Attribute VB_Base = "0{23B07233-DA10-4AB3-B219-92218C14C554}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_Load()
+  Me!lin_progressbar.Width = 0
+  Randomize Timer
+End Sub
+
+Private Sub txtAttCharacter_Change()
+  Me!txt_threat_level1 = Format(Threat_Level(Cvt_Gobject(gci_CHARACTER, Me!txtAttCharacter)), "0.00")
+  Me!txtAttGroup = 0
+End Sub
+Private Sub txtAttGroup_Change()
+  Me!txt_threat_level1 = Format(Threat_Level(Cvt_Gobject(gci_GROUP, Me!txtAttGroup)), "0.00")
+  Me!txtAttCharacter = 0
+End Sub
+Private Sub txtDefCharacter_Change()
+  Me!txt_threat_level2 = Format(Threat_Level(Cvt_Gobject(gci_CHARACTER, Me!txtDefCharacter)), "0.00")
+  Me!txtDefGroup = 0
+End Sub
+Private Sub txtDefGroup_Change()
+  Me!txt_threat_level2 = Format(Threat_Level(Cvt_Gobject(gci_GROUP, Me!txtAttGroup)), "0.00")
+  Me!txtDefCharacter = 0
+End Sub
+
+Private Sub Reset_Freshness_And_Health(gol As Game_Object_List)
+  
+  Dim i As Integer
+  Dim rs As DAO.Recordset
+  
+  For i = LBound(gol.member) To UBound(gol.member)
+    Set rs = Sim_DB.OpenRecordset("SELECT dd_current_health,dd_current_freshness FROM tkey_character WHERE id_character=" & gol.member(i).id, dbOpenDynaset, dbSeeChanges)
+    rs.Edit
+    rs!dd_current_health = 1
+    rs!dd_current_freshness = 1
+    rs.Update
+    rs.Close
+  Next
+
+End Sub
+
+Private Sub Replace_Equipment(gol As Game_Object_List)
+
+Dim rs As DAO.Recordset
+Dim i As Integer
+Dim pol As Possession_List
+  
+  For i = LBound(gol.member) To UBound(gol.member)
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_character.id_character, tdta_equipment.id_equipment, " & _
+      "tdta_equipment.fi_clinch_weapon, tdta_equipment.fi_melee_weapon, tdta_equipment.fi_secondary_melee_weapon, " & _
+      "tdta_equipment.fi_ranged_weapon, tdta_equipment.fi_mount FROM tkey_character INNER " & _
+      "JOIN tdta_equipment ON tkey_character.fi_combat_equipment = tdta_equipment.id_equipment " & _
+      "WHERE (((tkey_character.id_character)=" & gol.member(i).id & ") AND ((tdta_equipment.id_equipment)>0));", dbOpenSnapshot)
+    pol = Get_Possession_List(gol.member(i))
+    If rs!fi_clinch_weapon > 0 Then
+      If Item_Amount_In_POL(rs!fi_clinch_weapon, pol) < 1 Then
+        Give_Item_To gol.member(i), rs!fi_clinch_weapon, 1
+      End If
+    End If
+    If rs!fi_melee_weapon > 0 Then
+      If Item_Amount_In_POL(rs!fi_melee_weapon, pol) < 1 Then
+        Give_Item_To gol.member(i), rs!fi_clinch_weapon, 1
+      End If
+    End If
+    If rs!fi_secondary_melee_weapon > 0 Then
+      If Item_Amount_In_POL(rs!fi_secondary_melee_weapon, pol) < 1 Then
+        Give_Item_To gol.member(i), rs!fi_clinch_weapon, 1
+      End If
+    End If
+    If rs!fi_ranged_weapon > 0 Then
+      If Item_Amount_In_POL(rs!fi_ranged_weapon, pol) < 1 Then
+        Give_Item_To gol.member(i), rs!fi_clinch_weapon, 1
+      End If
+    End If
+    If rs!fi_mount > 0 Then
+      If Item_Amount_In_POL(rs!fi_mount, pol) < 1 Then
+        Give_Item_To gol.member(i), rs!fi_clinch_weapon, 1
+      End If
+    End If
+  Next
+
+End Sub
+
+Private Sub cmd_start_combat_Click()
+
+Dim l_combat_index As Long
+Dim l_no_of_combats As Long
+Dim l_won1 As Long
+Dim l_won2 As Long
+Dim l_result As Long
+Dim gob1 As Game_Object
+Dim gob2 As Game_Object
+Dim gol As Game_Object_List
+
+Dim txt1 As Text_List, txt2 As Text_List
+Dim d_distance As Double
+Dim d_time1 As Double, d_time2 As Double
+Dim b_surprise1 As Boolean, b_surprise2 As Boolean
+  
+  'disable command button
+  Me!pag_main.SetFocus
+  Me!cmd_start_combat.Enabled = False
+  
+  ' init data
+  GoSub Print_Status
+  d_distance = CDbl(Me!txtDistance)
+  d_time1 = CDbl(Me!txtAttackerPrepTime)
+  d_time2 = CDbl(Me!txtDefenderPrepTime)
+  b_surprise1 = Me!chkAttackerSurprised
+  b_surprise2 = Me!chkDefenderSurprised
+  l_combat_index = 0
+  l_won1 = 0
+  l_won2 = 0
+  
+  ' init gobs
+  If Me!txtAttGroup = 0 Then
+    gob1 = Cvt_Gobject(gci_CHARACTER, CLng(Me!txtAttCharacter))
+  Else
+    gob1 = Cvt_Gobject(gci_GROUP, CLng(Me!txtAttGroup))
+  End If
+  If Me!txtDefGroup = 0 Then
+    gob2 = Cvt_Gobject(gci_CHARACTER, CLng(Me!txtDefCharacter))
+  Else
+    gob2 = Cvt_Gobject(gci_GROUP, CLng(Me!txtDefGroup))
+  End If
+  
+  ' check validity
+  If Not Is_Proper_Game_Object(gob1, False) Then
+    MsgBox "Enter either a character or group as attacker.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  If Not Is_Proper_Game_Object(gob2, False) Then
+    MsgBox "Enter either a character or group as defender.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+    
+  Play_Random_Sound "fight", "swordf"
+  
+  l_no_of_combats = CLng(Me!txtNumberCombats)
+    
+  For l_combat_index = 1 To l_no_of_combats
+    Me!txt_report = ""
+    Me!txt_report_german = ""
+    txt1 = Empty_Text_List
+    txt2 = Empty_Text_List
+    
+    'preparation
+    gol = Cvt_GObject_to_Person_List(gob1)
+    Reset_Freshness_And_Health gol
+    Replace_Equipment gol
+    gol = Cvt_GObject_to_Person_List(gob2)
+    Reset_Freshness_And_Health gol
+    Replace_Equipment gol
+    
+    l_result = Combat_Main(Cvt_GObject_to_Person_List(gob1), Cvt_GObject_to_Person_List(gob2), _
+                           1, d_distance, Situation_Of(gob1), d_time1, d_time2, _
+                           b_surprise1, b_surprise2, txt1, txt2, gob1, gob2, , , , False)
+
+    Me!lin_progressbar.Width = Me!rec_progressbar.Width * l_combat_index / l_no_of_combats
+    
+    Select Case l_result
+      Case gci_EXE_FINISHED_SUCCESSFUL: l_won1 = l_won1 + 1
+      Case gci_EXE_FINISHED_UNSUCCESSFUL: l_won2 = l_won2 + 1
+      Case gci_EXE_FINISHED_HALF_SUCCESSFUL:
+      Case Else
+        Exit For
+    End Select
+    GoSub Print_Status
+  Next
+  
+  Me!cmd_start_combat.Enabled = True
+  Me!cmd_start_combat.SetFocus
+  Me!lin_progressbar.Width = 0
+  
+  Play_Random_Sound "noarms", "taunt"
+  
+  Exit Sub
+  
+Print_Status:
+    Me!txtCombatWon1 = l_won1
+    If l_combat_index > 0 Then Me!txtCombatWonPerc1 = l_won1 / l_combat_index
+    Me!txtCombatWon2 = l_won2
+    If l_combat_index > 0 Then Me!txtCombatWonPerc2 = l_won2 / l_combat_index
+    Me!txtCombatRun = l_combat_index
+    Me!txt_report = txt1.text
+    Me!txt_report_german = txt1.text_german
+    Me.Refresh
+    DoEvents 'to enable refeshing
+  Return
+  
+End Sub
+

@@ -1,0 +1,1342 @@
+Attribute VB_Name = "msim_heritage"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_heritage
+'
+' PURPOSE: contains the routines by which characters can inherit
+'
+' HISTORY: 01.01.2002 Björn - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cd_DAYS_IS_HEIR = 0.03 ' ca. 30 minutes
+Const cd_DAYS_VARIATION_IS_HEIR = 0.2
+Const cd_IS_HEIR_MINIMUM_ABLENESS = 0.01
+Const cd_IS_HEIR_MINIMUM_AGE = 6
+
+Const cn_GENERATE_GUARDIAN_CHARACTER_LEVEL_FACTOR = 0.5 ' guardian has only half the skill as the character
+Const cd_GENERATE_GUARDIAN_CHARACTER_AGE_FACTOR = 1.1
+Const cd_GENERATE_CHARACTER_FACTOR_AGE_VARIATION = 0.1
+
+Const cd_APPOINT_HEIR_DISLIKE_CHALLENGE_LEVEL = 3
+Const cd_APPOINT_HEIR_LOYALTY_CHECK_WEALTH_GAIN = 0
+Const cd_APPOINT_HEIR_TIME_NEEDED = 0.02
+Const cd_APPOINT_HEIR_TIME_VARIATION = 0.5
+Const gci_APPOINT_HEIR_NO_TITLE = -1
+
+Const cl_TEXT_IS_HEIR_START_TITLE = 5000
+Const cl_TEXT_IS_HEIR_START_BUILDING = 5001
+Const cl_TEXT_IS_HEIR_START_CHARACTER = 5002
+Const cl_TEXT_IS_HEIR_TITLE_NOT_HEREDITARY = 5003
+Const cl_TEXT_IS_HEIR_BUILDING_NOT_HEREDITARY = 5004
+Const cl_TEXT_IS_HEIR_NOT_HEIR = 5005
+Const cl_TEXT_IS_HEIR_FIRST_HEIR = 5006
+Const cl_TEXT_IS_HEIR_NOT_FIRST_HEIR = 5007
+Const cl_TEXT_IS_HEIR_GIVEN_CHARACTER_IS_OWNER = 5008
+Const cl_TEXT_IS_HEIR_CHARACTER_OWNS_OBJECT = 5009
+Const cl_TEXT_IS_HEIR_NO_TIME = 5010
+
+Const cl_TEXT_APPOINT_HEIR_BUILDING_NOT_OWNED = 5011
+Const cl_TEXT_APPOINT_HEIR_TITLE_DOES_NOT_EXIST = 5012
+Const cl_TEXT_APPOINT_HEIR_TITLE_NOT_OWNED = 5013
+Const cl_TEXT_APPOINT_HEIR_STILL_FOLLOWER = 5014
+Const cl_TEXT_APPOINT_HEIR_NOT_FOLLOWER = 5015
+Const cl_TEXT_APPOINT_HEIR_LOYALTY_CHECK_SUCCESSFUL = 5016
+Const cl_TEXT_APPOINT_HEIR_SLIGHT_DISLIKE = 5017
+Const cl_TEXT_APPOINT_HEIR_NO_DISLIKE = 5018
+Const cl_TEXT_APPOINT_HEIR_NO_TIME = 5019
+Const cl_TEXT_APPOINT_HEIR_HEIR_DISLIKED = 5020
+Const cl_TEXT_APPOINT_HEIR_TITLE_IN_GUARDIANSHIP = 5021
+Const cl_TEXT_APPOINT_HEIR_NOT_HEREDITARY = 5022
+
+
+'*****************************************************************************
+' name: <Is_Child>
+'
+' in: <l_child>  a character ID
+'     <l_parent> another character ID
+'
+'     the following are optional:
+'     <b_accept_bastards> if TRUE (default), bastards are accepted as childs
+'
+' out: a Boolean value, TRUE if first character is second character's offspring
+'
+' purpose: to check whether a character is the heir of another
+'
+' history:  10.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Is_Child(l_child As Long, l_parent As Long, Optional b_accept_bastards As Boolean = True) As Boolean
+On Local Error GoTo Is_Child_Err
+  
+  Is_Child = (QDLookup("fi_father", "tkey_character", "id_character = " & l_child, 0) = l_parent) And (b_accept_bastards Or Not QDLookup("db_bastard", "tkey_character", "id_character = " & l_child, 0))
+
+Is_Child_Exit:
+  Exit Function
+
+Is_Child_Err:
+  Simulation_Warning Error, "msim_heritage: Is_Child", , , err.Number
+  Resume Is_Child_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Childs_Of>
+'
+' in: <l_character> a character ID
+'
+'     the following are optional:
+'     <b_count_males>    if TRUE (default), male offspring is accepted
+'     <b_count_females>  if TRUE (default), female offspring is accepted
+'     <b_count_bastards> if TRUE (default), bastards are accepted
+'
+' out: a Game_Object_List value, all sons and daughters of the given characters (sorted by age)
+'
+' purpose: to find the heirs of a character
+'
+' history:  10.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Childs_Of(l_character, Optional b_count_males As Boolean = True, Optional b_count_females As Boolean = True, Optional b_count_bastards As Boolean = True) As Game_Object_List
+On Local Error GoTo Childs_Of_Err
+Dim rs As DAO.Recordset
+Dim s_sql As String
+  
+  Childs_Of = Empty_GOL
+  
+  If Not (b_count_females And b_count_males) Then
+    If b_count_females Then
+      s_sql = " AND fi_sex = " & gci_GENDER_FEMALE
+    ElseIf b_count_males Then
+      s_sql = " AND fi_sex = " & gci_GENDER_MALE
+    Else
+      Simulation_Warning "must count at least one gender", "msim_heritage: Childs_Of"
+      GoTo Childs_Of_Exit
+    End If
+  End If
+  
+  If Not b_count_bastards Then
+    s_sql = s_sql & " AND NOT db_bastard"
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT id_character, dd_age FROM tkey_character WHERE (fi_father_of_character = " & l_character & " OR fi_mother_of_character = " & l_character & ")" & s_sql & " ORDER BY dd_age DESC", dbOpenDynaset)
+  
+  While Not rs.EOF
+    Childs_Of = Combine_GObject_List(Childs_Of, Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, rs!id_character)))
+    rs.MoveNext
+  Wend
+    
+Childs_Of_Exit:
+  Exit Function
+
+Childs_Of_Err:
+  Simulation_Warning Error, "msim_heritage: Childs_Of", , , err.Number
+  Resume Childs_Of_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Is_Brother_Or_Sister>
+'
+' in: <l_main_character> the character whose brother or sister is sought
+'     <l_side_character> a character, the brother or sister of the first character?
+'
+'     the following are optional:
+'     <b_accept_only_same_father> if TRUE (default FALSE), both characters must have the same mother
+'     <b_accept_only_same_mother> if TRUE (default FALSE), both characters must have the same father
+'     <b_accept_bastard> if TRUE (default), the second character may also be a bastard
+'
+' out: a Boolean value, if TRUE, the second character is the first character's brother or sister
+'
+' purpose: to find the heirs of a character
+'
+' history:  10.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Is_Brother_Or_Sister(l_main_character As Long, l_side_character As Long, Optional b_accept_only_same_father As Boolean = False, Optional b_accept_only_same_mother As Boolean = False, Optional b_accept_bastard As Boolean = True) As Boolean
+On Local Error GoTo Is_Brother_Or_Sister_Err
+Dim rs_main As DAO.Recordset
+Dim rs_side As DAO.Recordset
+
+  Set rs_main = Sim_DB.OpenRecordset("SELECT fi_father_of_character, fi_mother_of_character FROM tkey_character WHERE id_character = " & l_main_character, dbOpenSnapshot)
+  Set rs_side = Sim_DB.OpenRecordset("SELECT fi_father_of_character, fi_mother_of_character, db_bastard FROM tkey_character WHERE id_character = " & l_side_character, dbOpenSnapshot)
+  
+  If rs_main.EOF Then
+    Simulation_Warning "given main character does not exist", "msim_heritage: Is_Brother_Or_Sister"
+    GoTo Is_Brother_Or_Sister_Exit
+  End If
+  
+  If rs_side.EOF Then
+    Simulation_Warning "given side character does not exist", "msim_heritage: Is_Brother_Or_Sister """
+    GoTo Is_Brother_Or_Sister_Exit
+  End If
+  
+  If b_accept_only_same_father And b_accept_only_same_mother Then
+    Is_Brother_Or_Sister = (rs_main!fi_father_of_character = rs_side!fi_father_of_character And rs_main!fi_father_of_character <> 0) And (rs_main!fi_mother_of_character = rs_side!fi_mother_of_character And rs_main!fi_mother_of_character <> 0) And (Not rs_side!db_bastard Or b_accept_bastard)
+  ElseIf b_accept_only_same_father Then
+    Is_Brother_Or_Sister = (rs_main!fi_father_of_character = rs_side!fi_father_of_character And rs_main!fi_father_of_character <> 0) And (Not rs_side!db_bastard Or b_accept_bastard)
+  ElseIf b_accept_only_same_mother Then
+    Is_Brother_Or_Sister = (rs_main!fi_mother_of_character = rs_side!fi_mother_of_character And rs_main!fi_mother_of_character <> 0) And (Not rs_side!db_bastard Or b_accept_bastard)
+  Else
+    Is_Brother_Or_Sister = ((rs_main!fi_father_of_character = rs_side!fi_father_of_character And rs_main!fi_father_of_character <> 0) Or (rs_main!fi_mother_of_character = rs_side!fi_mother_of_character And rs_main!fi_mother_of_character <> 0)) And (Not rs_side!db_bastard Or b_accept_bastard)
+  End If
+  
+Is_Brother_Or_Sister_Exit:
+  Exit Function
+
+Is_Brother_Or_Sister_Err:
+  Simulation_Warning Error, "msim_heritage: Is_Brother_Or_Sister", , , err.Number
+  Resume Is_Brother_Or_Sister_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Brothers_And_Sisters_Of>
+'
+' in: <l_characters> a character whose sisters and brothers are sought
+'
+'     the following are optional:
+'     <b_accept_males>        if TRUE (default), then brothers are sought
+'     <b_accept_females>      if TRUE (default), then sisters are sought
+'     <b_must_be_same_father> if TRUE (default FALSE), only check for the same father
+'     <b_must_be_same_mother> if TRUE (default FALSE), only check for the same mother
+'     <b_accept_bastards> if TRUE (default), then bastards are accepted
+'
+' out: a Game_Object_List value, the character's brothers and sisters (sorted by age)
+'
+' purpose: to find the heirs of a character
+'
+' history:  11.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Brothers_And_Sisters_Of(l_character As Long, Optional b_accept_males As Boolean = True, Optional b_accept_females As Boolean = True, Optional b_must_be_same_father As Boolean = False, Optional b_must_be_same_mother As Boolean = False, Optional b_accept_bastards As Boolean = True) As Game_Object_List
+On Local Error GoTo Brothers_And_Sisters_Of_Err
+Dim s_sql As String
+Dim rs_character As DAO.Recordset
+Dim rs_brosis As DAO.Recordset
+  
+  Brothers_And_Sisters_Of = Empty_GOL
+  
+  Set rs_character = Sim_DB.OpenRecordset("SELECT fi_father_of_character, fi_mother_of_character FROM tkey_character WHERE id_character = " & l_character, dbOpenSnapshot)
+  If rs_character.EOF Then
+    Simulation_Warning "given character does not exist", "msim_heritage: Childs_of"
+    GoTo Brothers_And_Sisters_Of_Exit
+  End If
+  
+  If (b_must_be_same_father And rs_character!fi_father_of_character <> 0) And (b_must_be_same_mother And rs_character!fi_mother_of_character <> 0) Then
+    ' father and mother sought and character has both
+    s_sql = s_sql & " (fi_father_of_character = " & rs_character!fi_father_of_character & " AND fi_mother_of_character = " & rs_character!fi_father_of_character & ")"
+  ElseIf (Not b_must_be_same_mother And b_must_be_same_father And rs_character!fi_father_of_character <> 0) Or (Not b_must_be_same_mother And Not b_must_be_same_father And rs_character!fi_father_of_character <> 0 And rs_character!fi_mother_of_character = 0) Then
+    '     Only father sought and character has a father                           neither only father nor only mother nor both needed and character has no mother, but a father
+    s_sql = s_sql & " fi_father_of_character = " & rs_character!fi_father_of_character
+  ElseIf (Not b_must_be_same_father And b_must_be_same_mother And rs_character!fi_mother_of_character <> 0) Or (Not b_must_be_same_mother And Not b_must_be_same_father And rs_character!fi_father_of_character = 0 And rs_character!fi_mother_of_character <> 0) Then
+    '     Only mother sought and character has a mother                           neither only father nor only mother nor both needed and character has no father, but a mother
+    s_sql = s_sql & " fi_mother_of_character = " & rs_character!fi_mother_of_character
+  ElseIf Not b_must_be_same_father And Not b_must_be_same_mother Then
+    If rs_character!fi_father_of_character <> 0 And rs_character!fi_mother_of_character <> 0 Then
+      ' neither only mother nor only father nor both are needed and character has both mother and father
+      s_sql = s_sql & " (fi_father_of_character = " & rs_character!fi_father_of_character & " OR fi_mother_of_character = " & rs_character!fi_father_of_character & ")"
+    End If
+  End If
+
+  If Not s_sql = "" Then
+    If Not b_accept_bastards Then
+      s_sql = s_sql & " AND NOT db_bastard"
+    End If
+    
+    If Not (b_accept_females And b_accept_males) Then
+      If b_accept_females Then
+        s_sql = s_sql & " AND fi_sex = " & gci_GENDER_FEMALE
+      ElseIf b_accept_males Then
+        s_sql = s_sql & " AND fi_sex = " & gci_GENDER_MALE
+      Else
+        Simulation_Warning "must accept at least one gender", "msim_heritage: Brothers_And_Sisters_Of"
+        GoTo Brothers_And_Sisters_Of_Exit
+      End If
+    End If
+    
+    Set rs_brosis = Sim_DB.OpenRecordset("SELECT id_character FROM tkey_character WHERE " & s_sql & " ORDER BY dd_age DESC", dbOpenSnapshot)
+
+    While Not rs_brosis.EOF
+      If rs_brosis!id_character <> l_character Then
+        Brothers_And_Sisters_Of = Combine_GObject_List(Brothers_And_Sisters_Of, Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, rs_brosis!id_character)))
+      End If
+      rs_brosis.MoveNext
+    Wend
+  End If
+  
+Brothers_And_Sisters_Of_Exit:
+  Exit Function
+
+Brothers_And_Sisters_Of_Err:
+  Simulation_Warning Error, "msim_heritage: Brothers_And_Sisters_Of", , , err.Number
+  Resume Brothers_And_Sisters_Of_Exit
+End Function
+
+'*****************************************************************************
+' name: <Uncles_And_Aunts_Of>
+'
+' in: <l_character>       a character
+'
+'     the following are optional:
+'     <b_accept_females>                if TRUE (default), then aunts are sought
+'     <b_accept_males>                  if TRUE (default), then uncles are sought
+'     <b_fathers_side>                  if TRUE (default FALSE), only the father's relatives are checked
+'     <b_mothers_side>                  if TRUE (default FALSE), only the mother's relatives
+'     <b_must_be_same_father_of_parent> if TRUE (default FALSE), the uncles and aunts must have the same father as the father or mother of the character
+'     <b_must_be_same_mother_of_parent> if TRUE (default FALSE), the uncles and aunts must have the same mother as the father or mother of the character
+'     <b_accept_bastards> if TRUE (default), bastards are accepted
+'
+' out: a Game_Object_List value, the uncles and aunts of a character (sorted by age)
+'
+' purpose: to find the heirs of a character
+'
+' history:  11.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Uncles_And_Aunts_Of(l_character As Long, Optional b_accept_females As Boolean = True, Optional b_accept_males As Boolean = True, Optional b_fathers_side As Boolean = True, Optional b_mothers_side As Boolean = True, Optional b_must_be_same_father_of_parent As Boolean = False, Optional b_must_be_same_mother_as_parent As Boolean = False, Optional b_accept_bastards As Boolean = True) As Game_Object_List
+On Local Error GoTo Uncles_And_Aunts_Of_Err
+Dim rs_character As DAO.Recordset
+  
+  Uncles_And_Aunts_Of = Empty_GOL
+  
+  Set rs_character = Sim_DB.OpenRecordset("SELECT fi_father_of_character, fi_mother_of_character FROM tkey_character WHERE id_character = " & l_character & " ORDER BY dd_age DESC", dbOpenSnapshot)
+  
+  If rs_character.EOF Then
+    Simulation_Warning "given character does not exist", "msim_heritage: Uncle_And_Aunt_Of"
+    GoTo Uncles_And_Aunts_Of_Exit
+  End If
+  
+  If Not b_accept_females And Not b_accept_males Then
+    Simulation_Warning "must allow at least one gender", "msim_heritage: Uncles_And_Aunts_Of"
+    GoTo Uncles_And_Aunts_Of_Exit
+  End If
+  
+  If Not b_fathers_side And Not b_mothers_side Then
+    Simulation_Warning "must allow at least one family side", "msim_heritage: Uncles_And_Aunts_Of"
+    GoTo Uncles_And_Aunts_Of_Exit
+  End If
+    
+  If (rs_character!fi_father_of_character <> 0 And b_fathers_side) Then
+    Uncles_And_Aunts_Of = Combine_GObject_List(Uncles_And_Aunts_Of, Brothers_And_Sisters_Of(rs_character!fi_father_of_character, b_accept_males, b_accept_females, b_must_be_same_father_of_parent, b_must_be_same_mother_as_parent, b_accept_bastards))
+  End If
+  If (rs_character!fi_mother_of_character <> 0 And b_mothers_side) Then
+    Uncles_And_Aunts_Of = Combine_GObject_List(Uncles_And_Aunts_Of, Brothers_And_Sisters_Of(rs_character!fi_mother_of_character, b_accept_males, b_accept_females, b_must_be_same_father_of_parent, b_must_be_same_mother_as_parent, b_accept_bastards))
+  End If
+    
+Uncles_And_Aunts_Of_Exit:
+  Exit Function
+
+Uncles_And_Aunts_Of_Err:
+  Simulation_Warning Error, "msim_heritage: Uncles_And_Aunts_Of", , , err.Number
+  Resume Uncles_And_Aunts_Of_Exit
+
+End Function
+
+Public Function Create_Heir_List(l_legate As Long, b_first_call As Boolean, Optional b_dominant_males As Boolean, Optional b_dominant_females As Boolean, Optional b_accept_bastards As Boolean) As Game_Object_List
+Dim l As Long
+Dim l_heir As Long
+Dim l_people As Long
+Dim gol As Game_Object_List
+Dim gol_heirs As Game_Object_List
+
+  If b_first_call Then
+    l_people = QDLookup("fi_people", "tkey_character", "id_character = " & l_legate, 0)
+    b_accept_bastards = QDLookup("db_bastards_acceptable", "tkey_people", "id_people = " & l_people, 0)
+    
+    Select Case QDLookup("fi_dominant_sex", "tkey_people", "id_people = " & l_people, 0)
+      Case gci_GENDER_FEMALE
+        b_dominant_males = False
+        b_dominant_females = True
+      
+      Case gci_GENDER_MALE
+        b_dominant_males = True
+        b_dominant_females = False
+          
+      Case Else
+        b_dominant_males = True
+        b_dominant_females = True
+    End Select
+    
+  End If
+      
+  gol = Childs_Of(l_legate, b_dominant_males, b_dominant_females, b_accept_bastards)
+  Create_Heir_List = gol
+  
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      gol_heirs = Create_Heir_List(gol.member(l).id, False, b_dominant_males, b_dominant_females, b_accept_bastards)
+      If gol_heirs.non_empty Then
+        Create_Heir_List = Insert_GOL_After_GOB(gol_heirs, Create_Heir_List, gol.member(l))
+      End If
+    Next l
+  End If
+  
+  If b_first_call Then
+    
+    Create_Heir_List = Combine_GObject_List(Create_Heir_List, Brothers_And_Sisters_Of(l_legate, b_dominant_males, b_dominant_females, (b_dominant_males And Not b_dominant_females), (b_dominant_females And Not b_dominant_males), b_accept_bastards))
+
+    Create_Heir_List = Combine_GObject_List(Create_Heir_List, Uncles_And_Aunts_Of(l_legate, b_dominant_females, b_dominant_males, b_dominant_males, b_dominant_females, (b_dominant_males And Not b_dominant_females), (b_dominant_females And Not b_dominant_males), b_accept_bastards))
+    
+    l_heir = QDLookup("fi_heir", "tkey_character", "id_character = " & l_legate, 0)
+    If l_heir <> 0 Then
+      Create_Heir_List = Insert_GOL_At_Position(Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, l_heir)), Create_Heir_List, 1)
+    End If
+    
+    
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Create_Heritage_List>
+'
+' in: <l_legat> a character
+'
+'     the following are optional:
+'     <b_titles>    if TRUE(default), then the titles of the character are sought
+'     <b_buildings> if TRUE(default), then the buildings of the character are sought
+'
+' out: a Game_Object_List value, the heritage of the character
+'
+' purpose: to check whether GOBs have to get a new owner when a characters dies
+'
+' history:  12.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Create_Heritage_List(l_legat As Long, Optional b_titles As Boolean = True, Optional b_buildings As Boolean = True) As Game_Object_List
+On Local Error GoTo Create_Heritage_List_Err
+Dim rs_title As DAO.Recordset
+Dim rs_building As DAO.Recordset
+  
+  If Not b_titles And Not b_buildings Then
+    Simulation_Warning "must seek for at least one GOB type (title or builing)", "msim_heritage: Create_Heritage_List"
+    GoTo Create_Heritage_List_Exit
+  End If
+    
+  If b_titles Then
+    Set rs_title = Sim_DB.OpenRecordset("SELECT id_title, fi_other_title_restriction FROM tkey_title WHERE fi_title_holder = " & l_legat & " AND db_hereditary ORDER BY fi_other_title_restriction ", dbOpenSnapshot)
+    While Not rs_title.EOF
+      Create_Heritage_List = Combine_GObject_List(Create_Heritage_List, Cvt_GObject_List(Cvt_Gobject(gci_TITLE, rs_title!id_title)))
+    Wend
+  End If
+  
+  If b_buildings Then
+    Set rs_building = Sim_DB.OpenRecordset("SELECT id_building FROM tkey_building WHERE fi_personal_possession = " & l_legat, dbOpenSnapshot)
+    While Not rs_building.EOF
+      Create_Heritage_List = Combine_GObject_List(Create_Heritage_List, Cvt_GObject_List(Cvt_Gobject(gci_BUILDING, rs_building!id_building)))
+    Wend
+  End If
+  
+Create_Heritage_List_Exit:
+  Exit Function
+
+Create_Heritage_List_Err:
+  Simulation_Warning Error, "msim_heritage: Create_Heritage_List", , , err.Number
+  Resume Create_Heritage_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Is_Heir>
+'
+' in: <l_report_id>           the report ID (= 0 if called by simualtion)
+'     <l_character>           a character
+'     <gob_heritage_or_legat> a title, building or character
+'     <d_days>                the time to execute this action
+'
+' out: a Integer value, the result if called by a player, gci_exe_successful/unsuccessful if called by the simulation
+'
+' purpose: to find out whether a character can inheriate something
+'
+' history:  13.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Is_Heir(l_report_id As Long, l_character As Long, gob_heritage_or_legat As Game_Object, d_days As Double, Optional l_position As Long) As Integer
+On Local Error GoTo Is_Heir_Err
+
+Dim txt As Text_List
+Dim txt_date As Text_List
+Dim txt_target As Text_List
+Dim txt_pronoun As Text_List
+Dim txt_character As Text_List
+Dim gol_heir As Game_Object_List
+Dim d_time As Double
+Dim i_gender As Integer
+Dim i_gender_legate As Integer
+Dim l_heir As Long
+Dim l_heir_title As Long
+  
+  If l_report_id > 0 Then
+    ' player order
+    
+    If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), gob_heritage_or_legat, Empty_Game_Object, d_days, _
+                                            Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE), _
+                                            Cvt_Check_Parameter(), Array(gci_CHARACTER), Array(gci_TITLE, gci_CHARACTER, gci_BUILDING), , False, , _
+                                            cd_IS_HEIR_MINIMUM_ABLENESS, cd_IS_HEIR_MINIMUM_AGE, , , , , "you went into the matter of a character's succession", "man der Erbfolge nachgehen wollte") Then
+      Is_Heir = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    
+    i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_character), gcs_GERMAN)
+    txt_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+    txt_date = Date_Text
+    txt_character = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+    txt_target = Name_Of(gob_heritage_or_legat)
+  End If
+  
+  Select Case gob_heritage_or_legat.type
+    Case gci_TITLE
+      If l_report_id > 0 Then
+        ' start text
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_START_TITLE), _
+          Array(txt_date.text, txt_character.text, txt_pronoun.text, txt_target.text), _
+          Array(txt_date.text_german, txt_character.text_german, txt_pronoun.text_german, txt_target.text_german))
+      End If
+      If Not QDLookup("db_hereditary", "tkey_title", "id_title = " & gob_heritage_or_legat.id, False) Then
+        '  title is not hereditary
+        If l_report_id > 0 Then
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_IS_HEIR_TITLE_NOT_HEREDITARY)
+        End If
+        
+        Is_Heir = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+      
+      l_heir = Owning_Character(gob_heritage_or_legat)
+      
+      If l_heir = l_character Then
+        ' character already owns this title
+        If l_report_id > 0 Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_CHARACTER_OWNS_OBJECT), _
+            Array(txt_character.text, "this title", "it"), _
+            Array(txt_character.text_german, "diesen Titel", "ihn"))
+        End If
+        Is_Heir = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+      
+    Case gci_BUILDING
+      If l_report_id > 0 Then
+        ' start text
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_START_BUILDING), _
+          Array(txt_date.text, txt_character.text, txt_pronoun.text, txt_target.text), _
+          Array(txt_date.text_german, txt_character.text_german, txt_pronoun.text_german, txt_target.text_german))
+      End If
+      
+      l_heir = QDLookup(" fi_personal_possession", "tkey_building", "id_building = " & gob_heritage_or_legat.id)
+      l_heir_title = QDLookup("fi_titular_possession", "tkey_buildings", "id_building = " & gob_heritage_or_legat.id)
+      
+      If l_heir = 0 And l_heir_title = 0 Then
+        ' building is not hereditary
+        If l_report_id > 0 Then
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_IS_HEIR_BUILDING_NOT_HEREDITARY)
+        End If
+        
+        Is_Heir = gci_EXE_USER_ERROR
+        Exit Function
+      
+      End If
+      
+      If l_heir = 0 Then
+        l_heir = Owning_Character(Cvt_Gobject(gci_TITLE, l_heir_title))
+      End If
+    
+      If l_heir = l_character Then
+        ' character owns this building
+        If l_report_id > 0 Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_CHARACTER_OWNS_OBJECT), _
+            Array(txt_character.text, "this building", "it"), _
+            Array(txt_character.text_german, "dieses Gebäude", "es"))
+        End If
+        Is_Heir = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+
+    
+    Case gci_CHARACTER
+      If l_report_id > 0 Then
+        ' start text
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_START_CHARACTER), _
+          Array(txt_date.text, txt_character.text, txt_pronoun.text, txt_target.text), _
+          Array(txt_date.text_german, txt_character.text_german, txt_pronoun.text_german, txt_target.text_german))
+      End If
+      
+      l_heir = gob_heritage_or_legat.id
+      
+      If l_heir = l_character Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_IS_HEIR_GIVEN_CHARACTER_IS_OWNER)
+        Is_Heir = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+      
+    Case Else
+      Simulation_Warning "game object type " & Gobject_Type_Name(gob_heritage_or_legat.type) & " not handled by this function", "msim_heritage: Is_Heir"
+    
+  End Select
+  
+  d_time = cd_DAYS_IS_HEIR * Random_Variation(cd_DAYS_VARIATION_IS_HEIR, Rnd)
+  If d_days < d_time Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_NO_TIME), _
+      Array(txt_character.text), _
+      Array(txt_character.text_german))
+    Is_Heir = gci_EXE_BEGUN_BUT_NOT_FINISHED
+    Exit Function
+  Else
+    d_days = d_days - d_time
+  End If
+  
+  gol_heir = Create_Heir_List(l_heir, True)
+    
+  l_position = Position_Of_GOB_In_GOL(Cvt_Gobject(gci_CHARACTER, l_character), gol_heir)
+
+  If l_position = 0 Then
+    ' character is not a heir
+    
+    If l_report_id > 0 Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_NOT_HEIR), _
+        Array(txt_character.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, False), txt_pronoun.text), _
+        Array(txt_character.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, False, gci_GENDER_FEMALE), txt_pronoun.text_german))
+    End If
+    
+    Is_Heir = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  
+  ElseIf l_position = 1 Then
+    ' character is direct heir
+    
+    i_gender_legate = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_heir), gcs_GERMAN)
+    
+    If l_report_id > 0 Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_FIRST_HEIR), _
+        Array(txt_character.text, txt_pronoun.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), IIf(i_gender_legate = gci_GENDER_MALE, "translation of Erbonkel", "translation of Erbtante"), Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, , i_gender_legate)), _
+        Array(txt_character.text_german, txt_pronoun.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE, , i_gender_legate), IIf(i_gender_legate = gci_GENDER_MALE, "Erbonkel", "Erbtante"), Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_NEUTER)))
+    End If
+    
+    Is_Heir = gci_EXE_FINISHED_SUCCESSFUL
+    Exit Function
+    
+  ElseIf l_position = 2 Then
+    ' character is second heir
+    
+    txt = Create_Enumeration_From_GOL(Shorten_GOL_To_First_X_Elements(gol_heir, l_position - 1))
+    
+    If l_report_id > 0 Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_NOT_FIRST_HEIR), _
+        Array(txt_character.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, False), l_position, Ordinality_Append(l_position, gcs_ENGLISH), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE), "was", txt.text), _
+        Array(txt_character.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, False, gci_GENDER_NEUTER), l_position, Ordinality_Append(l_position, gcs_GERMAN), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE), "kam", txt.text_german))
+    End If
+    
+    Is_Heir = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    Exit Function
+  
+  Else
+    ' character is heir
+    
+     txt = Create_Enumeration_From_GOL(Shorten_GOL_To_First_X_Elements(gol_heir, l_position - 1))
+    
+    If l_report_id > 0 Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_HEIR_NOT_FIRST_HEIR), _
+        Array(txt_character.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, False), l_position, Ordinality_Append(l_position, gcs_ENGLISH), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE), "were", txt.text), _
+        Array(txt_character.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, False, gci_GENDER_NEUTER), l_position, Ordinality_Append(l_position, gcs_GERMAN), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE), "kamen", txt.text_german))
+    End If
+    
+    Is_Heir = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    Exit Function
+    
+  End If
+
+Is_Heir_Exit:
+  Exit Function
+
+Is_Heir_Err:
+  Simulation_Warning Error, "msim_heritage: Is_Heir", , , err.Number
+  Resume Is_Heir_Exit
+
+End Function
+
+Public Function Object_Associated_With_Title(l_title As Long) As Game_Object_List
+Dim rs_building As DAO.Recordset
+Dim rs_estate As DAO.Recordset
+Dim rs_habitation As DAO.Recordset
+Dim rs_realm As DAO.Recordset
+  
+  Set rs_building = Sim_DB.OpenRecordset("SELECT id_building FROM tkey_building WHERE fi_titular_possession = " & l_title, dbOpenSnapshot)
+  Set rs_estate = Sim_DB.OpenRecordset("SELECT id_estate FROM tkey_estate WHERE fi_current_ruler = " & l_title, dbOpenSnapshot)
+  Set rs_habitation = Sim_DB.OpenRecordset("SELECT id_habitation FROM tkey_habitation WHERE fi_current_ruler = " & l_title, dbOpenSnapshot)
+  Set rs_realm = Sim_DB.OpenRecordset("SELECT id_realm FROM tkey_realm WHERE fi_ruling_title = " & l_title, dbOpenSnapshot)
+  
+  Object_Associated_With_Title = Empty_GOL
+  
+  While Not rs_building.EOF
+    Object_Associated_With_Title = Combine_GObject_List(Object_Associated_With_Title, Cvt_GObject_List(Cvt_Gobject(gci_BUILDING, rs_building!id_building)))
+  Wend
+  
+  While Not rs_estate.EOF
+    Object_Associated_With_Title = Combine_GObject_List(Object_Associated_With_Title, Cvt_GObject_List(Cvt_Gobject(gci_ESTATE, rs_building!id_estate)))
+  Wend
+    
+  While Not rs_habitation.EOF
+    Object_Associated_With_Title = Combine_GObject_List(Object_Associated_With_Title, Cvt_GObject_List(Cvt_Gobject(gci_HABITATION, rs_building!id_habitation)))
+  Wend
+    
+  While Not rs_realm.EOF
+    Object_Associated_With_Title = Combine_GObject_List(Object_Associated_With_Title, Cvt_GObject_List(Cvt_Gobject(gci_REALM, rs_building!id_realm)))
+  Wend
+    
+End Function
+
+Public Function Auto_Bequeath_Heritage(l_character As Long)
+Dim l As Long
+Dim l2 As Long
+Dim l_guardian As Long
+Dim l_testamentary_heir As Long
+Dim gol_heritage As Game_Object_List
+Dim gol_heirs As Game_Object_List
+Dim gol_is_inheritated As Game_Object_List
+
+  gol_heritage = Create_Heritage_List(l_character)
+  
+  If Not gol_heritage.non_empty Then
+    ' there is something to be bequeathed
+    
+    gol_heirs = Create_Heir_List(l_character, True)
+    
+    For l = LBound(gol_heirs.member) To UBound(gol_heirs.member)
+      ' loop through the heirs
+      
+      For l2 = LBound(gol_heritage.member) To UBound(gol_heritage.member)
+        ' loop through through the heritage for one heir
+      
+        If gol_heritage.member(l2).type = gci_TITLE Then
+          ' heritage is a title, a check is needed
+          
+          If QDLookup("fi_heir", "tkey_title", "id_title = " & gol_heritage.member(l2).id, 0) = gol_heirs.member(l).id Or (Position_Of_GOB_In_GOL(Cvt_Gobject(gci_CHARACTER, QDLookup("fi_heir", "tkey_title", "id_title = " & gol_heritage.member(l2).id, 0)), gol_heirs) < Position_Of_GOB_In_GOL(gol_heirs.member(l), gol_heirs)) Then
+            ' character is appointed heir or appointed heir was already checked
+            If May_Own_Title(gol_heirs.member(l).id, gol_heritage.member(l2).id) Then
+            ' character may inheritage the title
+      
+              gol_is_inheritated = Add_GOB_To_GOL(gol_heritage.member(l2), gol_is_inheritated)
+            End If
+          End If
+        
+        Else
+          ' object is a building, no test must be done
+            gol_is_inheritated = Add_GOB_To_GOL(gol_heritage.member(l2), gol_is_inheritated)
+
+        End If
+      
+      Next l2 ' next object
+      
+      ' now all heritage of one character has been calculated
+      
+      If gol_is_inheritated.non_empty Then
+        ' there is something to be inheritated to this character
+        
+        ' character must be near to his heritage, must not be imprisoned
+        
+        
+        If Guardian_Needed_For_Heritage(gol_heirs.member(l).id, gol_is_inheritated) Then
+          l_guardian = Guardianship_Titleholder_For(gol_heirs.member(l).id, Age_Needed_For_Title(gol_is_inheritated))
+        Else
+          l_guardian = 0
+        End If
+        
+        Bequeath_Heritage gol_heirs.member(l).id, gol_is_inheritated, l_guardian
+         
+        gol_heritage = Remove_GOL_from_GOL(gol_heritage, gol_is_inheritated)
+      
+      End If
+      
+      If Not gol_heritage.non_empty Then
+        ' everything is inheritated now
+        Exit For
+      End If
+        
+    Next l ' next character
+    
+    If gol_heritage.non_empty Then
+      ' something is not inheritaed
+      
+    End If
+    
+  End If
+
+End Function
+
+Public Function Character_Near_To_GOB(l_character As Long, gob As Game_Object) As Boolean
+
+  Select Case gob.type
+    Case gci_BUILDING, gci_HABITATION, gci_ESTATE
+      Character_Near_To_GOB = Is_Same_GObject(Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_character), gci_AREA), Location_Of_Until(gob, gci_AREA))
+    Case gci_REALM
+      Character_Near_To_GOB = Is_Same_GObject(Realm_Of(gob), Realm_Of(Cvt_Gobject(gci_CHARACTER, l_character))) And Not Realm_Of(gob).type = gci_NO_GAME_OBJECT
+    Case Else
+      Simulation_Warning "given game object type " & Gobject_Type_Name(gob.type) & " not handled by this routine", "msim_heritage: Character_Near_To_GOB"
+      Character_Near_To_GOB = False
+  End Select
+  
+End Function
+
+Public Function Character_Near_To_Title_Objects(l_character As Long, l_title As Long, Optional b_TRUE_if_no_object_associated_with_title As Boolean = True) As Boolean
+Dim l As Long
+Dim gol_objects As Game_Object_List
+  
+  
+  
+  gol_objects = Object_Associated_With_Title(l_title)
+  
+  If gol_objects.non_empty Then
+    
+    For l = LBound(gol_objects.member) To UBound(gol_objects.member)
+          
+      Character_Near_To_Title_Objects = Character_Near_To_GOB(l_character, gol_objects.member(l))
+      
+      If Character_Near_To_Title_Objects Then
+        Exit Function
+      End If
+      
+    Next l
+  
+  Else
+    Character_Near_To_Title_Objects = b_TRUE_if_no_object_associated_with_title
+  
+  End If
+  
+End Function
+
+Public Function Is_Testamentary_Heir(l_character As Long, gob As Game_Object) As Boolean
+  
+  ' must as done as soon as the table exists
+
+End Function
+
+Public Function Testamentary_Heir_Of(gob As Game_Object) As Long
+
+  ' must be done as soon as the table exists
+
+End Function
+
+Public Sub Bequeath_Heritage(l_character As Long, gol_heritage As Game_Object_List, l_guardian As Long)
+Dim l As Long
+Dim rs_heritage As DAO.Recordset
+Dim d_age As Double
+
+  d_age = Age_Of(l_character)
+  
+  For l = LBound(gol_heritage.member) To UBound(gol_heritage.member)
+    
+    If gol_heritage.member(l).type = gci_BUILDING Then
+      ' building
+      Set rs_heritage = Sim_DB.OpenRecordset("SELECT fi_personal_possession FROM tkey_building WHERE id_building = " & gol_heritage.member(l).id, dbOpenDynaset)
+      rs_heritage.Edit
+      rs_heritage!fi_personal_possession = l_character
+      rs_heritage.Update
+      rs_heritage.Close
+    Else
+      
+      ' title
+      Set rs_heritage = Sim_DB.OpenRecordset("SELECT dn_age_restriction, fi_heir, db_currently_in_guardianship, fi_title_holder, fi_previous_non_guardian_holder FROM tkey_title WHERE id_title = " & gol_heritage.member(l).id, dbOpenDynaset)
+      rs_heritage.Edit
+      
+      If d_age >= rs_heritage!dn_age_restriction Then
+        ' character can inheritage
+                  
+        If Not rs_heritage!db_currently_in_guardianship Then
+          ' title wasn't in guardianship before
+          rs_heritage!fi_previous_non_guardian_holder = rs_heritage!fi_title_holder
+        End If
+        rs_heritage!fi_heir = 0
+        rs_heritage!db_currently_in_guardianship = False
+        rs_heritage!fi_title_holder = l_character
+        
+      Else
+        ' title goes in guardianship
+        
+        If Not rs_heritage!db_currently_in_guardianship Then
+          ' title wasn't in guardianship before
+          rs_heritage!fi_previous_non_guardian_holder = rs_heritage!fi_title_holder
+        End If
+        rs_heritage!fi_heir = l_character
+        rs_heritage!fi_title_holder = l_guardian
+        rs_heritage!db_currently_in_guardianship = True
+      End If
+      
+    End If
+  
+  Next l
+
+End Sub
+
+Public Function Guardianship_Titleholder_For(l_heir As Long, d_age_needed As Double) As Long
+Dim l As Long
+Dim rs_character As DAO.Recordset
+Dim gol_guardian As Game_Object_List
+  
+  Set rs_character = Sim_DB.OpenRecordset("SELECT fi_sex, fi_father_of_character, fi_mother_of_character FROM tkey_character WHERE id_character = " & l_heir, dbOpenSnapshot)
+  
+  ' first check mother and father of the character
+  If rs_character!fi_sex = gci_GENDER_FEMALE Then
+    ' female, first check mother
+    If rs_character!fi_mother_of_character <> 0 Then
+      If (Age_Of(rs_character!fi_mother_of_character) >= d_age_needed) And Not Are_All_Dead(Cvt_Gobject(gci_CHARACTER, rs_character!fi_mother_of_character)) And Character_Near_To_GOB(l_heir, Cvt_Gobject(gci_CHARACTER, rs_character!fi_mother_of_character)) Then
+        Guardianship_Titleholder_For = rs_character!fi_mother_of_character
+        Exit Function
+      End If
+    End If
+    If rs_character!fi_father_of_character <> 0 Then
+      If (Age_Of(rs_character!fi_father_of_character) >= d_age_needed) And Not Are_All_Dead(Cvt_Gobject(gci_CHARACTER, rs_character!fi_father_of_character)) And Character_Near_To_GOB(l_heir, Cvt_Gobject(gci_CHARACTER, rs_character!fi_father_of_character)) Then
+        Guardianship_Titleholder_For = rs_character!fi_father_of_character
+        Exit Function
+      End If
+    End If
+  Else
+    ' male, first check father
+    If rs_character!fi_father_of_character <> 0 Then
+      If (Age_Of(rs_character!fi_father_of_character) >= d_age_needed) And Not Are_All_Dead(Cvt_Gobject(gci_CHARACTER, rs_character!fi_father_of_character)) And Character_Near_To_GOB(l_heir, Cvt_Gobject(gci_CHARACTER, rs_character!fi_father_of_character)) Then
+        Guardianship_Titleholder_For = rs_character!fi_father_of_character
+        Exit Function
+      End If
+    End If
+    If rs_character!fi_mother_of_character <> 0 Then
+      If (Age_Of(rs_character!fi_mother_of_character) >= d_age_needed) And Not Are_All_Dead(Cvt_Gobject(gci_CHARACTER, rs_character!fi_mother_of_character)) And Character_Near_To_GOB(l_heir, Cvt_Gobject(gci_CHARACTER, rs_character!fi_mother_of_character)) Then
+        Guardianship_Titleholder_For = rs_character!fi_mother_of_character
+        Exit Function
+      End If
+    End If
+  End If
+    
+  ' next check grandparents of character
+  gol_guardian = Grandparents_Of(l_heir, (rs_character!fi_sex = gci_GENDER_MALE), (rs_character!fi_sex = gci_GENDER_FEMALE))
+  
+  If gol_guardian.non_empty Then
+    For l = LBound(gol_guardian.member) To UBound(gol_guardian.member)
+      If Age_Of(gol_guardian.member(l).id) >= d_age_needed Then
+        If Not Are_All_Dead(gol_guardian.member(l)) And Character_Near_To_GOB(l_heir, gol_guardian.member(l)) Then
+          Guardianship_Titleholder_For = gol_guardian.member(l).id
+          Exit Function
+        End If
+      Else
+        ' list is ordered by age, so looping can stop here
+        Exit For
+      End If
+    Next l
+  End If
+  
+  gol_guardian = Grandparents_Of(l_heir, Not (rs_character!fi_sex = gci_GENDER_MALE), Not (rs_character!fi_sex = gci_GENDER_FEMALE))
+  
+  If gol_guardian.non_empty Then
+    For l = LBound(gol_guardian.member) To UBound(gol_guardian.member)
+      If Age_Of(gol_guardian.member(l).id) >= d_age_needed Then
+        If Not Are_All_Dead(gol_guardian.member(l)) And Character_Near_To_GOB(l_heir, gol_guardian.member(l)) Then
+          Guardianship_Titleholder_For = gol_guardian.member(l).id
+          Exit Function
+        End If
+      Else
+        ' list is ordered by age, so looping can stop here
+        Exit For
+      End If
+    Next l
+  End If
+  
+  ' next check brothers and sisters
+  gol_guardian = Brothers_And_Sisters_Of(l_heir, (rs_character!fi_sex = gci_GENDER_MALE), (rs_character!fi_sex = gci_GENDER_FEMALE))
+    
+  If gol_guardian.non_empty Then
+    For l = LBound(gol_guardian.member) To UBound(gol_guardian.member)
+      If Age_Of(gol_guardian.member(l).id) >= d_age_needed Then
+        If Not Are_All_Dead(gol_guardian.member(l)) And Character_Near_To_GOB(l_heir, gol_guardian.member(l)) Then
+          Guardianship_Titleholder_For = gol_guardian.member(l).id
+          Exit Function
+        End If
+      Else
+        ' list is ordered by age, so looping can stop here
+        Exit For
+      End If
+    Next l
+  End If
+  
+  gol_guardian = Brothers_And_Sisters_Of(l_heir, Not (rs_character!fi_sex = gci_GENDER_MALE), Not (rs_character!fi_sex = gci_GENDER_FEMALE))
+  
+  If gol_guardian.non_empty Then
+    For l = LBound(gol_guardian.member) To UBound(gol_guardian.member)
+      If Age_Of(gol_guardian.member(l).id) >= d_age_needed Then
+        If Not Are_All_Dead(gol_guardian.member(l)) And Character_Near_To_GOB(l_heir, gol_guardian.member(l)) Then
+          Guardianship_Titleholder_For = gol_guardian.member(l).id
+          Exit Function
+        End If
+      Else
+        ' list is ordered by age, so looping can stop here
+        Exit For
+      End If
+    Next l
+  End If
+  
+  ' next check uncles and aunts
+  gol_guardian = Uncles_And_Aunts_Of(l_heir, (rs_character!fi_sex = gci_GENDER_FEMALE), (rs_character!fi_sex = gci_GENDER_MALE))
+  If gol_guardian.non_empty Then
+    For l = LBound(gol_guardian.member) To UBound(gol_guardian.member)
+      If Age_Of(gol_guardian.member(l).id) >= d_age_needed Then
+        If Not Are_All_Dead(gol_guardian.member(l)) And Character_Near_To_GOB(l_heir, gol_guardian.member(l)) Then
+          Guardianship_Titleholder_For = gol_guardian.member(l).id
+          Exit Function
+        End If
+      Else
+        Exit For
+      End If
+    Next l
+  End If
+  
+  gol_guardian = Uncles_And_Aunts_Of(l_heir, Not (rs_character!fi_sex = gci_GENDER_FEMALE), Not (rs_character!fi_sex = gci_GENDER_MALE))
+  If gol_guardian.non_empty Then
+    For l = LBound(gol_guardian.member) To UBound(gol_guardian.member)
+      If Age_Of(gol_guardian.member(l).id) >= d_age_needed Then
+        If Not Are_All_Dead(gol_guardian.member(l)) And Character_Near_To_GOB(l_heir, gol_guardian.member(l)) Then
+          Guardianship_Titleholder_For = gol_guardian.member(l).id
+          Exit Function
+        End If
+      Else
+        Exit For
+      End If
+    Next l
+  End If
+  
+  ' the relatives are checked thus the simulation creates one
+  Guardianship_Titleholder_For = Generate_Guardian_Character(l_heir, d_age_needed)
+  
+End Function
+
+Public Function Grandparents_Of(l_character As Long, Optional b_accept_males As Boolean = True, Optional b_accept_females As Boolean = True, Optional b_fathers_parents As Boolean = True, Optional b_mothers_parents As Boolean = True, Optional b_bastards_accepted As Boolean = True) As Game_Object_List
+Dim l As Long
+Dim b_changes As Boolean
+Dim gob_old As Game_Object
+Dim gob_young As Game_Object
+Dim rs_character As DAO.Recordset
+Dim rs As DAO.Recordset
+  
+  Grandparents_Of = Empty_GOL
+  
+  If Not b_accept_males And Not b_accept_females Then
+    Simulation_Warning "must allow at least one gender", "msim_heritage: Grandparents_Of"
+    Exit Function
+  End If
+  
+  If Not b_fathers_parents And Not b_mothers_parents Then
+    Simulation_Warning "must allow at least one parent's side", "msim_heritage: Grandparents_Of"
+    Exit Function
+  End If
+  
+  Set rs_character = Sim_DB.OpenRecordset("SELECT fi_father_of_character, fi_mother_of_character, db_bastard FROM tkey_character WHERE id_character = " & l_character, dbOpenSnapshot)
+  
+  If Not (rs_character!db_bastard And Not b_bastards_accepted) Then
+    ' character is accepted by his/her parents
+    
+    If b_fathers_parents Then
+      Set rs = Sim_DB.OpenRecordset("SELECT fi_father_of_character, fi_mother_of_character, db_bastard FROM tkey_character WHERE id_character = " & rs_character!fi_father_of_character, dbOpenSnapshot)
+        
+      If Not (rs!db_bastard And Not b_bastards_accepted) Then
+        ' father was accepted by his parents
+        
+        If b_accept_males Then
+          Grandparents_Of = Add_GOB_To_GOL(Cvt_Gobject(gci_CHARACTER, rs!fi_father_of_character), Grandparents_Of)
+        End If
+        
+        If b_accept_females Then
+          Grandparents_Of = Add_GOB_To_GOL(Cvt_Gobject(gci_CHARACTER, rs!fi_mother_of_character), Grandparents_Of)
+        End If
+        
+      End If
+    End If
+    
+    If b_mothers_parents Then
+      Set rs = Sim_DB.OpenRecordset("SELECT fi_father_of_character, fi_mother_of_character, db_bastard FROM tkey_character WHERE id_character = " & rs_character!fi_mother_of_character, dbOpenSnapshot)
+        
+      If Not (rs!db_bastard And Not b_bastards_accepted) Then
+        ' father was accepted by his parents
+        
+        If b_accept_males Then
+          Grandparents_Of = Add_GOB_To_GOL(Cvt_Gobject(gci_CHARACTER, rs!fi_father_of_character), Grandparents_Of)
+        End If
+        
+        If b_accept_females Then
+          Grandparents_Of = Add_GOB_To_GOL(Cvt_Gobject(gci_CHARACTER, rs!fi_mother_of_character), Grandparents_Of)
+        End If
+        
+      End If
+    End If
+
+  End If
+  
+  ' sort by age
+  If Grandparents_Of.non_empty Then
+    
+    Do
+      b_changes = False
+      For l = LBound(Grandparents_Of.member) + 1 To UBound(Grandparents_Of.member)
+        If Age_Of(Grandparents_Of.member(l).id) > Age_Of(Grandparents_Of.member(l).id) Then
+          gob_old = Grandparents_Of.member(l)
+          Grandparents_Of.member(l) = Grandparents_Of.member(l - 1)
+          Grandparents_Of.member(l - 1) = gob_old
+          b_changes = True
+        End If
+      Next l
+    Loop Until Not b_changes
+      
+   End If
+  
+End Function
+
+Public Function Generate_Guardian_Character(l_heir As Long, d_age_needed As Double) As Long
+Dim rs_heir As DAO.Recordset
+Dim rs_character As DAO.Recordset
+
+  Set rs_heir = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_heir, dbOpenSnapshot)
+   
+  Generate_Guardian_Character = Generate_Character(Get_Free_GOB_Id(gci_CHARACTER, 1), Location_Of(Cvt_Gobject(gci_CHARACTER, l_heir)), rs_heir!fi_people, rs_heir!fi_character_class, rs_heir!dn_class_level * cn_GENERATE_GUARDIAN_CHARACTER_LEVEL_FACTOR, rs_heir!fi_race, rs_heir!fi_faith, rs_heir!fi_social_class, rs_heir!fi_title_of_choice, rs_heir!fi_origin_region, rs_heir!fi_origin_habitation, rs_heir!fi_sex, Age_Phase(d_age_needed, rs_heir!fi_race, txt_dummy, rs_heir!fi_sex), , , gci_CREATION_ORIGIN_COURSE_OF_GAME)
+  
+  ' age might be changed manually
+  Set rs_character = Sim_DB.OpenRecordset("SELECT dd_age FROM tkey_character WHERE id_character = " & Generate_Guardian_Character, dbOpenDynaset)
+  
+  If rs_character!dd_age < d_age_needed Then
+    rs_character.Edit
+    rs_character!dd_age = d_age_needed * cd_GENERATE_GUARDIAN_CHARACTER_AGE_FACTOR * Random_Variation(cd_GENERATE_CHARACTER_FACTOR_AGE_VARIATION, Rnd)
+  End If
+  
+End Function
+
+Public Function Guardian_Needed_For_Heritage(l_character As Long, gol_heritage As Game_Object_List) As Boolean
+Dim l As Long
+Dim d_age As Double
+    
+  Guardian_Needed_For_Heritage = False
+    
+  If gol_heritage.non_empty Then
+    d_age = Age_Of(l_character)
+    For l = LBound(gol_heritage.member) To UBound(gol_heritage.member)
+      If gol_heritage.member(l).type = gci_TITLE Then
+        If d_age < QDLookup("dn_age_restriction", "tkey_title", "id_title = " & gol_heritage.member(l).id, 0) Then
+          Guardian_Needed_For_Heritage = True
+          Exit Function
+        End If
+      End If
+    Next l
+  End If
+        
+End Function
+
+Public Function Ensure_Correct_Heritage(l_heir As Long, gol_heritage As Game_Object_List) As Game_Object_List
+Dim l As Long
+Dim b_free As Boolean
+  
+  Ensure_Correct_Heritage = gol_heritage
+  
+  If gol_heritage.non_empty Then
+    
+    b_free = (Not Are_All_Imprisoned(Cvt_Gobject(gci_CHARACTER, l_heir)) And (Not Are_All_Enslaved(Cvt_Gobject(gci_CHARACTER, l_heir))))
+    If Not b_free Then
+      ' only free characters may inheritage titles
+      Ensure_Correct_Heritage = GOB_Type_In_GOL(gol_heritage, gci_TITLE)
+      Exit Function
+    End If
+    
+    For l = LBound(gol_heritage.member) To UBound(gol_heritage.member)
+      
+      If gol_heritage.member(l).type = gci_TITLE Then
+        ' only titles need special suppositions
+        
+        If Not Character_Near_To_Title_Objects(l_heir, gol_heritage.member(l).id) Then
+          Remove_GOB_from_GOL Ensure_Correct_Heritage, gol_heritage.member(l)
+        End If
+      End If
+    Next l
+  End If
+      
+        
+End Function
+
+'*****************************************************************************
+' name: <Appoint_Heir>
+'
+' in: <l_report_id> the report id
+'     <d_days>      the time to execute this action
+'     <l_character> a character who owns something
+'     <l_heir>      a character, the disgnated heir of the first character
+'
+'     the following are optional:
+'     <l_title>     if given, the heir should only inherite this title, else everything the character owns
+'     <b_force_loyality_check> if TRUE, the characte must do an Loyalty_Check if he/she doesn't want to accept the heir
+'
+' out: a Integer value, the success of this action
+'
+' purpose: to inherite objects
+'
+' history:  07.09.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Appoint_Heir(l_report_id As Long, d_days As Double, l_character As Long, l_heir As Long, Optional l_title As Long = gci_APPOINT_HEIR_NO_TITLE, Optional b_force_loyality_check As Boolean = False) As Integer
+On Local Error GoTo Appoint_Heir_Err
+Dim txt_date As Text_List
+Dim txt_name As Text_List
+Dim txt_pronoun As Text_List
+Dim txt_heritage As Text_List
+Dim txt_heir As Text_List
+Dim i_gender As Integer
+Dim d_time As Double
+Dim d_dislike As Double
+Dim b_still_follower As Boolean
+Dim rs_heritage As DAO.Recordset
+  
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_heir), Empty_Game_Object, d_days, _
+                                            Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                                            Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE), Array(gci_CHARACTER), Array(gci_CHARACTER), , False, , , , , , , , "appointing a heir", "einen Erben benennen wollte") Then
+    Appoint_Heir = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_character), gcs_GERMAN)
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt_date = Date_Text
+  txt_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+  txt_heir = Name_Of(Cvt_Gobject(gci_CHARACTER, l_heir))
+    
+  If l_title <> gci_APPOINT_HEIR_NO_TITLE Then
+    If Not GOB_Exists(Cvt_Gobject(gci_TITLE, l_title)) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_TITLE_DOES_NOT_EXIST), _
+        Array(txt_date.text, txt_name.text, txt_heir.text, l_title), _
+        Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, l_title))
+      Appoint_Heir = gci_EXE_USER_ERROR
+      Exit Function
+    Else
+      txt_heritage = Name_Of(Cvt_Gobject(gci_TITLE, l_title))
+    End If
+    
+    ' title
+    If l_character <> QDLookup("fi_title_holder", "tkey_title", "id_title = " & l_title) Then
+      ' character does not own title
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_TITLE_NOT_OWNED), _
+        Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text, txt_pronoun.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german, txt_pronoun.text_german))
+      Appoint_Heir = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    If Not QDLookup("db_hereditary", "tkey_title", "id_title = " & l_title) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_NOT_HEREDITARY), _
+        Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text, txt_pronoun.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german, txt_pronoun.text_german))
+      Appoint_Heir = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    If Not QDLookup("db_currently_in_guardianship", "tkey_title", "id_title = " & l_title) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_TITLE_IN_GUARDIANSHIP), _
+        Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text, txt_pronoun.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german, txt_pronoun.text_german))
+      Appoint_Heir = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+      
+    txt_heritage = Cvt_Text_List("the title " & txt_heritage.text, "den Titel " & txt_heritage.text_german)
+  Else
+    txt_heritage = Cvt_Text_List("everything " & txt_pronoun.text & " owned", "alle " & Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, False, gci_GENDER_FEMALE) & " Besitztümer")
+  End If
+  
+  ' time check
+  d_time = cd_APPOINT_HEIR_TIME_NEEDED * Random_Variation(cd_APPOINT_HEIR_TIME_VARIATION, Rnd)
+  If d_time > d_days Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_NO_TIME), _
+      Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text), _
+      Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german))
+    Appoint_Heir = gci_EXE_BEGUN_BUT_NOT_FINISHED
+    Exit Function
+  Else
+    d_days = d_days - d_time
+  End If
+    
+  ' a dislike check
+  d_dislike = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_heir), False)
+  
+  If d_dislike > gci_DISLIKE_INDIFFERENT Then
+    ' character doesn't like designated heir
+    
+    ' "skill test" against the dislike
+    If Random_Roll < Unopposed_Skill_Test_Prob(d_dislike, cd_APPOINT_HEIR_DISLIKE_CHALLENGE_LEVEL) Then
+      ' character doesn't accept the appointed heir
+      
+      If b_force_loyality_check Then
+        If Not Loyalty_Check(l_character, gci_DANGER_LEVEL_NONE, gcd_MORAL_NEUTRAL, gci_LEGALITY_LEGAL, cd_APPOINT_HEIR_LOYALTY_CHECK_WEALTH_GAIN, -Prestige_Of(Cvt_Gobject(gci_TITLE, l_title)), False, txt_dummy, txt_dummy, b_still_follower) Then
+          ' loyalty check failed
+          
+          If b_still_follower Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_STILL_FOLLOWER), _
+              Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text, txt_pronoun.text), _
+              Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german, txt_pronoun.text_german))
+            Appoint_Heir = gci_EXE_FINISHED_UNSUCCESSFUL
+          Else
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_NOT_FOLLOWER), _
+              Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text, txt_pronoun.text), _
+              Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german, txt_pronoun.text_german))
+            Appoint_Heir = gci_EXE_FINISHED_UNSUCCESSFUL
+          End If
+          Exit Function
+        
+        Else
+          ' loyalty check successful
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_LOYALTY_CHECK_SUCCESSFUL), _
+            Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text, txt_pronoun.text), _
+            Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german, txt_pronoun.text_german))
+        End If
+      
+      Else
+        ' character doesn't like the appointed heir
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_HEIR_DISLIKED), _
+            Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text, txt_pronoun.text), _
+            Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german, txt_pronoun.text_german))
+        Appoint_Heir = gci_EXE_FINISHED_UNSUCCESSFUL
+        Exit Function
+      End If
+    Else
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_SLIGHT_DISLIKE), _
+        Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text, txt_pronoun.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german, txt_pronoun.text_german))
+      Appoint_Heir = gci_EXE_FINISHED_SUCCESSFUL
+    End If
+          
+  Else
+    ' no dislike
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_HEIR_NO_DISLIKE), _
+      Array(txt_date.text, txt_name.text, txt_heir.text, txt_heritage.text, txt_pronoun.text), _
+      Array(txt_date.text_german, txt_name.text_german, txt_heir.text_german, txt_heritage.text_german, txt_pronoun.text_german))
+    Appoint_Heir = gci_EXE_FINISHED_SUCCESSFUL
+  End If
+          
+  ' database update
+  If l_title = gci_APPOINT_HEIR_NO_TITLE Then
+    Set_Testamentary_Heir l_character, l_heir
+  Else
+    Set rs_heritage = Sim_DB.OpenRecordset("SELECT fi_heir FROM tkey_title WHERE id_title = " & l_title, dbOpenDynaset)
+    rs_heritage.Edit
+    rs_heritage!fi_heir = l_heir
+    rs_heritage.Update
+    rs_heritage.Close
+  End If
+    
+Appoint_Heir_Exit:
+  Exit Function
+
+Appoint_Heir_Err:
+  Simulation_Warning Error, "msim_heritage: Appoint_Heir", , , err.Number
+  Resume Appoint_Heir_Exit
+
+End Function
+
+Public Sub Set_Testamentary_Heir(l_character As Long, l_heir As Long)
+Dim rs_character As DAO.Recordset
+
+  Set rs_character = Sim_DB.OpenRecordset("SELECT fi_heir FROM tkey_character WHERE id_character = " & l_character, dbOpenDynaset)
+  rs_character.Edit
+  rs_character!fi_heir = l_heir
+  rs_character.Update
+  rs_character.Close
+
+End Sub

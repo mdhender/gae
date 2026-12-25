@@ -1,0 +1,2495 @@
+Attribute VB_Name = "morg_player_order_compilation"
+'------------------------------------------------------------------------
+'
+' MODULE: morg_player_order_compilation
+'
+' PURPOSE: contains all the routines necessary for handling and compiling the player input files
+'
+' HISTORY: 02.12.1996 Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          18.07.2000 Alexis - added use of gs_GOB_Order_Executing
+'          21.07.2000 Alexis - modified gb_Execute_Order_Mode to gi_Execute_Order_Mode
+'          29.08.2000 Alexis - makes use of QDLookup
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+Option Base 0
+
+Const cs_ALL_FILES = "*.*"
+Const cs_ERROR_FILE = "err" 'the new extension given to files that have an error so that they won't be compiled anymore
+Const cs_LINE_SEPARATOR = ";" 'when importing text files into the database this separates a line (see import format) - all used to allows players to insert comments into their turn files
+Const cs_PARAMETER_SEPARATOR = ","
+Const cs_FUNCTION_LEFT_PAREN = "("
+Const cs_FUNCTION_RIGHT_PAREN = ")"
+Const cs_STRING_DELIMITER = "'"
+Const cl_MAX_LINE_LENGTH = 255 'the maximum line length for player input files
+Const cs_GET_COMPILING_PLAYER_PASSWORD_REPLACEMENT = "***" 'replaces password in presentation of begin_mys line
+
+'-- compile moves --
+Const ci_LINES_IN_MOVE_MAX = 10000 'no more than this number of lines in a player move
+Const cs_BEGIN_ORDER = "BMYS" 'order code for beginning order
+Const cs_END_ORDER = "EMYS" 'order code for finishing order
+
+'-- compile line --
+Const cs_COMPILE_LINE_ORDER_COUNT_PRESENT_FORMAT_WITH_FRACTIONS = "0.00"
+Const cs_COMPILE_LINE_ORDER_COUNT_PRESENT_FORMAT_WOUT_FRACTIONS = "0"
+Const cs_COMPILE_LINE_ORDER_COUNT_PRESENT_TEXT = "no. of orders="
+Const cs_COMPILE_LINE_ORDER_COUNT_PRESENT_TEXT_GERMAN = "Befehlsanzahl="
+Const cs_COMPILE_LINE_ORDER_COUNT_PRESENT_ROUNDING = 2
+Const cs_COMPILE_LINE_REFORMAT_LINE_TEMP_SYMBOL = "\##"
+Const cs_COMPILE_LINE_REPORT_LINE_FORMAT = "000"
+Const cs_COMPILE_LINE_END_DELIMITER = "; "
+Const cs_COMPILE_LINE_SUCCESS_WORD = "OK"
+Const cs_COMPILE_LINE_PRESENTATION_IF_WORD = "If"
+Const cs_COMPILE_LINE_PRESENTATION_THEN_WORD = "then"
+Const cs_COMPILE_LINE_PRESENTATION_IF_WORD_GERMAN = "Wenn"
+Const cs_COMPILE_LINE_PRESENTATION_THEN_WORD_GERMAN = "dann"
+
+'-- get conditional --
+Const cs_IF_ORDER = "IF"
+Const cs_THEN_ORDER = "THEN"
+
+'-- the general default number of retries --
+Const cl_DEFAULT_RETRIES = 0
+'-- the general default number of repeats --
+Const cl_DEFAULT_REPEATS = 0
+'-- the maximum number of order repeats that will be done --
+Const cl_REPEAT_MAXIMUM = 90
+'-- the maximum number of order retries that will be done --
+Const cl_RETRY_MAXIMUM = 30
+
+'-- types of orders --
+Const ci_ORDER_TYPE_COMPILE_CONTROL = 1
+
+'--- constants for use with the player commands ---
+Const cs_ORDER_CONSTANT_PREFIX = "$"
+
+'-- format for reporting dates --
+Const cs_REPORT_DATE_FORMAT_TIME = " hh:mm"
+
+'-- player verification messages --
+Const cl_TEXT_PLAYER_VERIFICATION_NAME_WRONG = 501
+Const cl_TEXT_PLAYER_VERIFICATION_PASSWORD_EMPTY = 502
+Const cl_TEXT_PLAYER_VERIFICATION_PASSWORD_WRONG = 503
+Const cl_TEXT_PLAYER_VERIFICATION_GAME_NO_WRONG = 504
+Const cl_TEXT_PLAYER_VERIFICATION_POSITION_WRONG = 505
+Const cl_TEXT_PLAYER_VERIFICATION_OLD_MOVE_DEL = 513
+Const cl_TEXT_PLAYER_VERIFICATION_COMPILE_LATER = 514
+Const cl_TEXT_PLAYER_VERIFICATION_WRONG_GAME = 519
+
+'-- player order compilation messages --
+Const cl_TEXT_COMPILER_NOT_FIND_NAME = 508
+Const cl_TEXT_COMPILER_NO_EXECUTOR_GIVEN = 510
+Const cl_TEXT_COMPILER_REPORT_FOOTNOTE = 511
+Const cl_TEXT_COMPILER_MULTIPLE_ORDER_IN_LINE = 515
+
+'-- handling tags --
+Const cs_TAG_LABEL_DIVIDER = ":" 'this character delimits the label of a tag to the right
+Const ci_TAG_LABEL_MAX_LENGTH = 30
+
+Private Type Tag
+  label As String
+  order_id As Long
+End Type
+
+Private Type Tag_List
+  list() As Tag
+  non_empty As Boolean
+End Type
+
+Dim tags_currently_compiled As Tag_List 'the list of currently compiled tags
+Dim tags_found_in_order_line As Tag_List 'the list of tags found in the order line being currently compiled
+
+'*****************************************************************************
+' name: <Get_All_EMails>
+'
+' in: <s_move_file_path> the target path for the move files (with backslash)
+'
+' purpose: copies all e-mails to the move directory
+'          and converts them to proper move files if necessary
+'
+' history: 02.12.1996 Channing - created
+'          27.07.2000 Channing - moved nearly all functionality to routine in Myr_Mail.mdb
+'
+'*****************************************************************************
+Public Sub Get_All_EMails(s_move_file_path As String)
+On Local Error GoTo Get_All_EMails_Err
+
+  Create_All_Move_Files Current_Game, s_move_file_path, Current_Date, True 'use mail database routine
+     
+Get_All_EMails_Exit:
+  Exit Sub
+
+Get_All_EMails_Err:
+  Simulation_Warning Error, "morg_order_compilation: Get_All_EMails", , , err.Number
+  Resume Next
+
+End Sub
+'*****************************************************************************
+' name: <Compile_Moves>
+'
+' purpose: gets all e-mail files and moves them to the move files directory and then
+'          tries to COMPILE all player move files in the that directory
+'
+' history: 04.12.1996 Channing - created
+'          16.05.1998 Channing - added tag functionality
+'
+'*****************************************************************************
+Public Function Compile_Moves()
+On Local Error GoTo Compile_Moves_Err
+
+Dim s_filename As String
+Dim s_move_file_path As String
+Dim s_archive_path As String
+Dim s_input_line As String
+Dim s_concatenate_line As String
+Dim s_begin_keyword As String
+Dim s_end_keyword As String
+Dim s_begin_keyword_alt As String
+Dim s_end_keyword_alt As String
+Dim s_begin_routine As String
+Dim s_report_line As String
+Dim s_report_line_alt As String
+Dim s_deletion_reason As String
+Dim txt_report As Text_List
+Dim i_incoming_status As Integer
+Dim b_status_check_OK As Boolean
+Dim s_date_format As String
+
+Dim b_is_compiling As Boolean
+Dim i_pointer, i_file_count As Integer
+Dim v_eval_result As Variant
+Dim d_syntax_error_cost As Double
+Dim d_total_cost As Double
+
+Dim rs_order As DAO.Recordset
+Dim rs_move_file As DAO.Recordset
+Dim rs_input_table As DAO.Recordset
+Dim rs_account_movement As DAO.Recordset
+Dim rs_player_account As DAO.Recordset
+Dim rs_position As DAO.Recordset
+Dim rs_orders_for_2nd_compile_pass As DAO.Recordset
+
+Dim l_input_line_count As Long
+Dim l_syntax_error_count As Long
+
+  '-- set to 0 to remove possible preceding settings --
+  l_input_line_count = 0
+  
+  '-- set paths and filters --
+  s_move_file_path = Directory_Move_Files(Current_Scenario, Current_Game, True, True)
+  If s_move_file_path = "" Then
+    Simulation_Warning "Could not find move files path. Move compilation cancelled.", "morg_player_order_compilation: Compile_Moves"
+    Exit Function
+  End If
+  
+  '-- set old move e-mails to "processed" --
+  Set_Incoming_Mails_to_Processed Current_Game(), Current_Date() - 1
+  
+  '-- get any remaining e-mail files and copy them to the move file directory --
+  Get_All_EMails s_move_file_path
+  
+  'fill temporary table with move files
+  Fill_Move_File_Table s_move_file_path
+  
+  Set rs_order = Sim_DB.OpenRecordset("SELECT ds_order_name, ds_order_name_german, ds_basic_routine FROM tfix_order WHERE id_order_code= '" & cs_BEGIN_ORDER & "'", dbOpenSnapshot)
+  s_begin_keyword = rs_order!ds_order_name
+  s_begin_keyword_alt = rs_order!ds_order_name_german
+  s_begin_routine = rs_order!ds_basic_routine
+  rs_order.Close
+  Set rs_order = Sim_DB.OpenRecordset("SELECT ds_order_name, ds_order_name_german FROM tfix_order WHERE id_order_code= '" & cs_END_ORDER & "'", dbOpenSnapshot)
+  s_end_keyword = rs_order!ds_order_name
+  s_end_keyword_alt = rs_order!ds_order_name_german
+  rs_order.Close
+  
+  '-- go through all the files in the move directory to do import and syntax check --
+  Set rs_move_file = Sim_DB.OpenRecordset("SELECT ttmp_move_file.fi_incoming, ttmp_move_file.ds_move_file_name AS ds_move_file_name_tmp, " & _
+    "ttmp_move_file.dt_creation_date, tdta_incoming.* FROM tdta_incoming RIGHT JOIN " & _
+    "ttmp_move_file ON tdta_incoming.fi_message = ttmp_move_file.fi_incoming ORDER " & _
+    "BY ttmp_move_file.dt_creation_date DESC, ttmp_move_file.fi_incoming DESC;", dbOpenDynaset)
+  
+  Do While Not rs_move_file.EOF
+  
+    'start with status check
+    If rs_move_file!fi_incoming > 0 Then
+      i_incoming_status = rs_move_file!fi_incoming_status
+      If Value_In_Set(i_incoming_status, gci_INCOMING_STATUS_NOT_COMPILABLE, gci_INCOMING_STATUS_IS_OUTDATED, gci_INCOMING_STATUS_UNKNOWN_SENDER) Then
+        'file is not OK - delete
+                
+        b_status_check_OK = False
+        Simulation_Remark "Incoming move from mail #" & rs_move_file!fi_message & " has the following problem: " & _
+          QDLookup("ds_incoming_status_name", "tfix_incoming_status", "id_incoming_status=" & i_incoming_status) & _
+          ". Therefore file has been deleted: " & (s_move_file_path & rs_move_file!ds_move_file_name_tmp), "morg_player_order_compilation: Compile_Moves"
+        Kill s_move_file_path & rs_move_file!ds_move_file_name_tmp
+      ElseIf (i_incoming_status = gci_INCOMING_STATUS_HOLDING_COMPILATION And Current_Date < rs_move_file!dl_compilation_postponed_until) Then
+        'compilation has been postponed
+        b_status_check_OK = False
+      Else
+        b_status_check_OK = True 'status is OK
+      End If
+    Else
+      b_status_check_OK = True 'no incoming record found - therefore assume OK
+    End If
+    
+    If b_status_check_OK Then
+      'if everything is OK, proceed with compilation
+      
+      s_filename = rs_move_file!ds_move_file_name_tmp
+      
+      '-- empty input file table first --
+      Sim_DB.Execute "DELETE * FROM ttmp_move_line"
+      
+      '-- import move file --
+      Set rs_input_table = Sim_DB.OpenRecordset("ttmp_move_line")
+      If Not Transfer_Text_to_Input_Table(s_move_file_path & s_filename, rs_input_table) Then
+        Update_Incoming_Table rs_move_file, gci_INCOMING_STATUS_NOT_COMPILABLE, False, "Empty player move."
+        Simulation_Remark "Player input file is empty. File deleted: " & (s_move_file_path & s_filename), "morg_player_order_compilation: Compile_Moves"
+        Kill s_move_file_path & s_filename
+        
+      ElseIf rs_input_table.EOF Then
+        Update_Incoming_Table rs_move_file, gci_INCOMING_STATUS_NOT_COMPILABLE, False, "Empty player move."
+        Simulation_Remark "Player input file is empty. File deleted: " & (s_move_file_path & s_filename), "morg_player_order_compilation: Compile_Moves"
+        Kill s_move_file_path & s_filename
+        
+      '--- go through all lines ---
+      Else
+        '-- set count for billing to 0 for new player --
+        l_syntax_error_count = 0
+        gd_Player_Order_Count = 0
+        
+        '-- set global variables for compiler control --
+        gb_Player_Verified = False
+        gb_Compile_Later = False
+        gb_Newer_Move_File_Exists = False
+        gt_Move_File_Date = rs_move_file!dt_creation_date
+        gl_Default_Date = Current_Date
+        tags_currently_compiled.non_empty = False 'empty tag list
+        
+        '-- line count begins with "begin_mys" as line #0 all previous lines are #-1 --
+        l_input_line_count = -1
+        
+        '-- this flag is set after "begin_mys" --
+        b_is_compiling = False
+        
+        '-- this string is set <>"" whenever multiple lines are to concatenated into one --
+        s_concatenate_line = ""
+              
+        '-- main compilation pass --
+        Do
+          If Not IsNull(rs_input_table!dm_line) Then
+            If LTrim(rs_input_table!dm_line) <> "" Then
+            
+              s_input_line = rs_input_table!dm_line
+              
+              '-- replace all ' with '' and then replace all " with ' --
+              s_input_line = Replace_Str(s_input_line, cs_STRING_DELIMITER, cs_STRING_DELIMITER & cs_STRING_DELIMITER, vbBinaryCompare)
+              s_input_line = Replace_Str(s_input_line, Chr(34), cs_STRING_DELIMITER, vbBinaryCompare)
+              
+              If Not b_is_compiling Then
+              
+                '-- find beginning key word --
+                i_pointer = InStr(1, s_input_line, s_begin_keyword, vbTextCompare)
+                If i_pointer > 0 Then
+                  s_input_line = Mid(s_input_line, i_pointer, InStr(i_pointer, s_input_line, cs_FUNCTION_RIGHT_PAREN, vbTextCompare) - i_pointer + 1)
+                  s_input_line = Replace_Str(s_input_line, s_begin_keyword, s_begin_routine, vbTextCompare)
+                Else
+                  i_pointer = InStr(1, s_input_line, s_begin_keyword_alt, vbTextCompare)
+                  If i_pointer > 0 Then
+                    s_input_line = Mid(s_input_line, i_pointer, InStr(i_pointer, s_input_line, cs_FUNCTION_RIGHT_PAREN, vbTextCompare) - i_pointer + 1)
+                    s_input_line = Replace_Str(s_input_line, s_begin_keyword_alt, s_begin_routine, vbTextCompare)
+                  End If
+                End If
+                
+                '-- if found then verify player with "Get_Compiling_Player()" and change to compiling mode --
+                If i_pointer > 0 Then
+                  If Watchdog_Check(s_input_line) Then
+                    Input_Line_Player_Anomaly_Corrections s_input_line, gs_Position_Language
+                    v_eval_result = Evaluate_Player_Order(s_input_line)
+                    If (v_eval_result <> 0) And gb_Player_Verified And (Not gb_Compile_Later) Then
+                      b_is_compiling = True
+                      l_input_line_count = l_input_line_count + 1
+                      s_report_line = Replace_Str(s_input_line, cs_STRING_DELIMITER, """")
+                      s_report_line = Replace_Str(s_report_line, """" & QDLookup("ds_Kodewort", "[qsel_Spielteilnehmer]", "[id_Spielteilnehmer]=" & gl_Player_Being_Accounted) & """", """" & cs_GET_COMPILING_PLAYER_PASSWORD_REPLACEMENT & """")
+                      txt_report.text = Format_Compilation_Report_Line(l_input_line_count, Replace_Str(s_report_line, s_begin_routine, s_begin_keyword), cs_COMPILE_LINE_SUCCESS_WORD & " default date=" & Datenumber_to_String(gl_Default_Date, gcs_ENGLISH))
+                      txt_report.text_german = Format_Compilation_Report_Line(l_input_line_count, Replace_Str(s_report_line, s_begin_routine, s_begin_keyword_alt), cs_COMPILE_LINE_SUCCESS_WORD & " Standarddatum=" & Datenumber_to_String(gl_Default_Date, gcs_GERMAN))
+                      Add_to_Compilation_Report txt_report
+                    Else
+                      Exit Do
+                    End If
+                  Else
+                    Simulation_Warning "Player failed watchdog check at begin_Mys(...)", "morg_player_order_compilation: Compile_Moves"
+                    Exit Do
+                  End If
+                End If
+                
+              Else 'currently in compiling mode
+                l_input_line_count = l_input_line_count + 1
+                              
+                '-- check for ending key word --
+                i_pointer = InStr(1, s_input_line, s_end_keyword, vbTextCompare)
+                If i_pointer <= 0 Then
+                  i_pointer = InStr(1, s_input_line, s_end_keyword_alt, vbTextCompare)
+                End If
+                
+                '-- if found then do previous concatenated line if existant, otherwise finish --
+                If i_pointer > 0 Then
+                  b_is_compiling = False
+                  If s_concatenate_line <> "" Then
+                    Compile_Line s_concatenate_line, l_input_line_count, l_syntax_error_count 'compile as last line because nothing will follow
+                    l_input_line_count = l_input_line_count + 1
+                    Exit Do
+                 Else
+                    Exit Do
+                  End If
+                Else
+                  '-- concatenate line with previous line if s_Concatenate_Line<>"" --
+                  s_input_line = s_concatenate_line & s_input_line
+                  
+                  '-- prepare line to concatenate with following line if trailing character is <> cs_FUNCTION_RIGHT_PAREN --
+                  If Right(RTrim(s_input_line), 1) <> cs_FUNCTION_RIGHT_PAREN Then
+                    If Right(s_input_line, 1) = "_" Then
+                      s_input_line = Left(s_input_line, Len(s_input_line) - 1)
+                    ElseIf Right(s_input_line, 1) <> " " Then
+                      s_input_line = " " & s_input_line
+                    End If
+                    s_concatenate_line = s_input_line
+                  Else
+                    s_concatenate_line = ""
+                    Compile_Line s_input_line, l_input_line_count, l_syntax_error_count 'compile line then if it is not to be concatenated anymore
+                  End If
+                              
+                End If
+              End If
+              
+              '-- finished already if not compiling anymore after inputing lines --
+              If l_input_line_count >= 0 And Not (b_is_compiling) Then Exit Do
+              
+            End If
+          End If
+          rs_input_table.MoveNext
+        Loop Until rs_input_table.EOF Or l_input_line_count > ci_LINES_IN_MOVE_MAX
+        
+        '-- 2nd compilation pass --
+        Set rs_orders_for_2nd_compile_pass = Sim_DB.OpenRecordset("SELECT * FROM tdta_order_to_be_executed WHERE (fi_position=" & gl_Position_Being_Played & ") AND (db_compile_on_2nd_pass<>False);", dbOpenDynaset, dbSeeChanges)
+        If Not rs_orders_for_2nd_compile_pass.EOF Then
+          Add_to_Compilation_Report Cvt_Text_List(vbCrLf & "Starting 2nd compilation pass:", vbCrLf & "Beginne 2. Kompilierungsdurchlauf:")
+          Do
+            Compile_Line_2nd_Pass rs_orders_for_2nd_compile_pass, l_syntax_error_count
+            rs_orders_for_2nd_compile_pass.MoveNext
+          Loop Until rs_orders_for_2nd_compile_pass.EOF
+          Add_to_Compilation_Report Cvt_Text_List("2nd compilation pass done." & vbCrLf, "2. Kompilierungsdurchlauf beendet." & vbCrLf)
+        End If
+        rs_orders_for_2nd_compile_pass.Close
+        
+        If l_input_line_count >= 0 Then
+          txt_report.text = Format_Compilation_Report_Line(l_input_line_count, s_end_keyword & "()", cs_COMPILE_LINE_SUCCESS_WORD)
+          txt_report.text_german = Format_Compilation_Report_Line(l_input_line_count, s_end_keyword_alt & "()", cs_COMPILE_LINE_SUCCESS_WORD)
+          Add_to_Compilation_Report txt_report
+        End If
+        
+        If gb_Player_Verified Then
+        
+          '-- if player has sent newer move file then delete this old one --
+          If gb_Newer_Move_File_Exists Then
+          
+            '-- send e-mail to player confirming deletion of old move file --
+            Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE id_position=" & gl_Position_Being_Played, dbOpenSnapshot)
+            If Not rs_position.EOF Then
+              Set rs_player_account = Sim_DB.OpenRecordset("SELECT * FROM qsel_Spielteilnehmer WHERE id_Spielteilnehmer=" & rs_position!fi_Spielteilnehmer, dbOpenSnapshot)
+              If rs_player_account.EOF Then
+                Simulation_Warning "Could not find account #" & rs_position!fi_Spielteilnehmer & ", could not inform player of deletion of old files.", "morg_player_order_compilation: Compile_Moves"
+              Else
+                s_date_format = Position_Date_Format(rs_player_account!id_Spielteilnehmer) & cs_REPORT_DATE_FORMAT_TIME
+                Send_Player_Message_Txt rs_position, rs_player_account, Fill_Template_Text_List(Get_Text(cl_TEXT_PLAYER_VERIFICATION_OLD_MOVE_DEL), Array(Format(gt_Move_File_Date, s_date_format), Format(Now, s_date_format), Replace_Str(s_date_format, "\", "")), Array(Format(gt_Move_File_Date, s_date_format), Format(Now, s_date_format))), True
+              End If
+              rs_player_account.Close
+            Else
+              Simulation_Warning "Could not find position #" & gl_Position_Being_Played & " in game #" & rs_position!fi_game & ", could not inform player of the deletion of old files.", "morg_player_order_compilation: Compile_Moves"
+            End If
+  
+            Kill s_move_file_path & s_filename
+            Simulation_Remark "Deleted obsolete move file: " & (s_move_file_path & s_filename), "morg_player_order_compilation: Compile_Moves"
+            Update_Incoming_Table rs_move_file, gci_INCOMING_STATUS_IS_OUTDATED, True
+            
+          '-- move will be held until later date --
+          ElseIf gb_Compile_Later Then
+            Update_Incoming_Table rs_move_file, gci_INCOMING_STATUS_HOLDING_COMPILATION, True, , gl_Compilation_Postponement_Date
+            
+          '-- else success!: move file to archive, add footnote to compilation report and do move updating and billing  --
+          Else
+          
+            '-- get archive directory --
+            s_archive_path = Directory_Player_Moves_Archive(Current_Scenario, Current_Game, gl_Position_Being_Played, False, True)
+            
+            '-- add summation footnote to compilation report --
+            txt_report.text = Horizontal_Rule(0.5)
+            txt_report.text_german = Horizontal_Rule(0.5)
+            Add_to_Compilation_Report txt_report
+            d_syntax_error_cost = l_syntax_error_count * QDLookup("dd_syntax_error_line_size", "[tkey_Mystic_Realms_game]", "[id_game]=" & Current_Game)
+            d_total_cost = d_syntax_error_cost + gd_Player_Order_Count
+            txt_report.text = Fill_Template_Text(cl_TEXT_COMPILER_REPORT_FOOTNOTE, gcs_ENGLISH, l_syntax_error_count, Format_Number(d_syntax_error_cost, gcs_ENGLISH, "0.00"), Format_Number(gd_Player_Order_Count, gcs_ENGLISH, "0.00"), Format_Number(d_total_cost, gcs_ENGLISH, "0.00"))
+            txt_report.text_german = Fill_Template_Text(cl_TEXT_COMPILER_REPORT_FOOTNOTE, gcs_GERMAN, l_syntax_error_count, Format_Number(d_syntax_error_cost, gcs_GERMAN, "0.00"), Format_Number(gd_Player_Order_Count, gcs_GERMAN, "0.00"), Format_Number(d_total_cost, gcs_GERMAN, "0.00"))
+            Add_to_Compilation_Report txt_report
+                                      
+            Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE id_position=" & gl_Position_Being_Played, dbOpenDynaset)
+            If Not rs_position.EOF Then
+              '--- bill player unless game is a test game or position is running in free mode or is within number of free beginning turns --
+              Bill_Position rs_position, gci_KONTOBEWEGUNGSTYP_MOVE_COST, Maximum(CCur(d_total_cost * CDbl(QDLookup("dc_move_line_cost", "tkey_Mystic_Realms_game", "id_game=" & Current_Game))), QDLookup("dc_minimum_move_cost", "tkey_Mystic_Realms_game", "id_game=" & Current_Game))
+
+              '--- update positional data ---
+              rs_position.Edit
+              
+              '-- free report from being held back, so that it can be sent out on earliest possible date --
+              rs_position!db_next_report_on_hold = False
+              
+              '-- the confirmation flag in position will be cleared to immediately allow a new move to be received prematurely --
+              rs_position!db_early_move_already_confirmed = False
+              
+              rs_position!dl_number_of_moves_sent_in = rs_position!dl_number_of_moves_sent_in + 1
+              rs_position!dl_last_move_game_date = Current_Date
+              rs_position!dd_last_move_size = d_total_cost
+              rs_position!dl_last_move_syntax_errors = l_syntax_error_count
+              rs_position!db_active = True 'this position is being played
+              
+              rs_position.Update
+              Simulation_Remark "A new move has been compiled and recorded for position #" & gl_Position_Being_Played & " through player #" & gl_Player_Being_Accounted & " in game #" & Current_Game & ".", "morg_player_order_compilation: Compile_Moves"
+              Update_Incoming_Table rs_move_file, gci_INCOMING_STATUS_COMPILED, True
+              
+              '-- move to archive with new systematized filename --
+              Name s_move_file_path & s_filename As New_Filename(Pathname_Archive_Move_File(s_archive_path, rs_position!dl_number_of_moves_sent_in, s_filename))
+  
+            Else
+              Simulation_Warning "Could not find position #" & gl_Position_Being_Played & " in game #" & Current_Game & ", could not bill move and update position.", "morg_player_order_compilation: Compile_Moves"
+              
+              '-- move to archive without changing filename --
+              Name s_move_file_path & s_filename As New_Filename(s_archive_path & "\" & s_filename)
+            End If
+            rs_position.Close
+            
+          End If
+          
+        '-- else if no compilation was possible --
+        Else
+                  
+          '-- move file to archive and rename to *.ERR --
+          s_archive_path = Directory_Move_Files_With_Errors(Current_Scenario, Current_Game, True, True)
+          Name s_move_file_path & s_filename As New_Filename(Left(s_archive_path & "\" & s_filename, Len(s_archive_path & "\" & s_filename) - gci_EXTENSION_LENGTH) & cs_ERROR_FILE)
+          Simulation_Remark "Could not compile " & s_filename & ". Script contains errors.", "morg_player_order_compilation: Compile_Moves"
+          Update_Incoming_Table rs_move_file, gci_INCOMING_STATUS_NOT_COMPILABLE, False, "Player move script contains errors."
+          
+        End If
+        
+      End If
+      rs_input_table.Close
+      '--- go through all lines end ---
+      
+      '-- reset player entry parameters to avoid problems --
+      gl_Position_Being_Played = 0
+      gl_Player_Being_Accounted = 0
+      
+    End If
+    
+    rs_move_file.MoveNext 'next file
+    
+  Loop 'rs_move_file - loop
+
+Compile_Moves_Exit:
+  Exit Function
+
+Compile_Moves_Err:
+  Simulation_Warning Error, "morg_order_compilation: Compile_Moves", , , err.Number
+  Resume Compile_Moves_Exit
+
+End Function
+
+Private Function Transfer_Text_to_Input_Table(s_file_pathname As String, rs_input As DAO.Recordset, Optional s_delimiter As String = cs_LINE_SEPARATOR) As Boolean
+
+Dim i_file As Integer
+Dim s_line As String
+Dim l_pointer As Long
+
+  i_file = FreeFile
+  Open s_file_pathname For Input As #i_file
+  Do While Not EOF(i_file) ' loop until end of file
+    s_line = ""
+    Line Input #i_file, s_line ' read line into variable
+    l_pointer = InStr(1, s_line, s_delimiter)
+    If l_pointer > 0 Then
+      s_line = Left(s_line, l_pointer - 1)
+    End If
+    s_line = Trim(s_line)
+    Remove_Unwanted_ASCII_Characters s_line
+    If s_line <> "" Then
+      rs_input.AddNew
+      rs_input!dm_line = s_line
+      rs_input.Update
+    End If
+  Loop
+  Close #i_file
+  If DCount("id_line", "ttmp_move_line") > 0 Then
+    rs_input.MoveFirst
+    Simulation_Remark "Imported player command file: " & s_file_pathname, "morg_player_order_compilation: Compile_Moves"
+    Transfer_Text_to_Input_Table = True
+  Else
+    Transfer_Text_to_Input_Table = False
+  End If
+
+End Function
+
+Private Sub Remove_Unwanted_ASCII_Characters(ByRef s_line As String)
+
+Dim l_ptr As Long
+  
+  For l_ptr = 1 To Len(s_line)
+    If Asc(Mid(s_line, l_ptr, 1)) < 32 Then 'all characters below ascii-code 32 are unwanted
+      s_line = Left(s_line, l_ptr - 1) & " " & Mid(s_line, l_ptr + 1)
+    End If
+  Next
+  s_line = Trim(s_line)
+  
+End Sub
+'*****************************************************************************
+' name: <Fill_Move_File_Table>
+'
+' in: <s_move_file_path>  the directory where the move files are located
+'
+' out: --
+'
+' purpose: create a sequence of move files to be compiled/processed
+'
+' history:  02.08.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub Fill_Move_File_Table(s_move_file_path As String)
+On Local Error GoTo Fill_Move_File_Table_Err
+
+Dim rs_move_file As DAO.Recordset
+Dim rs_incoming As DAO.Recordset
+Dim s_filename As String
+Dim l_file_count As Long
+
+  Sim_DB.Execute "DELETE * FROM ttmp_move_file"
+  Set rs_move_file = Sim_DB.OpenRecordset("ttmp_move_file", dbOpenDynaset, dbAppendOnly)
+  Set rs_incoming = Sim_DB.OpenRecordset("tdta_incoming", dbOpenSnapshot)
+  
+  s_filename = Dir(s_move_file_path & "*." & gcs_MOVE_FILE_FILTER, vbNormal) ' search for first entry
+  If s_filename = "" Then
+    Simulation_Remark "No move files found.", "morg_player_order_compilation: Fill_Move_File_Table"
+    Exit Sub
+  Else
+    l_file_count = 0
+    Do While s_filename <> ""
+      rs_move_file.AddNew
+      rs_move_file!ds_move_file_name = s_filename
+      
+      'try to connect to incoming-mail record:
+      rs_incoming.FindFirst "ds_move_file_name='" & s_filename & "'"
+      If rs_incoming.NoMatch Then
+        rs_move_file!dt_creation_date = FileDateTime(s_move_file_path & s_filename)
+      Else
+        rs_move_file!dt_creation_date = rs_incoming!dt_time_received
+        rs_move_file!fi_incoming = rs_incoming!fi_message
+      End If
+      rs_move_file.Update
+      
+      l_file_count = l_file_count + 1
+      s_filename = Dir ' call next entry of move files
+    Loop
+  End If
+  Simulation_Remark "Found " & l_file_count & " move files.", "morg_order_compilation: Fill_Move_File_Table"
+  If Form_Is_Loaded("fmnu_simulation_status") Then
+    Forms!fmnu_simulation_status!txt_number_of_move_files.Value = l_file_count 'output to simulation progress window
+  End If
+  
+Fill_Move_File_Table_Exit:
+  Exit Sub
+
+Fill_Move_File_Table_Err:
+  Simulation_Warning Error, "morg_player_order_compilation: Fill_Move_File_Table", , , err.Number
+  Resume Fill_Move_File_Table_Exit
+
+End Sub
+
+Private Sub Update_Incoming_Table(rs_incoming As DAO.Recordset, i_status As Integer, b_identified As Boolean, Optional s_compile_error_text As String = "", Optional l_postponement_date As Long = 0)
+
+  If rs_incoming!fi_incoming > 0 Then 'do only if proper record exists
+    rs_incoming.Edit
+    
+    'update identification info
+    If b_identified Then
+      If rs_incoming!fi_game = 0 Then rs_incoming!fi_game = Current_Game 'now identified game
+      If Null_to_Zero(rs_incoming!fi_player) = 0 Then rs_incoming!fi_player = gl_Position_Being_Played 'now identified position
+      If rs_incoming!dl_module_date = 0 Then rs_incoming!dl_module_date = Current_Date 'now know game date
+    End If
+    
+    'update processing status
+    Select Case i_status
+    Case gci_INCOMING_STATUS_NOT_COMPILABLE
+      If s_compile_error_text <> "" Then rs_incoming!ds_compile_error_text = s_compile_error_text
+    Case gci_INCOMING_STATUS_IS_OUTDATED
+      If l_postponement_date > 0 Then rs_incoming!dl_compilation_postponed_until = l_postponement_date
+    End Select
+    rs_incoming!fi_incoming_status = i_status
+    
+    rs_incoming.Update
+  End If
+  
+End Sub
+'*****************************************************************************
+' name: <Get_Compiling_Player>
+'
+' in: <i_game> the game number the player is participating in
+'     <l_position> the position number for the participating player
+'     <s_name> the name of the player, either first or last name or both
+'     <l_account> the account number of the participating player
+'     <s_password> the password by which the player verifies his account
+'     <v_compile_date> as string the absolute or as number the relative module date on which this move shall be compiled
+'
+' out: returns whether verification was successful,
+'      this result is echoed in <gb_Player_Verified> for extra security
+'
+' purpose: execute player verification process
+'
+' history: 07.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Get_Compiling_Player(i_game As Integer, l_position As Long, s_name As String, l_account As Long, s_password As String, Optional v_compile_date As Variant) As Boolean
+On Local Error GoTo Get_Compiling_Player_Err
+  
+Dim rs_account As DAO.Recordset
+Dim rs_account_billed As DAO.Recordset
+Dim rs_position As DAO.Recordset
+Dim l_compile_date As Long
+Dim s_compile_date As String
+Dim s_currency_format As String
+Dim d_currency_conversion As Double
+Dim s_message As String
+Dim b_holiday_substitute As Boolean
+Dim s_email As String
+Dim v_template_fill As Variant
+
+  gb_Player_Verified = False
+  Get_Compiling_Player = False
+  gb_Newer_Move_File_Exists = False
+  gb_Compile_Later = False
+
+  '-- verification process --
+  Set rs_account = Sim_DB.OpenRecordset("SELECT * FROM qsel_Spielteilnehmer WHERE (id_Spielteilnehmer=" & l_account & ");", dbOpenSnapshot)
+  Set rs_account_billed = rs_account
+  
+  '-- find account number --
+  If rs_account.EOF Then
+    Simulation_Warning "Account number#" & l_account & " does not exist.", "morg_player_order_compilation: Get_Compiling_Player"
+    rs_account.Close
+    Exit Function
+  End If
+  
+  '-- check game number --
+  If i_game <= 0 Or IsNull(QDLookup("id_game", "tkey_Mystic_Realms_game", "id_game=" & i_game)) Then
+    Simulation_Warning "Impossible game number#" & i_game & ". Please recheck.", "morg_player_order_compilation: Get_Compiling_Player"
+    '-- send return e-mail --
+    s_email = QDLookup("ds_EMail_Adresse", "tkey_Adressen", "id_Adressen=" & rs_account!fi_Adresse)
+    If Null_to_Empty_String(s_email) <> "" Then
+      Send_Email s_email, "Message from " & gcs_PROGRAMNAME & " server", Fill_Template_Text(cl_TEXT_PLAYER_VERIFICATION_GAME_NO_WRONG, gcs_ENGLISH, l_account, i_game) & vbCrLf & Fill_Template_Text(cl_TEXT_PLAYER_VERIFICATION_GAME_NO_WRONG, gcs_GERMAN, l_account, i_game), , , , , False
+    Else
+      Simulation_Warning "Empty e-mail address found in account #" & rs_account!id_Spielteilnehmer, "morg_player_order_compilation: Get_Compiling_Player"
+    End If
+    rs_account.Close
+    Exit Function
+  End If
+  
+  '-- check if position exists in game --
+  Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE id_position=" & l_position, dbOpenDynaset)
+  If rs_position.EOF Then
+    Simulation_Warning "Position #" & l_position & " does not exist in game number#" & i_game & ". Please recheck.", "morg_player_order_compilation: Get_Compiling_Player"
+    '-- send return e-mail --
+    s_email = QDLookup("ds_EMail_Adresse", "tkey_Adressen", "id_Adressen=" & rs_account!fi_Adresse)
+    If Null_to_Empty_String(s_email) <> "" Then
+      Send_Email s_email, "Message from " & gcs_PROGRAMNAME & " server", Fill_Template_Text(cl_TEXT_PLAYER_VERIFICATION_POSITION_WRONG, gcs_ENGLISH, l_account, l_position, i_game) & vbCrLf & Fill_Template_Text(cl_TEXT_PLAYER_VERIFICATION_POSITION_WRONG, gcs_GERMAN, l_account, l_position, i_game), , , , , False
+    Else
+      Simulation_Warning "Empty e-mail address found in account #" & rs_account!id_Spielteilnehmer, "morg_player_order_compilation: Get_Compiling_Player"
+    End If
+    GoTo Get_Compiling_Player_Exit
+  End If
+  
+  '-- check if game number equals the current game being simulated --
+  If i_game <> Current_Game Then
+    Simulation_Warning "Position #" & l_position & " from game #" & i_game & " is trying to compile move in game #" & Current_Game & ".", "morg_player_order_compilation: Get_Compiling_Player"
+    '-- send return e-mail --
+    s_email = QDLookup("ds_EMail_Adresse", "tkey_Adressen", "id_Adressen=" & rs_account!fi_Adresse)
+    If Null_to_Empty_String(s_email) <> "" Then
+      Send_Email s_email, "Message from " & gcs_PROGRAMNAME & " server", Fill_Template_Text(cl_TEXT_PLAYER_VERIFICATION_WRONG_GAME, gcs_ENGLISH, l_account, l_position, i_game, Current_Game) & vbCrLf & Fill_Template_Text(cl_TEXT_PLAYER_VERIFICATION_POSITION_WRONG, gcs_GERMAN, l_account, l_position, i_game, Current_Game), , , , , False
+    Else
+      Simulation_Warning "Empty e-mail address found in account #" & rs_account!id_Spielteilnehmer, "morg_player_order_compilation: Get_Compiling_Player"
+    End If
+    GoTo Get_Compiling_Player_Exit
+  End If
+  
+  '-- verify name --
+  If Nz(rs_account!ds_login_name, "") = "" Then
+    Simulation_Warning "Player account #" & l_account & " has no login name.", "morg_player_order_compliation: Get_Compiling_Player"
+  End If
+  Select Case Trim(UCase(s_name))
+    Case Trim(UCase(rs_account!ds_Vorname)), Trim(UCase(rs_account!ds_Nachname)), Trim(UCase(rs_account!ds_Vorname)) & " " & Trim(UCase(rs_account!ds_Nachname)), Trim(UCase(rs_account!ds_Nachname) & ", " & UCase(rs_account!ds_Vorname)), Trim(UCase(rs_account!ds_login_name))
+    Case Else
+      Simulation_Warning "Could not match " & s_name & " with " & rs_account!ds_Vorname & " " & rs_account!ds_Nachname & " or " & rs_account!ds_login_name & " from account number #" & l_account & ".", "morg_player_order_compilation: Get_Compiling_Player"
+      '-- send return e-mail --
+      v_template_fill = Array(s_name, rs_account!ds_Vorname & " " & rs_account!ds_Nachname, l_account)
+      Send_Player_Message_Txt rs_position, rs_account, Fill_Template_Text_List(Get_Text(cl_TEXT_PLAYER_VERIFICATION_NAME_WRONG), v_template_fill, v_template_fill), True
+      GoTo Get_Compiling_Player_Exit
+  End Select
+  
+  '-- verify password --
+  If Null_to_Empty_String(s_password) = "" Then
+    Simulation_Warning "Empty passwords are not acceptable." & "Please note: account number#" & l_account & " needs a correct password.", "morg_player_order_compilation: Get_Compiling_Player"
+    '-- send return e-mail --
+    Send_Player_Message_Txt rs_position, rs_account, Fill_Template_Text_List(Get_Text(cl_TEXT_PLAYER_VERIFICATION_PASSWORD_EMPTY), l_account, l_account), True
+    GoTo Get_Compiling_Player_Exit
+  ElseIf Trim(UCase(s_password)) <> Trim(UCase(rs_account!ds_Kodewort)) Then 'non case-sensitive check (although is case sensitive for ZIP-compression)
+    Simulation_Warning "Password not correct for account number#" & l_account & ".", "morg_player_order_compilation: Get_Compiling_Player"
+    '-- send return e-mail --
+      Send_Player_Message_Txt rs_position, rs_account, Fill_Template_Text_List(Get_Text(cl_TEXT_PLAYER_VERIFICATION_PASSWORD_WRONG), l_account, l_account), True
+    GoTo Get_Compiling_Player_Exit
+  End If
+    
+  '-- check if player is allowed to give orders for this position --
+  If Not Account_Can_Play_Position(i_game, l_position, l_account, s_message, b_holiday_substitute) Then
+    '-- send return e-mail with reason why play not allowed --
+    Send_Player_Message_Txt rs_position, rs_account, Cvt_Text_List(s_message, s_message), True
+    GoTo Get_Compiling_Player_Exit
+  ElseIf b_holiday_substitute Then
+    'switch account billed to actual one since substitute players are not billed
+    Set rs_account_billed = Nothing
+    Set rs_account_billed = Sim_DB.OpenRecordset("SELECT * FROM qsel_Spielteilnehmer WHERE (id_Spielteilnehmer=" & rs_position!fi_Spielteilnehmer & ");", dbOpenSnapshot)
+  End If
+  
+  '-- player has now been verified --
+  gb_Player_Verified = True
+
+  '-- set global variables --
+  gl_Position_Being_Played = l_position
+  gl_Player_Being_Accounted = l_account
+  gb_Order_Urgency = rs_position!db_default_order_urgency 'the default order urgency
+  gs_Position_Language = Player_Position_Language(rs_position) 'the language of preference
+  gi_Players_Default_Map = rs_position!fi_default_map
+  gl_Order_Default_Retries = rs_position!dl_default_retries
+  
+  '-- check if move file is the most recent one --
+  If Nz(rs_position!dt_last_move_sendin_date, 0) <= 0 Then
+    rs_position.Edit
+    rs_position!dt_last_move_sendin_date = gt_Move_File_Date
+    rs_position.Update
+  Else
+    '-- if a newer file date was recorded, then the file must be outdated --
+    If rs_position!dt_last_move_sendin_date > gt_Move_File_Date Then
+      gb_Newer_Move_File_Exists = True
+      GoTo Get_Compiling_Player_Exit
+      
+    '-- otherwise this must be the latest version, reset sendin date --
+    ElseIf rs_position!dt_last_move_sendin_date < gt_Move_File_Date Then
+      rs_position.Edit
+      rs_position!dt_last_move_sendin_date = gt_Move_File_Date
+      rs_position.Update
+    End If
+  End If
+       
+  '-- check compilation date --
+  If IsMissing(v_compile_date) Then
+    l_compile_date = Current_Date
+  ElseIf VarType(v_compile_date) = vbString Then
+    s_compile_date = v_compile_date
+    l_compile_date = Datestring_to_Number(s_compile_date)
+  ElseIf IsNumeric(v_compile_date) Then
+    If CLng(v_compile_date) <= 0 Then
+      l_compile_date = Current_Date
+    Else
+      If rs_position!dl_number_of_moves_sent_in > 0 Then
+        '-- postpone date by number of days beyond minimum move turn cycle --
+        l_compile_date = CLng(v_compile_date) + rs_position!dl_last_move_game_date + QDLookup("[dl_move_cycle]", "tkey_Mystic_Realms_game", "id_game=" & Current_Game)
+      Else
+        '-- postpone date by number of days from start of games --
+        l_compile_date = CLng(v_compile_date) + QDLookup("[dl_scenario_date_start]", "tkey_Mystic_Realms_game", "id_game=" & Current_Game)
+      End If
+    End If
+  Else
+    l_compile_date = Current_Date
+  End If
+          
+  '-- compile later if chosen date is later than current date OR (earlimost date is later than the current one AND this is not the first move sent in) --
+  If Current_Date < l_compile_date Or (Current_Date < rs_position!dl_last_move_game_date + QDLookup("[dl_move_cycle]", "tkey_Mystic_Realms_game", "id_game=" & Current_Game) And rs_position!dl_number_of_moves_sent_in > 0) Then
+    gb_Compile_Later = True
+    gl_Compilation_Postponement_Date = l_compile_date
+    Simulation_Remark "Move for player position #" & l_position & " being played by player account #" & l_account & " has been verified but will be compiled later.", "morg_player_order_compilation: Compile_Moves"
+    
+    '-- send out e-mail confirming e-mail received but will wait, unless the confirmation flag in position is already set or there is no e-mail address --
+    If Not CBool(rs_position!db_early_move_already_confirmed) And Not (IsNull(rs_position!fi_Spielteilnehmer)) Then
+      v_template_fill = Array(gt_Move_File_Date, (Maximum(l_compile_date, rs_position!dl_last_move_game_date + QDLookup("dl_move_cycle", "tkey_Mystic_Realms_game", "id_game=" & Current_Game)) - Current_Date) \ QDLookup("dl_simulation_cycle", "tkey_Mystic_Realms_game", "id_game=" & Current_Game))
+      Send_Player_Message_Txt rs_position, rs_account, Fill_Template_Text_List(Get_Text(cl_TEXT_PLAYER_VERIFICATION_COMPILE_LATER), v_template_fill, v_template_fill), True
+      rs_position.Edit
+      rs_position!db_early_move_already_confirmed = True
+      rs_position.Update
+    End If
+  '-- else compile now --
+  Else
+    '-- check account balance and postpone compilation if balance is too low --
+    If Not Check_Account_during_Compilation(rs_account_billed, rs_position) Then
+      gb_Compile_Later = True 'prevent compilation
+      gl_Compilation_Postponement_Date = Current_Date + 1 'postponed until next day
+      GoTo Get_Compiling_Player_Exit
+    Else
+      gb_Compile_Later = False
+      gl_Compilation_Postponement_Date = 0 'not postponed
+      Simulation_Remark "Move for player position #" & l_position & " being played by player account #" & l_account & " has been verified and is ready for compilation.", "morg_player_order_compilation: Get_Compiling_Player"
+    End If
+  End If
+    
+  '-- allow compilation --
+  Get_Compiling_Player = True
+    
+Get_Compiling_Player_Exit:
+  rs_position.Close
+  rs_account.Close
+  Exit Function
+
+Get_Compiling_Player_Err:
+  Simulation_Warning Error, "morg_order_compilation: Get_Compiling_Player", , , err.Number
+  Resume Get_Compiling_Player_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Watchdog_Check>
+'
+' in: <s_check_text> the line to be checked
+'
+' out: if returns TRUE then player order execution may continue,
+'      otherwise player order execution must be stopped
+'
+' purpose: check player order line to be executed for suspicious words/functions
+'          that go beyond the allowed set of player orders
+'
+' history: 07.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Watchdog_Check(ByRef s_check_text As String) As Boolean
+On Local Error GoTo Watchdog_Check_Err
+
+Dim rs As DAO.Recordset
+Dim s_watchdog_keyword As String
+
+  Watchdog_Check = False
+  
+  Set rs = Sim_DB.OpenRecordset("tfix_watchdog_word")
+  
+  Do Until rs.EOF
+    s_watchdog_keyword = rs!id_keyword
+    If InStr(1, s_check_text, s_watchdog_keyword, vbTextCompare) > 0 Then
+      s_check_text = Replace_Str(s_check_text, s_watchdog_keyword, s_watchdog_keyword & cs_LINE_SEPARATOR, vbTextCompare)
+      If rs!db_prevent_execution Then
+        Watchdog_Check = False
+        Exit Function
+      End If
+    End If
+    rs.MoveNext
+  Loop
+  Watchdog_Check = True
+  rs.Close
+  
+Watchdog_Check_Exit:
+  Exit Function
+
+Watchdog_Check_Err:
+  Simulation_Warning Error, "morg_order_compilation: Watchdog_Check", , , err.Number
+  Watchdog_Check = False
+  Resume Watchdog_Check_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Evaluate_Player_Order>
+'
+' in: <s_evaluation_text> the line to executed
+'
+' the following are optional:
+'     <v_default_value>   this value will be returned if an error occurs
+'                         or the function returns EMPTY or NULL
+'
+' out: returns the value of the expression evaluated,
+'      but converts a NULL or EMPTY to FALSE
+'
+' purpose: execute player order line with the eval() function from Visual Basic
+'
+' history: 07.12.1996 Channing - created
+'          22.07.2000 Channing - converts Empty too
+'          09.08.2000 Channing - added default value parameter
+'          11.12.2000 Channing - added limitation to 255 characters
+'          15.12.2000 Channing - extended error message
+'
+'*****************************************************************************
+Public Function Evaluate_Player_Order(s_evaluation_text As String, Optional v_default_value As Variant = False) As Variant
+On Local Error GoTo Evaluate_Player_Order_Err
+
+  Dim s_order As String
+
+  ' simple error handling
+  If Trim(s_evaluation_text) = "" Then
+    Evaluate_Player_Order = v_default_value
+    Exit Function
+  End If
+  s_order = Replace_Str(s_evaluation_text, " ", "")
+  If (InStr(s_order, ",,") > 0) Or (InStr(s_order, "(,") > 0) Or (InStr(s_order, ",)") > 0) Then
+    Simulation_Warning "Given order with missing operator", "morg_order_compilation: Evaluate_Player_Order", , , err.Number
+  End If
+  
+  ' execute order (only up to 255 characters)
+  Evaluate_Player_Order = Nz(Eval(Left(s_evaluation_text, cl_MAX_LINE_LENGTH)), v_default_value)
+
+  If IsEmpty(Evaluate_Player_Order) Then
+    Evaluate_Player_Order = v_default_value
+  End If
+  
+Evaluate_Player_Order_Exit:
+  Exit Function
+
+Evaluate_Player_Order_Err:
+  Evaluate_Player_Order = v_default_value
+  gb_Order_Syntax_OK = False
+  gb_Order_Executed_OK = False
+  Simulation_Warning Error & " - is a possible PLAYER ERROR in line: " & s_evaluation_text, "morg_order_compilation: Evaluate_Player_Order", , , err.Number
+  Resume Evaluate_Player_Order_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Compile_Line>
+'
+' in: <s_line> the line to be compiled
+'
+' out: returns if syntax check was OK or not
+'
+' purpose: compile a player order line,
+'          i.e. conduct syntax check and store as order in [tdta_orders_to_be_executed]
+'
+' history: 07.12.1996 Channing - created
+'
+'*****************************************************************************
+Private Sub Compile_Line(s_line As String, ByRef l_input_line_count As Long, ByRef l_syntax_error_count As Long)
+On Local Error GoTo Compile_Line_Err
+
+Dim rs_order_to_be_executed As DAO.Recordset
+Dim b_compile_OK As Boolean
+Dim s_conditional As String         'will contain the conditional part of the order line
+Dim s_modified_line As String       'contains the input line modified so that it can be use for the eval() command
+Dim s_tag_label As String
+Dim s_presentation_line As String   'contains the input with the order codes replaced with the order names, used for the compilation report
+Dim s_presentation_line_german As String   'the presentation line in alternative language
+Dim v_line_result As Variant
+Dim l_save_default_date As Long
+Dim d_save_order_count As Double
+Dim txt_result As Text_List
+Dim txt_report As Text_List
+Dim b_duplicate_tag As Boolean
+Dim i_tag_loop As Integer
+Dim l_tag_order_id As Long
+Dim b_order_compile_on_2nd_pass As Boolean
+Dim d_order_count_for_presentation As Double
+Dim s_order_count_presentation_format As String
+
+  d_save_order_count = gd_Player_Order_Count 'save order count in case of syntax error and to calculate what the increase for this line was
+  gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE   'set to COMPILE to ensure that orders will be syntax checked only
+  gb_Order_Code_Entered = False              'set flag that determines whether order code functions were entered at all
+  gb_Order_Syntax_OK = True                  'set syntax OK to TRUE in case no order code is entered
+  gb_Nonexpression_Order_Entered = False     'set TRUE when first non-expression order entered, is used unchanged for conditional too
+  gi_Order_First_Runtime_Param = -1          'setting to impossible value to detect if a proper value was stored
+  txt_Syntax_Error = Empty_Text_List         'global syntax error result texts
+  txt_result = Empty_Text_List               'local result texts
+  txt_report = Empty_Text_List               'text to be handed over to report
+  b_order_compile_on_2nd_pass = False        'set to FALSE because most orders need not be compiled on 2nd pass
+  tags_found_in_order_line.non_empty = False 'empty list of tags being called in the order line
+
+  s_modified_line = s_line                         'copy input line so it can be modified
+  s_tag_label = Get_Tag_Label(s_modified_line)     'get and remove tag label from input line
+
+  s_conditional = Get_Conditional(s_modified_line) 'get and remove conditional from input line
+  If s_tag_label = "" Then                         'get possible tag *inside* the if-section if not gotten yet
+    s_tag_label = Get_Tag_Label(s_modified_line)
+  Else
+    Get_Tag_Label s_modified_line                  'otherwise just remove a tag if present
+  End If
+  Input_Line_Player_Anomaly_Corrections s_modified_line, gs_Position_Language
+  If s_conditional <> "" Then
+    Input_Line_Player_Anomaly_Corrections s_conditional, gs_Position_Language
+  End If
+  s_presentation_line = s_modified_line                                 'save this version of the modified line for presentation in case function name replacement fails
+  s_presentation_line_german = s_modified_line
+  
+  If Replace_Function_Names(s_modified_line, txt_result, l_input_line_count) Then 'replace player order names in line with real function names
+    s_presentation_line = s_modified_line 'use this version of the modified line for presentation
+    s_presentation_line_german = s_modified_line
+
+    If Replace_Order_Constants(s_modified_line, gs_Position_Language) Then
+  
+      If Watchdog_Check(s_modified_line) Then 'do watchdog check on line
+      
+        s_modified_line = Replace_Missing_Params_with_Null(s_modified_line) 'replace missing parameters ",," with ",Null,"
+        v_line_result = Evaluate_Player_Order(s_modified_line) 'check and compile line
+        b_compile_OK = gb_Order_Syntax_OK And gb_Order_Code_Entered And (Not gb_Nonexpression_Order_Entered Or gi_Order_First_Runtime_Param >= 0) 'set result
+        
+        '-- if tags were found then within orders replace & repeat process --
+        If b_compile_OK And tags_found_in_order_line.non_empty Then
+          For i_tag_loop = LBound(tags_found_in_order_line.list) To UBound(tags_found_in_order_line.list)
+            l_tag_order_id = Get_Order_from_Tag(tags_found_in_order_line.list(i_tag_loop).label, tags_currently_compiled)
+            If l_tag_order_id <= 0 Then
+              b_order_compile_on_2nd_pass = True
+            Else
+              s_modified_line = Replace_Str(s_modified_line, cs_FUNCTION_LEFT_PAREN & cs_STRING_DELIMITER & tags_found_in_order_line.list(i_tag_loop).label & cs_STRING_DELIMITER, cs_FUNCTION_LEFT_PAREN & l_tag_order_id)
+              s_modified_line = Replace_Str(s_modified_line, cs_FUNCTION_LEFT_PAREN & tags_found_in_order_line.list(i_tag_loop).label, cs_FUNCTION_LEFT_PAREN & l_tag_order_id)
+            End If
+          Next
+          tags_found_in_order_line.non_empty = False 'empty list of tags being called in the order line
+          v_line_result = Evaluate_Player_Order(s_modified_line) 'check and compile line again
+          b_compile_OK = gb_Order_Syntax_OK And gb_Order_Code_Entered 'set result again
+        End If
+              
+        '-- if non-expression code was entered then report compilation result, i.e. syntax error --
+        If gb_Nonexpression_Order_Entered And gb_Order_Code_Entered Then
+          If b_compile_OK Then
+            txt_result.text = cs_COMPILE_LINE_SUCCESS_WORD
+            txt_result.text_german = cs_COMPILE_LINE_SUCCESS_WORD
+          Else
+            txt_result.text = "syntax error in order parameters"
+            txt_result.text_german = "Syntaxfehler in Befehlsparametern"
+            If txt_Syntax_Error.text <> "" Then txt_result.text = txt_result.text & ": " & txt_Syntax_Error.text
+            If txt_Syntax_Error.text_german <> "" Then txt_result.text_german = txt_result.text_german & ": " & txt_Syntax_Error.text_german
+          End If
+          
+        '-- else report result of expression and if syntax error --
+        Else
+          If b_compile_OK Then
+            txt_result.text = cs_COMPILE_LINE_SUCCESS_WORD
+            txt_result.text_german = cs_COMPILE_LINE_SUCCESS_WORD
+            If VarType(v_line_result) <> vbBoolean Then
+              txt_result.text = txt_result.text & " result=" & v_line_result
+              txt_result.text_german = txt_result.text_german & " Ergebnis=" & v_line_result
+            Else
+              If v_line_result Then
+                txt_result.text = txt_result.text & " result=YES"
+                txt_result.text_german = txt_result.text_german & " Ergebnis=JA"
+              Else
+                txt_result.text = txt_result.text & " result=NO"
+                txt_result.text_german = txt_result.text_german & " Ergebnis=NEIN"
+              End If
+            End If
+          Else
+            If gb_Order_Code_Entered Then
+              txt_result.text = "syntax error in expression parameters"
+              txt_result.text_german = "Syntaxfehler in Ausdruckparametern"
+            Else
+              txt_result.text = "syntax error: unknown or no order called"
+              txt_result.text_german = "Syntaxfehler: unbekannter oder kein Befehl aufgerufen"
+            End If
+          End If
+        End If
+        
+      Else 'set result to FALSE because watchdog check failed
+        b_compile_OK = False
+        txt_result.text = "syntax error: illegal function call"
+        txt_result.text_german = "Syntaxfehler: verbotener Befehlsaufruf"
+        Simulation_Warning "WATCHDOG ALERT: Position #" & gl_Position_Being_Played & " being played by player#" & gl_Player_Being_Accounted & " attempted illegal function call in line: " & s_line, "morg_player_order_compilation: Compile_Line"
+      End If
+      
+    Else 'set result to FALSE because constant replacement failed
+      b_compile_OK = False
+      txt_result.text = "syntax error: unknown order constant"
+      txt_result.text_german = "Syntaxfehler: unbekannte Befehlskonstante"
+    End If
+    
+  Else 'set result to FALSE because function name replacement failed
+    b_compile_OK = False
+    If txt_result.text = "" Then
+      txt_result.text = "syntax error: unknown order"
+      txt_result.text_german = "Syntaxfehler: unbekannter Befehl"
+    Else
+      txt_result.text = "syntax error: " & txt_result.text
+      txt_result.text_german = "Syntaxfehler: " & txt_result.text_german
+    End If
+  End If
+  
+  '-- check conditional --
+  If b_compile_OK And Trim(s_conditional) <> "" Then
+    gb_Order_Syntax_OK = True       'set syntax OK to TRUE in case no order code is entered
+    gb_Order_Code_Entered = False   'set flag that determines whether order code functions were entered at all
+    tags_found_in_order_line.non_empty = False 'empty list of tags being called in the conditional
+    txt_Syntax_Error.text = ""       'global syntax error result texts
+    txt_Syntax_Error.text_german = ""
+    l_save_default_date = gl_Default_Date 'save default date in case it gets changed during compilation of conditional
+    
+    If Replace_Function_Names(s_conditional, txt_result, l_input_line_count) Then 'replace player order names in line with real function names
+      s_presentation_line = cs_COMPILE_LINE_PRESENTATION_IF_WORD & " " & s_conditional & " " & cs_COMPILE_LINE_PRESENTATION_THEN_WORD & " " & s_presentation_line  'use this version of the conditional for presenation
+      s_presentation_line_german = cs_COMPILE_LINE_PRESENTATION_IF_WORD_GERMAN & " " & s_conditional & " " & cs_COMPILE_LINE_PRESENTATION_THEN_WORD_GERMAN & " " & s_presentation_line_german 'use this version of the conditional for presenation
+      
+      If Watchdog_Check(s_conditional) Then 'do watchdog check on line
+        
+        s_conditional = Replace_Missing_Params_with_Null(s_conditional) 'replace missing parameters ",," with ",Null,"
+        Replace_Order_Constants s_conditional, gs_Position_Language
+        v_line_result = Evaluate_Player_Order(s_conditional) 'check and compile line
+        b_compile_OK = gb_Order_Syntax_OK And gb_Order_Code_Entered 'set result
+              
+        '-- if tags were found then within conditional then replace & repeat process --
+        If b_compile_OK And tags_found_in_order_line.non_empty Then
+          For i_tag_loop = LBound(tags_found_in_order_line.list) To UBound(tags_found_in_order_line.list)
+            l_tag_order_id = Get_Order_from_Tag(tags_found_in_order_line.list(i_tag_loop).label, tags_currently_compiled)
+            If l_tag_order_id <= 0 Then
+              b_order_compile_on_2nd_pass = True
+            Else
+              s_conditional = Replace_Str(s_conditional, "(" & cs_STRING_DELIMITER & tags_found_in_order_line.list(i_tag_loop).label & cs_STRING_DELIMITER, cs_FUNCTION_LEFT_PAREN & l_tag_order_id)
+              s_conditional = Replace_Str(s_conditional, "(" & tags_found_in_order_line.list(i_tag_loop).label, cs_FUNCTION_LEFT_PAREN & l_tag_order_id)
+            End If
+          Next
+          tags_found_in_order_line.non_empty = False 'empty list of tags being called in the order line
+          v_line_result = Evaluate_Player_Order(s_conditional) 'check and compile line again
+          b_compile_OK = gb_Order_Syntax_OK And gb_Order_Code_Entered 'set result again
+        End If
+        
+        If Not b_compile_OK Then
+          txt_result.text = "syntax error in order line conditional"
+          txt_result.text_german = "Syntaxfehler in Bedingung für Befehlszeile"
+          If txt_Syntax_Error.text <> "" Then txt_result.text = txt_result.text & ": " & txt_Syntax_Error.text
+          If txt_Syntax_Error.text_german <> "" Then txt_result.text_german = txt_result.text_german & ": " & txt_Syntax_Error.text_german
+        End If
+        
+      Else
+        b_compile_OK = False 'set result to FALSE because watchdog check failed
+        txt_result.text = "syntax error in order line conditional: illegal function call"
+        txt_result.text_german = "Syntaxfehler in Bedingung für Befehlszeile: verbotener Befehlsaufruf"
+        Simulation_Warning "WATCHDOG ALERT: Position #" & gl_Position_Being_Played & " being played by player#" & gl_Player_Being_Accounted & " attempted illegal function call in line: " & s_line, "morg_player_order_compilation: Compile_Line"
+      End If
+    Else
+      s_presentation_line = cs_COMPILE_LINE_PRESENTATION_IF_WORD & " " & s_conditional & " " & cs_COMPILE_LINE_PRESENTATION_THEN_WORD & " " & s_presentation_line 'use this version of the conditional for presenation
+      s_presentation_line_german = cs_COMPILE_LINE_PRESENTATION_IF_WORD_GERMAN & " " & s_conditional & " " & cs_COMPILE_LINE_PRESENTATION_THEN_WORD_GERMAN & " " & s_presentation_line_german 'use this version of the conditional for presenation
+      b_compile_OK = False 'set result to FALSE because function name replacement failed
+      If txt_result.text = "" Then
+        txt_result.text = "syntax error in order line conditional: unknown order"
+        txt_result.text_german = "Syntaxfehler in Bedingung für Befehlszeile: unbekannter Befehl"
+      Else
+        txt_result.text = "syntax error in order line conditional: " & txt_result.text
+        txt_result.text_german = "Syntaxfehler in Bedingung für Befehlszeile: " & txt_result.text_german
+      End If
+    End If
+    
+    If Not b_compile_OK Then
+      txt_report.text = Space(Len(gcs_LINE_MARKER_FORMAT)) & "Line was not compiled because of " & txt_result.text
+      txt_report.text_german = Space(Len(gcs_LINE_MARKER_FORMAT)) & "Zeile wurde nicht kompiliert wegen " & txt_result.text_german
+      Add_to_Compilation_Report txt_report
+    End If
+    
+    gl_Default_Date = l_save_default_date 'restore default date in case Set_Date() was used
+  End If
+  '-- end check conditional --
+  
+  '-- report number of orders for billing --
+  If b_compile_OK Then
+    If b_order_compile_on_2nd_pass Then
+      txt_result.text = txt_result.text & cs_COMPILE_LINE_END_DELIMITER & "waiting for 2nd pass"
+      txt_result.text_german = txt_result.text_german & cs_COMPILE_LINE_END_DELIMITER & "warte auf 2. Durchlauf"
+    Else
+      d_order_count_for_presentation = Round(gd_Player_Order_Count - d_save_order_count, cs_COMPILE_LINE_ORDER_COUNT_PRESENT_ROUNDING)
+      If Frac(d_order_count_for_presentation) > 0 Then
+        s_order_count_presentation_format = cs_COMPILE_LINE_ORDER_COUNT_PRESENT_FORMAT_WITH_FRACTIONS
+      Else
+        s_order_count_presentation_format = cs_COMPILE_LINE_ORDER_COUNT_PRESENT_FORMAT_WOUT_FRACTIONS
+      End If
+      txt_result.text = txt_result.text & cs_COMPILE_LINE_END_DELIMITER & cs_COMPILE_LINE_ORDER_COUNT_PRESENT_TEXT & Format_Number(d_order_count_for_presentation, gcs_ENGLISH, s_order_count_presentation_format)
+      txt_result.text_german = txt_result.text_german & cs_COMPILE_LINE_END_DELIMITER & cs_COMPILE_LINE_ORDER_COUNT_PRESENT_TEXT_GERMAN & Format_Number(d_order_count_for_presentation, gcs_GERMAN, s_order_count_presentation_format)
+    End If
+  End If
+  
+  '-- prepare line for presentation and undo changes made to line necessary for eval() function --
+  s_presentation_line = Replace_Str(s_presentation_line, cs_STRING_DELIMITER & cs_STRING_DELIMITER, cs_COMPILE_LINE_REFORMAT_LINE_TEMP_SYMBOL) 'using "\##" as temporary symbol for swapping purposes
+  s_presentation_line = Replace_Str(s_presentation_line, cs_STRING_DELIMITER, """")
+  s_presentation_line = Replace_Str(s_presentation_line, cs_COMPILE_LINE_REFORMAT_LINE_TEMP_SYMBOL, cs_STRING_DELIMITER)
+  s_presentation_line_german = Replace_Str(s_presentation_line_german, cs_STRING_DELIMITER & cs_STRING_DELIMITER, cs_COMPILE_LINE_REFORMAT_LINE_TEMP_SYMBOL) 'using "\##" as temporary symbol for swapping purposes
+  s_presentation_line_german = Replace_Str(s_presentation_line_german, cs_STRING_DELIMITER, """")
+  s_presentation_line_german = Replace_Str(s_presentation_line_german, cs_COMPILE_LINE_REFORMAT_LINE_TEMP_SYMBOL, cs_STRING_DELIMITER)
+  
+  s_presentation_line = Replace_Order_Codes_for_Presentation(s_presentation_line, gcs_ENGLISH)
+  s_presentation_line_german = Replace_Order_Codes_for_Presentation(s_presentation_line_german, gcs_GERMAN)
+    
+  '-- create order or count as syntax error --
+  If Not b_compile_OK Then
+    l_syntax_error_count = l_syntax_error_count + 1
+    gd_Player_Order_Count = d_save_order_count 'restore order count
+    Simulation_Warning "Line " & Format(l_input_line_count, cs_COMPILE_LINE_REPORT_LINE_FORMAT) & " by position #" & gl_Position_Being_Played & " contains a syntax error: " & s_presentation_line, "morg_player_order_compilation: Compile_Line"
+  ElseIf gb_Nonexpression_Order_Entered Then
+    '-- create new record in tdta_order_to_be_executed --
+  
+    Set rs_order_to_be_executed = Sim_DB.OpenRecordset("tdta_order_to_be_executed", dbOpenDynaset, dbSeeChanges)
+    With rs_order_to_be_executed
+      .AddNew
+      !fi_game = Current_Game
+      !fi_position = gl_Position_Being_Played
+      !fi_order = gs_Order_Code
+      !dl_module_day = CLng(Maximum(gl_Order_Execution_Date, 0))
+      !dl_retries_left = CLng(Maximum(gl_Order_Retries, 0))
+      !dl_repeats_left = CLng(Maximum(gl_Order_Repeats, 0))
+      If Null_to_Empty_String(s_conditional) <> "" Then !ds_condition_line = s_conditional
+      !ds_order_line = s_modified_line
+      !dd_line_cost = gd_Player_Order_Count - d_save_order_count
+      !db_default_urgency = gb_Order_Urgency
+      !di_first_runtime_param_index = gi_Order_First_Runtime_Param
+      !db_compile_on_2nd_pass = b_order_compile_on_2nd_pass
+      !dl_compilation_report_line_number = l_input_line_count
+      
+      !ds_presentation_line = s_presentation_line
+      !ds_presentation_line_german = s_presentation_line_german
+      
+      'set explicitly to 0 because can't load default value before referential integrity check
+      !fi_execution_report = 0
+      !fi_order_execution_status = 0
+      !fi_simulation_process = 0
+      !fi_executing_game_object_type = 0
+      
+      .Update
+      .Bookmark = .LastModified
+      
+      '-- update list of tags --
+      If Add_Tag_List_Entry(s_tag_label, !id_order_to_be_executed, tags_currently_compiled, b_duplicate_tag) Then
+        txt_result.text = txt_result.text & "; tag recorded (" & s_tag_label & cs_FUNCTION_RIGHT_PAREN
+        txt_result.text_german = txt_result.text_german & "; Markierung gespeichert (" & s_tag_label & ")"
+      ElseIf b_duplicate_tag Then
+        txt_result.text = txt_result.text & "; duplicate tag found - not recorded"
+        txt_result.text_german = txt_result.text_german & "; dopplelte Markierung gefunden - nicht gespeichert"
+      End If
+    
+    End With
+    rs_order_to_be_executed.Close
+    
+  End If
+  
+  'add line to compilation report
+  txt_report.text = Format_Compilation_Report_Line(l_input_line_count, s_presentation_line, txt_result.text)
+  txt_report.text_german = Format_Compilation_Report_Line(l_input_line_count, s_presentation_line_german, txt_result.text_german)
+  Add_to_Compilation_Report txt_report
+  
+Compile_Line_Exit:
+  Exit Sub
+
+Compile_Line_Err:
+  'report compiler error with below text?
+  Simulation_Warning Error, "morg_order_compilation: Compile_Line", , , err.Number
+  Resume Compile_Line_Exit
+
+End Sub
+
+Private Sub Compile_Line_2nd_Pass(rs_order_to_be_executed As DAO.Recordset, ByRef l_syntax_error_count As Long)
+On Local Error GoTo Compile_Line_2nd_Pass_Err
+
+Dim b_compile_OK As Boolean
+Dim s_line As String
+Dim s_conditional As String
+Dim v_line_result As Variant
+Dim d_save_order_count As Double
+Dim txt_result As Text_List
+Dim txt_report As Text_List
+Dim i_tag_loop As Integer
+Dim l_tag_order_id As Long
+Dim d_order_count_for_presentation As Double
+Dim s_order_count_presentation_format As String
+
+  d_save_order_count = gd_Player_Order_Count 'save order count in case of syntax error and to calculate what the increase for this line was
+  gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE               'set to COMPILE to ensure that orders will be syntax checked only
+  gb_Order_Code_Entered = False              'set flag that determines whether order code functions were entered at all
+  gb_Order_Syntax_OK = True                  'set syntax OK to TRUE in case no order code is entered
+  gb_Nonexpression_Order_Entered = False     'set TRUE when first non-expression order entered, is used unchanged for conditional too
+  txt_result = Empty_Text_List               'local result texts
+  txt_report = Empty_Text_List               'text to be handed over to report
+  tags_found_in_order_line.non_empty = False 'empty list of tags being called in the order line
+  
+  s_line = rs_order_to_be_executed!ds_order_line
+  s_conditional = rs_order_to_be_executed!ds_condition_line
+  
+  v_line_result = Evaluate_Player_Order(s_line) 'check and compile line
+  b_compile_OK = gb_Order_Syntax_OK And gb_Order_Code_Entered 'set result
+  
+  '-- if tags were found then within orders replace & repeat process --
+  If b_compile_OK And tags_found_in_order_line.non_empty Then
+    For i_tag_loop = LBound(tags_found_in_order_line.list) To UBound(tags_found_in_order_line.list)
+      l_tag_order_id = Get_Order_from_Tag(tags_found_in_order_line.list(i_tag_loop).label, tags_currently_compiled)
+      If l_tag_order_id <= 0 Then
+        txt_result.text = "syntax error: tag (" & tags_found_in_order_line.list(i_tag_loop).label & ") not found"
+        txt_result.text_german = "Syntaxfehler: Markierung (" & tags_found_in_order_line.list(i_tag_loop).label & ") nicht gefunden"
+        b_compile_OK = False
+      Else
+        s_line = Replace_Str(s_line, "('" & tags_found_in_order_line.list(i_tag_loop).label & cs_STRING_DELIMITER, cs_FUNCTION_LEFT_PAREN & l_tag_order_id)
+      End If
+    Next
+    tags_found_in_order_line.non_empty = False 'empty list of tags being called in the order line
+  
+    '-- if non-expression code was entered then report compilation result, i.e. syntax error --
+    If gb_Nonexpression_Order_Entered And gb_Order_Code_Entered Then
+      If b_compile_OK Then
+        txt_result.text = cs_COMPILE_LINE_SUCCESS_WORD
+        txt_result.text_german = cs_COMPILE_LINE_SUCCESS_WORD
+        If VarType(v_line_result) <> vbBoolean Then
+          txt_result.text = txt_result.text & " result=" & v_line_result
+          txt_result.text_german = txt_result.text_german & " Ergebnis=" & v_line_result
+        End If
+      End If
+      
+    '-- else report result of expression and if syntax error --
+    ElseIf b_compile_OK Then
+      txt_result.text = cs_COMPILE_LINE_SUCCESS_WORD
+      txt_result.text_german = cs_COMPILE_LINE_SUCCESS_WORD
+      If VarType(v_line_result) <> vbBoolean Then
+        txt_result.text = txt_result.text & " result=" & v_line_result
+        txt_result.text_german = txt_result.text_german & " Ergebnis=" & v_line_result
+      Else
+        If v_line_result Then
+          txt_result.text = txt_result.text & " result=YES"
+          txt_result.text_german = txt_result.text_german & " Ergebnis=JA"
+        Else
+          txt_result.text = txt_result.text & " result=NO"
+          txt_result.text_german = txt_result.text_german & " Ergebnis=NEIN"
+        End If
+      End If
+    End If
+  
+  ElseIf Not b_compile_OK Then
+    Simulation_Warning "Unnecessary 2nd compilation pass made", "morg_player_order_compilation: Compile_2nd_Pass"
+    Exit Sub
+  End If
+            
+  '-- check conditional --
+  If b_compile_OK And Trim(Null_to_Empty_String(s_conditional)) <> "" Then
+    gb_Order_Syntax_OK = True       'set syntax OK to TRUE in case no order code is entered
+    gb_Order_Code_Entered = False   'set flag that determines whether order code functions were entered at all
+    tags_found_in_order_line.non_empty = False 'empty list of tags being called in the conditional
+    txt_Syntax_Error.text = ""       'global syntax error result texts
+    txt_Syntax_Error.text_german = ""
+    
+    v_line_result = Evaluate_Player_Order(s_conditional) 'check and compile line
+    b_compile_OK = gb_Order_Syntax_OK And gb_Order_Code_Entered 'set result
+          
+    '-- replace tags found within conditional --
+    If b_compile_OK And tags_found_in_order_line.non_empty Then
+      For i_tag_loop = LBound(tags_found_in_order_line.list) To UBound(tags_found_in_order_line.list)
+        l_tag_order_id = Get_Order_from_Tag(tags_found_in_order_line.list(i_tag_loop).label, tags_currently_compiled)
+        If l_tag_order_id <= 0 Then
+          b_compile_OK = False
+          txt_result.text = "syntax error: tag (" & tags_found_in_order_line.list(i_tag_loop).label & ") not found"
+          txt_result.text_german = "Syntaxfehler: Markierung (" & tags_found_in_order_line.list(i_tag_loop).label & ") nicht gefunden"
+        Else
+          s_conditional = Replace_Str(s_conditional, "('" & tags_found_in_order_line.list(i_tag_loop).label & cs_STRING_DELIMITER, cs_FUNCTION_LEFT_PAREN & l_tag_order_id)
+        End If
+      Next
+      tags_found_in_order_line.non_empty = False 'empty list of tags being called in the order line
+      
+    ElseIf Not b_compile_OK Then
+      Simulation_Warning "Unnecessary 2nd compilation pass made", "morg_player_order_compilation: Compile_2nd_Pass"
+      Exit Sub
+    End If
+    
+  End If
+  '-- end check conditional --
+    
+  '-- report number of orders for billing --
+  If b_compile_OK Then
+    If Left(txt_result.text, Len(cs_COMPILE_LINE_SUCCESS_WORD)) <> cs_COMPILE_LINE_SUCCESS_WORD Then txt_result.text = cs_COMPILE_LINE_SUCCESS_WORD & txt_result.text
+    If Left(txt_result.text_german, Len(cs_COMPILE_LINE_SUCCESS_WORD)) <> cs_COMPILE_LINE_SUCCESS_WORD Then txt_result.text_german = cs_COMPILE_LINE_SUCCESS_WORD & txt_result.text_german
+    
+    d_order_count_for_presentation = Round(gd_Player_Order_Count - d_save_order_count, cs_COMPILE_LINE_ORDER_COUNT_PRESENT_ROUNDING)
+    If Frac(d_order_count_for_presentation) > 0 Then
+      s_order_count_presentation_format = cs_COMPILE_LINE_ORDER_COUNT_PRESENT_FORMAT_WITH_FRACTIONS
+    Else
+      s_order_count_presentation_format = cs_COMPILE_LINE_ORDER_COUNT_PRESENT_FORMAT_WOUT_FRACTIONS
+    End If
+    txt_result.text = txt_result.text & cs_COMPILE_LINE_END_DELIMITER & cs_COMPILE_LINE_ORDER_COUNT_PRESENT_TEXT & Format_Number(d_order_count_for_presentation, gcs_ENGLISH, s_order_count_presentation_format)
+    txt_result.text_german = txt_result.text_german & cs_COMPILE_LINE_END_DELIMITER & cs_COMPILE_LINE_ORDER_COUNT_PRESENT_TEXT_GERMAN & Format_Number(d_order_count_for_presentation, gcs_GERMAN, s_order_count_presentation_format)
+  End If
+    
+  '-- update record in tdta_order_to_be_executed --
+  If b_compile_OK Then
+    With rs_order_to_be_executed
+      .Edit
+      !ds_condition_line = s_conditional
+      !ds_order_line = s_line
+      !db_compile_on_2nd_pass = False
+      .Update
+    End With
+    gd_Player_Order_Count = d_save_order_count 'restore order count because it was already added in 1st pass
+  Else
+    l_syntax_error_count = l_syntax_error_count + 1
+    gd_Player_Order_Count = d_save_order_count - (gd_Player_Order_Count - d_save_order_count) 'restore order count and subtract count added in 1st pass
+    Simulation_Warning "Line " & Format(rs_order_to_be_executed!dl_compilation_report_line_number, cs_COMPILE_LINE_REPORT_LINE_FORMAT) & " by position #" & gl_Position_Being_Played & " contains a syntax error (discovered in 2nd compilation pass).", "morg_player_order_compilation: Compile_Line_2nd_Pass"
+    rs_order_to_be_executed.Delete
+  End If
+  
+  txt_report.text = Format_Compilation_Report_Line(rs_order_to_be_executed!dl_compilation_report_line_number, "(see line in 1st pass)", txt_result.text)
+  txt_report.text_german = Format_Compilation_Report_Line(rs_order_to_be_executed!dl_compilation_report_line_number, "(siehe Zeile im 1. Durchlauf)", txt_result.text_german)
+  Add_to_Compilation_Report txt_report
+  
+Compile_Line_2nd_Pass_Exit:
+  Exit Sub
+
+Compile_Line_2nd_Pass_Err:
+  'report compiler error with below text?
+  Simulation_Warning Error, "morg_order_compilation: Compile_Line_2nd_Pass", , , err.Number
+  Resume Compile_Line_2nd_Pass_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Get_Conditional>
+'
+' in: <s_Order_Line> the player input line
+'
+' out: returns the condition portion of the string
+'      and removes everything before and including the 'then' keyword from <s_Order_Line>
+'
+' purpose: split up a conditional player order into conditional and order
+'
+' history: 13.12.1996 Channing - created
+'
+'*****************************************************************************
+Private Function Get_Conditional(ByRef s_order_line As String) As String
+On Local Error GoTo Get_Conditional_Err
+
+Dim s_if_keyword As String
+Dim s_if_keyword_alt As String
+Dim s_then_keyword As String
+Dim s_then_keyword_alt As String
+Dim i_pointer As Integer
+Dim i_pointer2 As Integer
+Dim i_pointer3 As Integer
+
+  Get_Conditional = ""
+  
+  If Null_to_Empty_String(s_order_line) = "" Then
+    Exit Function
+  End If
+   
+  s_if_keyword = QDLookup("[ds_order_name]", "tfix_order", "[id_order_code]= '" & cs_IF_ORDER & "'")
+  s_if_keyword_alt = QDLookup("[ds_order_name_german]", "tfix_order", "[id_order_code]= '" & cs_IF_ORDER & "'")
+  s_then_keyword = QDLookup("[ds_order_name]", "tfix_order", "[id_order_code]= '" & cs_THEN_ORDER & "'")
+  s_then_keyword_alt = QDLookup("[ds_order_name_german]", "tfix_order", "[id_order_code]= '" & cs_THEN_ORDER & "'")
+  
+  '-- check for "if " or "if(" at beginning of line --
+  If (s_if_keyword & " ") = Left(LTrim(s_order_line), Len(s_if_keyword) + 1) Then
+    i_pointer = InStr(1, s_order_line, s_if_keyword & " ", vbTextCompare) + Len(s_if_keyword) + 1
+  ElseIf (s_if_keyword_alt & " ") = Left(LTrim(s_order_line), Len(s_if_keyword_alt) + 1) Then
+    i_pointer = InStr(1, s_order_line, s_if_keyword_alt & " ", vbTextCompare) + Len(s_if_keyword_alt) + 1
+  ElseIf (s_if_keyword & "(") = Left(LTrim(s_order_line), Len(s_if_keyword) + 1) Then
+    i_pointer = InStr(1, s_order_line, s_if_keyword & "(", vbTextCompare) + Len(s_if_keyword) + 1
+  ElseIf (s_if_keyword_alt & "(") = Left(LTrim(s_order_line), Len(s_if_keyword_alt) + 1) Then
+    i_pointer = InStr(1, s_order_line, s_if_keyword_alt & "(", vbTextCompare) + Len(s_if_keyword_alt) + 1
+  Else
+    Exit Function
+  End If
+  
+  '-- check for " then " --
+  i_pointer2 = InStr(i_pointer, s_order_line, " " & s_then_keyword & " ", vbTextCompare)
+  If i_pointer2 <= 0 Then
+    i_pointer2 = InStr(i_pointer, s_order_line, " " & s_then_keyword_alt & " ", vbTextCompare)
+    If i_pointer2 <= 0 Then
+      Exit Function
+    Else
+      i_pointer3 = i_pointer2 + Len(s_then_keyword_alt) + 2
+    End If
+  Else
+    i_pointer3 = i_pointer2 + Len(s_then_keyword) + 2
+  End If
+  
+  Get_Conditional = Trim(Mid(s_order_line, i_pointer, i_pointer2 - i_pointer))
+  s_order_line = LTrim(Right(s_order_line, Len(s_order_line) - i_pointer3 + 1))
+
+Get_Conditional_Exit:
+  Exit Function
+
+Get_Conditional_Err:
+  Simulation_Warning Error, "morg_order_compilation: Get_Conditional", , , err.Number
+  Resume Get_Conditional_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Replace_Function_Names>
+'
+' in: <s_line>             the player input line which will be modified
+'     <txt_error>          the text in which any errors will be stored
+'     <l_input_line_count> the line number where this order line is at
+'
+' out: returns FALSE if line contained unknown functions (=> syntax error), returns TRUE otherwise
+'
+' purpose: replace player order names with proper VBA names
+'
+' history: 29.12.1996 Channing - created
+'
+'*****************************************************************************
+Private Function Replace_Function_Names(ByRef s_line As String, txt_error As Text_List, l_input_line_count As Long) As Boolean
+On Local Error GoTo Replace_Function_Names_Err
+
+Dim i_pointer As Integer
+Dim i_pointer2 As Integer
+Dim i_pointer3 As Integer
+Dim b_digit_found As Boolean
+Dim s_function_name As String
+Dim s_function_name_german As String
+Dim s_sql As String
+Dim s_sql2 As String
+Dim s As String
+
+Dim rs As DAO.Recordset
+Dim rs2 As DAO.Recordset
+
+  Replace_Function_Names = False
+  
+  i_pointer = InStr(1, s_line, cs_FUNCTION_LEFT_PAREN, vbTextCompare) 'i_pointer will be used to loop over the whole line going from paren to paren
+  Do While i_pointer > 0
+  
+    s_function_name = ""
+    i_pointer2 = i_pointer  'i_pointer2 will point to end of function name
+    Do While i_pointer2 > 1 'skip intermediate spaces
+      If Mid(s_line, i_pointer2 - 1, 1) = " " Then
+        i_pointer2 = i_pointer2 - 1
+      Else
+        Exit Do
+      End If
+    Loop
+    b_digit_found = False   'if a digit is found then do not reject function if not in list
+    i_pointer3 = i_pointer2 'i_pointer3 will point to beginning of function name
+    Do While i_pointer3 > 1 'search for start of function name
+      Select Case Asc(Mid(s_line, i_pointer3 - 1, 1))
+      'beginning found if preceding character is a separator or operator:
+      Case Asc(cs_FUNCTION_LEFT_PAREN), Asc(cs_FUNCTION_RIGHT_PAREN), Asc(" "), 34, Asc(cs_STRING_DELIMITER), Asc(cs_PARAMETER_SEPARATOR), Asc("."), Asc(cs_LINE_SEPARATOR), Asc("&"), Asc("+"), Asc("-"), Asc("*"), Asc("/"), Asc("\"), Asc("^"), Asc("<"), Asc(">"), Asc("=")
+        Exit Do
+      Case Asc("0") To Asc("9")
+        b_digit_found = True
+      End Select
+      i_pointer3 = i_pointer3 - 1
+    Loop
+    
+    '-- extract order name given by player --
+    If i_pointer3 < i_pointer2 Then
+      s_function_name = Mid(s_line, i_pointer3, i_pointer2 - i_pointer3)
+    End If
+    
+    If s_function_name <> "" Then
+        
+      '-- search with english names --
+      s_sql = "SELECT tfix_order.ds_basic_routine FROM tfix_order " & _
+              "WHERE ((tfix_order.id_order_code='" & s_function_name & "') OR (tfix_order.ds_order_name='" & s_function_name & "')) ORDER BY tfix_order.ds_order_name DESC;"
+              
+      '-- search with german names --
+      s_function_name_german = s_function_name
+      s_sql2 = "SELECT tfix_order.ds_basic_routine FROM tfix_order " & _
+               "WHERE ((tfix_order.id_order_code_german='" & s_function_name_german & "') OR (tfix_order.ds_order_name_german='" & s_function_name_german & "')) ORDER BY tfix_order.ds_order_name_german DESC;"
+      
+      If gs_Position_Language = gcs_GERMAN Then
+        'swap variables
+        s = s_sql2
+        s_sql2 = s_sql
+        s_sql = s
+      End If
+      
+      Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot) 'try to find in player's language first
+      If rs.EOF Then
+        rs.Close
+        Set rs = Sim_DB.OpenRecordset(s_sql2, dbOpenSnapshot) 'then try the *other* language
+        If rs.EOF Then
+          rs.Close
+          If Find_Synonym(s_function_name, s) Then
+            Simulation_Remark "Using synonym '" & s_function_name & "' for " & s & " in input line " & l_input_line_count & " while compiling player position #" & gl_Position_Being_Played, "morg_player_order_compilation: Replace_Function_Names"
+            s_function_name = s
+            s_sql = "SELECT tfix_order.ds_basic_routine FROM tfix_order WHERE (tfix_order.id_order_code='" & s_function_name & "');"
+            Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+          ElseIf Find_Order_With_Spaces(s_line, s_function_name, s, i_pointer3, i_pointer2) Then
+            Simulation_Remark "Interpreted order name with spaces '" & s_function_name & "' as " & s & " in input line " & l_input_line_count & " while compiling player position #" & gl_Position_Being_Played, "morg_player_order_compilation: Replace_Function_Names"
+            s_function_name = s
+            s_sql = "SELECT tfix_order.ds_basic_routine FROM tfix_order WHERE (tfix_order.id_order_code='" & s_function_name & "');"
+            Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+          Else
+            'if function is not in list nor a number then something must be wrong
+            Simulation_Remark "Could not recognize order named '" & s_function_name & "' in input line " & l_input_line_count & " while compiling player position #" & gl_Position_Being_Played, "morg_player_order_compilation: Replace_Function_Names"
+            txt_error.text = Fill_Template_Text(cl_TEXT_COMPILER_NOT_FIND_NAME, gcs_ENGLISH, s_function_name)
+            txt_error.text_german = Fill_Template_Text(cl_TEXT_COMPILER_NOT_FIND_NAME, gcs_GERMAN, s_function_name_german)
+            If b_digit_found Then
+              Set rs = Nothing
+            Else
+              Replace_Function_Names = False
+              Exit Function
+            End If
+          End If
+        End If
+      End If
+      
+      If Not IsNothing(rs) Then
+        If Not rs.EOF Then
+          rs.MoveLast
+          If rs.RecordCount > 1 Then
+            Simulation_Warning "Multiple possibilities were found for order name '" & s_function_name & "' in input line " & l_input_line_count & " while compiling player position #" & gl_Position_Being_Played, "morg_player_order_compilation: Replace_Function_Names"
+          End If
+          
+          '-- replace portion of string --
+          s_line = Left(s_line, i_pointer3 - 1) & rs!ds_basic_routine & Right(s_line, Len(s_line) - i_pointer2 + 1)
+                
+          '-- change pointer --
+          i_pointer = i_pointer + (Len(rs!ds_basic_routine) - Len(s_function_name))
+        End If
+        rs.Close
+      End If
+      
+    End If
+    
+    If i_pointer < Len(s_line) Then 'go to next paren
+      i_pointer = InStr(i_pointer + 1, s_line, cs_FUNCTION_LEFT_PAREN, vbTextCompare)
+    Else
+      Exit Do
+    End If
+
+  Loop
+
+  Replace_Function_Names = True
+
+Replace_Function_Names_Exit:
+  Exit Function
+
+Replace_Function_Names_Err:
+  Replace_Function_Names = False
+  txt_error.text = Error
+  txt_error.text_german = Error
+  Simulation_Warning Error, "morg_order_compilation: Replace_Function_Names", , , err.Number
+  Resume Replace_Function_Names_Exit
+
+End Function
+
+Public Function Replace_Missing_Params_with_Null(s_line As String) As String
+
+  Replace_Missing_Params_with_Null = s_line 'copy line
+  
+  'replace missing parameters next to bracket
+  Replace_Missing_Params_with_Null = Replace_Str(Replace_Missing_Params_with_Null, "(  ,", "(Null,")
+  Replace_Missing_Params_with_Null = Replace_Str(Replace_Missing_Params_with_Null, "( ,", "(Null,")
+  Replace_Missing_Params_with_Null = Replace_Str(Replace_Missing_Params_with_Null, "(,", "(Null,")
+  Replace_Missing_Params_with_Null = Replace_Str(Replace_Missing_Params_with_Null, ",  )", ",Null)")
+  Replace_Missing_Params_with_Null = Replace_Str(Replace_Missing_Params_with_Null, ", )", ",Null)")
+  Replace_Missing_Params_with_Null = Replace_Str(Replace_Missing_Params_with_Null, ",)", ",Null)")
+  
+  'replace missing parameters in middle of functions
+  Replace_Missing_Params_with_Null = Replace_Str(Replace_Missing_Params_with_Null, ",  ,", ",,", , , True)
+  Replace_Missing_Params_with_Null = Replace_Str(Replace_Missing_Params_with_Null, ", ,", ",,", , , True)
+  Replace_Missing_Params_with_Null = Replace_Str(Replace_Missing_Params_with_Null, ",,", ",Null,", , , True)
+  
+End Function
+
+'*****************************************************************************
+' name: <Remove_Square_Brackets>
+'
+' in: <s_order_line>
+'
+' out: a String value,
+'
+' purpose: removes all square brackets except those between quotation marks
+'          this corrects a misunderstanding amongst players that include
+'          the square brackets in their order lines
+'
+' history:  29.07.2003 Channing - created
+'
+'*****************************************************************************
+Private Function Remove_Square_Brackets(s_order_line As String) As String
+On Local Error GoTo Remove_Square_Brackets_Err
+
+Const cs_REPLACE_DOUBLE_SINGLE_QUOTATION_MARK = "&$%;" 'just any weird combination of ascii-characters
+
+Dim s_modified_line As String
+Dim s_section As String
+Dim i_pointer As Integer
+Dim i_pointer2 As Integer
+Dim i_old_section_length As Integer
+Dim b_inside_quotation_marks As Boolean
+
+  Remove_Square_Brackets = s_order_line 'default value
+  If Nz(s_order_line, "") = "" Then Exit Function
+  If InStr(1, s_order_line, "[") > 0 Or InStr(1, s_order_line, "]") > 0 Then
+    s_modified_line = s_order_line
+    s_modified_line = Replace_Str(s_modified_line, "''", cs_REPLACE_DOUBLE_SINGLE_QUOTATION_MARK)
+    b_inside_quotation_marks = False
+    i_pointer = 0
+    Do
+      i_pointer2 = InStr(i_pointer + 1, s_modified_line, "'")
+      If i_pointer2 = 0 And i_pointer < Len(s_modified_line) Then
+        i_pointer2 = Len(s_modified_line) 'do until end of line
+      End If
+      If b_inside_quotation_marks Then
+        b_inside_quotation_marks = False
+      Else
+        s_section = Mid(s_modified_line, i_pointer + 1, i_pointer2 - i_pointer)
+        i_old_section_length = Len(s_section)
+        s_section = Replace_Str(s_section, "[", "")
+        s_section = Replace_Str(s_section, "]", "")
+        s_modified_line = Left(s_modified_line, i_pointer) & s_section & Right(s_modified_line, Len(s_modified_line) - i_pointer2)
+        i_pointer2 = i_pointer2 - (i_old_section_length - Len(s_section))
+        b_inside_quotation_marks = True
+      End If
+      i_pointer = i_pointer2
+    Loop Until i_pointer >= Len(s_modified_line)
+    s_modified_line = Replace_Str(s_modified_line, cs_REPLACE_DOUBLE_SINGLE_QUOTATION_MARK, "''")
+    Remove_Square_Brackets = s_modified_line
+  End If
+  
+Remove_Square_Brackets_Exit:
+  Exit Function
+
+Remove_Square_Brackets_Err:
+  Simulation_Warning Error, "morg_player_order_compilation: Remove_Square_Brackets", , , err.Number
+  Resume Remove_Square_Brackets_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Replace_Proper_Quotation_Marks>
+'
+' in: <s_order_line>
+'
+' out: a String value,
+'
+' purpose: remove curly quotation marks and replace with straight
+'          ones so that the compiler can read them
+'
+' history:  07.09.2003 Channing - created
+'
+'*****************************************************************************
+Private Function Replace_Proper_Quotation_Marks(s_order_line As String) As String
+On Local Error GoTo Replace_Proper_Quotation_Marks_Err
+
+  If InStr(1, s_order_line, Chr(34)) = 0 Then
+    Replace_Proper_Quotation_Marks = s_order_line
+    If InStr(1, Replace_Proper_Quotation_Marks, Chr(148)) > 0 Then 'if only quotation mark is ASCII-char #148 then replace those with #34
+      Replace_Proper_Quotation_Marks = Replace_Str(Replace_Proper_Quotation_Marks, Chr(148), Chr(34))
+    End If
+    If InStr(1, Replace_Proper_Quotation_Marks, Chr(147)) > 0 Then 'if only quotation mark is ASCII-char #148 then replace those with #34
+      Replace_Proper_Quotation_Marks = Replace_Str(Replace_Proper_Quotation_Marks, Chr(148), Chr(34))
+    End If
+  End If
+  
+Replace_Proper_Quotation_Marks_Exit:
+  Exit Function
+
+Replace_Proper_Quotation_Marks_Err:
+  Simulation_Warning Error, "morg_player_order_compilation: Replace_Proper_Quotation_Marks", , , err.Number
+  Resume Replace_Proper_Quotation_Marks_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Enclose_Parameters_In_Quotation_Marks>
+'
+' in: <s_order_line>
+'     <s_language>
+'
+' out: a String value,
+'
+' purpose: make sure all non-numberical parameters are enclosed in parentheses
+'          sometimes players forget to enclose string-type parameters in parentheses
+'          this routine corrects that
+'
+' history:  29.07.2003 Channing - created
+'
+'*****************************************************************************
+Private Function Enclose_Parameters_In_Quotation_Marks(s_order_line As String, s_language As String) As String
+On Local Error GoTo Enclose_Parameters_In_Quotation_Marks_Err
+
+Const cs_REPLACE_DOUBLE_SINGLE_QUOTATION_MARK = "&$%;" 'just any weird combination of ascii-characters
+
+Dim s_modified_line As String
+Dim s_parameter As String
+Dim s_modified_parameter As String
+Dim l_paren_start As Long
+Dim l_paren_end As Long
+Dim l_comma_start As Long
+Dim l_comma_end As Long
+
+  Enclose_Parameters_In_Quotation_Marks = s_order_line 'default value
+  If Nz(s_order_line, "") = "" Then Exit Function
+  s_modified_line = s_order_line
+  s_modified_line = Replace_Str(s_modified_line, "''", cs_REPLACE_DOUBLE_SINGLE_QUOTATION_MARK)
+  Enclose_Parameters_In_Quotation_Marks = s_order_line 'return unchanged line (in case of error)
+  
+  If Is_Parenless_Expression(s_modified_line) Then
+    'enclose in quotation marks if not numeric and not constant and not 'Null'
+    If Is_String_Literal(s_modified_line, s_language) Then
+      If Left(LTrim(s_modified_line), 1) <> "'" Then s_modified_line = "'" & LTrim(s_modified_line)
+      If Right(RTrim(s_modified_line), 1) <> "'" Then s_modified_line = RTrim(s_modified_line) & "'"
+    Else
+      'special: enclose if integer with more than 9 digits (for 'move'-command)
+      If s_modified_line Like "*##########*" Then
+        s_modified_line = "'" & s_modified_line & "'"
+      End If
+    End If
+  Else
+    'get section enclosed in parens
+    l_paren_start = InStr(1, s_modified_line, "(")
+    Do While l_paren_start > 0
+      l_paren_end = Find_Closing_Paren(l_paren_start + 1, s_modified_line)
+      If l_paren_end > 0 Then
+        'split section by commas
+        l_comma_start = l_paren_start
+        Do
+          l_comma_end = Find_Next_Comma(l_comma_start + 1, s_modified_line)
+          If l_comma_end = 0 Or l_comma_end > l_paren_end Then
+            l_comma_end = l_paren_end
+          End If
+          s_parameter = Mid(s_modified_line, l_comma_start + 1, l_comma_end - l_comma_start - 1)
+          If Trim(s_parameter) <> "" Then
+            s_modified_parameter = Enclose_Parameters_In_Quotation_Marks(s_parameter, s_language)
+            'insert modified parameter
+            s_modified_line = Left(s_modified_line, l_comma_start) & s_modified_parameter & Mid(s_modified_line, l_comma_end)
+            l_comma_start = l_comma_end + Len(s_modified_parameter) - Len(s_parameter)
+            l_paren_end = l_paren_end + Len(s_modified_parameter) - Len(s_parameter)
+          Else
+            l_comma_start = l_comma_end
+          End If
+        Loop Until l_comma_end >= l_paren_end Or l_comma_start >= l_paren_end
+      End If
+      If l_paren_end >= Len(s_modified_line) Or l_paren_end = 0 Then Exit Do
+      l_paren_start = InStr(l_paren_end + 1, s_modified_line, "(")
+    Loop
+  
+  End If
+  s_modified_line = Replace_Str(s_modified_line, cs_REPLACE_DOUBLE_SINGLE_QUOTATION_MARK, "''")
+  Enclose_Parameters_In_Quotation_Marks = s_modified_line 'final value
+
+Enclose_Parameters_In_Quotation_Marks_Exit:
+  Exit Function
+
+Enclose_Parameters_In_Quotation_Marks_Err:
+  Simulation_Warning Error, "morg_player_order_compilation: Enclose_Parameters_In_Quotation_Marks", , , err.Number
+  Resume Enclose_Parameters_In_Quotation_Marks_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Replace_Percentile>
+'
+' in: <s_order_line>
+'
+' out: a String value,
+'
+' purpose: allow players to give percentage numbers
+'
+' history:  19.11.2004 Channing - created
+'
+'*****************************************************************************
+Private Function Replace_Percentile(s_order_line As String) As String
+On Local Error GoTo Replace_Percentile_Err
+
+  Replace_Percentile = Replace_Str(s_order_line, "%", "/100")
+  
+Replace_Percentile_Exit:
+  Exit Function
+
+Replace_Percentile_Err:
+  Simulation_Warning Error, "morg_player_order_compilation: Replace_Percentile", , , err.Number
+  Resume Replace_Percentile_Exit
+
+End Function
+
+Private Function Is_Parenless_Expression(s_line As String) As Boolean
+
+Dim l As Long
+Dim l_paren_level As Long
+
+  Is_Parenless_Expression = True 'default value
+  If InStr(1, s_line, "(") = 0 Then
+    Is_Parenless_Expression = True
+  Else
+    l_paren_level = 0
+    For l = 1 To Len(s_line)
+      Select Case Mid(s_line, l, 1)
+      Case "(", ")"
+        Is_Parenless_Expression = False
+        Exit For
+      Case "'"
+        l = InStr(l + 1, s_line, "'")
+        If l = 0 Then
+          Exit For
+        End If
+      End Select
+    Next
+  End If
+
+End Function
+
+Private Function Is_String_Literal(ByVal s_section As String, s_language As String, Optional b_has_no_more_constants As Boolean = False) As Boolean
+
+  Is_String_Literal = False 'default value
+  If Left(LTrim(s_section), 1) = "'" Or Right(RTrim(s_section), 1) = "'" Then
+    Is_String_Literal = True
+    Exit Function
+  End If
+  If Trim(s_section) = "Null" Or Trim(s_section) = "True" Or Trim(s_section) = "False" Then
+    Is_String_Literal = False
+    Exit Function
+  End If
+  If s_section Like "*$[a-Z_]*" And Not b_has_no_more_constants Then
+    Is_String_Literal = Is_String_Literal(Replace_Order_Constants(s_section, s_language), s_language, True)
+    Exit Function
+  End If
+  If IsNumeric(s_section) Then
+    Is_String_Literal = False
+  Else
+    Is_String_Literal = True
+  End If
+  
+End Function
+
+Private Function Find_Closing_Paren(l_start As Long, s_line As String) As Long
+
+Dim l As Long
+Dim l_paren_level As Long
+
+  l_paren_level = 0
+  For l = l_start To Len(s_line)
+    Select Case Mid(s_line, l, 1)
+    Case "("
+      l_paren_level = l_paren_level + 1
+    Case ")"
+      If l_paren_level = 0 Then
+        Find_Closing_Paren = l
+        Exit For
+      Else
+        l_paren_level = l_paren_level - 1
+      End If
+    Case "'"
+      l = InStr(l + 1, s_line, "'")
+      If l = 0 Then
+        Exit For
+      End If
+    End Select
+  Next
+
+End Function
+
+Private Function Find_Next_Comma(l_start As Long, s_line As String) As Long
+'find next comma while skipping sections enlosed in quotation marks and parens
+
+Dim l As Long
+Dim l_paren_level As Long
+
+  l_paren_level = 0
+  For l = l_start To Len(s_line)
+    Select Case Mid(s_line, l, 1)
+    Case "("
+      l_paren_level = l_paren_level + 1
+    Case ")"
+      l_paren_level = l_paren_level - 1
+    Case "'"
+      l = InStr(l + 1, s_line, "'")
+      If l = 0 Then
+        Exit For
+      End If
+    Case ","
+      If l_paren_level = 0 Then
+        Find_Next_Comma = l
+        Exit For
+      End If
+    End Select
+  Next
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Compiletime_Params>
+'
+' in: <s_order_id> the order being used by the palyer
+'     <v_param>    the parameter array as given by the player
+'
+' out: --
+'
+' purpose: get the compiletime parameters (date, repeats, retries, executor) of an
+'          order to be executed
+'
+' history: 01.01.1997 Channing - created
+'          18.07.2000 Alexis - added use of gs_GOB_Order_Executing
+'          21.07.2000 Alexis - removed gs_GOB_Order_Executing
+'
+'****************************************************************************************************
+Public Sub Get_Compiletime_Params(s_order_id As String, v_param() As Variant)
+On Local Error GoTo Get_Compiletime_Params_Err
+
+Dim i As Integer
+Dim rs_order As DAO.Recordset
+
+    If Not gb_Order_Syntax_OK Then Exit Sub
+    
+    If gb_Nonexpression_Order_Entered Then
+      txt_Syntax_Error = Concat_Texts(txt_Syntax_Error, Get_Text(cl_TEXT_COMPILER_MULTIPLE_ORDER_IN_LINE))
+      gb_Order_Syntax_OK = False
+      Exit Sub
+    
+    '-- if no non-expression order previously entered then use this one for compilation --
+    Else
+      '-- get order record --
+    
+      Set rs_order = Sim_DB.OpenRecordset("SELECT tfix_order.* FROM tfix_order WHERE (tfix_order.id_order_code)='" & s_order_id & "';", dbOpenSnapshot)
+      If rs_order.EOF Then
+        Simulation_Warning "Could not find order named '" & s_order_id & "' while compiling parameters for this player order.", "morg_player_order_compilation: Get_Compiletime_Params"
+        rs_order.Close
+        Exit Sub
+      End If
+          
+      gi_Order_First_Runtime_Param = -1 'set to impossible value to detect if it has already been set
+      i = 0
+      '-- get date --
+      If Not CBool(rs_order!db_date_parameter) Then
+        '-- if no date parameter then skip the first parameter and use the current module day --
+        gl_Order_Execution_Date = Current_Date
+      Else
+        If IsEmpty(v_param(i)) Then
+          gl_Order_Execution_Date = gl_Default_Date
+        ElseIf IsNull(v_param(i)) Then
+          gl_Order_Execution_Date = gl_Default_Date
+        ElseIf VarType(v_param(i)) = vbString Then
+          If Is_Like_Date(LTrim(v_param(i))) Then  'check if it looks like a date
+            gl_Order_Execution_Date = Datestring_to_Number(CStr(v_param(i)))
+            If gl_Order_Execution_Date < 0 Then
+              gb_Order_Syntax_OK = False
+              Exit Sub
+            End If
+          Else 'assume it is a runtime parameter
+            gl_Order_Execution_Date = gl_Default_Date
+            gi_Order_First_Runtime_Param = i
+          End If
+        ElseIf IsNumeric(v_param(i)) Then
+          gl_Order_Execution_Date = gl_Default_Date + CLng(v_param(i))
+        Else
+          gb_Order_Syntax_OK = False
+          Exit Sub
+        End If
+        i = i + 1 'go to the next parameter
+      End If
+        
+      '-- get retries, if appropriate --
+      If Not CBool(rs_order!db_retry_parameter) Then
+        '-- if no retry parameter then skip the parameter and use the default value --
+        gl_Order_Retries = cl_DEFAULT_RETRIES
+      Else
+        If gi_Order_First_Runtime_Param >= 0 Then 'automatically missing because runtime parameter previously detected
+          gl_Order_Retries = Minimum(cl_RETRY_MAXIMUM, gl_Order_Default_Retries)
+        Else
+          If IsEmpty(v_param(i)) Then
+            gl_Order_Retries = Minimum(cl_RETRY_MAXIMUM, gl_Order_Default_Retries)
+          ElseIf IsNull(v_param(i)) Then
+            gl_Order_Retries = Minimum(cl_RETRY_MAXIMUM, gl_Order_Default_Retries)
+          ElseIf VarType(v_param(i)) = vbString Then 'if a string has been entered then assume it is a runtime parameter
+            gl_Order_Retries = Minimum(cl_RETRY_MAXIMUM, gl_Order_Default_Retries)
+            gi_Order_First_Runtime_Param = i
+          ElseIf IsNumeric(v_param(i)) Then
+            gl_Order_Retries = Minimum(cl_RETRY_MAXIMUM, CLng(v_param(i)))
+          Else
+            gb_Order_Syntax_OK = False
+            Exit Sub
+          End If
+        End If
+        i = i + 1 'go to the next parameter
+      End If
+         
+      '-- get repeats --
+      If Not CBool(rs_order!db_repeat_parameter) Then
+        '-- if no repeat parameter then skip the parameter and use the default value --
+        gl_Order_Repeats = cl_DEFAULT_REPEATS
+      Else
+        If gi_Order_First_Runtime_Param >= 0 Then 'automatically missing because runtime parameter previously detected
+          gl_Order_Repeats = cl_DEFAULT_REPEATS
+        Else
+          If IsEmpty(v_param(i)) Then
+            gl_Order_Repeats = cl_DEFAULT_REPEATS
+          ElseIf IsNull(v_param(i)) Then
+            gl_Order_Repeats = cl_DEFAULT_REPEATS
+          ElseIf VarType(v_param(i)) = vbString Then 'if a string has been entered then assume it is a runtime parameter
+            gl_Order_Repeats = cl_DEFAULT_REPEATS
+            gi_Order_First_Runtime_Param = i
+          ElseIf IsNumeric(v_param(i)) Then
+            gl_Order_Repeats = Maximum(Minimum(cl_REPEAT_MAXIMUM, CLng(v_param(i))), 0)
+          Else
+            gb_Order_Syntax_OK = False
+            Exit Sub
+          End If
+        End If
+        i = i + 1 'go to the next parameter
+      End If
+      
+      gs_Order_Code = s_order_id 'record order id of routine that was used for compilation
+      If gi_Order_First_Runtime_Param < 0 Then gi_Order_First_Runtime_Param = i 'if not previously detected then set index of first runtime parameter
+      
+      '-- check if executing parameter is correct --
+      If CBool(rs_order!db_executor_parameter) Then
+        i = gi_Order_First_Runtime_Param
+        If IsEmpty(v_param(i)) Then
+          gb_Order_Syntax_OK = False
+        ElseIf IsNull(v_param(i)) Then
+          gb_Order_Syntax_OK = False
+        ElseIf VarType(v_param(i)) = vbString Then
+          If v_param(i) = "" Then
+            gb_Order_Syntax_OK = False
+          End If
+        ElseIf IsNumeric(v_param(i)) Then
+          If CLng(v_param(i)) <= 0 Then
+            gb_Order_Syntax_OK = False
+          End If
+        Else
+          gb_Order_Syntax_OK = False
+        End If
+        If Not gb_Order_Syntax_OK Then
+          txt_Syntax_Error.text = Concat_Sentences(txt_Syntax_Error.text, Fill_Template_Text(cl_TEXT_COMPILER_NO_EXECUTOR_GIVEN, gcs_ENGLISH, rs_order!ds_order_name, Trim(Str(i + 1)) & Ordinality_Append(CLng(i + 1), gcs_ENGLISH)))
+          txt_Syntax_Error.text_german = Concat_Sentences(txt_Syntax_Error.text_german, Fill_Template_Text(cl_TEXT_COMPILER_NO_EXECUTOR_GIVEN, gcs_GERMAN, rs_order!ds_order_name_german, Trim(Str(i + 1)) & Ordinality_Append(CLng(i + 1), gcs_GERMAN)))
+          Exit Sub
+        End If
+      End If
+      
+      '-- calculate order cost --
+      gd_Player_Order_Count = gd_Player_Order_Count + (gl_Order_Repeats + 1) * rs_order!dd_line_cost
+      
+      rs_order.Close
+      
+    End If
+  
+Get_Compiletime_Params_Exit:
+  Exit Sub
+
+Get_Compiletime_Params_Err:
+  gb_Order_Syntax_OK = False
+  Simulation_Warning Error, "morg_order_compilation: Get_Compiletime_Params", , , err.Number
+  Resume Get_Compiletime_Params_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Get_Order_from_Tag>
+'
+' in: <s_label> the tag label being searched
+'     <tags>    the tag list being searched in
+'
+' out: a Long value, the index in the tag list with the given label
+'
+' purpose: get the index in a tag list by the tag's label
+'
+' history:  02.09.1998 Channing - created
+'
+'*****************************************************************************
+Private Function Get_Order_from_Tag(ByVal s_label As String, tags As Tag_List) As Long
+On Local Error GoTo Get_Order_from_Tag_Err
+
+Dim l As Long
+
+  Get_Order_from_Tag = 0 'default value, no appropriate label found
+  
+  s_label = Null_to_Empty_String(s_label)
+  
+  '-- search --
+  If tags.non_empty And s_label <> "" Then
+    For l = LBound(tags.list) To UBound(tags.list)
+      If tags.list(l).label = s_label Or tags.list(l).label & cs_TAG_LABEL_DIVIDER = s_label Or tags.list(l).label = s_label & cs_TAG_LABEL_DIVIDER Then
+        Get_Order_from_Tag = tags.list(l).order_id
+        Exit For
+      End If
+    Next
+  End If
+  
+Get_Order_from_Tag_Exit:
+  Exit Function
+
+Get_Order_from_Tag_Err:
+  Simulation_Warning Error, "morg_player_order_compilation: Get_Order_from_Tag", , , err.Number
+  Resume Get_Order_from_Tag_Exit
+
+End Function
+
+Private Function Add_Tag_List_Entry(ByVal s_label As String, l_order_id As Long, tags As Tag_List, Optional ByRef b_duplicate_tag As Boolean) As Boolean
+
+Dim l_index As Long
+
+  b_duplicate_tag = False
+  
+  '-- bring label to correct format --
+  s_label = LTrim(Null_to_Empty_String(s_label))
+  If s_label = "" Then
+    Add_Tag_List_Entry = False
+    Exit Function
+  End If
+
+  If Not tags.non_empty Then
+    Erase tags.list
+    ReDim tags.list(0 To 0)
+    tags.list(0).label = s_label
+    tags.list(0).order_id = l_order_id
+    tags.non_empty = True
+    Add_Tag_List_Entry = True
+  Else
+    'search for existing entry
+    For l_index = LBound(tags.list) To UBound(tags.list)
+      If tags.list(l_index).label = s_label Then
+        Add_Tag_List_Entry = False
+        b_duplicate_tag = True
+        Exit Function
+      End If
+    Next
+
+    'add entry
+    l_index = UBound(tags.list) + 1
+    ReDim Preserve tags.list(0 To l_index)
+    tags.list(l_index).label = s_label
+    tags.list(l_index).order_id = l_order_id
+    tags.non_empty = True
+    Add_Tag_List_Entry = True
+    
+  End If
+  
+End Function
+
+Public Sub Add_Tag_Found_in_Order_Line(s_label As String)
+
+  Call Add_Tag_List_Entry(s_label, 0, tags_found_in_order_line)
+  
+End Sub
+
+'*****************************************************************************
+' name: <Get_Tag_Label>
+'
+' in: <s_order_line> the order line being searched for tags
+'
+' out: a String value, the resulting tag label, if existant, for this order line
+'
+' purpose: extract any preceding tags in an order line
+'          it is assumed there is a tag if a ':' precedes any '(' in the order line
+'          the section of the string to the left such a colon is assumed to be the tag label
+'
+' history:  02.09.1998 Channing - created
+'
+'*****************************************************************************
+Private Function Get_Tag_Label(ByRef s_order_line As String) As String
+On Local Error GoTo Get_Tag_Label_Err
+
+Dim i_pointer_to_first_tag_divider As Integer
+Dim i_pointer_to_first_open_bracket As Integer
+
+  Get_Tag_Label = "" 'default value
+  If Null_to_Empty_String(s_order_line) = "" Then
+    Exit Function
+  End If
+  
+  i_pointer_to_first_tag_divider = Null_to_Zero(InStr(1, s_order_line, cs_TAG_LABEL_DIVIDER, vbTextCompare))
+  i_pointer_to_first_open_bracket = Null_to_Zero(InStr(1, s_order_line, cs_FUNCTION_LEFT_PAREN, vbTextCompare))
+
+  If i_pointer_to_first_tag_divider <= 0 Or i_pointer_to_first_tag_divider > ci_TAG_LABEL_MAX_LENGTH + 1 Or i_pointer_to_first_tag_divider >= i_pointer_to_first_open_bracket Then
+    Exit Function
+  End If
+  
+  '-- split off tag --
+  Get_Tag_Label = Left(s_order_line, i_pointer_to_first_tag_divider - 1)
+  s_order_line = LTrim(Right(s_order_line, Len(s_order_line) - i_pointer_to_first_tag_divider))
+  
+Get_Tag_Label_Exit:
+  Exit Function
+
+Get_Tag_Label_Err:
+  Simulation_Warning Error, "morg_player_order_compilation: Get_Tag_Label", , , err.Number
+  Resume Get_Tag_Label_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Replace_Order_Constants>
+'
+' in: <s_order_line>         the order line being examined and modified
+'     <s_language_of_choice> the player's preferred language
+'
+' out: a Boolean value, TRUE if the routine executed succesfully and replaced the order constants
+'                       FALSE if the order constants could not be replaced or some kind of error occured
+'      s_order_line will be modified with the contants being replaced by their values
+'
+' purpose: use the correct player order contants depending on the language the player is using,
+'          these are replaced with their values in the modified order line
+'
+' history:  02.09.1998 Channing - created
+'           15.12.2000 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Replace_Order_Constants(ByRef s_order_line As String, s_language_of_choice As String) As Boolean
+On Local Error GoTo Replace_Order_Constants_Err
+
+Dim rs As DAO.Recordset
+Dim i_pointer As Integer
+Dim s_sql As String
+Dim s_sql2 As String
+Dim s As String 'temporary variable
+
+  Replace_Order_Constants = True 'default value
+  
+  i_pointer = Null_to_Zero(InStr(1, s_order_line, cs_ORDER_CONSTANT_PREFIX)) 'search for first constant prefix
+  Do While i_pointer > 0
+    If Mid(s_order_line, i_pointer + Len(cs_ORDER_CONSTANT_PREFIX), 1) Like "[A-Z]" Then 'assume it is not a constant unless immediately followed by a letter
+      s = Left_Until_Str_Found(Right(s_order_line, Len(s_order_line) - (i_pointer + Len(cs_ORDER_CONSTANT_PREFIX)) + 1), Array(cs_PARAMETER_SEPARATOR, cs_FUNCTION_RIGHT_PAREN))
+      s = Trim(s)
+      If Left(LTrim(s), 1) <> "'" And Right(RTrim(s), 1) <> "'" Then 'exclude any constant within qutotation marks (assume this is part of the text then)
+        s_sql = "SELECT id_order_constant AS constant, ds_order_constant_value FROM tfix_order_constant " & _
+                "WHERE Left('" & s & "',Len([tfix_order_constant].[id_order_constant])) = [tfix_order_constant].[id_order_constant] ORDER BY Len([tfix_order_constant].[id_order_constant]) DESC;"
+        s_sql2 = "SELECT id_order_constant_german AS constant, ds_order_constant_value FROM tfix_order_constant " & _
+                 "WHERE Left('" & s & "',Len([tfix_order_constant].[id_order_constant_german])) = [tfix_order_constant].[id_order_constant_german] ORDER BY Len([tfix_order_constant].[id_order_constant_german]) DESC;"
+        If s_language_of_choice = gcs_GERMAN Then 'swap variables
+          s = s_sql
+          s_sql = s_sql2
+          s_sql2 = s
+        End If
+        Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot) 'search for fitting order constant
+        If rs.EOF Then 'not found in language of choice
+          rs.Close
+          Set rs = Sim_DB.OpenRecordset(s_sql2, dbOpenSnapshot) 'search for fitting order constant in alternative lanuage
+          If rs.EOF Then 'constant not found
+            Replace_Order_Constants = False 'could not replace existing constants
+            Exit Function
+          End If
+        End If
+        
+        '-- a constant was found => do replacement --
+        s_order_line = Replace_Str(s_order_line, cs_ORDER_CONSTANT_PREFIX & rs!constant, rs!ds_order_constant_value, , i_pointer)
+        rs.Close
+      End If
+    End If
+    i_pointer = Null_to_Zero(InStr(i_pointer + 1, s_order_line, cs_ORDER_CONSTANT_PREFIX)) 'search for next constant prefix
+  Loop
+  
+Replace_Order_Constants_Exit:
+  Exit Function
+
+Replace_Order_Constants_Err:
+  Simulation_Warning Error, "morg_player_order_compilation: Replace_Order_Constants", , , err.Number
+  Replace_Order_Constants = False 'could not replace existing constants
+  Resume Replace_Order_Constants_Exit
+
+End Function
+
+Private Function Find_Synonym(ByVal s_order_given As String, ByRef s_proper_order As String) As Boolean
+'replace a "synonym" of an order with its proper name
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+
+    s_sql = "SELECT tfix_order_synonym.fi_order FROM tfix_order_synonym " & _
+            "WHERE (((tfix_order_synonym.id_order_synonym)='" & s_order_given & "'));"
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    If rs.EOF Then
+        Find_Synonym = False
+    Else
+        s_proper_order = rs!fi_order
+        Find_Synonym = True
+    End If
+    rs.Close
+    Set rs = Nothing
+
+End Function
+
+Private Function Find_Order_With_Spaces(s_line As String, ByVal s_order_given As String, ByRef s_proper_order As String, ByRef i_pointer_function_start As Integer, i_pointer_function_end As Integer) As Boolean
+'replace an order name that was mistakenly given with spaces instead of underscores
+'returns proper order name and proper pointer to start position
+
+Dim rs As DAO.Recordset
+Dim s_line_portion As String 'relevant portion of line where spaces are to be replaced with underscores
+Dim s_sql As String
+Dim s_sql2 As String
+Dim s As String
+
+  Find_Order_With_Spaces = False
+  
+  s_line_portion = Replace_Str(Left(s_line, i_pointer_function_end - 1), " ", "_")
+  
+  '-- search with english names --
+  s_sql = "SELECT tfix_order.ds_order_name AS order_name, tfix_order.id_order_code FROM tfix_order " & _
+          "WHERE ((tfix_order.ds_order_name) LIKE '*" & s_order_given & "') ORDER BY tfix_order.ds_order_name DESC;"
+          
+  '-- search with german names --
+  s_sql2 = "SELECT tfix_order.ds_order_name_german AS order_name, tfix_order.id_order_code FROM tfix_order " & _
+           "WHERE ((tfix_order.ds_order_name_german) LIKE '*" & s_order_given & "') ORDER BY tfix_order.ds_order_name_german DESC;"
+  
+  If gs_Position_Language = gcs_GERMAN Then
+    'swap variables
+    s = s_sql2
+    s_sql2 = s_sql
+    s_sql = s
+  End If
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot) 'try to find in player's language first
+  If rs.EOF Then
+    rs.Close
+    Set rs = Sim_DB.OpenRecordset(s_sql2, dbOpenSnapshot) 'then try the *other* language
+    If Not rs.EOF Then
+      Do
+        If Right(s_line_portion, Len(CStr(rs!order_name))) = rs!order_name Then
+          Find_Order_With_Spaces = True
+          s_proper_order = rs!id_order_code
+          i_pointer_function_start = i_pointer_function_end - Len(rs!order_name)
+          Exit Do
+        End If
+        rs.MoveNext
+      Loop Until rs.EOF
+    End If
+  Else
+    Do
+      If Right(s_line_portion, Len(CStr(rs!order_name))) = rs!order_name Then
+        Find_Order_With_Spaces = True
+        s_proper_order = rs!id_order_code
+        i_pointer_function_start = i_pointer_function_end - Len(rs!order_name)
+        Exit Do
+      End If
+      rs.MoveNext
+    Loop Until rs.EOF
+  End If
+  rs.Close
+  
+End Function
+
+'*****************************************************************************
+' name: <Input_Line_Player_Anomaly_Corrections>
+'
+' in: <s_input_line>  the order line the player has given,
+'                     RETURNS the modified line
+'     <s_language>    the player's language
+'
+' out: --
+'
+' purpose: make changes to the player line to correct
+'          common mistakes made by players
+'
+' history:  20.09.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Input_Line_Player_Anomaly_Corrections(ByRef s_input_line As String, s_language As String)
+On Local Error GoTo Input_Line_Player_Anomaly_Corrections_Err
+
+  s_input_line = Remove_Square_Brackets(s_input_line) 'correct misunderstanding that square brackets should not be in order line
+  s_input_line = Replace_Proper_Quotation_Marks(s_input_line) 'if only quotation mark is ASCII-char #148 or #147 then replace those with #34
+  s_input_line = Enclose_Parameters_In_Quotation_Marks(s_input_line, s_language) 'correct missing quotation marks around parameters
+  If s_language = gcs_GERMAN Then
+    s_input_line = Convert_7Bit_Encoding_Umlauts(s_input_line)
+  End If
+  s_input_line = Replace_Percentile(s_input_line) 'replace '%' with '/100' so that percentages are calculated correctly
+
+Input_Line_Player_Anomaly_Corrections_Exit:
+  Exit Sub
+
+Input_Line_Player_Anomaly_Corrections_Err:
+  Simulation_Warning Error, "morg_player_order_compilation: Input_Line_Player_Anomaly_Corrections", , , err.Number
+  Resume Input_Line_Player_Anomaly_Corrections_Exit
+
+End Sub
+
+'############# TESTING ###################
+Public Sub Test_Replace_Function_Names(ByVal s_line As String)
+
+Dim txt As Text_List
+
+  If Replace_Function_Names(s_line, txt, 1) Then
+   Debug.Print "Line replaced with: "; vbCrLf & s_line
+  End If
+  
+End Sub

@@ -1,0 +1,89 @@
+Attribute VB_Name = "Form_fmnu_eco_analyze"
+Attribute VB_Base = "0{944C04D6-3E72-4A14-81D7-A2EEB82D4381}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_calc_total_surplus_Click()
+
+Dim rs As DAO.Recordset
+Dim d_arms As Double
+Dim d_food As Double
+Dim d_manufactured As Double
+Dim d_raw_materials As Double
+Dim d_luxury As Double
+Dim d As Double
+
+  If IsNull(Me!lst_select_map) Then
+    MsgBox "Please select a map first."
+    Exit Sub
+  End If
+  
+  'calculate supply value surplus into temporary table (surplus as: supply leftover after production and habitation consumption)
+  Warnings_Off
+  Sim_DB.Execute "DELETE * FROM ttmp_eco_analyze"
+  DoCmd.RunSQL "INSERT INTO ttmp_eco_analyze ( id_item, dd_amount ) " & _
+    "SELECT qsum_eco_total_production.id_item, qsum_eco_total_production.total_prod " & _
+    "FROM qsum_eco_total_production;"
+  Sim_DB.Execute "UPDATE ttmp_eco_analyze SET ttmp_eco_analyze.dd_amount = Nz(ttmp_eco_analyze.dd_amount,0)+" & Str(DLookup("[food base]", "qsum_eco_estate_food_production")) & " WHERE (((ttmp_eco_analyze.id_item)=" & gcl_ITEM_FOOD & "));"
+  DoCmd.RunSQL "UPDATE ttmp_eco_analyze SET ttmp_eco_analyze.dd_amount = Nz([dd_amount],0)-Nz(DLookUp('consumption','qsum_eco_habitation_consumption','fi_item=' & [id_item]),0);"
+  Warnings_On
+  
+  'calculate estate need and store as relative supply value (100% = estates fully supplied)
+  Eco_Init_Analyze_Estate_Need Me!lst_select_map, d_arms, d_food, d_manufactured, d_raw_materials, d_luxury
+  Set rs = Sim_DB.OpenRecordset("qsum_eco_total_supply_item_list_total", dbOpenSnapshot)
+  If Not rs.EOF Then 'calculate relative supply
+    d_arms = Save_Division(rs!arms, d_arms, 1)
+    d_food = Save_Division(rs!food, d_food, 1)
+    d_manufactured = Save_Division(rs!manuf, d_manufactured, 1)
+    d_raw_materials = Save_Division(rs!raw, d_raw_materials, 1)
+    d_luxury = Save_Division(rs!lux, d_luxury, 1)
+  End If
+  rs.Close
+  
+  'recalculate value again, now as item amount above 100% need
+  Set rs = Sim_DB.OpenRecordset("SELECT ttmp_eco_analyze.id_item, ttmp_eco_analyze.dd_amount, tkey_item.dn_arms_supply_value, tkey_item.dn_food_supply_value, tkey_item.dn_manufactured_supply_value, tkey_item.dn_raw_material_supply_value, tkey_item.dn_luxury_supply_value " & _
+    "FROM ttmp_eco_analyze INNER JOIN tkey_item ON ttmp_eco_analyze.id_item = tkey_item.id_item;", dbOpenDynaset)
+  Do While Not rs.EOF
+    rs.Edit
+    d = Item_Supply_Level_Average_Shell(rs!id_item, d_arms, d_food, d_manufactured, d_raw_materials, d_luxury)
+    rs!dd_amount = rs!dd_amount * (d - 1) / (rs!dn_arms_supply_value + rs!dn_food_supply_value + rs!dn_manufactured_supply_value + rs!dn_raw_material_supply_value + rs!dn_luxury_supply_value)
+    rs.Update
+    rs.MoveNext
+  Loop
+  rs.Close
+  DoCmd.OpenQuery "qsel_eco_analysis_item_surplus"
+  
+End Sub
+
+Private Sub cmd_estate_special_produce_Click()
+  DoCmd.OpenQuery "qsum_eco_estate_special_produce"
+End Sub
+
+Private Sub cmd_food_production_Click()
+  DoCmd.OpenQuery "qsum_eco_estate_food_production"
+End Sub
+
+Private Sub cmd_habitation_consumption_Click()
+  DoCmd.OpenQuery "qsum_eco_habitation_consumption"
+End Sub
+
+Private Sub cmd_habitation_production_Click()
+  DoCmd.OpenQuery "qsum_eco_habitation_production"
+End Sub
+
+Private Sub cmd_surplus_by_items_Click()
+  DoCmd.OpenQuery "qsum_eco_total_supply_item_list"
+End Sub
+
+Private Sub cmd_total_production_Click()
+  DoCmd.OpenQuery "qsum_eco_total_production"
+End Sub
+
+Private Sub cmd_select_none_Click()
+  DoCmd.Close
+End Sub

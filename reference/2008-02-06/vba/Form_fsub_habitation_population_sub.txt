@@ -1,0 +1,128 @@
+Attribute VB_Name = "Form_fsub_habitation_population_sub"
+Attribute VB_Base = "0{CF7C8014-A096-4C24-B746-ED2D1C3FA616}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cbo_fi_people_AfterUpdate()
+
+
+Dim rs As DAO.Recordset
+
+  If MsgBox("Change settings to standard values for new people?", vbYesNo + vbQuestion, gcs_PROGRAMNAME) = vbYes Then
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_people WHERE id_people=" & Me!cbo_fi_people, dbOpenSnapshot)
+    Me!txt_dn_children = rs!dn_children_urban
+    Me!txt_dn_grown_females = rs!dn_grown_females_urban
+    Me!txt_dn_grown_males = rs!dn_grown_males_urban
+    If rs!fi_dominant_race > 0 Then Me!cbo_fi_race = rs!fi_dominant_race
+    If rs!fi_dominant_faith > 0 Then Me!cbo_fi_faith = rs!fi_dominant_faith
+  End If
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_generate_size_Click>
+'
+' purpose: generates subgroups for an urban pop group
+'          using standard percentages as determined by the people
+'          to which the pop group belongs
+'
+' history: 08.09.1996 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_generate_size_Click()
+On Local Error GoTo Err_cmd_generate_size_Click
+
+  Dim l_size As Long
+  Dim i_answer As Integer
+  Dim rs_profession As DAO.Recordset
+  Dim rs_subgroup As DAO.Recordset
+  Dim s_sql As String
+
+  l_size = InputBox("Enter total number of inhabitants:", gcs_PROGRAMNAME, Str(gci_HABITATION_STD_SIZE))
+  
+  If l_size <= 0 Then Exit Sub   'size must be greater 0
+
+  '-- if entered size is below minimum size ask for confirmation --
+  If l_size < gci_HABITATION_MIN_SIZE Then
+    i_answer = MsgBox("A habitation should have a minimum size of " & Format_Number(gci_HABITATION_MIN_SIZE, gcs_ENGLISH) & vbCrLf & "Continue anyway?", gci_QUERY_MSGBOX, gcs_PROGRAMNAME)
+    If i_answer <> vbYes Then
+      Exit Sub
+    End If
+  End If
+
+  '-- calculate the net frequency of each profession category of a people --
+  s_sql = "SELECT DISTINCTROW trel_people_x_profession_category.fi_people, trel_people_x_profession_category.fi_profession_category, [dn_frequency_factor]*[dn_frequency] AS net_frequency, [dn_wealth_factor]*[dn_standard_wealth] AS net_wealth, [dn_income_factor]*[dn_productivity] AS net_income"
+  s_sql = s_sql & " FROM tfix_profession_category INNER JOIN (tkey_people INNER JOIN trel_people_x_profession_category ON tkey_people.id_people = trel_people_x_profession_category.fi_people) ON tfix_profession_category.id_profession_category = trel_people_x_profession_category.fi_profession_category"
+  s_sql = s_sql & " WHERE ((trel_people_x_profession_category.fi_people=" & Me![fi_people] & "));"
+  Set rs_profession = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+
+  '-- select all subgroups belonging to this urban pop group --
+  s_sql = "SELECT DISTINCTROW trel_urban_pop_subgroup.*"
+  s_sql = s_sql & " FROM trel_urban_pop_subgroup"
+  s_sql = s_sql & " WHERE ((trel_urban_pop_subgroup.fi_urban_pop_group=" & Me![id_urban_pop_group] & "));"
+  'Set rs_subgroup = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+  Set rs_subgroup = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset)
+
+  '-- create or update a subgroup for each profession category --
+  While Not rs_profession.EOF
+
+    rs_subgroup.FindFirst "fi_profession_category=" & rs_profession![fi_profession_category]
+
+    If rs_subgroup.NoMatch Then   'create record if it does not exist yet
+      rs_subgroup.AddNew
+      rs_subgroup!fi_urban_pop_group = Me![id_urban_pop_group]
+      rs_subgroup!fi_profession_category = rs_profession![fi_profession_category]
+      rs_subgroup!dl_number_of_individuals = Random_Round(rs_profession![net_frequency] * l_size, Rnd)
+      rs_subgroup!dn_wealth = rs_profession![net_wealth]
+      rs_subgroup!dn_income = rs_profession![net_income]
+      If rs_subgroup!dl_number_of_individuals > 0 Then
+        rs_subgroup.Update
+      End If
+
+    Else                          'otherwise change existing record
+      rs_subgroup.Edit
+      rs_subgroup!dl_number_of_individuals = Random_Round(rs_profession![net_frequency] * l_size, Rnd)
+      rs_subgroup!dn_wealth = rs_profession![net_wealth]
+      rs_subgroup!dn_income = rs_profession![net_income]
+      If rs_subgroup!dl_number_of_individuals > 0 Then
+        rs_subgroup.Update
+      Else
+        rs_subgroup.Delete
+      End If
+    End If
+
+    rs_profession.MoveNext
+
+  Wend
+
+  rs_profession.Close
+  rs_subgroup.Close
+
+  Me.Parent!lst_subgroup.Requery
+
+Exit_cmd_generate_size_Click:
+    Exit Sub
+Err_cmd_generate_size_Click:
+    Warning Error, "Form_fsub_habitation_population: cmd_generate_size_Click"
+    Resume Exit_cmd_generate_size_Click
+
+End Sub
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+    Me.Parent!lst_urban_pop_group.Requery
+    
+Exit_Form_AfterUpdate:
+    Exit Sub
+Err_Form_AfterUpdate:
+    Warning Error, "Form.fsub_character_skills_skill: Form_AfterUpdate"
+    Resume Exit_Form_AfterUpdate
+End Sub
+

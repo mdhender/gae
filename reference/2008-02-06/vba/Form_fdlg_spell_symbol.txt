@@ -1,0 +1,134 @@
+Attribute VB_Name = "Form_fdlg_spell_symbol"
+Attribute VB_Base = "0{E21AC039-C391-4A68-ADAE-1D1553396EE7}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const ci_INFORMATION_EFFECT_TYPE = 6
+
+Private Sub cbo_fi_spell_effect_type_AfterUpdate()
+
+  If Me!cbo_fi_spell_effect_type = ci_INFORMATION_EFFECT_TYPE Then
+    Me!txt_dd_effect_duration = gcd_SPELL_EFFECT_DURATION_PERMANENT
+  End If
+  
+End Sub
+
+Private Sub cmd_add_Click()
+
+Dim l_new_id As Long
+
+  If Me.FilterOn Then 'if a filter is being applied then automatically generate a new record id
+    DoCmd.GoToRecord acDataForm, Me.name, acLast
+    l_new_id = Me!txt_id_spell_symbol + 1
+    DoCmd.GoToRecord acDataForm, Me.name, acNewRec
+    Me!txt_id_spell_symbol = l_new_id
+  Else
+    Rec_AddNew 'use standard method to add new records
+  End If
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+  Apply_Filter "id_spell_symbol", 99, Me!txt_id_spell_symbol, -2
+End Sub
+
+Private Sub cmd_days_Click()
+
+Dim v_days As Variant
+
+  v_days = InputBox("Enter number of days to set effect duration to:", gcs_PROGRAMNAME, Nz(Me!txt_dd_effect_duration, 0) / gcn_SECONDS_PER_DAY)
+  If Nz(v_days, "") <> "" Then
+    Me!txt_dd_effect_duration = CDbl(v_days) * gcn_SECONDS_PER_DAY
+  End If
+  
+End Sub
+
+Private Sub cmd_del_game_object_Click()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_game_objects
+  If IsNull(ctl.Value) Then
+    MsgBox "Please select a game object to delete.", vbOKOnly, gcs_PROGRAMNAME
+  Else
+    Sim_DB.Execute "DELETE * FROM trel_spell_symbol_x_game_object WHERE fi_spell_symbol=" & Me!txt_id_spell_symbol & " AND fi_game_object=" & ctl.Value
+    Listbox_Requery ctl
+  End If
+  
+End Sub
+
+Private Sub cmd_del_generic_target_Click()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_generic_targets
+  If IsNull(ctl.Value) Then
+    MsgBox "Please select a generic spell target to delete.", vbOKOnly, gcs_PROGRAMNAME
+  Else
+    Sim_DB.Execute "DELETE * FROM trel_spell_symbol_x_generic_target WHERE fi_spell_symbol=" & Me!txt_id_spell_symbol & " AND fi_spell_generic_target=" & ctl.Value
+    Listbox_Requery ctl
+  End If
+  
+End Sub
+
+Private Sub cmd_find_in_lookup_Click()
+
+Dim l_spell_effect As Long
+
+  l_spell_effect = Lookup_Spell_Effect(Me!cbo_fi_spell_effect_type, Me!cbo_fi_main_flavor, Me!cbo_fi_secondary_flavor)
+  If l_spell_effect = 0 Then
+    MsgBox "No entry found in spell lookup table.", vbOKOnly, gcs_PROGRAMNAME
+  Else
+    DoCmd.OpenForm "fdlg_spell_effect", , , "id_spell_effect=" & l_spell_effect
+  End If
+  
+End Sub
+
+Private Sub cmd_infinite_targets_Click()
+
+  Me!txt_dl_max_gob_count = -1
+  
+End Sub
+
+Private Sub cmd_new_game_object_Click()
+
+  If Me.Dirty Then
+    RunCommand acCmdSaveRecord
+  End If
+  Sim_DB.Execute "INSERT INTO trel_spell_symbol_x_game_object ( fi_spell_symbol, fi_game_object ) SELECT " & Me!txt_id_spell_symbol & " AS Expr1, 0 AS Expr2;", dbFailOnError
+  Listbox_Requery Me!lst_game_objects, , 0
+
+End Sub
+
+Private Sub cmd_new_generic_target_Click()
+
+  If Me.Dirty Then
+    RunCommand acCmdSaveRecord
+  End If
+  Sim_DB.Execute "INSERT INTO trel_spell_symbol_x_generic_target ( fi_spell_symbol, fi_spell_generic_target ) SELECT " & Me!txt_id_spell_symbol & " AS Expr1, 0 AS Expr2;", dbFailOnError
+  Listbox_Requery Me!lst_generic_targets, , 0
+
+End Sub
+
+Private Sub cmd_permanent_Click()
+
+  Me!txt_dd_effect_duration = gcd_SPELL_EFFECT_DURATION_PERMANENT
+  
+End Sub
+
+Private Sub cmd_unapply_filter_Click()
+  DoCmd.ShowAllRecords
+End Sub
+
+Private Sub Form_Current()
+
+  Listbox_Requery Me!lst_game_objects
+  Listbox_Requery Me!lst_generic_targets
+  
+End Sub
+

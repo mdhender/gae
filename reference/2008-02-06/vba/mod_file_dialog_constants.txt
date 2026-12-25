@@ -1,0 +1,123 @@
+Attribute VB_Name = "mod_file_dialog_constants"
+'------------------------------------------------------------------
+'   Name:           CFileDialogBas (CFDLGVB4.BAS)
+'   Prerequisites:  none
+'
+'   Type:           Standard Module
+'   Description:    Constants for use with CFileDialogVb4 (CFDLGVB4.CLS)
+'                   For Visual Basic 4.0 32-Bit development
+'
+'   Author(s):      Klaus H. Probst [kprobst@vbbox.com]
+'                   Matthew Beale [matthew@thebeales.screaming.net]
+'   URL:            http://www.vbbox.com/
+'   Copyright:      This work is copyrighted © 1998-1999, Klaus H. Probst
+'                   VB4 specific additions is copyrighted © 1999, Matthew Beale
+'   Usage:          You may use this code as you see fit, provided that you assume all
+'                   responsibilities for doing so.
+'   Distribution:   If you intend to distribute the file(s) that make up this sample to
+'                   any WWW site, online service, electronic bulletin board system (BBS),
+'                   CD or any other electronic or physical media, you must notify the
+'                   author(s) in advance to obtain their express permission.
+'
+'   Notes:
+'
+'       You Must Ensure that both CFLDLGVB4.CLS and CFLDLGVB4.BAS are added to
+'       the Project. The General Module contains Public Constants which are not
+'       permitted under a Class Module in Visual Basic 4.
+'
+'------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'// possible operation modes: "Open" or "Save"
+Public Const cdlgOpen = 1
+Public Const cdlgSave = 2
+
+'//GetOpen and GetSaveFileName() constants
+Public Const OFN_READONLY = &H1
+Public Const OFN_OVERWRITEPROMPT = &H2
+Public Const OFN_HIDEREADONLY = &H4
+Public Const OFN_NOCHANGEDIR = &H8
+Public Const OFN_SHOWHELP = &H10
+Public Const OFN_ENABLEHOOK = &H20
+Public Const OFN_ENABLETEMPLATE = &H40
+Public Const OFN_ENABLETEMPLATEHANDLE = &H80
+Public Const OFN_NOVALIDATE = &H100
+Public Const OFN_ALLOWMULTISELECT = &H200
+Public Const OFN_EXTENSIONDIFFERENT = &H400
+Public Const OFN_PATHMUSTEXIST = &H800
+Public Const OFN_FILEMUSTEXIST = &H1000
+Public Const OFN_CREATEPROMPT = &H2000
+Public Const OFN_SHAREAWARE = &H4000
+Public Const OFN_NOREADONLYRETURN = &H8000
+Public Const OFN_NOTESTFILECREATE = &H10000
+Public Const OFN_NONETWORKBUTTON = &H20000
+Public Const OFN_NOLONGNAMES = &H40000                      '  force no long names for 4.x modules
+Public Const OFN_EXPLORER = &H80000                         '  new look commdlg
+Public Const OFN_NODEREFERENCELINKS = &H100000
+Public Const OFN_LONGNAMES = &H200000                       '  force long names for 3.x modules
+
+Public Const OFN_SHAREFALLTHROUGH = 2
+Public Const OFN_SHARENOWARN = 1
+Public Const OFN_SHAREWARN = 0
+
+Public Const OFN_SAVEDEFAULT = OFN_HIDEREADONLY Or OFN_OVERWRITEPROMPT Or _
+                                OFN_PATHMUSTEXIST Or OFN_EXPLORER Or OFN_NOCHANGEDIR Or _
+                                OFN_CREATEPROMPT
+    
+Public Const OFN_OPENDEFAULT = OFN_HIDEREADONLY Or OFN_FILEMUSTEXIST Or _
+                                OFN_PATHMUSTEXIST Or OFN_EXPLORER Or OFN_NOCHANGEDIR
+
+
+Public Const cdlgOFNReadOnly = OFN_READONLY
+Public Const cdlgOFNOverwritePrompt = OFN_OVERWRITEPROMPT
+Public Const cdlgOFNHideReadOnly = OFN_HIDEREADONLY
+Public Const cdlgOFNNoChangeDir = OFN_NOCHANGEDIR
+Public Const cdlgOFNShowHelp = OFN_SHOWHELP
+Public Const cdlgOFNNoValidate = OFN_NOVALIDATE
+Public Const cdlgOFNAllowMultiSelect = OFN_ALLOWMULTISELECT
+Public Const cdlgOFNPathMustExist = OFN_PATHMUSTEXIST
+Public Const cdlgOFNFileMustExist = OFN_FILEMUSTEXIST
+Public Const cdlgOFNCreatePrompt = OFN_CREATEPROMPT
+Public Const cdlgOFNShareAware = OFN_SHAREAWARE
+Public Const cdlgOFNNoReadOnlyReturn = OFN_NOREADONLYRETURN
+Public Const cdlgOFNNoTestFileCreate = OFN_NOTESTFILECREATE
+Public Const cdlgOFNNoNetworkButton = OFN_NONETWORKBUTTON
+Public Const cdlgOFNNoLongNames = OFN_NOLONGNAMES
+Public Const cdlgOFNExplorer = OFN_EXPLORER
+Public Const cdlgOFNNoDereferenceLinks = OFN_NODEREFERENCELINKS
+Public Const cdlgOFNLongNames = OFN_LONGNAMES
+
+Public Const cdlgOFNSaveDefault = OFN_SAVEDEFAULT
+Public Const cdlgofnOpenDefault = OFN_OPENDEFAULT
+
+'// CommDlg errors returned by CommDlgExtendedError()
+'// commented values correspond to hook and template
+'// errors, which we don't use at all. Note that the
+'// CDERR_CANCELED value is not defined by the Win32 API,
+'// I added it to be able to discern between an error and
+'// a canceled dialog.
+
+Public Const CDERR_CANCELED = &H7FF3    '** Changed to Represent the Common Dialog Cancel Error. **
+Public Const CDERR_DIALOGFAILURE = &HFFFF
+    
+Public Const CDERR_GENERALCODES = &H0
+Public Const CDERR_STRUCTSIZE = &H1
+Public Const CDERR_INITIALIZATION = &H2
+'Public Const CDERR_NOTEMPLATE = &H3
+'Public Const CDERR_NOHINSTANCE = &H4
+Public Const CDERR_LOADSTRFAILURE = &H5
+Public Const CDERR_FINDRESFAILURE = &H6
+Public Const CDERR_LOADRESFAILURE = &H7
+Public Const CDERR_LOCKRESFAILURE = &H8
+Public Const CDERR_MEMALLOCFAILURE = &H9
+Public Const CDERR_MEMLOCKFAILURE = &HA
+'Public Const CDERR_NOHOOK = &HB
+Public Const CDERR_REGISTERMSGFAIL = &HC
+    
+Public Const FNERR_FILENAMECODES = &H3000
+Public Const FNERR_SUBCLASSFAILURE = &H3001
+Public Const FNERR_INVALIDFILENAME = &H3002
+Public Const FNERR_BUFFERTOOSMALL = &H3003
+
+

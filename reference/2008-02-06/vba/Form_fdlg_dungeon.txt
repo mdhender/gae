@@ -1,0 +1,288 @@
+Attribute VB_Name = "Form_fdlg_dungeon"
+Attribute VB_Base = "0{706EA620-F657-4705-A218-B78853D7869B}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cbo_fi_building_AfterUpdate()
+On Local Error GoTo Err_
+
+  Me!cbo_fi_habitation = 0
+  Me!cbo_fi_map = 0
+  Exit Sub
+
+Err_:
+  Warning Error, "fdgl_dungeon: cbo_fi_building_AfterUpdate"
+End Sub
+
+Private Sub cbo_fi_habitation_AfterUpdate()
+
+  cbo_fi_building = 0
+  cbo_fi_map = 0
+  
+End Sub
+
+Private Sub cbo_fi_map_AfterUpdate()
+
+  cbo_fi_habitation = 0
+  cbo_fi_building = 0
+  
+End Sub
+
+Private Sub cmd_add_Click()
+
+Dim l_new_id As Long
+
+  If Me.FilterOn Then 'if a filter is being applied then automatically generate a new record id
+    DoCmd.GoToRecord acDataForm, "fdlg_dungeon", acLast
+    l_new_id = Me!txt_id_dungeon + 1
+    DoCmd.GoToRecord acDataForm, "fdlg_dungeon", acNewRec
+    Me!txt_id_dungeon = l_new_id
+  Else
+    Rec_AddNew 'use standard method to add new records
+  End If
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+
+  DoCmd.ApplyFilter , "[id_dungeon]>=" & l_lower_bound & " AND " & "[id_dungeon]<=" & l_upper_bound
+
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "fdlg_dungeon: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+  
+End Sub
+
+Private Sub cmd_close_Click()
+On Local Error GoTo Err_cmd_close_Click
+
+  DoCmd.Close
+
+Exit_cmd_close_Click:
+  Exit Sub
+
+Err_cmd_close_Click:
+  Warning Error, "fdlg_dungeon: cmd_close_Click"
+  Resume Exit_cmd_close_Click
+    
+End Sub
+
+Private Sub cmd_del_dungeon_leve_Click()
+On Local Error GoTo Err_cmd_del_dungeon_leve_Click
+  
+  If (Null_to_Zero(lst_id_dungeon_level.ListIndex) >= 0) And (MsgBox("Please confirm delete !", 36, "CONFIRM") = gci_ID_YES) Then
+    ' -- delete the dungeon level --
+    Sim_DB.Execute "DELETE * FROM tkey_dungeon_level WHERE [fi_dungeon]=" & Me!txt_id_dungeon & " AND " & _
+      "id_dungeon_level=" & Me!lst_id_dungeon_level & ";"
+    
+    ' -- requery the listbox --
+    Listbox_Requery Me!lst_id_dungeon_level
+  End If
+
+Exit_cmd_del_dungeon_leve_Click:
+  Exit Sub
+
+Err_cmd_del_dungeon_leve_Click:
+  Warning Error, "fdlg_dungeon: cmd_del_dungeon_leve_Click"
+  Resume Exit_cmd_del_dungeon_leve_Click
+
+End Sub
+
+Private Sub cmd_edit_dungeon_lev_Click()
+On Local Error GoTo Err_cmd_edit_dungeon_lev_Click
+  
+  If Null_to_Zero(lst_id_dungeon_level.ListIndex) < 0 Then
+    GoTo Exit_cmd_edit_dungeon_lev_Click
+  End If
+
+  DoCmd.OpenForm "fdlg_dungeon_level", , , "([fi_dungeon]=" & Me!id_dungeon & ")", A_EDIT, , lst_id_dungeon_level
+  Listbox_Requery Me!lst_id_dungeon_level
+
+Exit_cmd_edit_dungeon_lev_Click:
+  Exit Sub
+
+Err_cmd_edit_dungeon_lev_Click:
+  Warning Error, "fdlg_dungeon: cmd_edit_dungeon_lev_Click"
+  Resume Exit_cmd_edit_dungeon_lev_Click
+End Sub
+
+Private Sub cmd_generate_rumor_Click()
+
+  If Nz(Me.txt_id_dungeon, 0) > 0 Then
+    Generate_Dungeon_Rumor Me!txt_id_dungeon, Me!txt_area_range, True
+  End If
+  
+End Sub
+
+Private Sub cmd_new_dungeon_leve_Click()
+On Local Error GoTo Err_cmd_new_dungeon_leve_Click
+
+Dim l_level_new As Long
+  
+  ' -- calculate a new level number --
+  If lst_id_dungeon_level.ListCount = 0 Then
+    l_level_new = 0
+  Else
+    l_level_new = Nz(Me!txt_cf_top_level, 0) + 1
+  End If
+
+  ' -- generate a new dungeon level --
+  Warnings_Off
+  DoCmd.RunSQL "INSERT INTO tkey_dungeon_level (fi_dungeon, id_dungeon_level, ds_level_name)" & _
+    " VALUES (" & Me!id_dungeon & "," & l_level_new & ",'new level');"
+  Warnings_On
+
+  ' -- edit the new dungeon level --
+  Me!lst_id_dungeon_level.Requery
+  Me!lst_id_dungeon_level = l_level_new
+  Call cmd_edit_dungeon_lev_Click
+
+Exit_cmd_new_dungeon_leve_Click:
+  Exit Sub
+
+Err_cmd_new_dungeon_leve_Click:
+  Warning Error, "fdlg_dungeon: cmd_new_dungeon_leve_Click"
+  Resume Exit_cmd_new_dungeon_leve_Click
+  
+End Sub
+
+'*****************************************************************************
+' name: <cmd_total_del_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose: remove automatically generated lairs
+'
+' history:  29.03.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_total_del_Click()
+On Local Error GoTo cmd_total_del_Click_Err
+
+Dim db As Database
+Dim rs_character As DAO.Recordset
+Dim rs_group As DAO.Recordset
+Dim l_dungeon As Long
+
+  l_dungeon = Me!id_dungeon
+  If l_dungeon = 0 Then Exit Sub 'to avoid large scale deleting
+  
+  Warnings_Off
+  
+  If MsgBox("You are about to delete *everything* inside this dungeon." & vbCrLf & _
+    "Including all characters, traps and items!" & vbCrLf & _
+    "Are you sure you want to do this?", vbYesNo + vbDefaultButton1 + vbExclamation, gcs_PROGRAMNAME) = vbYes Then
+    
+    Set db = CurrentDb
+    db.Execute "DELETE * FROM trel_dungeon_level_x_area WHERE fi_dungeon=" & l_dungeon
+    db.Execute "DELETE * FROM trel_dungeon_level_x_building WHERE fi_dungeon=" & l_dungeon
+    db.Execute "DELETE * FROM trel_dungeon_level_x_habitation WHERE fi_dungeon=" & l_dungeon
+    db.Execute "DELETE * FROM trel_dungeon_level_x_item WHERE fi_dungeon=" & l_dungeon
+    db.Execute "DELETE * FROM trel_dungeon_level_x_story WHERE fi_dungeon=" & l_dungeon
+    db.Execute "DELETE * FROM trel_dungeon_level_x_trap WHERE fi_dungeon=" & l_dungeon
+    
+    Set rs_group = db.OpenRecordset("SELECT id_group FROM tkey_group WHERE fi_dungeon=" & l_dungeon, dbOpenSnapshot)
+    While Not rs_group.EOF
+      Delete_GOB Cvt_Gobject(gci_GROUP, rs_group!id_group)
+      rs_group.MoveNext
+    Wend
+    rs_group.Close
+    
+    Set rs_character = db.OpenRecordset("SELECT id_character FROM tkey_character WHERE fi_soul_in_dungeon=" & l_dungeon & _
+      " OR fi_dungeon=" & l_dungeon, dbOpenDynaset, dbSeeChanges)
+    While Not rs_character.EOF
+      rs_character.Delete
+      rs_character.MoveNext
+    Wend
+    rs_character.Close
+    
+    DoCmd.RunCommand acCmdDeleteRecord
+
+  End If
+  
+cmd_total_del_Click_Exit:
+  Warnings_On
+  Exit Sub
+
+cmd_total_del_Click_Err:
+  Warning Error, "Form_fdlg_dungeon: cmd_total_del_Click"
+  Resume cmd_total_del_Click_Exit
+
+End Sub
+
+Private Sub Form_Current()
+
+  Listbox_Requery Me!lst_id_dungeon_level
+  
+End Sub
+
+'*****************************************************************************
+' name: <Form_Open>
+'
+' in:  <Cancel>
+' out: --
+'
+' purpose: check if <openargs> equals a number, and if so go to record with that id
+'          if <openargs> = "new", then set the coordinates of the current record
+'          if <openargs> = "", then do nothing
+'
+' history: 07.07.1996 Channing - created
+'
+'*****************************************************************************
+Private Sub Form_Open(Cancel As Integer)
+On Local Error GoTo Form_Open_Err
+  
+Dim s_dungeon_id As String
+
+  If Me.OpenArgs <> "" Then
+
+    '-- when OpenArgs <>"" then form is being opened from map editor --
+    s_dungeon_id = Me.OpenArgs
+    If s_dungeon_id <> "new" Then
+      DoCmd.GoToControl "txt_id_dungeon"
+      DoCmd.FindRecord s_dungeon_id, , , , , , True
+    End If
+    Me![cbo_fi_map].DefaultValue = Forms![fdlg_map_editor]![fi_map]
+    Me![txt_fi_x_coord].DefaultValue = Forms![fdlg_map_editor]![id_x_coord]
+    Me![txt_fi_y_coord].DefaultValue = Forms![fdlg_map_editor]![id_y_coord]
+  End If
+
+  Exit Sub
+  
+Form_Open_Err:
+  Warning Error, "fdlg_dungeon: Dungeon Form Open"
+  Exit Sub
+
+End Sub
+
+Private Sub lst_id_dungeon_level_DblClick(Cancel As Integer)
+
+  cmd_edit_dungeon_lev_Click
+  
+End Sub

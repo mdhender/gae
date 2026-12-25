@@ -1,0 +1,536 @@
+Attribute VB_Name = "Form_fdlg_item"
+Attribute VB_Base = "0{4BD087EC-C77A-42C2-ADB5-BFAE50BB7211}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim b_new_record_added As Boolean
+
+Private Sub cmd_add_Click()
+On Error Resume Next
+
+Dim l_new_id As Long
+
+  If Me.FilterOn Then 'if a filter is being applied then automatically generate a new record id
+    DoCmd.GoToRecord acDataForm, Me.name, acLast
+    l_new_id = Me!txt_id_item + 1
+    'DoCmd.GoToRecord acDataForm, Me.name, acNewRec
+    DoCmd.RunCommand acCmdRecordsGoToNew
+    Me!txt_id_item = l_new_id
+  Else
+    Rec_AddNew 'use standard method to add new records
+  End If
+  b_new_record_added = True
+
+End Sub
+
+Private Sub cmd_add_skill_utensil_Click()
+On Local Error GoTo Err_
+
+
+    Dim rs As DAO.Recordset
+
+  
+        
+    Set rs = Sim_DB.OpenRecordset("trel_skill_utensil")
+    rs.AddNew
+    rs!fi_item = Me!id_item
+    rs!fi_skill = 0
+    rs.Update
+    rs.Close
+    Me!lst_skill_utensil.Requery
+    Me!lst_skill_utensil = 0
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_add_skill_utensil_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_add_special_attack_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+      
+  Set rs = Sim_DB.OpenRecordset("trel_item_vulnerability_vs_special_attack")
+  rs.AddNew
+  rs!fi_item = Me!id_item
+  rs!fi_special_attack = 0
+  rs.Update
+  rs.Close
+  Me!lst_special_attack.Requery
+  Me!lst_special_attack = 0
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_add_special_attack_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_add_spell_symbol_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+      
+  Set rs = Sim_DB.OpenRecordset("trel_item_x_spell_symbol")
+  rs.AddNew
+  rs!fi_item = Me!id_item
+  rs!fi_spell_symbol = 0
+  rs.Update
+  rs.Close
+  Me!lst_spell.Requery
+  Me!lst_spell = 0
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_add_spell_symbol_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_add_split_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+      
+  Set rs = Sim_DB.OpenRecordset("trel_item_split")
+  rs.AddNew
+  rs!fi_item = Me!id_item
+  rs!fi_split_item = 0
+  rs!dl_amount = 1
+  rs.Update
+  rs.Close
+  Me!lst_split.Requery
+  Me!lst_split = 0
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_add_split_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_add_story_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+      
+  Set rs = Sim_DB.OpenRecordset("trel_item_x_story")
+  rs.AddNew
+  rs!fi_item = Me!id_item
+  rs!fi_story = 0
+  rs.Update
+  rs.Close
+  Me!lst_story.Requery
+  Me!lst_story = 0
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_add_story_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+
+  DoCmd.ApplyFilter , "[id_item]>=" & l_lower_bound & " AND " & "[id_item]<=" & l_upper_bound
+
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "fdlg_item: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+    
+End Sub
+
+Private Sub cmd_calc_bulk_Click()
+
+Dim d As Single
+Dim s As String
+
+  s = Nz(InputBox("Enter density of this item in g/cm³ or kg/l : ", gcs_PROGRAMNAME, "1"), "")
+  If s <> "" Then
+    d = CDbl(s)
+    If d > 0 Then
+      Me!txt_dn_bulk = Me!txt_dn_weight / d
+    End If
+  End If
+  
+End Sub
+
+Private Sub cmd_del_material_Click()
+On Local Error GoTo cmd_del_material_Click_Err
+  
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![sub_item_production].Form![lst_fi_material].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_material_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_material_to_make_item WHERE fi_item=" & Me.txt_id_item & " AND fi_variation=" & Me.cbo_id_variation & " AND fi_material=" & Me!sub_item_production!lst_fi_material
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me!sub_item_production!lst_fi_material
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_material_Click_Exit:
+  Exit Sub
+cmd_del_material_Click_Err:
+  Warning Error, "cmd_del_material_Click"
+  Resume cmd_del_material_Click_Exit
+
+End Sub
+
+Private Sub cmd_del_skill_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_item_as_cast_focus", dbOpenDynaset, dbSeeChanges)
+  rs.FindFirst "fi_item=" & Me!id_item & " And fi_skill=" & Me!lst_item_as_cast_focus
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_item_as_cast_focus.Requery
+  Me!lst_item_as_cast_focus = Me!lst_item_as_cast_focus.ItemData(0)
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_sub_skill_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_del_variation_Click()
+On Local Error GoTo cmd_del_variation_Click_Err
+  
+Dim i_answer As Integer
+  
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the variation number " & Me!cbo_id_variation & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_variation_Click_Exit
+  
+  ' -- delete actual variation --
+  Sim_DB.Execute "DELETE * FROM tkey_item_production WHERE fi_item=" & Me!txt_id_item & " AND id_variation=" & Me!cbo_id_variation
+
+  ' -- refresh the cbobox --
+ Me!cbo_id_variation.Requery
+ Me!cbo_id_variation = Me!cbo_id_variation.ItemData(0)
+
+cmd_del_variation_Click_Exit:
+  Exit Sub
+cmd_del_variation_Click_Err:
+  Warning Error, "cmd_del_variation_Click"
+  Resume cmd_del_variation_Click_Exit
+End Sub
+
+Private Sub cmd_edit_activated_effect_Click()
+
+  DoCmd.OpenForm "fdlg_spell_effect", , , "id_spell_effect=" & Me.cbo_fi_activated_effect
+  
+End Sub
+
+Private Sub cmd_edit_continuous_effect_Click()
+
+  DoCmd.OpenForm "fdlg_spell_effect", , , "id_spell_effect=" & Me.cbo_fi_continuous_effect
+  
+End Sub
+
+Private Sub cmd_edit_weapon_type_Click()
+
+  DoCmd.OpenForm "fdlg_weapon_type", , , "id_weapon_type=" & Me.cbo_fi_weapon_type
+  
+End Sub
+
+Private Sub cmd_new_material_Click()
+On Local Error GoTo cmd_new_material_Click_Err
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_material_to_make_item")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_item = Me!id_item
+  rs!fi_variation = Me!cbo_id_variation
+  rs!fi_material = 0
+  rs!dn_amount = 1
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me!sub_item_production.Form!lst_fi_material
+
+  ctl.Requery
+
+cmd_new_material_Click_Exit:
+  Exit Sub
+cmd_new_material_Click_Err:
+  Warning Error, "cmd_new_material_Click"
+  Resume cmd_new_material_Click_Exit
+End Sub
+
+Private Sub cmd_new_skill_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+        
+    Set rs = Sim_DB.OpenRecordset("trel_item_as_cast_focus")
+    rs.AddNew
+    rs!fi_item = Me!id_item
+    rs!fi_skill = 0
+    rs!dn_focus_effectivity = 1
+    rs.Update
+    rs.Close
+    Me!lst_item_as_cast_focus.Requery
+    Me!lst_item_as_cast_focus = Me!lst_item_as_cast_focus.ItemData(0)
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_add_skill_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_new_variation_Click()
+On Local Error GoTo Err_
+  
+Dim rs As DAO.Recordset
+Dim s_criteria As String
+Dim i As Integer
+Dim i_old_one As Integer
+Dim i_new_one As Integer
+  
+  Set rs = Sim_DB.OpenRecordset("tkey_item_production", dbOpenDynaset, dbSeeChanges)
+
+  ' -- goto the distinct row and search for last id_variation --
+  s_criteria = "fi_item = " & Me!id_item
+  rs.FindFirst s_criteria
+  i = 1
+  While (Not rs.NoMatch)
+    Select Case rs!id_variation
+    Case Is = i
+        i_old_one = rs!id_variation
+        rs.FindNext s_criteria
+    Case Is <> i
+        ' ---next number is...---
+        i_new_one = i
+        GoTo record_in_row
+    End Select
+  i = i + 1
+  Wend
+  rs.Close
+  
+  ' ---next number is...---
+  i_new_one = i_old_one + 1
+
+record_in_row:
+
+  ' -- generate a new entry --
+  Set rs = Sim_DB.OpenRecordset("tkey_item_production")
+  rs.AddNew
+  rs!fi_item = Me!id_item
+  rs!id_variation = i_new_one
+  rs.Update
+  rs.Close
+
+  ' -- refresh the cbobox --
+  Me![cbo_id_variation].Requery
+  Me![cbo_id_variation] = i_new_one
+  
+
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_new_variation_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_set_to_mass_Click()
+
+Dim d_mass_of_produced_item As Double
+Dim d_number_of_materials As Double
+Dim rs As DAO.Recordset
+
+  d_mass_of_produced_item = Me!txt_dn_weight
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_material_to_make_item WHERE fi_item=" & Me!txt_id_item & " AND fi_variation=" & Me!cbo_id_variation, dbOpenDynaset)
+  If Not rs.EOF Then
+    '1) calculate sum
+    d_number_of_materials = 0
+    Do While Not rs.EOF
+      d_number_of_materials = d_number_of_materials + rs!dn_amount
+      rs.MoveNext
+    Loop
+    
+    '2) save result
+    rs.MoveFirst
+    Do While Not rs.EOF
+      rs.Edit
+      rs!dn_amount = (rs!dn_amount / d_number_of_materials) * (d_mass_of_produced_item / QDLookup("dn_weight", "tkey_item", "id_item=" & rs!fi_material, 1))
+      rs.Update
+      rs.MoveNext
+    Loop
+  
+    Me!sub_item_production!lst_fi_material.Requery
+    
+  End If
+  
+End Sub
+
+Private Sub cmd_sub_skill_utensil_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_skill_utensil", dbOpenDynaset, dbSeeChanges)
+  rs.FindFirst "fi_item=" & Me!id_item & " And fi_skill=" & Me!lst_skill_utensil
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_skill_utensil.Requery
+  Me!lst_skill_utensil = Me!lst_skill_utensil.ItemData(0)
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_sub_skill_utensil_Click"
+       Resume Exit_
+
+End Sub
+
+Private Sub cmd_sub_special_attack_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("trel_item_vulnerability_vs_special_attack", dbOpenDynaset, dbSeeChanges)
+  rs.FindFirst "fi_item=" & Me!id_item & " And fi_special_attack=" & Me!lst_special_attack
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_special_attack.Requery
+  Me!lst_special_attack = Me!lst_special_attack.ItemData(0)
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_sub_special_attack_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_sub_spell_symbol_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("trel_item_x_spell_symbol", dbOpenDynaset, dbSeeChanges)
+  rs.FindFirst "fi_item=" & Me!id_item & " And fi_spell_symbol=" & Me!lst_spell
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_spell.Requery
+  Me!lst_spell = Me!lst_spell.ItemData(0)
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_sub_spell_symbol_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_sub_split_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+  
+  
+  Set rs = Sim_DB.OpenRecordset("trel_item_split", dbOpenDynaset, dbSeeChanges)
+  rs.FindFirst "fi_item=" & Me!id_item & " And fi_split_item=" & Me!lst_split
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_split.Requery
+  Me!lst_split = Me!lst_split.ItemData(0)
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_sub_split_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_sub_story_Click()
+On Local Error GoTo Err_
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_item_x_story", dbOpenDynaset, dbSeeChanges)
+  rs.FindFirst "fi_item=" & Me!id_item & " And fi_story=" & Me!lst_story
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_story.Requery
+  Me!lst_story = Me!lst_story.ItemData(0)
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_sub_story_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_unapply_filter_Click()
+  DoCmd.ShowAllRecords
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  If b_new_record_added Then
+    Refresh_All_Combo_Boxes "tkey_item"
+    b_new_record_added = False
+  End If
+  
+End Sub
+
+Private Sub Form_BeforeUpdate(Cancel As Integer)
+
+  If Me!lst_item_as_cast_focus.ListCount > 0 And Nz(Me!cbo_fi_spell_flavor, 0) = 0 Then
+    Select Case MsgBox("This item is being used as cast focus but it does not have a spell flavor." & vbCrLf & vbCrLf & "Save anyway?", vbOKCancel + vbInformation, gcs_PROGRAMNAME)
+    Case vbCancel
+      Cancel = True
+      DoCmd.GoToControl "cbo_fi_spell_flavor"
+      Me!cbo_fi_spell_flavor.Dropdown
+    End Select
+  End If
+  
+End Sub
+
+Private Sub Form_Current()
+
+  Listbox_Requery Me!lst_item_as_cast_focus
+  Listbox_Requery Me!lst_story
+  Listbox_Requery Me!lst_special_attack
+  Listbox_Requery Me!lst_split
+  Listbox_Requery Me!lst_spell
+  Listbox_Requery Me!lst_skill_utensil
+  Me!cbo_id_variation.Requery
+  Chk_Cast_Focus_has_Flavor
+  
+End Sub
+
+Private Sub Chk_Cast_Focus_has_Flavor()
+
+  If Me!lst_item_as_cast_focus.ListCount > 0 And Nz(Me!cbo_fi_spell_flavor, 0) = 0 Then
+    MsgBox "If an item is being used as cast focus it should also have a spell flavor.", vbOKOnly, gcs_PROGRAMNAME
+    DoCmd.GoToControl "cbo_fi_spell_flavor"
+    Me!cbo_fi_spell_flavor.Dropdown
+  End If
+  
+End Sub
+
+Private Sub fra_appearance_picture_Click()
+
+  Me!lbl_click_picture.Visible = False
+  Me!fra_appearance_picture.ControlSource = "=DLookup(""do_bmp_picture"", ""tkey_picture"", ""id_picture="" & [cbo_fi_appearance_picture])"
+
+End Sub
+
+Private Sub lbl_click_picture_Click()
+  fra_appearance_picture_Click
+End Sub

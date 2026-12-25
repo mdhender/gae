@@ -1,0 +1,82 @@
+Attribute VB_Name = "Form_fdlg_report"
+Attribute VB_Base = "0{E8717F5B-40CE-4C87-BF9D-224FC5B9F481}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub chk_db_non_proportional_font_AfterUpdate()
+
+  Change_Font
+  
+End Sub
+
+Private Sub cmd_del_character_Click()
+
+  If Not IsNull(Me!lst_characters) Then
+    ' -- execute the sql statement --
+    Sim_DB.Execute "DELETE * FROM trel_report_x_character WHERE fi_report=" & Me!txt_id_report & " AND fi_character=" & Me!lst_characters
+  
+    ' -- refresh the listbox --
+    Listbox_Requery Me!lst_characters
+  End If
+
+End Sub
+
+Private Sub cmd_del_group_Click()
+
+  If Not IsNull(Me!lst_groups) Then
+    ' -- execute the sql statement --
+    Sim_DB.Execute "DELETE * FROM trel_report_x_group WHERE fi_report=" & Me!txt_id_report & " AND fi_group=" & Me!lst_groups
+  
+    ' -- refresh the listbox --
+    Listbox_Requery Me!lst_groups
+  End If
+
+End Sub
+
+Private Sub cmd_new_character_Click()
+
+  ' -- execute the sql statement --
+  Sim_DB.Execute "INSERT INTO trel_report_x_character (fi_report, fi_character) VALUES (" & Me!txt_id_report & ",0);"
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_characters
+
+End Sub
+
+Private Sub cmd_new_group_Click()
+
+  ' -- execute the sql statement --
+  Sim_DB.Execute "INSERT INTO trel_report_x_group (fi_report, fi_group) VALUES (" & Me!txt_id_report & ",0);"
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_groups
+
+End Sub
+
+Private Sub Form_Current()
+
+  Change_Font
+  Listbox_Requery Me!lst_characters
+  Listbox_Requery Me!lst_groups
+    
+End Sub
+
+Private Sub Change_Font()
+
+  If IsNull(Me!chk_db_non_proportional_font.Value) Then
+    Me!txt_dm_text.FontName = "MS Sans Serif"
+    Me!txt_dm_text_german.FontName = "MS Sans Serif"
+  ElseIf Me!chk_db_non_proportional_font.Value Then
+    Me!txt_dm_text.FontName = "Courier New"
+    Me!txt_dm_text_german.FontName = "Courier New"
+  Else
+    Me!txt_dm_text.FontName = "MS Sans Serif"
+    Me!txt_dm_text_german.FontName = "MS Sans Serif"
+  End If
+
+End Sub

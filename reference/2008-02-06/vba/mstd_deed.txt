@@ -1,0 +1,284 @@
+Attribute VB_Name = "mstd_deed"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_deed
+'
+' PURPOSE: contains generally applicable routines for the treatment of deeds
+'
+' HISTORY: 11.08.1998 Channing - created
+'          21.04.1999 Alexis - created Get_Characters_Deeds
+'          25.04.1999 Alexis - modified Get_Characters_Deeds
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cd_ASSASSINATION_RUMOR_PROBABILITY = 0.4                    ' is multiplied with the ass. test level (difficulty of the test)
+
+Const cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION1 = 1917                      ' the name of the target
+Const cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION2 = 1918
+Const cl_TEXT_RUMOR_CREATED_BY_KIDNAPPING1 = 1919                         ' the name of the target
+Const cl_TEXT_RUMOR_CREATED_BY_KIDNAPPING2 = 1920
+Const cl_TEXT_RUMOR_CREATED_BY_SPYING1 = 1921                             ' the name of the target
+Const cl_TEXT_RUMOR_CREATED_BY_SPYING2 = 1922
+Const cl_TEXT_RUMOR_CREATED_BY_STEALING1 = 1923                           ' the name of the target
+Const cl_TEXT_RUMOR_CREATED_BY_STEALING2 = 1924
+
+'*****************************************************************************
+' name: <Committed_Criminal_Deed>
+'
+' in: <gob_criminal>         the character or group who has committed the crime
+'     <gob_target_of_crime>  the target of the criminal action
+'     <l_criminal_deed>      the id number of the standard deed (see constants)
+'
+'     the following are optional:
+'     <b_crime_successfully_executed> set to FALSE if the crime was attempted but failed, the default value is TRUE
+'     <v_sum_of_prestige_involved>    give the sum of the absolute prestige values of both criminal and target here if already known
+'                                     if missing the routine will look up the values itself
+'     <d_rumor_probability_factor>    the possibility of rumor creation can be modified by this factor
+'                                     the default value is 1
+'     <l_module_date>                 give the module date here if it is different from the current date
+'                                     the default value is the current date
+'
+' out: a Long value, the id of the deed that has been stored for the character,
+'                    this will often be the same as <l_criminal_deed> (when a standard deed),
+'                    but can also be a unique deed id
+'
+' purpose: decide whether to apply a standard deed or a unique deed depending upon the prestige involved
+'          and create rumors accordingly
+'
+' history: 11.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Committed_Criminal_Deed(gob_criminal As Game_Object, gob_target_of_crime As Game_Object, l_criminal_deed As Long, Optional b_crime_successfully_executed As Boolean = True, Optional v_sum_of_prestige_involved As Variant, Optional ByVal d_rumor_probability_factor As Double = 1, Optional l_module_date As Long = 0) As Long
+
+Dim txt_target_name As Text_List
+Dim txt_rumor As Text_List
+Dim txt As Text_List
+Dim i_significance_level As Integer 'how politically or publically relevant the deed is
+Dim d_sum_of_prestige_involved As Double
+Dim d_rumor_base_probability As Double
+Dim l_rumor_text_id As Long
+Dim l_character_responsible As Long 'the character who personally committed the deed or who lead the group that committed the deed
+
+  '-- check criminal --
+  Select Case gob_criminal.type
+  Case gci_CHARACTER
+    l_character_responsible = gob_criminal.id
+  Case gci_GROUP
+    l_character_responsible = Owner_Of(gob_criminal).id  'character leading & owning group is responsible
+  Case gci_SOLDIER_UNIT
+    l_character_responsible = Owner_Of(Location_Of(gob_criminal)).id 'character leading & owning group wherein soldier are is responsible
+  Case Else
+    Simulation_Warning "Illegal game object type " & Gobject_Type_Name(gob_criminal.type) & " given as criminal of deed", "mstd_deed: Committed_Criminal_Deed"
+    Exit Function
+  End Select
+  
+  '-- get prestige --
+  If IsMissing(v_sum_of_prestige_involved) Then
+    d_sum_of_prestige_involved = Prestige_Of(gob_criminal) + Prestige_Of(gob_target_of_crime)
+  Else
+    d_sum_of_prestige_involved = Abs(v_sum_of_prestige_involved)
+  End If
+  i_significance_level = Significance_Level_from_Prestige(d_sum_of_prestige_involved)
+  
+  '-- get deed specifics --
+  Select Case l_criminal_deed
+  Case gcl_STANDARD_DEED_ASSASSINATION
+    d_rumor_base_probability = cd_ASSASSINATION_RUMOR_PROBABILITY
+    l_rumor_text_id = Random_Select(Rnd, cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION1, cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION2)
+  Case gcl_STANDARD_DEED_KIDNAP
+    d_rumor_base_probability = cd_ASSASSINATION_RUMOR_PROBABILITY
+    l_rumor_text_id = Random_Select(Rnd, cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION1, cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION2)
+  Case gcl_STANDARD_DEED_SPY
+    d_rumor_base_probability = cd_ASSASSINATION_RUMOR_PROBABILITY
+    l_rumor_text_id = Random_Select(Rnd, cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION1, cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION2)
+  Case gcl_STANDARD_DEED_STEAL
+    d_rumor_base_probability = cd_ASSASSINATION_RUMOR_PROBABILITY
+    l_rumor_text_id = Random_Select(Rnd, cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION1, cl_TEXT_RUMOR_CREATED_BY_ASSASSINATION2)
+  Case Else
+    Simulation_Warning "Illegal deed #" & l_criminal_deed & " given", "mstd_deed: Committed_Criminal_Deed"
+    Exit Function
+  End Select
+  
+  '-- possibly create rumor --
+  If Rnd < d_rumor_base_probability * d_rumor_probability_factor * i_significance_level Then
+    txt_target_name = Name_Of(gob_target_of_crime)
+    txt_rumor = Fill_Template_Text_List(Get_Text(l_rumor_text_id), txt_target_name.text, txt_target_name.text_german)
+    Create_Rumor_with_new_Text txt_rumor, gob_criminal, i_significance_level, True, True, l_module_date
+  End If
+  
+  '-- execute committing of deed --
+  If i_significance_level >= gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL Then
+    '# TO DO: create unique deed as duplicate of standard deed
+    '# TO DO: use increased prestige penalty
+    '# TO DO: store unique deed
+  Else 'use standard deeds for only locally significant deeds
+    If Committed_Deed(l_character_responsible, l_criminal_deed, txt, l_module_date) Then
+      Committed_Criminal_Deed = l_criminal_deed
+    End If
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Committed_Deed>
+'
+' in: <l_character> the character who has committed a deed
+'     <l_deed>      the deed the character has committed
+'     <txt_result>  reports any problems with granting this deed
+'
+'     the following are optional:
+'     <l_module_date> a certain module date may be given here
+'                     the default value is the current module date
+'
+' out: a Boolean value, TRUE if no error occured and the character is now marked as having committed the deed,
+'                       FALSE if an error occured
+'
+' purpose: make all necessary data storage when a character has committed a deed
+'
+' history:  20.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Committed_Deed(l_character As Long, l_deed As Long, txt_result As Text_List, Optional l_module_date As Long = 0) As Boolean
+On Local Error GoTo Committed_Deed_Err
+
+Dim rs_deed As DAO.Recordset
+Dim rs_standard_deed As DAO.Recordset
+Dim txt As Text_List
+Dim s_gamemaster_note As String
+Dim l_title_gained As Long
+
+  Committed_Deed = False 'default value
+  If l_module_date <= 0 Then
+    l_module_date = Current_Date
+  End If
+  
+  Set rs_deed = Sim_DB.OpenRecordset("SELECT tkey_deed.* FROM tkey_deed WHERE id_deed=" & l_deed & ";", dbOpenDynaset, dbSeeChanges)
+  If rs_deed.EOF Then
+    Simulation_Warning "Unknown deed #" & l_deed & " given", "mstd_deed: Committed_Deed"
+    Exit Function
+  End If
+  
+  If CBool(rs_deed!db_prototype) Then
+    Set rs_standard_deed = Sim_DB.OpenRecordset("SELECT * FROM trel_standard_deed WHERE (fi_deed)=" & l_deed & " AND (fi_character)=" & l_character & ";", dbOpenDynaset, dbSeeChanges)
+    If rs_standard_deed.EOF Then
+      rs_standard_deed.AddNew
+      rs_standard_deed!fi_character = l_character
+      rs_standard_deed!fi_deed = l_deed
+      rs_standard_deed!dl_times_committed = 1
+    Else
+      rs_standard_deed.Edit
+      rs_standard_deed!dl_times_committed = rs_standard_deed!dl_times_committed + 1
+    End If
+    rs_standard_deed!dl_date_committed = l_module_date
+    rs_standard_deed.Update
+    rs_standard_deed.Close
+    
+  Else 'a unique deed
+    If rs_deed!fi_character > 0 Then 'check if deed has already been given to someone else
+      '## TO DO: change this simulation warning to a *user error* and place in txt_result:
+      Simulation_Warning "Character #" & rs_deed!fi_character & " is already holding deed #" & l_deed & ", therefore deed could not be given to character #" & l_character & ".", "mstd_deed: Committed_Deed"
+      Exit Function
+    End If
+    rs_deed.Edit
+    rs_deed!fi_character = l_character
+    rs_deed!dl_date_committed = l_module_date
+    rs_deed.Update
+    rs_deed.Bookmark = rs_deed.LastUpdated
+    
+  End If
+  
+  '-- grant advantages of deed --
+  If rs_deed!fi_faith > 0 And rs_deed!dn_divine_grace_gained <> 0 Then
+    Give_Divine_Grace l_character, rs_deed!dn_divine_grace_gained, rs_deed!fi_faith
+  End If
+  If rs_deed!fi_title_gained > 0 Then
+    '## TO DO: Give_Title 'character receives a title
+    l_title_gained = rs_deed!fi_title_gained 'use variable to store because of curious behavior
+    If l_title_gained > 0 Then Entitle_Character l_character, l_title_gained, txt
+    If Not Is_Empty_Text_List(txt) Then
+      txt_result = Concat_Texts(txt_result, txt)
+    End If
+  End If
+  If rs_deed!dn_alignment_change <> 0 Then
+    '## TO DO: Alignment_Move
+  End If
+  If rs_deed!db_activate_gamemaster Then 'if gamemaster needs to be activated then add note
+    s_gamemaster_note = "Character #" & l_character & " has committed deed #" & l_deed & " on day #" & l_module_date & _
+                        ", which has the following special action note: " & vbCrLf & _
+                        rs_deed!dm_gamemaster_note
+    New_Gamemaster_Task s_gamemaster_note, gci_CREATION_ORIGIN_COURSE_OF_GAME, , l_module_date
+  End If
+  'rs_deed.Update
+  rs_deed.Close
+  
+  Committed_Deed = True 'data storage successfully completed
+
+Committed_Deed_Exit:
+  Exit Function
+
+Committed_Deed_Err:
+  Simulation_Warning Error, "mstd_deed: Committed_Deed", , , err.Number
+  Resume Committed_Deed_Exit
+
+End Function
+'*****************************************************************************
+' name: <Get_Characters_Deeds>
+'
+' in: <l_character>         a character
+'
+' out: a Game_Object_List value, containing the ids of the deeds
+'
+' purpose: collect all deeds which are 'hosted' by this character
+'
+' history:  21.04.1999 Alexis - created
+'           25.04.1999 Alexis - changed output type from Set_Of_Variants to Game_Object_List
+'
+'*****************************************************************************
+Public Function Get_Characters_Deeds(l_character As Long) As Game_Object_List
+On Local Error GoTo Get_Characters_Deeds_Err
+
+Dim rs As DAO.Recordset
+        
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_deed FROM trel_character_rewarding_deed WHERE (db_momentarily_forgotten=FALSE) AND fi_character=" & l_character, dbOpenSnapshot)
+  Do Until rs.EOF
+    Get_Characters_Deeds = Combine_GObject_List(Get_Characters_Deeds, Cvt_GObject_List(Cvt_Gobject(gci_DEED, rs!fi_deed)))
+    rs.MoveNext
+  Loop
+  rs.Close
+
+Get_Characters_Deeds_Exit:
+  Exit Function
+
+Get_Characters_Deeds_Err:
+  Simulation_Warning Error, "mstd_deed: Get_Characters_Deeds", , , err.Number
+  Resume Get_Characters_Deeds_Exit
+End Function
+
+Public Function Create_Deed() As Long
+
+End Function
+
+Public Sub Committed_Heroic_Deed(gob_hero As Game_Object, gob_enemy As Game_Object)
+
+End Sub
+
+Public Function Committed_Deed_Group(l_group As Long, l_deed As Long, txt_result As Text_List, Optional l_module_date As Long = 0)
+
+Dim gol As Game_Object_List
+Dim l As Long
+
+  gol = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group))
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If gol.member(l).type = gci_CHARACTER Then
+        Committed_Deed gol.member(l).id, l_deed, txt_result, l_module_date
+      End If
+    Next l
+  End If
+
+End Function
+

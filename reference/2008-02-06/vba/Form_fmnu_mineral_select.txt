@@ -1,0 +1,64 @@
+Attribute VB_Name = "Form_fmnu_mineral_select"
+Attribute VB_Base = "0{A4D7CB91-AC7F-439E-9B07-A0167CA1B6AF}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+'*****************************************************************************
+' name: <cmd_cancel_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  02.04.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_cancel_Click()
+On Local Error GoTo cmd_cancel_Click_Err
+
+  gl_Mineral_Selected = -1 'use -1 to communicate cancelling of operation
+  DoCmd.Close acForm, Me.name
+
+cmd_cancel_Click_Exit:
+  Exit Sub
+
+cmd_cancel_Click_Err:
+  Warning Error, "Form_fmnu_gob_new: cmd_cancel_Click"
+  Resume cmd_cancel_Click_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_ok_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  02.04.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_ok_Click()
+On Local Error GoTo cmd_ok_Click_Err
+
+  gl_Mineral_Selected = Nz(Me!cbo_mineral, 0)
+  gb_Mineral_Select_Use_Density = Nz(Me!chk_use_density.Value, False)
+  DoCmd.Close acForm, Me.name
+
+cmd_ok_Click_Exit:
+  Exit Sub
+
+cmd_ok_Click_Err:
+  Warning Error, "Form_fmnu_gob_new: cmd_ok_Click"
+  Resume cmd_ok_Click_Exit
+
+End Sub

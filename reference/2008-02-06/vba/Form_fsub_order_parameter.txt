@@ -1,0 +1,18 @@
+Attribute VB_Name = "Form_fsub_order_parameter"
+Attribute VB_Base = "0{FA2019EF-A07F-4422-9856-10CD74B0EDA8}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_edit_add_param_Click()
+  DoCmd.OpenForm "fdlg_order_additional_parameter", , , "id_order_additional_parameter='" & Me!cbo_fi_order_additional_parameter & "'"
+End Sub
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_parameters.Requery
+End Sub
+

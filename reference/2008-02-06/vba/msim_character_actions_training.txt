@@ -1,0 +1,1592 @@
+Attribute VB_Name = "msim_character_actions_training"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_character_actions_training
+'
+' PURPOSE: contains the routines for characters to train and instruct skills and whatever
+'
+' HISTORY: 21.06.1999 Alexis - created
+'          22.06.1999 Alexis - Check_Teachers_Reputation and other parts
+'          23.06.1999 Alexis - Get_Other_Training_Modifiers, Actual_Training
+'          24.06.1999 Alexis - learning of languages
+'          26.06.1999 Alexis - changed way of learning languages
+'          27.06.1999 Alexis - improved with details and report output
+'          28.06.1999 Alexis - debugging
+'          29.06.1999 Alexis - training of soldier units
+'          02.08.1999 Alexis - last details on training
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          09.08.2000 Alexis - created Calculate_GOBs_Pupil_Size
+'          10.08.2000 Alexis - debugged Check_Further_Conditions
+'          11.08.2000 Alexis - added dislike modifier for characters as pupils
+'          14.08.2000 Alexis - improved Train
+'          18.08.2000 Alexis - rewrote nearly every routine to change from gol_pupil to gob_pupil
+'          22.08.2000 Alexis - wrote Is_Training_Ineffective
+'          01.08.2001 Alexis - changed "debug=true" to "debug=false"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+#Const DEBUGGING_TRAINING = False
+Const cs_TRAINING_FILE = "U:\training.txt"
+
+'----------------------------- consts for Train and subs ----------------
+
+' general values
+Const cd_TRAINING_TIME_ORDER_MINIMUM = 1 'number of minimum days (that must be exceeded) so that training is meaningful
+Const cd_MINIMUM_SKILL_LEVEL_FOR_TEACHING = 2
+Const cb_GUILD_NEEDS_INHERENT_TUTORS_TO_TEACH = False
+Const cd_MINIMUM_BUILDING_CONDITION_TO_TEACH = 0.2
+Const cb_PREFER_LEARNING_LITERATE_THAN_FLUID_SPEAKING = True
+Const cd_DEFAULT_REPORT_ROUND_DIGITS = 2
+
+Const cd_MINIMUM_TRAINING_TIME = 20# / gcn_MINUTES_PER_DAY
+
+Const cd_NUMBER_OF_SOLDIERS_EQUIVALENT_TO_ONE_CHARACTER = 10    ' used to calculating teaching limit
+
+Const cd_MINIMUM_TIME_TRAINED_FOR_FULL_SUCCESS = 90# / 100
+Const cd_MINIMUM_TIME_TRAINED_FOR_HALF_SUCCESS = 50# / 100
+
+' consts used to determine ineffectiveness of training
+Const cd_MAXIMUM_LEARNING_TIME_THOUGH_NO_SUCCESS = 3     ' days learning, even if no success
+Const cd_MINIMUM_LEARNING_RATIO_BEIN_EFFECTIVE = 0.3     ' if learning rate drops below this value the training is maybe cut
+
+' consts for additional modifiers
+  Const cd_EXPONENT_BEING_APPLIED_TO_TEACHERS_ABLENESS = 1# / 2
+  Const cd_EXPONENT_REDUCING_TRAINING_POSSIBILITIES_BY_PUPILS_AMOUNT = -0.5
+  Const cd_MODIFIER_FOR_TRAINING_ALONE = 1# / 2
+  Const cd_MODIFIER_FOR_LEARNING_WITHOUT_LITERACY = 1# / 2
+  Const cd_MODIFIER_FOR_LEARNING_IN_BARRACKS = 1.2
+  Const cd_MODIFIER_FOR_SOLDIERS_DISLIKING_THEIR_TRAINER = 0.85   ' applied for each dislike level difference from 0
+  
+  Const cd_MODIFIER_FOR_CHARACTERS_DISLIKING_THEIR_TEACHER = 0.85   ' applied for each dislike level difference from 0
+
+' consts for knowing a language
+  Const cn_DIFFICULTY_FOR_LEARNING_A_LANGUAGE = 3#
+
+  Const cd_MODIFIER_FOR_LEARNING_LANGUAGES_WITHOUT_LINGUISTICS = 2# / 3
+
+  Const cn_DAYS_TO_LEARN_LANGUAGE_NON_FLUENT = 20 / cd_MODIFIER_FOR_LEARNING_LANGUAGES_WITHOUT_LINGUISTICS   ' those amounts of time are added together
+  Const cn_DAYS_TO_LEARN_LANGUAGE_FLUENT = 6 * gcn_DAYS_PER_MONTH / cd_MODIFIER_FOR_LEARNING_LANGUAGES_WITHOUT_LINGUISTICS
+  Const cn_DAYS_TO_LEARN_LANGUAGE_LITERATE = 6 * gcn_DAYS_PER_MONTH / cd_MODIFIER_FOR_LEARNING_LANGUAGES_WITHOUT_LINGUISTICS
+  
+  Const cn_MODIFIER_FOR_TEACHERS_SKILL_LEVEL_INFLUENCING_LEARNING_RATE = 0.75
+  
+  Const ci_LANGUAGE_KNOWLEDGE_NOT_AT_ALL = 0        ' these consts are no skill levels but just used as parameters for
+  Const ci_LANGUAGE_KNOWLEDGE_NOT_FLUENT = 1        '  Language_Skill_Level
+  Const ci_LANGUAGE_KNOWLEDGE_LITERATE = 2
+  Const ci_LANGUAGE_KNOWLEDGE_FLUENT = 3
+  Const ci_LANGUAGE_KNOWLEDGE_FLUENT_AND_LITERATE = 4
+  Const ci_MAXIMUM_LANGUAGE_KNOWLEDGE = 4
+
+' modifiers describing progress of learning in the report
+  Const cd_MODIFIER_FOR_LEARNING_DESCRIPTION_A_BIT = 0.7
+  Const cd_MODIFIER_FOR_LEARNING_DESCRIPTION_A_LOT = 1.2
+'----------------------------- consts for Train and subs - end ----------
+'----------------------------- consts for texts -------------------------
+             ' if a description of the templates contains a preceding #, then it has to be numeric in every case
+Const cl_TEXT_NOT_EVEN_ONE_PUPIL = 3000
+Const cl_TEXT_THERE_WERE_ONLY_WRONG_GOB_TYPES_AS_PUPILS = 3001
+Const cl_TEXT_NOT_POSSIBLE_THAT_SALARY_IS_NEGATIVE = 3002
+Const cl_TEXT_SALARY_IS_TOO_HIGH = 3003
+Const cl_TEXT_TEACHER_IS_NOT_GOOD_ENOUGH_TOO_TEACH = 3004                                 ' name of teaching gob
+Const cl_TEXT_GUILD_CANT_TEACH_THAT_LANGUAGE = 3005
+Const cl_TEXT_BUILDING_IS_NO_GUILD = 3006
+Const cl_TEXT_THOSE_CHARACTERS_ARE_NOT_THE_CORRECT_CHARACTER_CLASS = 3007                 ' list of names, # of characters
+Const cl_TEXT_LANGUAGES_CAN_ONLY_BE_LEARNED_WITH_A_TEACHER = 3008
+Const cl_TEXT_THOSE_CHARACTERS_CANT_TEACH_THEMSELVES = 3009                               ' list of names, # of characters
+Const cl_TEXT_TEACHER_IS_NOT_GOOD_ENOUGH_TO_TEACH = 3010                                  ' name of teacher, # of pupils
+Const cl_TEXT_GUILD_HAS_TOO_BAD_CONDITION_TO_TEACH = 3011
+Const cl_TEXT_GUILD_IS_NEITHER_INHABITED_NOR_IS_THE_KNOWLEDGE_WRITTEN = 3012
+Const cl_TEXT_THOSE_PUPILS_CANT_READ_THE_KNOWLEDGE = 3013                                 ' list of names, # of characters
+Const cl_TEXT_PUPIL_HAS_NOT_ENOUGH_MONEY_FOR_TRAINING = 3014                              ' name, new training time
+Const cl_TEXT_PUPIL_DOES_NOT_TRAIN_AT_ALL = 3015                                          ' name
+
+Const cl_TEXT_CHARACTER_SUCCEEDED_IN_LEARNING_LANGUAGE = 3016                             ' name
+Const cl_TEXT_CHARACTER_DID_NOT_SUCCEED_IN_LEARNING_LANGUAGE = 3017                       ' name
+Const cl_TEXT_CHARACTERS_PROGRESS_IN_LEARNING_THE_SKILL = 3018                            ' name, progress description
+Const cl_TEXT_THIS_CHARACTERS_WERE_AT_A_WRONG_LOCATION = 3019                             ' list of names, # of characters
+Const cl_TEXT_TOO_LESS_TIME_TO_TRAIN = 3020
+Const cl_TEXT_START_TEACHING_SELF = 3021                                                  ' list of names, # of characters, skill
+Const cl_TEXT_START_LEARNING = 3022                                                       ' list of names, # of characters, skill, name of teacher
+Const cl_TEXT_TRAINER_CANT_TEACH_SKILL = 3023                                             ' teacher, skill
+Const cl_TEXT_CLOSING_SENTENCE1 = 3024                                                    ' good/medium/bad
+Const cl_TEXT_CLOSING_SENTENCE2 = 3025
+Const cl_TEXT_TRAINING_INEFFECTIVE1 = 3031                 ' name, skill, time elapsed, date
+Const cl_TEXT_TRAINING_INEFFECTIVE2 = 3032
+Const cl_TEXT_TRAINING_ONLY_WITH_SKILL_OR_LANGUAGE1 = 3033
+Const cl_TEXT_TRAINING_ONLY_WITH_SKILL_OR_LANGUAGE2 = 3034
+Const cl_TEXT_LEARNING_LEADING_SENTENCE = 3035                          ' date, name (and teacher), "skill"
+Const cl_TEXT_TRAINING_TOO_SHORT = 3036                                 ' name, personal pronoun
+Const cl_TEXT_TRAINING_TOO_SHORT_GROUP = 3037                           ' name
+'-- texts below this line are not written yet
+'-- free text ids: 3035-3099
+'----------------------------- consts for texts - end -------------------
+
+'*****************************************************************************
+' name: <Check_Further_Conditions>
+'
+' in: <l_report>                  the report
+'     <gob_teacher>               the teacher/guild
+'     <gob_pupil>                 the pupil
+'     <gol_pupils>                RESULT : the pupils who may learn
+'     <gob_skill>                 the skill to be trained
+'     <d_days>                    the time available
+'     <d_salary>                  the salary to be payed
+'     <d_maximum_salary>          a maximum value the pupils are willing to pay for learning
+'
+' out: a Boolean value, set to TRUE if everything is ok
+'
+' purpose: does some further checks whether everything is ok
+'
+' history:  22.06.1999 Alexis - created
+'           28.06.1999 Alexis - debugging
+'           29.06.1999 Alexis - soldier unit gobs are no longer removed from the pupils gol
+'           10.08.2000 Alexis - debugged
+'           18.08.2000 Alexis - rewrote from gol to gob
+'           21.12.2000 Alexis - now function cancels learning, if gob_skill is not skill or language
+'                             - added print of leading sentence
+'
+'*****************************************************************************
+Private Function Check_Further_Conditions(l_report As Long, gob_teacher As Game_Object, gob_pupil As Game_Object, gob_skill As Game_Object, gol_pupils As Game_Object_List, d_days As Double, d_salary As Double, d_maximum_salary As Double) As Boolean
+On Local Error GoTo Check_Further_Conditions_Err
+
+Dim rs As DAO.Recordset
+Dim i As Integer
+Dim nl_pupil As Name_List
+Dim gob As Game_Object
+Dim txt_name As Text_List
+Dim txt_pupil As Text_List
+Dim gob_location As Game_Object
+
+  ' ***** create leading sentence
+    ' name of pupil (and teacher)
+    txt_pupil = Name_Of(gob_pupil)
+    If gob_teacher.type = gci_CHARACTER Then
+      txt_pupil = Concat_Texts(Concat_Texts(txt_pupil, Cvt_Text_List(" from ", " von ")), Name_Of(gob_teacher))
+    ElseIf gob_teacher.type = gci_BUILDING Then
+      txt_pupil = Concat_Texts(Concat_Texts(txt_pupil, Cvt_Text_List(" in ", " in ")), Name_Of(gob_teacher))
+    End If
+    ' get skill or "thing"
+    If gob_skill.type = gci_SKILL Then
+      txt_name = Concat_Texts(Cvt_Text_List("the skill of ", "die Fertigkeit "), Name_Of(gob_skill))
+    ElseIf gob_skill.type = gci_LANGUAGE Then
+      txt_name = Concat_Texts(Cvt_Text_List("the language ", "die Sprache "), Name_Of(gob_skill))
+    Else
+      txt_name = Cvt_Text_List(QDLookup("ds_game_object_name", "tfix_game_object", "id_game_object=" & gob_skill.type, "thing"), _
+                               QDLookup("ds_game_object_name_german", "tfix_game_object", "id_game_object=" & gob_skill.type, "Sache"))
+      txt_name = Cvt_Text_List(Indefinite_Article(gcs_ENGLISH, gci_GENDER_NEUTER, gci_CASE_ACCUSATIVE) & " " & txt_name.text, _
+                               Indefinite_Article(gcs_GERMAN, QDLookup("fi_name_gender_german", "tfix_game_object", "id_game_object=" & gob_skill.type, 1), gci_CASE_ACCUSATIVE) & " " & txt_name.text_german)
+    End If
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_LEARNING_LEADING_SENTENCE), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_pupil.text, txt_name.text), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_pupil.text_german, txt_name.text_german))
+  
+  ' set initial values
+
+  Check_Further_Conditions = False
+  
+  If Not GOB_Exists(gob_pupil) Then
+    Add_Text_to_Report l_report, Get_Text(cl_TEXT_NOT_EVEN_ONE_PUPIL)
+    Exit Function
+  Else
+    txt_pupil = Name_Of(gob_pupil)
+  End If
+  If gob_teacher.type <> gci_NO_GAME_OBJECT Then txt_name = Name_Of(gob_teacher)
+  If d_days <= cd_MINIMUM_TRAINING_TIME Then
+    Add_Text_to_Report l_report, Get_Text(cl_TEXT_TOO_LESS_TIME_TO_TRAIN)
+    Exit Function
+  End If
+  gol_pupils = Cvt_GObject_to_Person_List(gob_pupil)
+
+  Dim gob_teacher_location As Game_Object
+  Dim gob_pupil_location As Game_Object
+  
+  ' check whether the pupils are all at the teachers location
+  If gob_teacher.type <> gci_NO_GAME_OBJECT Then
+    gob_teacher_location = Physical_Location_Of(gob_teacher)
+    gob_pupil_location = Physical_Location_Of(gob_pupil)
+    If Not Is_Same_GObject(gob_pupil_location, gob_teacher_location) Then
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_THIS_CHARACTERS_WERE_AT_A_WRONG_LOCATION), Array(txt_pupil.text), Array(txt_pupil.text_german))
+      Exit Function
+    ElseIf gob_pupil_location.type = gci_AREA Then
+      If Not Is_Same_Subarea_Location(Subarea_Location_In(gob_pupil_location), Subarea_Location_In(gob_teacher_location)) Then
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_THIS_CHARACTERS_WERE_AT_A_WRONG_LOCATION), Array(txt_pupil.text), Array(txt_pupil.text_german))
+        Exit Function
+      End If
+    End If
+  End If
+  
+  ' check whether character wants to teach himself
+  If (gob_teacher.type <> gci_NO_GAME_OBJECT) And GObject_inside_GObject_List(gob_teacher, gol_pupils) Then
+    If GObject_List_Person_Count(gol_pupils) > 1 Then      ' there are other pupils
+      Remove_GOB_from_GOL gol_pupils, gob_teacher
+    Else                                                  ' this is the correct expression for teaching self
+      gob_teacher = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+    End If
+  End If
+  
+  ' check for negative salary
+  If (gob_teacher.type <> gci_NO_GAME_OBJECT) And (d_salary < 0) Then
+    Add_Text_to_Report l_report, Get_Text(cl_TEXT_NOT_POSSIBLE_THAT_SALARY_IS_NEGATIVE)
+    d_salary = 0
+  ElseIf gob_teacher.type = gci_NO_GAME_OBJECT Then
+    d_salary = 0
+  End If
+  ' check whether d_salary is too high
+  If (d_salary > d_maximum_salary) And (d_maximum_salary >= 0) Then
+    Add_Text_to_Report l_report, Get_Text(cl_TEXT_SALARY_IS_TOO_HIGH)
+    Exit Function
+  End If
+
+  ' check if they want to teach something strange (NOT a skill or language)
+  If Not Value_In_Set(gob_skill.type, gci_SKILL, gci_LANGUAGE) Then
+    ' add text
+    Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_TRAINING_ONLY_WITH_SKILL_OR_LANGUAGE1, cl_TEXT_TRAINING_ONLY_WITH_SKILL_OR_LANGUAGE2))
+    Exit Function
+  End If
+  
+  ' check for special things to be checked at guilds
+  If gob_teacher.type = gci_BUILDING Then
+    ' check for correct character classes
+    Set rs = Sim_DB.OpenRecordset("SELECT trel_building_type_as_guild.fi_character_class FROM tkey_building INNER JOIN trel_building_type_as_guild ON tkey_building.fi_building_type = trel_building_type_as_guild.fi_building_type " & _
+                                  "WHERE (((tkey_building.id_building)=" & gob_teacher.id & "));", dbOpenSnapshot)
+    If rs.EOF Then
+      Add_Text_to_Report l_report, Get_Text(cl_TEXT_BUILDING_IS_NO_GUILD)
+      rs.Close                    ' building is no guild
+      Exit Function
+    Else
+      i = LBound(gol_pupils.member) ' sort out those who haven't the correct character class
+      nl_pupil = Empty_Name_List
+      Do Until (i > UBound(gol_pupils.member)) Or (Not gol_pupils.non_empty)
+        rs.FindFirst "fi_character_class=" & Null_to_Zero(QDLookup("fi_character_class", "tkey_character", "id_character=" & gol_pupils.member(i).id))
+        If rs.NoMatch Then
+          gob = gol_pupils.member(i)
+          Add_Name_To_List nl_pupil, Name_Of(gob)
+          Remove_GOB_from_GOL gol_pupils, gob
+        Else
+          i = i + 1
+        End If
+      Loop
+      ' do and print consequences
+      If nl_pupil.non_empty Then
+          Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_THOSE_CHARACTERS_ARE_NOT_THE_CORRECT_CHARACTER_CLASS), Array(Name_List_Output(nl_pupil, gcs_ENGLISH), Name_List_Count(nl_pupil)), Array(Name_List_Output(nl_pupil, gcs_GERMAN), Name_List_Count(nl_pupil)))
+      End If
+      If Not gol_pupils.non_empty Then rs.Close: Exit Function
+    End If
+    rs.Close
+    ' check for compatibility of skill and guild
+    If gob_skill.type = gci_SKILL Then    ' skill
+      If Get_Guilds_Skill_Level(gob_teacher.id, gob_skill.id) < cd_MINIMUM_SKILL_LEVEL_FOR_TEACHING Then
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_TEACHER_IS_NOT_GOOD_ENOUGH_TOO_TEACH), txt_name.text, txt_name.text_german)
+        Exit Function
+      End If
+    Else                                  ' language
+      If ci_MAXIMUM_LANGUAGE_KNOWLEDGE < cd_MINIMUM_SKILL_LEVEL_FOR_TEACHING Then Exit Function
+      ' check whether this specific language can be taught here
+      If Not GObject_inside_GObject_List(gob_skill, Languages_At_Location(gob_teacher)) Then
+        Add_Text_to_Report l_report, Get_Text(cl_TEXT_GUILD_CANT_TEACH_THAT_LANGUAGE)
+        Exit Function
+      End If
+    End If
+  End If
+
+  ' check for correct gob-type of teacher
+  If gob_skill.type = gci_LANGUAGE Then
+    ' languages can only be achieved with a teacher
+    If Not Value_In_Set(gob_teacher.type, gci_CHARACTER, gci_BUILDING) Then
+      Add_Text_to_Report l_report, Get_Text(cl_TEXT_LANGUAGES_CAN_ONLY_BE_LEARNED_WITH_A_TEACHER)
+      Exit Function
+    End If
+    ' soldiers can't learn a language
+    i = LBound(gol_pupils.member)
+    Do Until (i > UBound(gol_pupils.member)) Or (Not gol_pupils.non_empty)
+      If gol_pupils.member(i).type = gci_SOLDIER_UNIT Then    ' sort out soldiers, too
+        gob = gol_pupils.member(i)
+        Remove_GOB_from_GOL gol_pupils, gob
+      Else
+        i = i + 1
+      End If
+    Loop
+  Else
+    ' this is a train-self, so sort out everyone who did not already acquired the skill
+    If (gob_teacher.type = gci_NO_GAME_OBJECT) And (gol_pupils.non_empty) Then
+      i = LBound(gol_pupils.member)
+      nl_pupil = Empty_Name_List
+      Do Until (i > UBound(gol_pupils.member)) Or (Not gol_pupils.non_empty) ' sort out those who can't teach themselves
+        If gol_pupils.member(i).type = gci_SOLDIER_UNIT Then    ' sort out soldiers, too
+          gob = gol_pupils.member(i)
+          Add_Name_To_List nl_pupil, Name_Of(gob)
+          Remove_GOB_from_GOL gol_pupils, gob
+        ElseIf Skill_Learning_Curve(Get_Characters_Exp_Points(gol_pupils.member(i).id, gob_skill.id, True)) < gcn_NOVICE_SKILL_LEVEL Then
+          gob = gol_pupils.member(i)
+          Add_Name_To_List nl_pupil, Name_Of(gob)
+          Remove_GOB_from_GOL gol_pupils, gob
+        Else
+          i = i + 1
+        End If
+        If (Not gol_pupils.non_empty) Then Exit Do
+      Loop
+      ' do and print consequences
+      If nl_pupil.non_empty Then
+          Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_THOSE_CHARACTERS_CANT_TEACH_THEMSELVES), _
+                                             Array(Name_List_Output(nl_pupil, gcs_ENGLISH), Name_List_Count(nl_pupil)), _
+                                             Array(Name_List_Output(nl_pupil, gcs_GERMAN), Name_List_Count(nl_pupil)))
+      End If
+      If Not gol_pupils.non_empty Then Exit Function
+    End If
+  End If
+  
+  Check_Further_Conditions = True
+
+Check_Further_Conditions_Exit:
+  Exit Function
+
+Check_Further_Conditions_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Check_Further_Conditions", , , err.Number
+  Resume Check_Further_Conditions_Exit
+End Function
+'*****************************************************************************
+' name: <Language_Skill_Level>
+'
+' in: <i_language_level>    a const of ci_LANGUAGE_KNOWLEDGE_*
+'
+' out: a Double value, which can be used as real skill level (for exp points)
+'
+' purpose: calc sort of skill level for language knowledge
+'
+' history:  24.06.1999 Alexis - created
+'           26.06.1999 Alexis - changed way of learning languages
+'
+'*****************************************************************************
+Private Function Language_Skill_Level(ByVal i_language_level As Integer) As Double
+On Local Error GoTo Language_Skill_Level_Err
+
+  Dim d_time As Double
+
+  Select Case i_language_level
+    Case ci_LANGUAGE_KNOWLEDGE_NOT_FLUENT
+      d_time = cn_DAYS_TO_LEARN_LANGUAGE_NON_FLUENT
+    Case ci_LANGUAGE_KNOWLEDGE_FLUENT
+      d_time = cn_DAYS_TO_LEARN_LANGUAGE_NON_FLUENT + cn_DAYS_TO_LEARN_LANGUAGE_FLUENT
+    Case ci_LANGUAGE_KNOWLEDGE_LITERATE
+      d_time = cn_DAYS_TO_LEARN_LANGUAGE_NON_FLUENT + cn_DAYS_TO_LEARN_LANGUAGE_LITERATE
+    Case Is >= ci_LANGUAGE_KNOWLEDGE_FLUENT_AND_LITERATE
+      d_time = cn_DAYS_TO_LEARN_LANGUAGE_NON_FLUENT + cn_DAYS_TO_LEARN_LANGUAGE_LITERATE + cn_DAYS_TO_LEARN_LANGUAGE_FLUENT
+    Case Else
+      d_time = 0
+  End Select
+
+  Language_Skill_Level = Skill_Learning_Curve(d_time * cn_DIFFICULTY_FOR_LEARNING_A_LANGUAGE, True)
+
+Language_Skill_Level_Exit:
+  Exit Function
+
+Language_Skill_Level_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Language_Skill_Level", , , err.Number
+  Resume Language_Skill_Level_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Guilds_Skill_Level>
+'
+' in: <l_building>  a building id
+'     <l_skill>     a skill id
+'
+' out: a Double value, from 0 to 6+ scala
+'
+' purpose:  returns the skill level, which can be taught by a guild
+'
+' history:  22.06.1999 Alexis - created
+'           23.06.1999 Alexis - debugged
+'
+'*****************************************************************************
+Private Function Get_Guilds_Skill_Level(l_building As Long, ByVal l_skill As Long) As Double
+On Local Error GoTo Get_Guilds_Skill_Level_Err
+
+  Get_Guilds_Skill_Level = Null_to_Zero(QDLookup("dn_skill_level", "trel_building_x_skill", IIf(cb_GUILD_NEEDS_INHERENT_TUTORS_TO_TEACH, "db_inherent_tutors AND ", "") & "fi_building=" & l_building & " AND fi_skill=" & l_skill))
+  
+Get_Guilds_Skill_Level_Exit:
+  Exit Function
+
+Get_Guilds_Skill_Level_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Get_Guilds_Skill_Level", , , err.Number
+  Resume Get_Guilds_Skill_Level_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Characters_Exp_Points>
+'
+' in: <l_character>     a character
+'     <l_skill>         a skill
+'
+'     the following are optional:
+'     <b_include_momentarily_forgotten> if set to TRUE then only exp points will be regarded
+'
+' out: a Double value, from 0 to open-ended
+'
+' purpose: returns the amount of skill exp. points already collected by this character
+'
+' history:  22.06.1999 Alexis - created
+'
+'*****************************************************************************
+Private Function Get_Characters_Exp_Points(l_character As Long, l_skill As Long, Optional b_include_momentarily_forgotten As Boolean = False) As Double
+On Local Error GoTo Get_Characters_Exp_Points_Err
+  
+  Get_Characters_Exp_Points = Null_to_Zero(QDLookup("dd_experience_points", "trel_character_x_skill", IIf(Not b_include_momentarily_forgotten, "(NOT db_momentarily_forgotten) AND ", "") & "fi_character=" & l_character & " AND fi_skill=" & l_skill))
+
+Get_Characters_Exp_Points_Exit:
+  Exit Function
+
+Get_Characters_Exp_Points_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Get_Characters_Exp_Points", , , err.Number
+  Resume Get_Characters_Exp_Points_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Characters_Language_Level>
+'
+' in: <l_character>
+'     <l_language>
+'
+'     the following are optional:
+'     <b_include_momentarily_forgotten> if set to TRUE then only exp points will be regarded
+'
+' out: a Integer value, refer to ci_LANGUAGE_KNOWLEDGE_*
+'
+' purpose: checks how good a character can speak/write a language. to make it an skill value use
+'          Language_Skill_Level
+'
+' history:  22.06.1999 Alexis - created
+'           26.06.1999 Alexis - changed way of learning languages
+'
+'*****************************************************************************
+Private Function Get_Characters_Language_Level(l_character As Long, l_language As Long, Optional b_include_momentarily_forgotten As Boolean = False) As Integer
+On Local Error GoTo Get_Characters_Language_Level_Err
+
+  Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_language WHERE fi_character=" & l_character & " AND fi_language=" & l_language, dbOpenSnapshot)
+  If Not rs.EOF Then
+    If (Not b_include_momentarily_forgotten) And CBool(rs!db_momentarily_forgotten) Then
+      Get_Characters_Language_Level = ci_LANGUAGE_KNOWLEDGE_NOT_AT_ALL
+    ElseIf Not (CBool(rs!db_fluent) Or CBool(rs!db_literate)) Then
+      Get_Characters_Language_Level = ci_LANGUAGE_KNOWLEDGE_NOT_FLUENT
+    ElseIf (Not CBool(rs!db_fluent)) And CBool(rs!db_literate) Then
+      Get_Characters_Language_Level = ci_LANGUAGE_KNOWLEDGE_LITERATE
+    ElseIf CBool(rs!db_fluent) And (Not CBool(rs!db_literate)) Then
+      Get_Characters_Language_Level = ci_LANGUAGE_KNOWLEDGE_FLUENT
+    Else
+      Get_Characters_Language_Level = ci_LANGUAGE_KNOWLEDGE_FLUENT_AND_LITERATE
+    End If
+  Else
+    Get_Characters_Language_Level = ci_LANGUAGE_KNOWLEDGE_NOT_AT_ALL
+  End If
+  rs.Close
+
+Get_Characters_Language_Level_Exit:
+  Exit Function
+
+Get_Characters_Language_Level_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Get_Characters_Language_Level", , , err.Number
+  Resume Get_Characters_Language_Level_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Teachers_Reputation>
+'
+' in: <l_report_id>   please put text in here
+'     <gob_teacher>   the teaching gob
+'     <gol_pupils>    the pupils
+'     <gob_skill>     the skill to be teached
+'
+'     the following are optional:
+'     <d_teachers_skill> RETURNS the teachers skill level
+'
+' out: a Boolean value, set to FALSE if (purpose) is not given
+'
+' purpose: checks whether the teacher is qualified to teach at least one of the pupil
+'
+' history:  22.06.1999 Alexis - created
+'           28.06.1999 Alexis - debugging
+'
+'*****************************************************************************
+Private Function Check_Teachers_Reputation(l_report_id As Long, gob_teacher As Game_Object, gol_pupils As Game_Object_List, gob_skill As Game_Object, Optional ByRef d_teachers_skill As Double) As Boolean
+On Local Error GoTo Check_Teachers_Reputation_Err
+
+  Dim rs As DAO.Recordset
+  
+  Dim d_pupils_skill As Double
+  Dim i As Integer
+  
+  Dim gob_location As Game_Object
+
+  ' set initial values
+
+  Check_Teachers_Reputation = (gob_teacher.type = gci_NO_GAME_OBJECT)
+  If gob_teacher.type = gci_NO_GAME_OBJECT Then Exit Function   ' case of teaching self is already handled
+  d_teachers_skill = 0
+  d_pupils_skill = 0
+  
+  ' check teachers knowledge
+    ' check for learning language
+    If gob_skill.type = gci_LANGUAGE Then
+      Select Case gob_teacher.type      ' check whether he can teach it
+        Case gci_CHARACTER
+          d_teachers_skill = Get_Characters_Language_Level(gob_teacher.id, gob_skill.id)
+        Case gci_BUILDING
+          d_teachers_skill = ci_MAXIMUM_LANGUAGE_KNOWLEDGE
+      End Select
+    Else
+    ' check for learning/acquiring skill
+      Select Case gob_teacher.type
+        Case gci_CHARACTER
+          d_teachers_skill = Skill_Learning_Curve(Get_Characters_Exp_Points(gob_teacher.id, gob_skill.id))
+        Case gci_BUILDING
+          d_teachers_skill = Get_Guilds_Skill_Level(gob_teacher.id, gob_skill.id)
+      End Select
+    End If
+  
+  Dim v_pupil_skill As Variant
+  Dim txt_report As Text_List
+  
+  ' get lowest pupils skill level
+  v_pupil_skill = Null
+  i = LBound(gol_pupils.member)
+  Do Until (i >= UBound(gol_pupils.member)) Or (Not gol_pupils.non_empty)
+    If gol_pupils.member(i).type = gci_CHARACTER Then   ' check for characters
+      If gob_skill.type = gci_SKILL Then
+        d_pupils_skill = Skill_Learning_Curve(Get_Characters_Exp_Points(gol_pupils.member(i).id, gob_skill.id, True))
+      ElseIf gob_skill.type = gci_LANGUAGE Then
+        d_pupils_skill = Get_Characters_Language_Level(gol_pupils.member(i).id, gob_skill.id, True)
+      End If
+      If IsNull(v_pupil_skill) Then v_pupil_skill = d_pupils_skill Else v_pupil_skill = Minimum(v_pupil_skill, d_pupils_skill)
+      i = i + 1
+    ElseIf gol_pupils.member(i).type = gci_SOLDIER_UNIT Then
+      ' check for teacher reputation for soldier units
+      If Not Check_Drill_Instructors_Reputation(txt_report, gob_teacher, gol_pupils.member(i).id) Then
+        Add_Text_to_Report l_report_id, txt_report
+        gob_location = gol_pupils.member(i)
+        Remove_GOB_from_GOL gol_pupils, gob_location
+      Else
+        i = i + 1
+      End If
+    End If
+  Loop
+  d_pupils_skill = Null_to_Zero(v_pupil_skill)
+  
+  ' check whether there are still pupils
+  If Not gol_pupils.non_empty Then Exit Function
+  ' return successfull if there are no characters, but still soldiers
+  If IsNull(v_pupil_skill) Then Check_Teachers_Reputation = True: Exit Function
+  
+  Dim txt_name As Text_List
+  Dim i_pupils As Integer
+  
+  If d_teachers_skill <= d_pupils_skill Then
+    txt_name = Name_Of(gob_teacher)
+    i_pupils = GObject_List_Person_Count(gol_pupils)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TEACHER_IS_NOT_GOOD_ENOUGH_TO_TEACH), Array(txt_name.text, i_pupils), Array(txt_name.text_german, i_pupils))
+  End If
+  
+  ' return values
+  Check_Teachers_Reputation = (d_teachers_skill > d_pupils_skill)
+  If gob_skill.type = gci_LANGUAGE Then d_teachers_skill = Language_Skill_Level(d_teachers_skill)
+
+Check_Teachers_Reputation_Exit:
+  Exit Function
+
+Check_Teachers_Reputation_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Check_Teachers_Reputation", , , err.Number
+  Resume Check_Teachers_Reputation_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Modifier_From_Attributes>
+'
+' in: <gob>         a character or a soldier unit
+'     <l_skill>     a skill id
+'
+' out: a Double value, which is used as a modifier
+'
+' purpose: gets a modifier which can be applied to the learning time for learning a skill
+'
+' history:  23.06.1999 Alexis - created
+'           26.06.1999 Alexis - extended to solder units
+'           28.06.1999 Alexis - debugging
+'
+'*****************************************************************************
+Private Function Get_Modifier_From_Attributes(gob As Game_Object, l_skill As Long) As Double
+On Local Error GoTo Get_Modifier_From_Attributes_Err
+
+  Dim rs As DAO.Recordset
+  
+  Dim rs_gob As DAO.Recordset
+  Dim i As Integer
+  
+  ' set initial values
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tfix_skill WHERE id_skill=" & l_skill, dbOpenSnapshot)
+  If rs.EOF Then rs.Close: Exit Function
+  Get_Modifier_From_Attributes = 1
+
+  If (gob.type = gci_CHARACTER) Then
+    Set rs_gob = Sim_DB.OpenRecordset("SELECT tkey_character.dn_size, tkey_character.dn_charisma, tkey_character.dn_intelligence, tkey_character.dn_supernaturalism, tkey_character.dn_willpower, tkey_character.dn_morality, tkey_character.dn_consistency, tkey_character.dn_agility, tkey_character.dn_beauty, tkey_character.dn_constitution, tkey_character.dn_quickness, tkey_character.dn_strength, tkey_character.dn_perception " & _
+                                  "FROM tkey_character WHERE (((tkey_character.id_character)=" & gob.id & "));", dbOpenSnapshot)
+  ElseIf (gob.type = gci_SOLDIER_UNIT) Then
+    Set rs_gob = Sim_DB.OpenRecordset("SELECT tkey_race.dn_size, tkey_race.dn_charisma, tkey_race.dn_intelligence, tkey_race.dn_supernaturalism, tkey_race.dn_willpower, tkey_race.dn_morality, tkey_race.dn_consistency, tkey_race.dn_agility, tkey_race.dn_beauty, tkey_race.dn_constitution, tkey_race.dn_quickness, tkey_race.dn_strength, tkey_race.dn_perception " & _
+                                  "FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race " & _
+                                  "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob.id & "));", dbOpenSnapshot)
+  Else
+    rs.Close: Exit Function
+  End If
+  
+  If Not rs_gob.EOF Then
+    ' modify learning rate also with teachers attributes
+    For i = 0 To rs_gob.Fields.count - 1
+      Get_Modifier_From_Attributes = Get_Modifier_From_Attributes * (Attribute_Effect_Factor(rs_gob.Fields(i).Value) ^ rs(rs_gob.Fields(i).name & "_factor_exponent"))
+    Next
+  Else
+    Simulation_Warning "No data for " & Print_GOB(gob) & "", "msim_character_actions_training: Get_Other_Training_Modifiers"
+  End If
+  
+  rs_gob.Close
+  rs.Close
+
+Get_Modifier_From_Attributes_Exit:
+  Exit Function
+
+Get_Modifier_From_Attributes_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Get_Modifier_From_Attributes", , , err.Number
+  Resume Get_Modifier_From_Attributes_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Linguistics_Skill_Modifier>
+'
+' in: <v_linguistic_skill>      a skill value. May be Null
+'
+' out: a Double value, being at least cd_MODIFIER_FOR_LEARNING_LANGUAGES_WITHOUT_LINGUISTICS
+'
+' purpose: calc a value being at least cd_MODIFIER_FOR_LEARNING_LANGUAGES_WITHOUT_LINGUISTICS and better
+'          for skill levels above 0 (and Null). For skill level of 3 a value of 1 is returned
+'
+' history:  26.06.1999 Alexis - created
+'
+'*****************************************************************************
+Private Function Get_Linguistics_Skill_Modifier(v_linguistic_skill As Variant) As Double
+On Local Error GoTo Get_Linguistics_Skill_Modifier_Err
+
+  If IsNull(v_linguistic_skill) Then
+    Get_Linguistics_Skill_Modifier = cd_MODIFIER_FOR_LEARNING_LANGUAGES_WITHOUT_LINGUISTICS
+  ElseIf IsNumeric(v_linguistic_skill) Then
+    ' calc a function, which has cd_MODIFIER_FOR_LEARNING_LANGUAGES_WITHOUT_LINGUISTICS at 0, is exponential and 1 at gci_MEDIUM_ATTRIBUTE...
+    Get_Linguistics_Skill_Modifier = Attribute_Exp_Effect_Factor(Exp(Log(cd_MODIFIER_FOR_LEARNING_LANGUAGES_WITHOUT_LINGUISTICS) / (-gci_MEDIUM_ATTRIBUTE)), v_linguistic_skill)
+  Else
+    Simulation_Warning "Wrong argument", "msim_character_actions_training: Get_Linguistics_Skill_Modifier"
+  End If
+
+Get_Linguistics_Skill_Modifier_Exit:
+  Exit Function
+
+Get_Linguistics_Skill_Modifier_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Get_Linguistics_Skill_Modifier", , , err.Number
+  Resume Get_Linguistics_Skill_Modifier_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Other_Training_Modifiers>
+'
+' in: <l_report_id>     please put report in here
+'     <gob_teacher>     the teaching gob
+'     <gol_pupils>      the pupils
+'     <gob_skill>       the skill to be learned
+'
+'     the following are optional:
+'     <b_critical_error_found> returns TRUE if an error was found
+'
+' out: a Double value, used as a modifier to the learning rate
+'
+' purpose: regard a lot of modifiers, most of them applied from the teachers values
+'
+' history:  22.06.1999 Alexis - created
+'           23.06.1999 Alexis - improved
+'           27.06.1999 Alexis - inserted additional modifiers
+'           28.06.1999 Alexis - debugging
+'
+'*****************************************************************************
+Private Function Get_Other_Training_Modifiers(l_report_id As Long, gob_teacher As Game_Object, gol_pupils As Game_Object_List, gob_skill As Game_Object, Optional ByRef b_critical_error_found As Boolean = False) As Double
+On Local Error GoTo Get_Other_Training_Modifiers_Err
+
+  Dim rs As DAO.Recordset
+  Dim rs_teacher As DAO.Recordset
+
+  Dim l_skill As Long
+  Dim i As Integer
+
+  Dim gob_location As Game_Object
+
+  ' set initial values
+  Get_Other_Training_Modifiers = 1
+
+  l_skill = IIf(gob_skill.type = gci_SKILL, gob_skill.id, gci_SKILL_LINGUISTICS)
+
+  ' get data for skill
+  Set rs = Sim_DB.OpenRecordset("SELECT db_literacy_needed,db_weapon_skill,db_ignore_physical_handicap,* FROM tfix_skill WHERE id_skill=" & l_skill, dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "No data for skill #" & l_skill & "", "msim_character_actions_training: Get_Other_Training_Modifiers"
+  End If
+  
+  ' general modifier for skill
+  If gob_skill.type = gci_SKILL Then
+    Get_Other_Training_Modifiers = Get_Other_Training_Modifiers / rs!dn_difficulty
+    ' modifier for literacy needed
+    If (rs!db_literacy_needed) Then
+      If Is_Proper_Game_Object(gob_teacher, False) Then
+        gob_location = Location_Of_Until(gob_teacher, gci_BUILDING, gci_HABITATION)
+      Else
+        gob_location = Empty_Game_Object()
+      End If
+      If Not Value_In_Set(gob_location.type, gci_BUILDING, gci_HABITATION) Then Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * cd_MODIFIER_FOR_LEARNING_WITHOUT_LITERACY
+    End If
+  End If
+  
+  If gob_teacher.type = gci_CHARACTER Then
+    ' get teachers ableness
+    Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * Current_Ableness(gob_teacher.id) ^ cd_EXPONENT_BEING_APPLIED_TO_TEACHERS_ABLENESS _
+                                                                * IIf(rs!db_ignore_physical_handicap, 1, Current_Ableness(gob_teacher.id, False) ^ cd_EXPONENT_BEING_APPLIED_TO_TEACHERS_ABLENESS)
+    ' apply teachers charisma
+    Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * Attribute_Effect_Factor(Null_to_Medium_Attribute(QDLookup("dn_charisma", "tkey_character", "id_character=" & gob_teacher.id)))
+    ' modifiers for teachers
+    If gob_skill.type = gci_SKILL Then    ' modify with teachers attributes
+      Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * Get_Modifier_From_Attributes(gob_teacher, l_skill)
+    Else                                  ' modify with teachers knowledge about linguistcs
+      Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * Get_Linguistics_Skill_Modifier(Eff_Skill_Level(gob_teacher.id, gci_SKILL_LINGUISTICS))
+    End If
+  End If
+  rs.Close
+  
+  ' apply modifiers for guild
+  If (gob_teacher.type = gci_BUILDING) Then
+    ' apply condition and reputation
+    Set rs = Sim_DB.OpenRecordset("SELECT dn_condition,dn_reputation FROM tkey_building WHERE id_building=" & gob_teacher.id, dbOpenSnapshot)
+      Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * Null_to_Zero(rs!dn_condition) * Attribute_Effect_Factor(rs!dn_reputation)
+      If rs!dn_condition <= cd_MINIMUM_BUILDING_CONDITION_TO_TEACH Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_GUILD_HAS_TOO_BAD_CONDITION_TO_TEACH)
+        rs.Close
+        b_critical_error_found = True
+        Exit Function
+      End If
+    rs.Close
+    ' apply guild modifiers for skills
+    If (gob_skill.type = gci_SKILL) Then
+      Set rs = Sim_DB.OpenRecordset("SELECT trel_building_x_skill.dn_skill_level, trel_building_x_skill.db_inherent_tutors, trel_building_x_skill.dn_learn_rate_factor, trel_building_x_skill.dn_daily_charge, trel_building_x_skill.db_written,tkey_building.db_inhabitated " & _
+                                "FROM tkey_building INNER JOIN trel_building_x_skill ON tkey_building.id_building = trel_building_x_skill.fi_building " & _
+                                "WHERE (((tkey_building.id_building)=" & gob_teacher.id & ") AND ((trel_building_x_skill.fi_skill)=" & l_skill & "));", dbOpenSnapshot)
+      If rs.EOF Then
+        Simulation_Warning "Building #" & gob_teacher.id & " can't teach skill " & l_skill, "msim_character_actions_training: Get_Other_Training_Modifiers"
+      Else
+        If Not ((CBool(rs!db_inhabitated) And CBool(rs!db_inherent_tutors)) Or CBool(rs!db_written)) Then
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_GUILD_IS_NEITHER_INHABITED_NOR_IS_THE_KNOWLEDGE_WRITTEN)
+          b_critical_error_found = True
+          Exit Function
+        ElseIf (Not CBool(rs!db_inhabitated And rs!db_inherent_tutors)) And CBool(rs!db_written) Then
+          ' put away those pupils who can't read one of those languages here
+          Dim gol_building As Game_Object_List
+          Dim gob As Game_Object
+          Dim nl_pupils As Name_List
+          gol_building = Languages_At_Location(gob_teacher)
+          i = LBound(gol_pupils.member)
+          nl_pupils = Empty_Name_List
+          Do Until (i > UBound(gol_pupils.member)) Or (Not gol_pupils.non_empty)
+            If GOBs_In_Both_GOLs(Languages_By_Character(gol_pupils.member(i).id, , True), gol_building).non_empty Then
+              i = i + 1
+            Else
+              gob = gol_pupils.member(i)
+              Add_Name_To_List nl_pupils, Name_Of(gob)
+              Remove_GOB_from_GOL gol_pupils, gob
+            End If
+          Loop
+          If nl_pupils.non_empty Then Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_THOSE_PUPILS_CANT_READ_THE_KNOWLEDGE), Array(Name_List_Output(nl_pupils, gcs_ENGLISH), Name_List_Count(nl_pupils)), Array(Name_List_Output(nl_pupils, gcs_GERMAN), Name_List_Count(nl_pupils)))
+          If Not gol_pupils.non_empty Then b_critical_error_found = True: Exit Function
+        End If
+        Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * rs!dn_learn_rate_factor
+      End If
+      rs.Close
+    End If
+    If (gob_skill.type = gci_LANGUAGE) Then   ' apply guild modifiers for languages
+      If QDLookup("db_inhabitated", "tkey_building", "id_building=" & gob_teacher.id) = False Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_GUILD_IS_NEITHER_INHABITED_NOR_IS_THE_KNOWLEDGE_WRITTEN)
+        b_critical_error_found = True
+        Exit Function
+      End If
+      Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * Get_Linguistics_Skill_Modifier(Get_Guilds_Skill_Level(gob_teacher.id, gci_SKILL_LINGUISTICS))
+    End If
+  End If
+
+  ' modifier for training self
+  If gob_teacher.type = gci_NO_GAME_OBJECT Then
+    Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * cd_MODIFIER_FOR_TRAINING_ALONE
+  End If
+  
+  ' use amount of pupils as modifier
+  Get_Other_Training_Modifiers = Get_Other_Training_Modifiers * GObject_List_Person_Count(gol_pupils) ^ cd_EXPONENT_REDUCING_TRAINING_POSSIBILITIES_BY_PUPILS_AMOUNT
+
+Get_Other_Training_Modifiers_Exit:
+  Exit Function
+
+Get_Other_Training_Modifiers_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Get_Other_Training_Modifiers", , , err.Number
+  Resume Get_Other_Training_Modifiers_Exit
+End Function
+'*****************************************************************************
+' name: <Actual_Training>
+'
+' in: <l_report_id>               put texts in here
+'     <gob_teacher>               the teacher
+'     <gol_pupils>                the pupils
+'     <gob_skill>                 this is to be teached
+'     <d_teachers_skill_level>    how good is the teacher?
+'     <d_other_modifiers>         already calculated modifers
+'     <d_days>                    amount of time available for training
+'     <d_salary>                  money to be payed per day
+'
+' out: a Double value, set to a percentage of time actually learned
+'
+' purpose: here the teacher is paid and the pupil is trained: MAIN SUB
+'
+' history:  23.06.1999 Alexis - created
+'           24.06.1999 Alexis - implementated learning of languages
+'           28.06.1999 Alexis - debugging
+'           02.08.1999 Alexis - barracks get a +20% for soldiers learning
+'           11.08.2000 Alexis - added dislike modifier for characters as pupils, modified result output
+'
+'*****************************************************************************
+Private Function Actual_Training(l_report_id As Long, gob_teacher As Game_Object, gol_pupils As Game_Object_List, gob_skill As Game_Object, d_teachers_skill_level As Double, d_other_modifiers As Double, d_days As Double, d_salary As Double) As Double
+On Local Error GoTo Actual_Training_Err
+
+  Dim rs As DAO.Recordset
+
+  Dim txt_time As Text_List
+  Dim txt_name As Text_List
+  Dim txt_skill As Text_List
+  Dim txt_pupil As Text_List
+  
+  ' security checks and initial values
+
+  Actual_Training = 0
+  If Not gol_pupils.non_empty Then
+    Simulation_Warning "Somewhere else must be an error but not", "msim_character_actions_training: Actual_Training"
+    Exit Function
+  End If
+  
+  Dim i As Integer
+  Dim d_time_learning As Double
+  Dim d_maximum_time_learned As Double
+  Dim d_paying As Double
+  Dim l_pupil As Long
+  Dim d_pupils_skill_level As Double
+  Dim gob_paying As Game_Object
+  Dim d_soldier_modifier As Double
+  
+  Dim i_teachers_language_level As Integer
+  Dim d_additional_exp_points As Double
+  Dim d_delta_exp_points_for_next_level As Double
+  
+  Dim b_skill_is_mental As Boolean
+  
+  Dim d_sum_of_time As Double
+  
+  Dim b_soldiers_learning_in_barracks As Boolean
+  Dim gob_temp As Game_Object
+  
+  ' set flag, whether skill is mental
+  If gob_skill.type = gci_SKILL Then
+    b_skill_is_mental = CBool(Null_to_Zero(QDLookup("db_ignore_physical_handicap", "tfix_skill", "id_skill=" & gob_skill.id)))
+  ElseIf gob_skill.type = gci_LANGUAGE Then
+    b_skill_is_mental = True
+    ' set also the teachers skill level
+    If gob_teacher.type = gci_CHARACTER Then
+      i_teachers_language_level = Get_Characters_Language_Level(gob_teacher.id, gob_skill.id)
+    ElseIf gob_teacher.type = gci_BUILDING Then
+      i_teachers_language_level = ci_MAXIMUM_LANGUAGE_KNOWLEDGE
+    End If
+  End If
+  
+  ' set flag for training in barracks
+  If gob_teacher.type = gci_CHARACTER Then  ' applies only for soldiers, and they HAVE to have a drill instructor
+    b_soldiers_learning_in_barracks = False
+    gob_temp = Physical_Location_Of(gob_teacher, True)
+    If gob_temp.type = gci_BUILDING Then    ' check for barracks type
+      b_soldiers_learning_in_barracks = (Null_to_Zero(QDLookup("fi_building_type", "tkey_building", "id_building=" & gob_temp.id)) = gci_BUILDING_TYPE_BARRACKS)
+    End If
+  End If
+  
+  ' get salary to be paid for learning inside guild
+  If gob_teacher.type = gci_BUILDING Then
+    d_salary = Null_to_Zero(QDLookup("dn_daily_charge", "trel_building_x_skill", "fi_building=" & gob_teacher.id & " AND fi_skill=" & IIf(gob_skill.type = gci_SKILL, gob_skill.id, gci_SKILL_LINGUISTICS)))
+    d_salary = Maximum(0, d_salary)
+  End If
+  
+  ' for each pupil
+  d_maximum_time_learned = 0
+  For i = LBound(gol_pupils.member) To UBound(gol_pupils.member)
+    
+    If gol_pupils.member(i).type = gci_CHARACTER Then
+      l_pupil = gol_pupils.member(i).id
+    Else
+      l_pupil = 0
+    End If
+    d_time_learning = d_days
+    txt_name = Name_Of(gol_pupils.member(i))
+    
+    
+    ' first pay .....
+    If (d_salary > 0) And (gob_teacher.type <> gci_NO_GAME_OBJECT) Then
+      ' look how long this character will learn
+      If gol_pupils.member(i).type = gci_CHARACTER Then
+        d_time_learning = Minimum(d_days, Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_pupil)) / d_salary)
+        gob_paying = gol_pupils.member(i)
+      Else
+        gob_paying = Location_Of(gol_pupils.member(i))
+        d_time_learning = Minimum(d_days, Money_Owned_By(Cvt_Gobject(gci_GROUP, gob_paying.id)) / (d_salary * GObject_List_Person_Count(Cvt_GObject_List(gol_pupils.member(i)))))
+      End If
+      ' check whether the time is to be shortened
+      If d_time_learning < Maximum(d_days, cd_MINIMUM_TRAINING_TIME) Then
+        If d_time_learning >= cd_MINIMUM_TRAINING_TIME Then
+          txt_time = Fancy_Time_String(d_time_learning)
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_PUPIL_HAS_NOT_ENOUGH_MONEY_FOR_TRAINING), Array(txt_name.text, txt_time.text), Array(txt_name.text_german, txt_time.text_german))
+        Else
+          d_time_learning = 0
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_PUPIL_DOES_NOT_TRAIN_AT_ALL), Array(txt_name.text), Array(txt_name.text_german))
+        End If
+      End If
+      ' calc final amount of money to be paid
+      d_paying = d_time_learning * d_salary * GObject_List_Person_Count(Cvt_GObject_List(gol_pupils.member(i)))
+      If d_paying > 0 Then
+        If Not Get_Money_From(gob_paying, d_paying, txt_dummy) Then Simulation_Warning "Error in calculating with money", "msim_character_actions_training: Actual_Training"
+        Give_Money_To gob_teacher, d_paying
+      End If
+    End If
+    
+    
+    ' .... then  learn
+    If d_time_learning > 0 Then
+      ' apply already calculated exp. points
+      d_additional_exp_points = d_time_learning * d_other_modifiers
+      ' modify for characters
+      If (l_pupil > 0) Then
+        ' modify by pupils ableness
+        d_additional_exp_points = d_additional_exp_points * Current_Ableness(l_pupil) * IIf(b_skill_is_mental, 1, Current_Ableness(l_pupil, False))
+        ' modify with dislike teacher <-> pupils
+        If (gob_teacher.type = gci_CHARACTER) Then
+          d_additional_exp_points = d_additional_exp_points * Dislike_Level(gob_teacher, gol_pupils.member(i), False, False, False, False)
+        ElseIf (gob_teacher.type = gci_BUILDING) Then
+          gob_temp = Owner_Of(gob_teacher, False)
+          If Value_In_Set(gob_temp.type, gci_CHARACTER, gci_GROUP) Then d_additional_exp_points = d_additional_exp_points * Dislike_Level(gob_temp, gol_pupils.member(i), False, False, False, False)
+        End If
+        ' modify by difference of teacher's skill level to pupil's skill level
+        If (gob_teacher.type <> gci_NO_GAME_OBJECT) Then
+          If gob_skill.type = gci_SKILL Then
+            d_pupils_skill_level = Skill_Learning_Curve(Get_Characters_Exp_Points(l_pupil, gob_skill.id, True))
+            d_additional_exp_points = d_additional_exp_points * (d_teachers_skill_level - d_pupils_skill_level)
+          Else
+            d_pupils_skill_level = Language_Skill_Level(Get_Characters_Language_Level(l_pupil, gob_skill.id, True))
+            d_additional_exp_points = d_additional_exp_points / (cn_MODIFIER_FOR_TEACHERS_SKILL_LEVEL_INFLUENCING_LEARNING_RATE ^ (d_teachers_skill_level - d_pupils_skill_level))
+            ' modify also with pupils knowledge of linguistics
+            d_additional_exp_points = d_additional_exp_points * Get_Linguistics_Skill_Modifier(Eff_Skill_Level(l_pupil, gci_SKILL_LINGUISTICS))
+          End If
+        End If
+      Else        ' modify for soldiers
+        ' ableness
+        d_additional_exp_points = d_additional_exp_points * Soldier_Unit_Ableness(gol_pupils.member(i).id)
+        ' modify with other stuff
+        Check_Drill_Instructors_Reputation txt_dummy, gob_teacher, gol_pupils.member(i).id, d_soldier_modifier
+        d_additional_exp_points = d_additional_exp_points * d_soldier_modifier
+      End If
+      ' modify by pupils attributes
+      If gob_skill.type = gci_SKILL Then
+        d_additional_exp_points = d_additional_exp_points * Get_Modifier_From_Attributes(gol_pupils.member(i), gob_skill.id)
+      Else
+        ' modify by pupils knowldge of other languages
+        d_additional_exp_points = d_additional_exp_points / Maximum((1 - Knowing_A_Related_Language(l_pupil, gob_skill.id, False)), 0.0001)
+      End If
+    Else
+      d_additional_exp_points = 0
+    End If
+        
+    ' save amount "d_additional_exp_points"
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_train_results WHERE fi_" & Gobject_Type_Name(gol_pupils.member(i).type) & "=" & gol_pupils.member(i).id, dbOpenDynaset, dbSeeChanges)
+    If rs.EOF Then
+      rs.AddNew
+      rs("fi_" & Gobject_Type_Name(gol_pupils.member(i).type)) = gol_pupils.member(i).id
+      rs!db_teach_skill = (gob_skill.type = gci_SKILL)
+      rs!fi_object_id = gob_skill.id
+    Else
+      rs.Edit
+    End If
+    If rs!dn_exp_points = 0 Then
+        ' print entry text to report
+        If gob_teacher.type = gci_BUILDING Then
+          txt_name = Concat_Texts(Cvt_Text_List("in ", "in "), Name_Of(gob_teacher))
+        ElseIf gob_teacher.type = gci_CHARACTER Then
+          txt_name = Concat_Texts(Cvt_Text_List("from ", "von "), Name_Of(gob_teacher))
+        End If
+        txt_pupil = Name_Of(gol_pupils.member(i))
+        ' describe skill
+        If gob_skill.type = gci_SKILL Then
+          txt_skill = Concat_Texts(Cvt_Text_List("skill ", "Fertigkeit "), Name_Of(gob_skill))
+        Else
+          txt_skill = Concat_Texts(Cvt_Text_List("language ", "Sprache "), Name_Of(gob_skill))
+        End If
+        ' create time
+        txt_time = Cvt_Text_List(Datenumber_to_Fancystring(Current_Date(d_days), gcs_ENGLISH), Datenumber_to_Fancystring(Current_Date(d_days), gcs_GERMAN))
+        ' add to report
+        If gob_teacher.type = gci_NO_GAME_OBJECT Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_TEACHING_SELF), Array(txt_pupil.text, txt_skill.text, txt_time.text), Array(txt_pupil.text_german, txt_skill.text_german, txt_time.text_german))
+        Else
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_LEARNING), Array(txt_pupil.text, txt_skill.text, txt_name.text, txt_time.text), Array(txt_pupil.text_german, txt_skill.text_german, txt_name.text_german, txt_time.text_german))
+        End If
+        ' avoid calling again
+        d_additional_exp_points = Maximum(d_additional_exp_points, 0.000001)
+    End If
+    rs!dn_exp_points = rs!dn_exp_points + d_additional_exp_points
+    rs!dn_time_spent = rs!dn_time_spent + d_time_learning
+    If gob_skill.type = gci_SKILL Then
+      rs!dn_teacher_skill_level = d_teachers_skill_level
+    Else
+      rs!dn_teacher_skill_level = i_teachers_language_level
+    End If
+    rs.Update
+    rs.Close
+    
+    ' calc about time
+    d_maximum_time_learned = Maximum(d_time_learning, d_maximum_time_learned)
+    ' calc a value to determine success of learning
+    d_sum_of_time = d_sum_of_time + d_time_learning '* d_modifier_for_report
+    Actual_Training = d_sum_of_time / (d_days * (i - LBound(gol_pupils.member) + 1))
+  Next
+
+  ' reduce time
+  d_days = d_days - d_maximum_time_learned
+
+Actual_Training_Exit:
+  Exit Function
+
+Actual_Training_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Actual_Training", , , err.Number
+  Resume Actual_Training_Exit
+End Function
+'*****************************************************************************
+' name: <Is_Training_Ineffective>
+'
+' in: <gob_acting>
+'     <gob_skill_or_language>
+'     <d_effective>             the rate of exp points per time
+'     <d_time_spent>            time already spend
+'
+' out: a Boolean value, set to TRUE if this training is too ineffective
+'
+' purpose: checks whether this training is too ineffective to be continued
+'
+' history:  22.08.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Is_Training_Ineffective(gob_acting As Game_Object, gob_skill_or_language As Game_Object, d_effective As Double, d_time_spent As Double) As Boolean
+On Local Error GoTo Is_Training_Ineffective_Err
+
+  ' default values
+  Is_Training_Ineffective = False
+  If d_time_spent < cd_MAXIMUM_LEARNING_TIME_THOUGH_NO_SUCCESS Then Exit Function
+  If d_effective >= cd_MINIMUM_LEARNING_RATIO_BEIN_EFFECTIVE Then Exit Function
+
+  ' now check the following way:
+  ' take a function of   a2 x^2 + a1 x + a0 , which is zero at cd_MINIMUM_LEARNING_RATIO_BEIN_EFFECTIVE
+  '                                           and has it's lowest point there and is
+  '                                           1 at the value of 0
+  Dim d(0 To 2) As Double
+  d(0) = 1            ' value of f(0) = 1
+  ' solve
+  ' | 2b   1 | | d2 |   |  0 |   for b= cd_MINIMUM_LEARNING_RATIO_BEIN_EFFECTIVE
+  ' | b^2  b | | d1 | = | -1 |
+  d(2) = cd_MINIMUM_LEARNING_RATIO_BEIN_EFFECTIVE ^ (-2)
+  d(1) = -2 / cd_MINIMUM_LEARNING_RATIO_BEIN_EFFECTIVE
+  
+  ' make check
+  Is_Training_Ineffective = (Rnd < (d(2) * d_effective ^ 2 + d(1) * d_effective + d(0)))
+
+  ' print to report
+  If Is_Training_Ineffective Then
+    Dim l_report As Long
+    Dim txt_name As Text_List
+    Dim txt_skill As Text_List
+    Dim l_time As Long
+    l_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+    Link_Report gob_acting, l_report
+    txt_name = Name_Of(gob_acting)
+    If gob_skill_or_language.type = gci_SKILL Then
+      txt_skill = Concat_Texts(Cvt_Text_List("skill ", "Fertigkeit "), Name_Of(gob_skill_or_language))
+    Else
+      txt_skill = Concat_Texts(Cvt_Text_List("language ", "Sprache "), Name_Of(gob_skill_or_language))
+    End If
+    l_time = Report_Round(Int(d_time_spent), cd_DEFAULT_REPORT_ROUND_DIGITS)
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_TRAINING_INEFFECTIVE1, cl_TEXT_TRAINING_INEFFECTIVE2)), _
+                                 Array(txt_name.text, txt_skill.text, Number_Description(l_time, gcs_ENGLISH), Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH)), _
+                                 Array(txt_name.text_german, txt_skill.text_german, Number_Description(l_time, gcs_GERMAN), Datenumber_to_Fancystring(Current_Date, gcs_GERMAN)))
+  End If
+
+Is_Training_Ineffective_Exit:
+  Exit Function
+
+Is_Training_Ineffective_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Is_Training_Ineffective", , , err.Number
+  Resume Is_Training_Ineffective_Exit
+
+End Function
+'*****************************************************************************
+' name: <Finish_Training>
+'
+' in: <gob_pupil>
+'
+' out: a Integer value, describing how good the learning was
+'
+' purpose: write the report and the exp. points from the temporary table to the character set
+'
+' history:  18.08.2000 Alexis - created
+'           12.03.2001 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Finish_Training(gob_pupil As Game_Object) As Integer
+On Local Error GoTo Finish_Training_Err
+  
+  Dim rs As DAO.Recordset
+  Dim gob_skill As Game_Object
+  Dim gob_temp  As Game_Object
+  
+  Dim d_additional_exp_points As Double
+  Dim d_time_learning As Double
+  
+  Dim b_success_in_learning As Boolean
+  Dim i_new_language_level As Integer
+  Dim i_current_language_level As Integer
+  
+  Dim d_teacher_skill_level As Double
+  Dim d_delta_exp_points_for_next_level As Double
+  Dim b_soldiers_learning_in_barracks  As Boolean
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_train_results WHERE fi_" & Gobject_Type_Name(gob_pupil.type) & "=" & gob_pupil.id, dbOpenDynaset, dbSeeChanges)
+  If rs.EOF Then
+    'Simulation_Warning "record for results in training not found", "msim_character_actions_training: Finish_Training", , , Err.number
+    Exit Function
+  Else
+    d_additional_exp_points = rs!dn_exp_points
+    d_time_learning = rs!dn_time_spent
+    gob_skill.type = IIf(rs!db_teach_skill, gci_SKILL, gci_LANGUAGE)
+    gob_skill.id = rs!fi_object_id
+    d_teacher_skill_level = Nz(rs!dn_teacher_skill_level, 0)
+  End If
+  rs.Delete
+  rs.Close
+  
+  ' set flag for training in barracks
+  If gob_pupil.type = gci_SOLDIER_UNIT Then  ' applies only for soldiers
+    b_soldiers_learning_in_barracks = False
+    gob_temp = Physical_Location_Of(gob_pupil)
+    If gob_temp.type = gci_BUILDING Then    ' check for barracks type
+      b_soldiers_learning_in_barracks = (Null_to_Zero(QDLookup("fi_building_type", "tkey_building", "id_building=" & gob_temp.id)) = gci_BUILDING_TYPE_BARRACKS)
+    End If
+  End If
+  
+  ' save results
+  If d_additional_exp_points > 0 Then
+    If gob_pupil.type = gci_CHARACTER Then
+      If gob_skill.type = gci_SKILL Then    ' rise exp points in skill
+        Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_skill WHERE fi_character=" & gob_pupil.id & " AND fi_skill=" & gob_skill.id, dbOpenDynaset, dbSeeChanges)
+        If rs.EOF Then
+          rs.AddNew
+          rs!fi_character = gob_pupil.id
+          rs!fi_skill = gob_skill.id
+          rs!dd_experience_points = 0
+        Else
+          rs.Edit
+        End If
+        rs!dd_experience_points = rs!dd_experience_points + d_additional_exp_points
+        rs.Update
+        rs.Close
+      Else                                  ' learn language
+        ' calc new language level
+          ' get current level
+          i_current_language_level = Get_Characters_Language_Level(gob_pupil.id, gob_skill.id, True)
+          i_new_language_level = i_current_language_level
+          b_success_in_learning = False
+          ' do until maximum level reached or no more exp points
+          Do Until (i_current_language_level >= ci_MAXIMUM_LANGUAGE_KNOWLEDGE) Or _
+                   (i_current_language_level >= d_teacher_skill_level) Or _
+                   (d_additional_exp_points <= 0)
+            ' get amount of exp points for next level of understanding
+            Select Case i_current_language_level
+              Case ci_LANGUAGE_KNOWLEDGE_NOT_AT_ALL
+                i_new_language_level = ci_LANGUAGE_KNOWLEDGE_NOT_FLUENT
+              Case ci_LANGUAGE_KNOWLEDGE_NOT_FLUENT
+                If cb_PREFER_LEARNING_LITERATE_THAN_FLUID_SPEAKING Then
+                  If Value_In_Set(d_teacher_skill_level, ci_LANGUAGE_KNOWLEDGE_LITERATE, ci_LANGUAGE_KNOWLEDGE_FLUENT_AND_LITERATE) Then
+                    i_new_language_level = ci_LANGUAGE_KNOWLEDGE_LITERATE
+                  ElseIf d_teacher_skill_level = ci_LANGUAGE_KNOWLEDGE_FLUENT Then
+                    i_new_language_level = ci_LANGUAGE_KNOWLEDGE_FLUENT
+                  End If
+                Else
+                  If Value_In_Set(d_teacher_skill_level, ci_LANGUAGE_KNOWLEDGE_FLUENT, ci_LANGUAGE_KNOWLEDGE_FLUENT_AND_LITERATE) Then
+                    i_new_language_level = ci_LANGUAGE_KNOWLEDGE_FLUENT
+                  ElseIf d_teacher_skill_level = ci_LANGUAGE_KNOWLEDGE_FLUENT Then
+                    i_new_language_level = ci_LANGUAGE_KNOWLEDGE_LITERATE
+                  End If
+                End If
+              Case ci_LANGUAGE_KNOWLEDGE_FLUENT, ci_LANGUAGE_KNOWLEDGE_LITERATE
+                i_new_language_level = ci_LANGUAGE_KNOWLEDGE_FLUENT_AND_LITERATE
+            End Select
+            d_delta_exp_points_for_next_level = Reciprocal_Learning_Curve(Language_Skill_Level(i_new_language_level)) - Reciprocal_Learning_Curve(Language_Skill_Level(i_current_language_level))
+            ' enough exp. points for next language level ?
+            If Personal_Luck(gob_pupil.id) <= (d_additional_exp_points / d_delta_exp_points_for_next_level) Then i_current_language_level = i_new_language_level: b_success_in_learning = True
+            ' subtract used exp. points
+            d_additional_exp_points = d_additional_exp_points - d_delta_exp_points_for_next_level
+          Loop
+        ' save result
+        Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_language WHERE fi_character=" & gob_pupil.id & " AND fi_language=" & gob_skill.id, dbOpenDynaset, dbSeeChanges)
+        If rs.EOF Then
+          rs.AddNew
+          rs!fi_character = gob_pupil.id
+          rs!fi_language = gob_skill.id
+        Else
+          rs.Edit
+        End If
+        Select Case i_current_language_level     ' save new knowledge of language
+          Case Is >= ci_LANGUAGE_KNOWLEDGE_FLUENT_AND_LITERATE
+            rs!db_literate = True
+            rs!db_fluent = True
+          Case ci_LANGUAGE_KNOWLEDGE_FLUENT
+            rs!db_literate = False
+            rs!db_fluent = True
+          Case ci_LANGUAGE_KNOWLEDGE_LITERATE
+            rs!db_literate = True
+            rs!db_fluent = False
+          Case ci_LANGUAGE_KNOWLEDGE_NOT_FLUENT
+            rs!db_literate = False
+            rs!db_fluent = False
+        End Select
+        rs.Update
+        rs.FindFirst "fi_character=" & gob_pupil.id & " AND fi_language=" & gob_skill.id
+        If (i_new_language_level = ci_LANGUAGE_KNOWLEDGE_NOT_AT_ALL) And (Not CBool(rs!db_momentarily_forgotten)) Then rs.Delete
+        rs.Close
+      End If
+    Else          ' soldier
+      ' apply a last modifier
+      If b_soldiers_learning_in_barracks Then d_additional_exp_points = d_additional_exp_points * cd_MODIFIER_FOR_LEARNING_IN_BARRACKS
+      ' save
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.dd_experience_points, tkey_soldier_unit.dn_experience_level  " & _
+                                "FROM tkey_soldier_unit WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob_pupil.id & "));", dbOpenDynaset, dbSeeChanges)
+      rs.Edit
+      rs!dd_experience_points = rs!dd_experience_points + d_additional_exp_points
+      rs.Update
+      rs.Close
+    End If
+  End If
+  
+  Dim d_modifier_for_report As Double
+  Dim txt_time As Text_List
+  Dim txt_name As Text_List
+  Dim txt_skill As Text_List
+  Dim l_report As Long
+      
+  l_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+  Link_Report gob_pupil, l_report
+  txt_name = Name_Of(gob_pupil)
+  ' describe skill
+  txt_skill = Name_Of(gob_skill)
+      
+  ' print result
+  If gob_skill.type = gci_SKILL Then
+    If (d_additional_exp_points > 0) And (d_time_learning > 0) Then
+      txt_time = Levels_as_Standard_Text(d_additional_exp_points / d_time_learning, gci_TEXT_LEVELS_A_BIT_TO_A_LOT, cd_MODIFIER_FOR_LEARNING_DESCRIPTION_A_BIT, cd_MODIFIER_FOR_LEARNING_DESCRIPTION_A_LOT)
+    Else
+      txt_time = Cvt_Text_List("nothing", "nichts")
+    End If
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHARACTERS_PROGRESS_IN_LEARNING_THE_SKILL), _
+                                         Array(txt_name.text, txt_time.text, Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_skill.text), _
+                                         Array(txt_name.text_german, txt_time.text_german, Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_skill.text_german))
+  ElseIf b_success_in_learning Then
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHARACTER_SUCCEEDED_IN_LEARNING_LANGUAGE), _
+                                          Array(txt_name.text, Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_skill.text), _
+                                          Array(txt_name.text_german, Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_skill.text_german))
+  Else
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHARACTER_DID_NOT_SUCCEED_IN_LEARNING_LANGUAGE), _
+                                          Array(txt_name.text, Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_skill.text), _
+                                          Array(txt_name.text_german, Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_skill.text_german))
+  End If
+    
+  ' closing sentence
+  txt_time = Levels_as_Standard_Text(Save_Division(d_additional_exp_points, d_time_learning), gci_TEXT_LEVELS_BAD_TO_GOOD, 0, 1)
+  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CLOSING_SENTENCE1, cl_TEXT_CLOSING_SENTENCE2)), txt_time.text, txt_time.text_german)
+
+Finish_Training_Exit:
+  Exit Function
+
+Finish_Training_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Finish_Training", , , err.Number
+  Resume Finish_Training_Exit
+End Function
+'*****************************************************************************
+' name: <Train>
+'
+' in: <l_report_id>     please put the texts in here
+'     <gob_teacher>     the one teacher: no gob (learn alone), character or guild
+'     <gob_pupil>       a character, a group or a soldier unit
+'     <gob_skill>       a skill or a language
+'     <d_days>          available time
+'     <d_salary>        the price to be paid per day (as given from the teacher)
+'     <d_train_days>    give the total number of days to train to avoid training for
+'                       minor amount of time, if =0 here then no check will be made
+'
+'     the following are optional:
+'     <d_maximum_salary>  a second maximum variable from the player: to avoid paying to high fees
+'                       at guilds set this value
+'
+' out: a Integer value, using the gci_EXE_* consts
+'
+' purpose: used for pupils to improve or acquire skills or learn languages
+'
+' history:  21.06.1999 Alexis - created
+'           28.06.1999 Alexis - debugging
+'           25.07.2000 Alexis - made public
+'           11.08.2000 Alexis - removed linking of reports
+'           14.08.2000 Alexis - improved testing of parameters
+'           29.03.2001 Alexis - inserted new Ensure_*
+'           03.04.2001 Alexis - changed acting/target gob in call of Ensure_*
+'
+'*****************************************************************************
+Public Function Train(l_report_id As Long, gob_teacher As Game_Object, gob_pupil As Game_Object, gob_skill As Game_Object, _
+                      d_days As Double, d_salary As Double, Optional d_maximum_salary As Double = gcd_USE_AS_MUCH_MONEY_AS_NEEDED, Optional d_train_days As Double = 0) As Integer
+On Local Error GoTo Train_Err
+
+  Dim d_teachers_skill_level As Double
+  Dim d_other_modifiers As Double
+  
+  Dim gol_pupils As Game_Object_List
+  
+  Dim i As Integer
+  
+  Dim txt As Text_List
+  
+  ' do standard checks
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_pupil, gob_teacher, Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_SAME_AS_OTHER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                          Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), Array(gci_NO_GAME_OBJECT, gci_CHARACTER, gci_BUILDING), , gob_teacher.type <> gci_NO_GAME_OBJECT, , , , , , , , , , False) Then
+    Train = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' do special checks for training
+  ' *** PRINT LEADING SENTENCE
+  If Not Check_Further_Conditions(l_report_id, gob_teacher, gob_pupil, gob_skill, gol_pupils, d_days, d_salary, d_maximum_salary) Then
+    Train = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If d_train_days > 0 Then 'only do this check if some training time was given
+    If d_train_days < cd_TRAINING_TIME_ORDER_MINIMUM Then
+      If gob_pupil.type = gci_CHARACTER Then
+        Add_Text_to_Report l_report_id, Fill_Template_TXT_2(Get_Text(cl_TEXT_TRAINING_TOO_SHORT), Name_Of(gob_pupil), Personal_Pronoun_Text_List(Gender_Of(gob_pupil.id), gci_CASE_NOMINATIVE))
+      Else 'group or soldier unit
+        Add_Text_to_Report l_report_id, Fill_Template_TXT_1(Get_Text(cl_TEXT_TRAINING_TOO_SHORT_GROUP), Name_Of(gob_pupil))
+      End If
+      Train = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+  
+  ' check whether the teacher is good enough to teach (those) pupils
+  If Not Check_Teachers_Reputation(l_report_id, gob_teacher, gol_pupils, gob_skill, d_teachers_skill_level) Then
+    Train = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+
+  ' get other modifiers
+  Dim b_critical_error_found As Boolean
+  d_other_modifiers = Get_Other_Training_Modifiers(l_report_id, gob_teacher, gol_pupils, gob_skill, b_critical_error_found)
+  If b_critical_error_found Then
+    Train = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+
+  ' pay and (learn: check for acquiring the exp. points) for each pupil
+  Select Case Actual_Training(l_report_id, gob_teacher, gol_pupils, gob_skill, d_teachers_skill_level, d_other_modifiers, d_days, d_salary)
+    Case Is >= cd_MINIMUM_TIME_TRAINED_FOR_FULL_SUCCESS
+      Train = gci_EXE_FINISHED_SUCCESSFUL
+    Case Is >= cd_MINIMUM_TIME_TRAINED_FOR_HALF_SUCCESS
+      Train = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    Case Else
+      Train = gci_EXE_FINISHED_UNSUCCESSFUL
+  End Select
+  
+Train_Exit:
+  Exit Function
+
+Train_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Train", , , err.Number
+  Resume Train_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Drill_Instructors_Reputation>
+'
+' in: <txt_report>            returns any messages
+'     <gob_teacher>           a teaching gob (character or building)
+'     <l_soldier_unit>        a soldier unit
+'
+'     the following are optional:
+'     <d_teaching_modifier>   RETURNS a modifier for the exp. points
+'
+' out: a Boolean value, set to TRUE if the character is able to train those soldiers
+'
+' purpose: checks whether a character has enough skills to teach a soldier unit
+'
+' history:  29.06.1999 Alexis - created
+'           02.08.1999 Alexis - instructor must know usage of soldier's equipment
+'
+'*****************************************************************************
+Private Function Check_Drill_Instructors_Reputation(txt_report As Text_List, gob_teacher As Game_Object, l_soldier_unit As Long, Optional ByRef d_teaching_modifier As Double = 1) As Boolean
+On Local Error GoTo Check_Drill_Instructors_Reputation_Err
+  
+  Dim rs As DAO.Recordset
+  Dim rs_equipment As DAO.Recordset
+  
+  Dim i_skill As Integer
+  Dim d_skill_level As Double
+  Dim d_soldiers_skill_level As Double
+  Dim b_primary_skill As Boolean
+  
+  Dim txt_skill As Text_List
+  Dim txt_name As Text_List
+
+  Dim gob_temp As Game_Object
+  
+  ' set initial values
+
+  d_teaching_modifier = 1
+  Check_Drill_Instructors_Reputation = False
+  txt_report = Empty_Text_List
+  txt_name = Name_Of(gob_teacher)
+  
+  ' check whether character is able to teach weapon skills
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.dl_amount, tkey_soldier_unit.dn_freshness, tkey_soldier_unit.dn_unwounded, tkey_soldier_unit.db_illusion, tkey_soldier_type.fi_race, tkey_soldier_type.fi_mutation, tkey_soldier_type.fi_mount, tfix_weapon_type.fi_skill, tfix_weapon_type_1.fi_skill, tfix_weapon_type_2.fi_skill, tfix_weapon_type_3.fi_skill " & _
+                            "FROM ((((((((tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN tkey_item ON tkey_soldier_type.fi_clinch_weapon = tkey_item.id_item) INNER JOIN tkey_item AS tkey_item_1 ON tkey_soldier_type.fi_melee_weapon = tkey_item_1.id_item) INNER JOIN tkey_item AS tkey_item_2 ON tkey_soldier_type.fi_secondary_melee_weapon = tkey_item_2.id_item) INNER JOIN tkey_item AS tkey_item_3 ON tkey_soldier_type.fi_ranged_weapon = tkey_item_3.id_item) INNER JOIN tfix_weapon_type ON tkey_item.fi_weapon_type = tfix_weapon_type.id_weapon_type) INNER JOIN tfix_weapon_type AS tfix_weapon_type_1 ON tkey_item_1.fi_weapon_type = tfix_weapon_type_1.id_weapon_type) INNER JOIN tfix_weapon_type AS tfix_weapon_type_2 ON tkey_item_2.fi_weapon_type = tfix_weapon_type_2.id_weapon_type) INNER JOIN tfix_weapon_type AS tfix_weapon_type_3 ON tkey_item_3.fi_weapon_type = tfix_weapon_type_3.id_weapon_type " & _
+                            "WHERE tkey_soldier_unit.id_soldier_unit=" & l_soldier_unit, dbOpenSnapshot)
+  If rs.EOF Then
+    rs.Close
+    Exit Function
+  Else
+    ' check for other values
+    If rs!db_illusion Or (rs!dl_amount <= 0) Then Exit Function
+    '--- check for skills
+      ' skills which are a must
+      b_primary_skill = True
+        ' melee weapon
+        i_skill = rs("tfix_weapon_type_1.fi_skill")
+        GoSub Check_Skill
+        ' ranged weapon
+        i_skill = rs("tfix_weapon_type_3.fi_skill")
+        GoSub Check_Skill
+      ' secondary skills. don't break off, just reduce learning rate
+      b_primary_skill = False
+        ' clinch weapon
+        i_skill = rs("tfix_weapon_type.fi_skill")
+        GoSub Check_Skill
+        ' secondary melee weapon
+        i_skill = rs("tfix_weapon_type_2.fi_skill")
+        GoSub Check_Skill
+    '--- check for mount
+      If Null_to_Zero(rs!fi_mount) > 0 Then
+        i_skill = gci_SKILL_MOUNTED_COMBAT
+        GoSub Check_Skill
+      End If
+    '--- check for usage of equipment
+      Set rs_equipment = Sim_DB.OpenRecordset("SELECT tfix_weapon_type.fi_skill " & _
+                                          "FROM (((tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN trel_soldier_type_x_item_worn ON tkey_soldier_type.id_soldier_type = trel_soldier_type_x_item_worn.fi_soldier_type) INNER JOIN tkey_item ON trel_soldier_type_x_item_worn.fi_item = tkey_item.id_item) INNER JOIN tfix_weapon_type ON tkey_item.fi_weapon_type = tfix_weapon_type.id_weapon_type " & _
+                                          "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit & ") AND ((trel_soldier_type_x_item_worn.dl_amount)>0) AND ((tfix_weapon_type.fi_skill)>0));", dbOpenSnapshot)
+      Do Until rs_equipment.EOF
+        i_skill = rs_equipment!fi_skill
+        GoSub Check_Skill
+        rs_equipment.MoveNext
+      Loop
+      rs_equipment.Close
+    '--- if character is able, apply some additional modifiers
+      ' dislike: race, mutation, people
+      If gob_teacher.type = gci_CHARACTER Then
+        gob_temp = gob_teacher
+      Else
+        gob_temp = Location_Of(gob_teacher)
+        If gob_temp.type <> gci_HABITATION Then gob_temp = Region_Of(gob_teacher)
+      End If
+      d_teaching_modifier = d_teaching_modifier * (cd_MODIFIER_FOR_SOLDIERS_DISLIKING_THEIR_TRAINER ^ Dislike_Level(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit), gob_temp))
+  End If
+  rs.Close
+ 
+  Check_Drill_Instructors_Reputation = True
+  
+Check_Drill_Instructors_Reputation_Exit:
+  Exit Function
+
+Check_Skill:
+        If i_skill > 0 Then   ' check whether skill is needed
+          d_skill_level = IIf(gob_teacher.type = gci_CHARACTER, Skill_Level(gob_teacher.id, i_skill), Get_Guilds_Skill_Level(gob_teacher.id, i_skill))
+          d_soldiers_skill_level = Soldier_Unit_Skill_Level(l_soldier_unit, i_skill)
+          d_teaching_modifier = d_teaching_modifier * (d_skill_level - d_soldiers_skill_level)
+          ' exit if primary skill is not good enough or character's skill is below soldier's skill
+          If ((d_skill_level < cd_MINIMUM_SKILL_LEVEL_FOR_TEACHING) And (b_primary_skill)) Or (d_skill_level <= d_soldiers_skill_level) Then
+            txt_skill = Name_Of(Cvt_Gobject(gci_SKILL, i_skill))
+            txt_report = Fill_Template_Text_List(Get_Text(cl_TEXT_TRAINER_CANT_TEACH_SKILL), Array(txt_name.text, txt_skill.text), Array(txt_name.text_german, txt_name.text_german))
+            rs.Close
+            Exit Function
+          End If
+        End If
+        Return
+
+Check_Drill_Instructors_Reputation_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Check_Drill_Instructors_Reputation", , , err.Number
+  Resume Check_Drill_Instructors_Reputation_Exit
+End Function
+'*****************************************************************************
+' name: <Calculate_GOBs_Pupil_Size>
+'
+' in: <gob> either a group, a character or a soldier unit
+'
+' out: a Double value, contianing a number of "characters"
+'
+' purpose: used to transform a GOB into a number of "characters", with reduced number of soldiers,
+'          used for the TEACH-order-pupil-limit
+'
+' history:  09.08.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Calculate_GOBs_Pupil_Size(gob As Game_Object) As Double
+On Local Error GoTo Calculate_GOBs_Pupil_Size_Err
+
+  Dim i As Integer
+  Dim gol As Game_Object_List
+
+  If gob.type = gci_CHARACTER Then
+    Calculate_GOBs_Pupil_Size = 1
+  ElseIf gob.type = gci_SOLDIER_UNIT Then
+    Calculate_GOBs_Pupil_Size = Soldier_Unit_Size(gob.id) / cd_NUMBER_OF_SOLDIERS_EQUIVALENT_TO_ONE_CHARACTER
+  ElseIf gob.type = gci_GROUP Then
+    gol = Cvt_GObject_to_Person_List(gob)
+    Calculate_GOBs_Pupil_Size = 0
+    If gol.non_empty Then
+      For i = LBound(gol.member) To UBound(gol.member)
+        Calculate_GOBs_Pupil_Size = Calculate_GOBs_Pupil_Size + Calculate_GOBs_Pupil_Size(gol.member(i))
+      Next
+    End If
+  Else
+    Calculate_GOBs_Pupil_Size = 0
+    Simulation_Warning "GOB type " & Gobject_Type_Name(gob.type) & "may not occour", "msim_character_actions_training: Calculate_GOBs_Pupil_Size", , , err.Number
+  End If
+
+Calculate_GOBs_Pupil_Size_Exit:
+  Exit Function
+
+Calculate_GOBs_Pupil_Size_Err:
+  Simulation_Warning Error, "msim_character_actions_training: Calculate_GOBs_Pupil_Size", , , err.Number
+  Resume Calculate_GOBs_Pupil_Size_Exit
+End Function

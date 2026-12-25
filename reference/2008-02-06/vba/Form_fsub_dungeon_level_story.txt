@@ -1,0 +1,26 @@
+Attribute VB_Name = "Form_fsub_dungeon_level_story"
+Attribute VB_Base = "0{E9554C5D-495A-4CCD-89C8-1C46452CCD1F}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_edit_language_Click()
+  DoCmd.OpenForm "fdlg_language", , , "[id_language]=" & Me!cbo_fi_language, A_EDIT, A_DIALOG
+  Me!cbo_fi_language.Requery
+End Sub
+
+Private Sub cmd_edit_story_Click()
+  
+  DoCmd.OpenForm "fdlg_story", , , "[id_story]=" & Me!cbo_fi_story, A_EDIT, A_DIALOG
+  Me!cbo_fi_story.Requery
+
+End Sub
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_dungeon_level_story.Requery
+End Sub
+

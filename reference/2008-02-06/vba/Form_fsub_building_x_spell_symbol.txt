@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_building_x_spell_symbol"
+Attribute VB_Base = "0{FC259DF3-1FDF-440D-BCAC-483083042B8A}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+ Me.Parent!lst_building_x_spell_symbol.Requery
+End Sub

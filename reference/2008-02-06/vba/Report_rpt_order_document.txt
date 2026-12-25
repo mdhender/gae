@@ -1,0 +1,15 @@
+Attribute VB_Name = "Report_rpt_order_document"
+Attribute VB_Base = "0{1EE159D7-0D32-48BD-83ED-32390D4028FA}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Report_Close()
+
+  gci_Report_Page_Count = Me.Pages
+
+End Sub

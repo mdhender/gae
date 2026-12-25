@@ -1,0 +1,51 @@
+Attribute VB_Name = "Report_rpt_map_total_view_climate_zones"
+Attribute VB_Base = "0{9C5229E3-DFFC-4D12-8F69-7C378D36C67E}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rs As DAO.Recordset
+Dim l_color As Long
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.fi_climate_zone, tkey_area.id_x_coord, tkey_area.id_y_coord FROM tkey_area " & _
+           "WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND ((tkey_area.id_x_coord)>0) AND ((tkey_area.id_y_coord)>0));", dbOpenSnapshot)
+  
+  'set scale to twips.
+  Me.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  
+  'draw map area by area
+  While Not rs.EOF
+    Select Case rs!fi_climate_zone
+    Case 1, 9 'polar
+      l_color = RGB(0, 255, 255)
+    Case 2, 8 'temperate
+      l_color = RGB(0, 128, 0)
+    Case 3, 7 'mediterranean
+      l_color = RGB(255, 128, 0)
+    Case 4, 6 'subtropical
+      l_color = RGB(255, 255, 0)
+    Case 5 'tropical
+      l_color = RGB(255, 0, 0)
+    Case Else 'none defined
+      l_color = 0
+    End Select
+    Me.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH))-Step(gci_TOTAL_MAP_DOT_WIDTH, gci_TOTAL_MAP_DOT_WIDTH), l_color, BF
+    rs.MoveNext
+  Wend
+  
+  rs.Close
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid Me, False, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid Me, False
+  End If
+  
+End Sub

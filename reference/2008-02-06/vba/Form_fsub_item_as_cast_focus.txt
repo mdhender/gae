@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_item_as_cast_focus"
+Attribute VB_Base = "0{F1D211F5-4C4B-4858-95ED-C2233D24B9D4}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_item_as_cast_focus.Requery
+End Sub

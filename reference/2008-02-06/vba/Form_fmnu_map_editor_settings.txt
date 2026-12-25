@@ -1,0 +1,92 @@
+Attribute VB_Name = "Form_fmnu_map_editor_settings"
+Attribute VB_Base = "0{333C4E14-26E0-4ABA-8867-2FA7D6E9F648}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_exit_Click()
+
+  If Me.Dirty Then
+    Rec_Undo
+  End If
+  DoCmd.Close
+  
+End Sub
+
+Private Sub cmd_save_settings_and_exit_Click()
+
+  Apply_Settings
+  Rec_Save
+  DoCmd.Close
+  
+End Sub
+
+Private Sub cmd_use_settings_Click()
+  
+  Apply_Settings
+  Forms!fdlg_map_editor.SetFocus
+  
+End Sub
+
+Private Sub Apply_Settings()
+
+Dim s_sql As String
+Dim co As Control
+
+  '-- sort option for texts --
+  Set co = Forms!fdlg_map_editor!cbo_fi_appearance_text
+  s_sql = "SELECT DISTINCTROW tkey_text.id_text, tkey_text.dm_text, tkey_text.dm_text_german FROM tkey_text " & _
+                                   "WHERE (((tkey_text.id_text) >= " & Me!txt_lower_text_id_limit & " And (tkey_text.id_text) <= " & Me!txt_upper_text_id_limit & ")) ORDER BY tkey_text.id_text"
+  If Me!chk_reverse_text_order.Value <> False Then 'explicit comparison done purposely because of bug
+    s_sql = s_sql & " DESC;"
+  Else
+    s_sql = s_sql & ";"
+  End If
+  co.RowSource = s_sql
+  co.Requery
+
+  '-- sort option for regions --
+  Set co = Forms!fdlg_map_editor!cbo_fi_region
+  If CBool(Me!fra_sort_method_for_region) Then
+    s_sql = "SELECT tkey_region.id_region, [id_region] & ' : ' & [ds_region_name] AS name, tkey_region.ds_translated_name, tkey_region.ds_translated_name_german FROM tkey_region " & _
+            "WHERE (((tkey_region.id_region) >= " & Me!txt_lower_region_id_limit & " And (tkey_region.id_region) <= " & Me!txt_upper_region_id_limit & ")) ORDER BY tkey_region."
+    s_sql = s_sql & "id_region;"
+  Else
+    s_sql = "SELECT tkey_region.id_region, tkey_region.ds_region_name as name, tkey_region.ds_translated_name, tkey_region.ds_translated_name_german FROM tkey_region " & _
+            "WHERE (((tkey_region.id_region) >= " & Me!txt_lower_region_id_limit & " And (tkey_region.id_region) <= " & Me!txt_upper_region_id_limit & ")) ORDER BY tkey_region."
+    s_sql = s_sql & "ds_region_name;"
+  End If
+  co.RowSource = s_sql
+  co.Requery
+  
+  '-- sort option for terrain --
+  Set co = Forms!fdlg_map_editor!cbo_fi_terrain_type
+  s_sql = "SELECT tfix_terrain_type.id_terrain_type, tfix_terrain_type.ds_terrain_type_name, tfix_terrain_type.fi_northernmost_climate_zone, tfix_terrain_type.fi_southernmost_climate_zone, tfix_terrain_type.db_mirror_zones_on_south_hemisphere, tfix_terrain_type.fi_terrain_type_category " & _
+          "FROM tfix_terrain_type WHERE (((tfix_terrain_type.id_terrain_type) > 0)) ORDER BY tfix_terrain_type."
+  If CBool(Me!fra_sort_method_for_terrain) Then
+    s_sql = s_sql & "id_terrain_type;"
+  Else
+    s_sql = s_sql & "ds_terrain_type_name;"
+  End If
+  co.RowSource = s_sql
+  co.Requery
+  
+  gb_Prev_Terrain_Default = Me!chk_use_previous_terrain_as_default.Value 'user parameter setting for using the previous terrain type as default value
+  gb_Prev_Climate_Zone_Default = Me!chk_use_previous_climate_zone_as_default.Value  'user parameter setting for using the previous terrain type as default value
+  gb_Prev_Region_Default = Me!chk_use_previous_region_as_default.Value  'user parameter setting for using the previous terrain type as default value
+  gb_Prev_Text_Default = Me!chk_use_previous_text_as_default.Value 'user parameter setting for using the previous terrain type as default value
+  gb_Prev_Land_Possible_Default = Me!chk_use_previous_landing_as_default.Value 'user parameter setting for using 'landing possible setting' as default value
+
+End Sub
+
+Private Sub Form_Load()
+
+  If Current_Author() > 0 Then
+    Me!lbl_authors_settings.Caption = Current_Programmer(True) & "'s Map Settings"
+  End If
+
+End Sub

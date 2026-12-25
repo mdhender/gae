@@ -1,0 +1,386 @@
+Attribute VB_Name = "Form_fdlg_race"
+Attribute VB_Base = "0{E1F3F672-6C0C-4CFF-82C3-B425A2E43BB4}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+
+  DoCmd.ApplyFilter , "[id_race]>=" & l_lower_bound & " AND " & "[id_race]<=" & l_upper_bound
+
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "fdlg_race: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+
+End Sub
+
+Public Sub Form_Current()
+
+    Me!lst_terrain.Requery
+    Me!lst_vulnerability.Requery
+    
+    Me!lst_terrain.Requery
+    Me!lst_vulnerability.Requery
+    Me!lst_a.Requery
+    Me!lst_b.Requery
+    Me!lst_c.Requery
+
+End Sub
+
+Private Sub cmd_calcLifePts_Click()
+
+Dim n_size As Single
+
+  n_size = Me![cbo_dn_size]
+  Me![txt_dn_life] = Calc_Life_Points(n_size)
+
+End Sub
+
+Private Sub cmd_add_terrain_Click()
+
+Dim rs As DAO.Recordset
+  
+  Select Case Me!lst_sel_terrain
+  Case 0   '----   ailments   ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_x_terrain_type")
+      rs.AddNew
+      rs!fi_race = Me!txt_id_race
+      rs!fi_terrain_type = 0
+  Case 1   '----   invulnerabilities vs daytime  ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_terrain_speed_bonus")
+      rs.AddNew
+      rs!fi_race = Me!txt_id_race
+      rs!fi_terrain_type = 0
+  Case 2   '----   invulnerabilities vs material  ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_travel_speed")
+      rs.AddNew
+      rs!fi_race = Me!txt_id_race
+      rs!fi_travel_mode = 0
+  End Select
+  rs.Update
+  rs.Close
+  Me!lst_terrain.Requery
+  Me!lst_terrain = 0
+    
+    
+End Sub
+
+Private Sub cmd_add_vulnerability_Click()
+
+    
+    Dim rs As DAO.Recordset
+
+  
+    
+    Select Case Me!lst_sel_vulnerability
+    Case 0   '----   ailments   ----
+        Set rs = Sim_DB.OpenRecordset("trel_race_vulnerability_vs_daytime")
+        rs.AddNew
+        rs!fi_race = Me!txt_id_race
+        rs!fi_daytime = 1
+    Case 1   '----   invulnerabilities vs daytime  ----
+        Set rs = Sim_DB.OpenRecordset("trel_race_vulnerability_vs_material")
+        rs.AddNew
+        rs!fi_race = Me!txt_id_race
+        rs!fi_item = 0
+    Case 2   '----   invulnerabilities vs material  ----
+        Set rs = Sim_DB.OpenRecordset("trel_race_vulnerability_vs_physical_attack")
+        rs.AddNew
+        rs!fi_race = Me!txt_id_race
+        rs!fi_physical_attack = 0
+    Case 3   '----   invulnerabilities vs material  ----
+        Set rs = Sim_DB.OpenRecordset("trel_race_vulnerability_vs_special_attack")
+        rs.AddNew
+        rs!fi_race = Me!txt_id_race
+        rs!fi_special_attack = 0
+    End Select
+    rs.Update
+    rs.Close
+    Me!lst_vulnerability.Requery
+    Me!lst_vulnerability = 0
+    
+    
+End Sub
+
+Private Sub cmd_sub_terrain_Click()
+    
+
+Dim rs As DAO.Recordset
+
+
+  
+  Select Case Me!lst_sel_terrain
+  Case 0  '----   ailments   ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_x_terrain_type", dbOpenDynaset, dbSeeChanges)
+      rs.FindFirst "fi_race=" & Me!txt_id_race & " And [fi_terrain_type]=" & Me!lst_terrain
+  Case 1  '----   invulnerabilities vs daytime  ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_terrain_speed_bonus", dbOpenDynaset, dbSeeChanges)
+      rs.FindFirst "[fi_race]=" & Me![id_race] & " And [fi_terrain_type] =" & Me!lst_terrain & " And [fi_travel_mode] =" & Me!txt_help_id
+  Case 2  '----   invulnerabilities vs material  ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_travel_speed", dbOpenDynaset, dbSeeChanges)
+      rs.FindFirst "[fi_race]=" & Me![id_race] & " And [fi_travel_mode] =" & Me!lst_terrain
+  End Select
+      
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_terrain.Requery
+  Me!lst_terrain = Me!lst_terrain.ItemData(0)
+    
+End Sub
+
+Private Sub cmd_sub_vulnerability_Click()
+    
+
+Dim rs As DAO.Recordset
+
+
+  
+  Select Case Me!lst_sel_vulnerability
+  Case 0  '----   ailments   ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_vulnerability_vs_daytime", dbOpenDynaset, dbSeeChanges)
+      rs.FindFirst "fi_race=" & Me!txt_id_race & " And [fi_daytime]=" & Me![lst_vulnerability]
+  Case 1  '----   invulnerabilities vs daytime  ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_vulnerability_vs_material", dbOpenDynaset, dbSeeChanges)
+      rs.FindFirst "fi_race=" & Me!txt_id_race & " And [fi_item] =" & Me![lst_vulnerability]
+  Case 2  '----   invulnerabilities vs material  ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_vulnerability_vs_physical_attack", dbOpenDynaset, dbSeeChanges)
+      rs.FindFirst "fi_race=" & Me!txt_id_race & " And [fi_physical_attack] =" & Me![lst_vulnerability]
+  Case 3  '----   invulnerabilities vs physical attack  ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_vulnerability_vs_special_attack", dbOpenDynaset, dbSeeChanges)
+      rs.FindFirst "fi_race=" & Me!txt_id_race & " And [fi_special_attack] =" & Me![lst_vulnerability]
+  End Select
+  
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_vulnerability.Requery
+  Me!lst_vulnerability = Me!lst_vulnerability.ItemData(0)
+    
+End Sub
+
+Private Sub lst_sel_terrain_AfterUpdate()
+    
+    Echo_Off
+    Me!sub_terrain.LinkChildFields = ""
+    Me!sub_terrain.LinkMasterFields = ""
+    Select Case Me!lst_sel_terrain
+    Case 0  'terrain_type
+        Me!lst_terrain.RowSource = "qsel_race_more_terrain_type"
+        Me!sub_terrain.SourceObject = "fsub_race_more_terrain_type"
+        Me!sub_terrain.LinkChildFields = "fi_race;fi_terrain_type"
+        Me!sub_terrain.LinkMasterFields = "txt_id_race;lst_terrain"
+    Case 1
+        Me!lst_terrain.RowSource = "qsel_race_more_terrain_speed_bonus"
+        Me!sub_terrain.SourceObject = "fsub_race_more_terrain_speed_bonus"
+        Me!sub_terrain.LinkChildFields = "fi_race;fi_terrain_type;fi_travel_mode"
+        Me!sub_terrain.LinkMasterFields = "txt_id_race;lst_terrain;txt_help_id"
+    Case 2
+        Me!lst_terrain.RowSource = "qsel_race_more_travel_speed"
+        Me!sub_terrain.SourceObject = "fsub_race_more_travel_speed"
+        Me!sub_terrain.LinkChildFields = "fi_race;fi_travel_mode"
+        Me!sub_terrain.LinkMasterFields = "txt_id_race;lst_terrain"
+    End Select
+    
+    Me!lst_terrain = Me!lst_terrain.ItemData(0)
+    Echo_On
+    
+    
+End Sub
+
+Private Sub lst_sel_vulnerability_AfterUpdate()
+    
+    Echo_Off
+    Me!sub_vulnerability.LinkChildFields = ""
+    Me!sub_vulnerability.LinkMasterFields = ""
+    Select Case Me!lst_sel_vulnerability
+    Case 0
+        Me!lst_vulnerability.RowSource = "qsel_race_more_vulnerability_vs_daytime"
+        Me!sub_vulnerability.SourceObject = "fsub_race_more_vulnerability_vs_daytime"
+        Me!sub_vulnerability.LinkChildFields = "fi_race;fi_daytime"
+    Case 1
+        Me!lst_vulnerability.RowSource = "qsel_race_more_vulnerability_vs_material"
+        Me!sub_vulnerability.SourceObject = "fsub_race_more_vulnerability_vs_material"
+        Me!sub_vulnerability.LinkChildFields = "fi_race;fi_item"
+    Case 2
+        Me!lst_vulnerability.RowSource = "qsel_race_more_vulnerability_vs_physical_attack"
+        Me!sub_vulnerability.SourceObject = "fsub_race_more_vulnerability_vs_physical_attack"
+        Me!sub_vulnerability.LinkChildFields = "fi_race;fi_physical_attack"
+    Case 3
+        Me!lst_vulnerability.RowSource = "qsel_race_more_vulnerability_vs_special_attack"
+        Me!sub_vulnerability.SourceObject = "fsub_race_more_vulnerability_vs_special_attack"
+        Me!sub_vulnerability.LinkChildFields = "fi_race;fi_special_attack"
+    End Select
+    Me!sub_vulnerability.LinkMasterFields = "txt_id_race;lst_vulnerability"
+    
+    Me!lst_vulnerability = Me!lst_vulnerability.ItemData(0)
+    Echo_On
+    
+End Sub
+
+Private Sub cmd_add_a_Click()
+
+
+Dim rs As DAO.Recordset
+
+
+  
+  Select Case Me!lst_sel_a
+  Case 0   '----   ailments   ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_x_special_attack", dbOpenDynaset, dbSeeChanges)
+      rs.AddNew
+      rs!fi_race = Me!txt_id_race
+      rs!fi_special_attack = 0
+  Case 1   '----   invulnerabilities vs daytime  ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_x_special_ability", dbOpenDynaset, dbSeeChanges)
+      rs.AddNew
+      rs!fi_race = Me!txt_id_race
+      rs!fi_special_ability = 0
+  End Select
+  rs.Update
+  rs.Close
+  Me!lst_a.Requery
+  Me!lst_a = 0
+    
+End Sub
+
+Private Sub cmd_add_b_Click()
+
+
+Dim rs As DAO.Recordset
+
+
+  
+  Set rs = Sim_DB.OpenRecordset("trel_race_x_character_trait", dbOpenDynaset, dbSeeChanges)
+  rs.AddNew
+  rs!fi_race = Me!txt_id_race
+  rs!fi_character_trait = 1
+  
+  rs.Update
+  rs.Close
+  Me!lst_b.Requery
+  Me!lst_b = 0
+    
+End Sub
+
+Private Sub cmd_add_c_Click()
+
+    
+    Dim rs As DAO.Recordset
+
+  
+    
+    Set rs = Sim_DB.OpenRecordset("trel_racial_dislike", dbOpenDynaset, dbSeeChanges)
+    rs.AddNew
+    rs!fi_disliking_race = Me!txt_id_race
+    rs!fi_disliked_race = 1
+    
+    rs.Update
+    rs.Close
+    Me!lst_c.Requery
+    Me!lst_c = 0
+    
+    
+End Sub
+
+Private Sub cmd_sub_a_Click()
+    
+
+Dim rs As DAO.Recordset
+
+
+  
+  Select Case Me!lst_sel_a
+  Case 0  '----   ailments   ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_x_special_attack", dbOpenDynaset, dbSeeChanges)
+      rs.FindFirst "fi_race=" & Me!txt_id_race & " And fi_special_attack=" & Me!lst_a
+  Case 1  '----   invulnerabilities vs daytime  ----
+      Set rs = Sim_DB.OpenRecordset("trel_race_x_special_ability", dbOpenDynaset, dbSeeChanges)
+      rs.FindFirst "fi_race=" & Me!txt_id_race & " And fi_special_ability =" & Me!lst_a
+  End Select
+  
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_a.Requery
+  Me!lst_a = Me!lst_a.ItemData(0)
+    
+End Sub
+
+Private Sub cmd_sub_b_Click()
+    
+    
+    Dim rs As DAO.Recordset
+
+  
+    
+    Set rs = Sim_DB.OpenRecordset("trel_race_x_character_trait", dbOpenDynaset, dbSeeChanges)
+    rs.FindFirst "fi_race=" & Me!txt_id_race & " And fi_character_trait=" & Me!lst_b
+    
+    If Not rs.NoMatch Then rs.Delete
+    rs.Close
+    Me!lst_b.Requery
+    Me!lst_b = Me!lst_b.ItemData(0)
+    
+End Sub
+
+Private Sub cmd_sub_c_Click()
+    
+
+Dim rs As DAO.Recordset
+  
+
+  
+  Set rs = Sim_DB.OpenRecordset("trel_racial_dislike", dbOpenDynaset, dbSeeChanges)
+  rs.FindFirst "fi_disliking_race=" & Me!txt_id_race & " And fi_disliked_race=" & Me!lst_c
+  
+  If Not rs.NoMatch Then rs.Delete
+  rs.Close
+  Me!lst_c.Requery
+  Me!lst_c = Me!lst_c.ItemData(0)
+    
+End Sub
+
+Private Sub lst_sel_a_AfterUpdate()
+    
+  Echo_Off
+  Me!sub_a.LinkChildFields = ""
+  Me!sub_a.LinkMasterFields = ""
+  Select Case Me!lst_sel_a
+  Case 0
+      Me!lst_a.RowSource = "qsel_race_more_2_special_attack"
+      Me!sub_a.SourceObject = "fsub_race_more_2_special_attack"
+      Me!sub_a.LinkChildFields = "fi_race;fi_special_attack"
+      Me!sub_a.LinkMasterFields = "txt_id_race;lst_a"
+  Case 1
+      Me!lst_a.RowSource = "qsel_race_more_2_special_ability"
+      Me!sub_a.SourceObject = "fsub_race_more_2_special_ability"
+      Me!sub_a.LinkChildFields = "fi_race;fi_special_ability"
+      Me!sub_a.LinkMasterFields = "txt_id_race;lst_a"
+  End Select
+  
+  Me!lst_a = Me!lst_a.ItemData(0)
+  Echo_On
+    
+    
+End Sub

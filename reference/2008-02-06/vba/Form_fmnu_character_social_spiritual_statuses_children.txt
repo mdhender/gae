@@ -1,0 +1,73 @@
+Attribute VB_Name = "Form_fmnu_character_social_spiritual_statuses_children"
+Attribute VB_Base = "0{705C920E-3E82-49BF-A934-31221455F867}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_cancel_Click()
+On Local Error GoTo Err_cmd_cancel_Click
+
+    DoCmd.Close
+    
+Exit_cmd_cancel_Click:
+    Exit Sub
+Err_cmd_cancel_Click:
+    Warning Error, "Form_fsub_character_children: cmd_cancel_Click"
+    Resume Exit_cmd_cancel_Click
+End Sub
+
+Private Sub cmd_ok_Click()
+On Local Error GoTo Err_cmd_ok_Click
+
+    
+    Dim rs As DAO.Recordset
+
+  
+    Set rs = Sim_DB.OpenRecordset("tkey_character", dbOpenDynaset, dbSeeChanges)
+    
+    rs.FindFirst "[id_character]=" & lst_children
+    If Not rs.NoMatch Then
+        rs.Edit
+        Select Case grp_parent
+        Case 1      'father
+            rs![fi_father_of_character] = Forms!fdlg_character!id_character
+        Case 2      'mother
+            rs![fi_mother_of_character] = Forms!fdlg_character!id_character
+        End Select
+        
+        rs.Update
+    End If
+    rs.Close
+    
+
+    DoCmd.Close
+    
+Exit_cmd_ok_Click:
+    Exit Sub
+Err_cmd_ok_Click:
+    Warning Error, "Form_fsub_character_children: cmd_ok_Click"
+    Resume Exit_cmd_ok_Click
+End Sub
+
+Private Sub Form_Current()
+On Local Error GoTo Err_Form_Current
+
+    If Forms![fdlg_character]![fi_sex] = 1 Then
+        grp_parent = 2
+    ElseIf Forms![fdlg_character]![fi_sex] = 2 Then
+        grp_parent = 1
+    Else
+        grp_parent = 2
+    End If
+
+Exit_Form_Current:
+    Exit Sub
+Err_Form_Current:
+    Warning Error, "Form_fsub_character_children: Form_Current"
+    Resume Exit_Form_Current
+End Sub
+

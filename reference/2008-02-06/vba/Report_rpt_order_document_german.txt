@@ -1,0 +1,25 @@
+Attribute VB_Name = "Report_rpt_order_document_german"
+Attribute VB_Base = "0{F115E26D-06EC-40C6-8C8E-3B1495647274}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Report_Close()
+
+  gci_Report_Page_Count = Me.Pages
+
+End Sub
+
+Private Function Translate_Yes_No(b_yesno As Boolean) As String
+
+  If b_yesno Then
+    Translate_Yes_No = "ja"
+  Else
+    Translate_Yes_No = "nein"
+  End If
+  
+End Function

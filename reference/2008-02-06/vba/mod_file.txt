@@ -1,0 +1,688 @@
+Attribute VB_Name = "mod_file"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_file
+'
+' PURPOSE: contains useful routines for handling the file and directory system
+'
+' HISTORY: 10.01.1997 Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global Const gcl_BYTES_PER_MB As Long = 1048576 '=1024*1024 the number of bytes in megabyte
+
+Const cs_TEMP_FILE_EXTENSION = "$$$" 'used for temporary file generation
+
+'*****************************************************************************
+' name: <Exist_Directory>
+'
+' in: <s_directory> the directory whose existance shall be checked
+'
+' out: returns if directory exists or not
+'
+' purpose: check the existance of a directory
+'
+' history: 07.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Exist_Directory(s_directory As String) As Boolean
+On Local Error GoTo Exist_Directory_Err
+
+Dim s_dir As String
+
+  If s_directory <> "" Then
+    s_dir = s_directory
+    If Right(s_dir, 1) = "\" Then s_dir = Left(s_dir, Len(s_dir) - 1)
+    If Dir(s_dir, vbDirectory) = "" Then
+      Exist_Directory = False
+    Else
+      Exist_Directory = True
+    End If
+  Else
+    Exist_Directory = False
+  End If
+
+Exist_Directory_Exit:
+  Exit Function
+
+Exist_Directory_Err:
+  Simulation_Warning Error, "mod_file: Exist_Directory", , , err.Number
+  Resume Exist_Directory_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Current_DBPath>
+'
+' in: <b_include_trailing_backslash> if TRUE then the last character will be a backslash,
+'                                    if FALSE then not
+'
+' the following are optional:
+'     <b_frontend_DB> if TRUE then take path of the (local) front-end database (Myr_Exe.mdb)
+'                     if FALSE then take the path of the data-holding database (e.g. Myr_NM1.mdb)
+'
+' out: a String value, the pathname where the database is located
+'
+' purpose: many supporting files are located in the same directory as the database
+'          this function can retrieve that directory
+'
+' history:  09.09.1996 Channing - cut out and adapted
+'           31.08.1998 Channing - added backslash parameter
+'           16.07.2000 Channing - added option to use directory of either front-end or data-holding database
+'
+'*****************************************************************************
+Public Function Current_DBPath(b_include_trailing_backslash As Boolean, Optional b_frontend_DB As Boolean = True) As String
+On Local Error GoTo Current_DBPath_Err
+
+Dim i_ptr As Integer 'temporary string pointer
+
+  If b_frontend_DB Then
+    Current_DBPath = Sim_DB.name 'get full path of code database
+    For i_ptr = Len(Current_DBPath) To 1 Step -1 'find last backslash to strip file name
+      If Mid(Current_DBPath, i_ptr, 1) = "\" Then
+        Current_DBPath = Left(Current_DBPath, i_ptr - 1) 'extract path
+        Exit For
+      End If
+    Next
+    If b_include_trailing_backslash Then
+      Current_DBPath = Current_DBPath & "\"
+    End If
+  Else
+    Current_DBPath = Null_to_Empty_String(QDLookup("ds_database_directory", "tfix_database_parameters"))
+    If b_include_trailing_backslash And Right(Current_DBPath, 1) <> "\" Then
+      Current_DBPath = Current_DBPath & "\"
+    ElseIf Not b_include_trailing_backslash And Right(Current_DBPath, 1) = "\" Then
+      Current_DBPath = Left(Current_DBPath, Len(Current_DBPath) - 1)
+    End If
+  End If
+  
+Current_DBPath_Exit:
+  Exit Function
+
+Current_DBPath_Err:
+  Warning Error, "mod_file: Current_DBPath"
+  Resume Current_DBPath_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <New_Filename>
+'
+' in: <s_new_pathname> the full target pathname of the file to be moved, copied or renamed
+'     <b_always_rename> whether to change the given pathname even before checking or not
+'                       the default value is FALSE
+'
+' out: returns a pathname with a filename that does not already exist,
+'      thus avoiding conflicts
+'
+' purpose: avoid conflicts with file names
+'
+' history: 07.01.1997 Channing - created
+'
+'*****************************************************************************
+Public Function New_Filename(s_new_pathname As String, Optional b_always_rename As Boolean = False) As String
+On Local Error GoTo New_Filename_Err
+
+Dim l_count As Long
+Dim i_ptr As Integer
+Dim s_name As String
+Dim s_extension As String
+
+  i_ptr = InStr(1, s_new_pathname, ".")
+  s_name = Left(s_new_pathname, i_ptr - 1)
+  If (s_name Like "*-#") Or (s_name Like "*-a") Then
+    s_name = Left(s_name, Len(s_name) - 2)
+  ElseIf s_name Like "*-##" Then
+    s_name = Left(s_name, Len(s_name) - 3)
+  End If
+  s_extension = Mid(s_new_pathname, i_ptr + 1)
+  l_count = 0
+  
+  If b_always_rename Then
+    New_Filename = s_name & "-" & Trim(Str(l_count)) & "." & s_extension
+    l_count = l_count + 1
+  Else
+    New_Filename = s_new_pathname
+  End If
+  
+  '-- change file name with number to avoid conflicts --
+  Do While Dir(New_Filename, vbNormal) <> ""  'if file already exists then give file a numbered name
+    New_Filename = s_name & "-" & Trim(Str(l_count)) & "." & s_extension
+    l_count = l_count + 1
+  Loop
+   
+New_Filename_Exit:
+  Exit Function
+
+New_Filename_Err:
+  Simulation_Warning Error, "mod_file: New_Filename", , , err.Number
+  Resume New_Filename_Exit
+   
+End Function
+
+'*****************************************************************************
+' name: <Replace_Char_in_File>
+'
+' in: the complete pathname of the file to be converted
+'
+' purpose: replaces all characters (i.e. bytes) of a certain code within this file
+'          with another character
+'
+' history: 02.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Sub Replace_Char_in_File(s_file_pathname As String, y_old_char As Byte, y_write_char As Byte)
+On Local Error GoTo Replace_Char_in_File_Err
+  
+Dim y_read_char As Byte
+
+  Open s_file_pathname For Binary Access Read Write As #1     ' open file
+  Do While Not EOF(1)                                         ' loop until end of file
+    Get #1, , y_read_char                                     ' read a byte
+    If y_read_char = y_old_char Then
+      Put #1, Seek(1) - 1, y_write_char                       ' replace byte
+    End If
+  Loop
+  Close #1
+
+Replace_Char_in_File_Exit:
+  Exit Sub
+
+Replace_Char_in_File_Err:
+  Simulation_Warning Error, "mod_file: Replace_Char_in_File", , , err.Number
+  Resume Replace_Char_in_File_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Replace_String_in_File>
+'
+' in: <s_file_pathname>     name of file to changed (must be text-readable)
+'     <v_search_strings>    one or more search strings to be replaced
+'                           for multiple strings, use the Array()-function
+'     <v_replacements>      the replacement(s), either a single one,
+'                           exactly one for each search string
+'
+'     the following are optional:
+'     <i_comp_mode>         same as by Replace_Str
+'
+' out: --
+'
+' purpose: replace certain strings in text files,
+'          used to rename the files generated by Aureleon since
+'          the internal references need to be renamed too
+'
+' history:  10.01.2001 Channing - created
+'
+'*****************************************************************************
+Public Sub Replace_String_in_File(s_file_pathname As String, v_search_strings As Variant, v_replacements As Variant, Optional i_comp_mode As Integer = vbTextCompare)
+On Local Error GoTo Replace_String_in_File_Err
+
+Dim i_file_in As Integer
+Dim i_file_out As Integer
+Dim i As Integer
+Dim s_line As String
+Dim s_temp_file As String
+
+  i_file_in = FreeFile
+  Open s_file_pathname For Input As #i_file_in
+  
+  i_file_out = FreeFile
+  s_temp_file = Left(s_file_pathname, Len(s_file_pathname) - Len(cs_TEMP_FILE_EXTENSION)) & cs_TEMP_FILE_EXTENSION
+  Open s_temp_file For Output As #i_file_out
+  Do While Not EOF(i_file_in) ' loop until end of file
+    s_line = ""
+    Line Input #i_file_in, s_line ' read line into variable
+    If IsArray(v_search_strings) Then
+      For i = LBound(v_search_strings) To UBound(v_search_strings)
+        If IsArray(v_replacements) Then
+          s_line = Replace_Str(s_line, CStr(v_search_strings(i)), CStr(v_replacements(i)), i_comp_mode)
+        Else
+          s_line = Replace_Str(s_line, CStr(v_search_strings(i)), CStr(v_replacements), i_comp_mode)
+        End If
+      Next
+    Else
+      s_line = Replace_Str(s_line, CStr(v_search_strings), CStr(v_replacements), i_comp_mode)
+    End If
+    Print #i_file_out, s_line
+  Loop
+  Close #i_file_in
+  Close #i_file_out
+  
+  Kill s_file_pathname
+  Name s_temp_file As s_file_pathname
+  
+Replace_String_in_File_Exit:
+  Exit Sub
+
+Replace_String_in_File_Err:
+  Warning Error, "mod_file: Replace_String_in_File"
+  Resume Replace_String_in_File_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Delete_All_Files_in_Directory>
+'
+' in: <s_directory>                   the directory containing the files to be deleted
+'     <b_skip_all_file_errors>        continue if there is an error during the deletion of an individual file
+'     <s_exception_files>             either a single file, or a wildcard file name of files
+'                                     that are NOT to be deleted
+'     <s_close_app_title_when_fail>   title of application to close when delete fails
+'                                     (suspected application that is blocking the file)
+'
+' out: a Boolean variable, True if successful
+'
+' purpose: deletes all files inside a current directory
+'          there is an option to exempt some files from deletion
+'
+' history:  30.04.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Delete_All_Files_in_Directory(s_directory As String, Optional b_skip_all_file_errors As Boolean = True, Optional s_exception_files As String = "", Optional s_close_app_title_when_fail As String = "") As Boolean
+On Local Error GoTo Delete_All_Files_in_Directory_Err
+
+Dim s_dir As String
+Dim s_filename As String
+Dim b_killing_file As Boolean
+Dim i_tries As Integer
+
+  If s_exception_files = "" Then 'simply delete all files
+    s_dir = s_directory & IIf(Right(s_directory, 1) = "\", "", "\") & "*.*"
+    If Dir(s_dir) <> "" Then
+      i_tries = 3
+      b_killing_file = True
+      Kill s_dir
+      b_killing_file = False
+    End If
+  Else 'search for exceptions
+    s_dir = s_directory & IIf(Right(s_directory, 1) = "\", "", "\")
+    s_filename = Dir(s_dir & "*.*", vbNormal) 'search for first entry in source directory
+    Do While s_filename <> ""
+      If Not ((s_filename Like s_exception_files) Or ((s_dir & s_filename) Like s_exception_files)) Then
+        i_tries = 3 'number of tries to kill this file
+        b_killing_file = True
+        Kill s_dir & s_filename
+        b_killing_file = False
+      End If
+      s_filename = Dir ' call next entry
+    Loop
+  End If
+  Delete_All_Files_in_Directory = True 'success
+  
+Delete_All_Files_in_Directory_Exit:
+  Exit Function
+
+Delete_All_Files_in_Directory_Err:
+  If b_killing_file And b_skip_all_file_errors Then  'file not found
+    If i_tries > 0 Then
+      If s_close_app_title_when_fail <> "" Then
+        Find_and_Close_App s_close_app_title_when_fail
+      End If
+      i_tries = i_tries - 1
+      Resume
+    Else
+      Resume Next
+    End If
+  Else
+    Warning Error, "mod_file: Delete_All_Files_in_Directory"
+    Resume Delete_All_Files_in_Directory_Exit
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Delete_Directory_Tree>
+'
+' in: <s_directory>
+'
+' out: --
+'
+' purpose: deletes a directory including all subdirectorie and files
+'          Windows Scripting needs to be installed
+'
+' history:  14.05.2003 Channing - created
+'
+'*****************************************************************************
+Public Sub Delete_Directory_Tree(ByVal s_directory As String)
+On Local Error GoTo Delete_Directory_Tree_Err
+
+Dim obj_fs As Object
+
+  Correct_Backslash s_directory, False
+  Set obj_fs = CreateObject("Scripting.FileSystemObject")
+  If obj_fs.FolderExists(s_directory) Then
+    obj_fs.DeleteFolder s_directory
+  End If
+  Set obj_fs = Nothing
+
+Delete_Directory_Tree_Exit:
+  Exit Sub
+
+Delete_Directory_Tree_Err:
+  Warning Error, "mod_file: Delete_Directory_Tree"
+  Resume Delete_Directory_Tree_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Copy_All_Files>
+'
+' in: <s_source_directory>
+'     <s_target_directory>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.05.2003 Channing - created
+'
+'*****************************************************************************
+Public Sub Copy_All_Files(ByVal s_source_directory As String, ByVal s_target_directory As String)
+On Local Error GoTo Copy_All_Files_Err
+    
+Dim s_filename As String
+    
+  Correct_Backslash s_source_directory, True
+  Correct_Backslash s_target_directory, True
+  
+  s_filename = Dir(s_source_directory, vbNormal) 'search for first entry in source directory
+  Do While s_filename <> ""
+    FileCopy s_source_directory & s_filename, s_target_directory & s_filename
+    s_filename = Dir ' call next entry
+  Loop
+
+Copy_All_Files_Exit:
+  Exit Sub
+
+Copy_All_Files_Err:
+  Warning Error, "mod_file: Copy_All_Files"
+  Resume Copy_All_Files_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Make_All_Directories>
+'
+' in: <s_directory>
+'
+' out: --
+'
+' purpose: make multiple hierarchical directories at one go
+'
+' history:  29.04.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Make_All_Directories(s_directory As String) As Boolean
+On Local Error GoTo Make_All_Directories_Err
+
+Dim b_already_tried As Boolean
+
+  Make_All_Directories = False
+  b_already_tried = False
+  
+  MkDir s_directory
+  
+  Make_All_Directories = True
+  
+Make_All_Directories_Exit:
+  Exit Function
+
+Make_All_Directories_Err:
+  If err.Number = 76 And Not b_already_tried Then 'catch error "Path not found."
+    b_already_tried = True
+    If Make_All_Directories(Next_Higher_Directory(s_directory)) Then
+      Resume
+    Else
+      Resume Make_All_Directories_Exit
+    End If
+  Else
+    Warning Error, "mod_file: Make_All_Directories"
+    Resume Make_All_Directories_Exit
+  End If
+  
+End Function
+
+Private Function Next_Higher_Directory(s_directory As String) As String
+
+Dim i_ptr As Integer 'temporary string pointer
+
+  For i_ptr = Len(s_directory) To 1 Step -1  ' find last backslash to strip file name
+    If Mid(s_directory, i_ptr, 1) = "\" Then
+      Next_Higher_Directory = Left(s_directory, i_ptr - 1)  ' extract path
+      Exit For
+    End If
+  Next
+
+End Function
+
+Public Function Dir_List_into_Variant_Array(ByVal s_dir_list As String, Optional b_include_path As Boolean = True) As Variant
+
+Dim s_directory
+Dim s_filename As String
+Dim l_index As Long
+Dim v_temp As Variant
+
+  l_index = 0
+  s_directory = Extract_Path(s_dir_list)
+  s_filename = Dir(s_dir_list, vbNormal)   'search for first entry in source directory
+  Do While s_filename <> ""
+    l_index = l_index + 1
+    If l_index = 1 Then
+      ReDim v_temp(1 To 1)
+    Else
+      ReDim Preserve v_temp(1 To l_index)
+    End If
+    v_temp(l_index) = IIf(b_include_path, s_directory, "") & s_filename
+    s_filename = Dir ' call next entry
+  Loop
+  Dir_List_into_Variant_Array = v_temp
+
+End Function
+
+Public Function Get_Text_File_into_String(s_file_pathname As String, b_correct_special_characters As Boolean) As String
+
+Dim i_file As Integer
+Dim s_line As String
+
+  Get_Text_File_into_String = ""
+  i_file = FreeFile()
+  Open s_file_pathname For Input Access Read Lock Write As #i_file 'open file
+  Do While Not EOF(i_file)                                         'loop until end of file
+    Line Input #i_file, s_line                                     'read a line
+    If b_correct_special_characters Then
+      Correct_Special_Characters s_line
+    End If
+    Get_Text_File_into_String = Get_Text_File_into_String & vbCRLF & s_line
+  Loop
+  Close #i_file
+  
+End Function
+
+Public Function Create_Text_File_from_String(s_file_pathname As String, s_text As String) As Boolean
+On Local Error GoTo Create_Text_File_from_String_Err
+
+Dim i_file_out As Integer
+Dim l_index As Long
+Dim v_text_line As Variant
+
+  v_text_line = Split(s_text, vbCRLF)
+  
+  i_file_out = FreeFile
+  Open s_file_pathname For Output As #i_file_out
+  
+  For l_index = LBound(v_text_line) To UBound(v_text_line)
+    Print #i_file_out, v_text_line(l_index)
+  Next
+  
+  Close #i_file_out
+  
+  Create_Text_File_from_String = True
+  
+Create_Text_File_from_String_Exit:
+  Exit Function
+
+Create_Text_File_from_String_Err:
+  Warning Error, "mod_file: Create_Text_File_from_String"
+  Resume Create_Text_File_from_String_Exit
+
+End Function
+
+Private Sub Correct_Special_Characters(ByRef s_string_to_correct As String)
+
+'ASCII-code of strings to be replaced with Umlaut characters
+Const ci_SHARP_S = 225 'replace with ß
+Const ci_SMALL_U = 129 'replace with ü
+Const ci_CAPITAL_U = 154 'replace with Ü
+Const ci_SMALL_O = 148 'replace with ö
+Const ci_CAPITAL_O = 153 'replace with Ö
+Const ci_SMALL_A = 132 'replace with ä
+Const ci_CAPITAL_A = 142 'replace with Ä
+
+  s_string_to_correct = Replace_Str(s_string_to_correct, Chr(ci_SHARP_S), "ß")
+  s_string_to_correct = Replace_Str(s_string_to_correct, Chr(ci_SMALL_U), "ü")
+  s_string_to_correct = Replace_Str(s_string_to_correct, Chr(ci_CAPITAL_U), "Ü")
+  s_string_to_correct = Replace_Str(s_string_to_correct, Chr(ci_SMALL_O), "ö")
+  s_string_to_correct = Replace_Str(s_string_to_correct, Chr(ci_CAPITAL_O), "Ö")
+  s_string_to_correct = Replace_Str(s_string_to_correct, Chr(ci_SMALL_A), "ä")
+  s_string_to_correct = Replace_Str(s_string_to_correct, Chr(ci_CAPITAL_A), "Ä")
+  
+End Sub
+
+Public Function Directory_Size_in_MB(s_directory As String) As Double
+
+Dim s_dir As String
+Dim s_filename As String
+
+  s_dir = s_directory & IIf(Right(s_directory, 1) = "\", "", "\")
+  s_filename = Dir(s_dir & "*.*", vbNormal) 'search for first entry in source directory
+  Do While s_filename <> ""
+    Directory_Size_in_MB = Directory_Size_in_MB + FileLen(s_dir & s_filename)
+    s_filename = Dir ' call next entry
+  Loop
+  Directory_Size_in_MB = Directory_Size_in_MB / gcl_BYTES_PER_MB
+
+End Function
+
+'*****************************************************************************
+' name: <Convert_To_Graphical_File_Format>
+'
+' in: <s_old_file_pathname> the complete pathname of an existing graphics file
+'     <s_new_file_pathname> the complete pathname of a new graphics file
+'
+' the following are optional:
+'     <s_additional_params> give any extended command line parameters here
+' out: --
+'
+' purpose: converts graphical file formats, uses external application called
+'          'Advanced Batch Convertor';
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Public Sub Convert_To_Graphical_File_Format(s_old_file_pathname As String, s_new_file_pathname As String, Optional s_additional_params As String = "")
+On Local Error GoTo Convert_To_Graphical_File_Format_Err
+
+  Shell_and_Wait """" & Directory_Advanced_Batch_Convertor(True) & "abc.exe"" """ & s_old_file_pathname & """ /convert=""" & s_new_file_pathname & """" & s_additional_params
+  
+Convert_To_Graphical_File_Format_Exit:
+  Exit Sub
+
+Convert_To_Graphical_File_Format_Err:
+  Warning Error, "mod_file: Convert_To_Graphical_File_Format"
+  Resume Convert_To_Graphical_File_Format_Exit
+
+End Sub
+
+Public Sub Load_Binary_Graphics_File(db As DAO.Database, s_graphics_field_name As String, s_table_name As String, s_where_condition As String, s_graphics_file_pathname As String)
+'load a graphics file in GIF or JPG format into a record (field must be OLE-type)
+
+Dim rs As DAO.Recordset
+Dim y_chunk() As Byte
+Dim i_file_number As Integer
+Dim l_file_length As Long
+
+  ' open the table
+  Set rs = db.OpenRecordset("SELECT " & s_graphics_field_name & " FROM " & s_table_name & " WHERE " & s_where_condition, dbOpenDynaset)
+  
+  If Not rs.EOF Then
+    i_file_number = FreeFile
+    Open s_graphics_file_pathname For Binary Access Read As i_file_number
+    l_file_length = LOF(i_file_number)
+    If l_file_length = 0 Then
+        MsgBox "Error while opening the file: " & s_graphics_file_pathname
+        Exit Sub
+    End If
+    ReDim y_chunk(1 To l_file_length) ' Get the blob object into the y_chunk variable
+    Get i_file_number, , y_chunk()
+    Close i_file_number
+  
+    'edit records to the table
+    Do
+      rs.Edit
+      ' Store it in the database
+      rs(s_graphics_field_name).AppendChunk y_chunk()
+      rs.Update
+      rs.MoveNext
+    Loop Until rs.EOF
+  End If
+  
+  rs.Close
+  Set rs = Nothing
+  Erase y_chunk
+
+End Sub
+
+Public Sub Save_Binary_Graphics_File(db As DAO.Database, s_graphics_field_name As String, s_table_name As String, s_where_condition As String, s_graphics_file_pathname As String, Optional b_ole_bitmap As Boolean = False)
+'save binary data in a BLOB-field to a file (pathname should have proper extension of binary data, i.e. GIF, JPG or BMP)
+'format of binary data must be already known (and whether stored with OLE-header or not)
+
+Const ci_OLE_BITMAP_OFFSET = 72
+
+Dim rs As DAO.Recordset
+Dim y_chunk() As Byte
+Dim y_chunk2() As Byte
+Dim i_file_number As Integer
+Dim l_file_length As Long
+Dim l As Long
+
+  ' open the table
+  Set rs = db.OpenRecordset("SELECT " & s_graphics_field_name & " FROM " & s_table_name & " WHERE " & s_where_condition, dbOpenDynaset)
+  
+  If Not rs.EOF Then
+    ' Open a file for writing
+    i_file_number = FreeFile
+    Open s_graphics_file_pathname For Binary Access Write As i_file_number
+    l_file_length = rs(s_graphics_field_name).FieldSize
+    If l_file_length = 0 Then
+      Close i_file_number
+      Exit Sub
+    End If
+    ReDim chunk(1 To l_file_length)
+  
+    ' Get it from the database
+    y_chunk() = rs(s_graphics_field_name).GetChunk(0, l_file_length)
+    If b_ole_bitmap Then
+      'need to strip OLE header first
+      ReDim y_chunk2(LBound(y_chunk) To UBound(y_chunk) - ci_OLE_BITMAP_OFFSET)
+      For l = LBound(y_chunk) To UBound(y_chunk) - ci_OLE_BITMAP_OFFSET
+        y_chunk2(l) = y_chunk(l + ci_OLE_BITMAP_OFFSET)
+      Next
+      ' ...and put it into the file
+      Put i_file_number, , y_chunk2()
+    Else
+      ' ...and put it into the file
+      Put i_file_number, , y_chunk()
+    End If
+    
+    Close i_file_number
+  End If
+  
+  rs.Close
+  Set rs = Nothing
+  Erase y_chunk
+  Erase y_chunk2
+
+End Sub

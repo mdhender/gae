@@ -1,0 +1,233 @@
+Attribute VB_Name = "mstd_spell_effects"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_spell_effects
+'
+' PURPOSE: applies und unapplies the changes in the database
+'          (i.e. the tables) from spell effects
+'
+' HISTORY: 18.01.1998 Channing - created
+'          27.10.1999 Channing - replaced CurrentDb
+'          13.07.2001 Channing - renamed everything 'magic' to 'spell' (including module name)
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'########################
+'# TO DO: a new routine spell_into_effect() simple, with no complex user-datatype parameters, just simple parameters
+
+'########################
+Public Function Apply_Spell_Effect1(l_report As Long, l_spell_effect As Long, gob_target As Game_Object, d_spell_energy As Double) As Boolean
+
+End Function
+
+Public Function Apply_Spell_Effect_GOL(l_report As Long, l_spell_effect As Long, gol_targets As Game_Object_List, d_spell_energy As Double) As Boolean
+
+End Function
+
+Public Function Apply_Spell_Effect_Item(l_report As Long, l_item As Long, gol_targets As Game_Object_List, l_equipment_used As Long, Optional ByVal l_amount = 1, Optional v_amount_already_should_be As Variant) As Boolean
+
+  'Apply_Spell_Effect_Item = Spell_into_Effect(l_report, sel_effect, stl_target, d_spell_energy_left, i_skill)
+  
+End Function
+
+Public Function Apply_Spell_Effect_Building(l_report As Long, l_building As Long, gol_targets As Game_Object_List, Optional ByVal l_amount = 1, Optional v_amount_already_should_be As Variant) As Boolean
+
+End Function
+
+Public Function Apply_Spell_Effect_Mutation(l_report As Long, l_mutation As Long, gol_targets As Game_Object_List, Optional ByVal l_amount = 1, Optional v_amount_already_should_be As Variant) As Boolean
+
+End Function
+
+'## change-name and remove this function header (reuse code):
+Public Function Apply_Spell_Effect(l_spell_effect As Long, gol_targets As Game_Object_List, l_item_used As Long, l_equipment_used As Long, l_mutation_used As Long, Optional ByVal l_amount = 1, Optional i_spell_school_used As Integer = 0, Optional v_amount_already_should_be As Variant) As Boolean
+On Local Error GoTo Apply_Spell_Effect_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim l_actual_effect_amount As Long
+Dim i As Integer
+
+  If gol_targets.non_empty = False Then
+    Simulation_Warning "Empty list of spell effect targets given", "mstd_spell_effect: Apply_Spell_Effect"
+    Apply_Spell_Effect = False
+    Exit Function
+  End If
+  
+  For i = LBound(gol_targets.member) To UBound(gol_targets.member)
+    If l_mutation_used = 0 And l_item_used > 0 And l_equipment_used > 0 Then
+    
+      If Not IsMissing(v_amount_already_should_be) Then 'compare actual amount in effect with the amount predicted to be in effect
+        s_sql = "SELECT Count(tdta_spell_in_effect.id_spell_in_effect) AS count_effects, tdta_spell_in_effect.fi_item_used " & _
+                "FROM tdta_spell_in_effect WHERE (((tdta_spell_in_effect.fi_equipment_used) > 0)) " & _
+                "GROUP BY tdta_spell_in_effect.fi_item_used, tdta_spell_in_effect.fi_game_object, tdta_spell_in_effect.dl_game_object_id " & _
+                "HAVING (((tdta_spell_in_effect.fi_game_object)=" & gol_targets.member(i).type & ") And ((tdta_spell_in_effect.dl_game_object_id)=" & gol_targets.member(i).id & ") AND " & _
+                "((tdta_spell_in_effect.fi_item_used)=" & l_item_used & "));"
+        Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot) 'list of effects actually in effect
+           
+        If rs.EOF Then
+          l_actual_effect_amount = 0
+        Else
+          l_actual_effect_amount = rs!count_effects
+        End If
+        If l_actual_effect_amount <> v_amount_already_should_be Then
+          Simulation_Warning "There are actually " & l_actual_effect_amount & " effects in place for " & Gobject_Type_Name(gol_targets.member(i).type) & " #" & gol_targets.member(i).id & " using item #" & l_item_used & " with equipment #" & l_equipment_used & " which is inconsistent with the predicted amount of " & v_amount_already_should_be & " that should be in effect", "mstd_spell_effects: Apply_Equipped_Item_Spell_Effect"
+          If l_actual_effect_amount = v_amount_already_should_be + l_amount Then
+            Simulation_Remark "There are already enough effects in place and therefore no more need to be put in place", "mstd_spell_effects: Apply_Spell_Effect"
+            Apply_Spell_Effect = True
+            Exit Function
+          ElseIf l_actual_effect_amount > v_amount_already_should_be + l_amount Then
+            Simulation_Remark "There are too many effects in place and therefore " & (l_actual_effect_amount - (v_amount_already_should_be + l_amount)) & " need to be removed", "mstd_spell_effects: Apply_Spell_Effect"
+            Apply_Spell_Effect = Unapply_Equipped_Item_Spell_Effect(gol_targets.member(i), l_item_used, l_equipment_used, l_actual_effect_amount - (v_amount_already_should_be + l_amount))
+            Exit Function
+          Else
+            Simulation_Remark "Now applying " & (l_amount + (v_amount_already_should_be - l_actual_effect_amount)) & " effects instead of " & l_amount & " as given", "mstd_spell_effects: Apply_Spell_Effect"
+            l_amount = l_amount + (v_amount_already_should_be - l_actual_effect_amount)
+          End If
+        End If
+        
+      End If
+      
+      '-- apply effects --
+' To Do ********** NEEDS TO BE DONE! **********
+      
+      Apply_Spell_Effect = True
+      
+    ElseIf l_mutation_used = 0 And l_item_used > 0 And l_equipment_used = 0 Then
+    
+      Apply_Spell_Effect = True
+      
+    ElseIf l_mutation_used > 0 And l_item_used = 0 And l_equipment_used = 0 Then
+    
+      Apply_Spell_Effect = True
+      
+    ElseIf l_mutation_used = 0 And l_item_used = 0 And l_equipment_used = 0 Then
+    
+    Else
+    
+      Simulation_Warning "Cannot have used for a spell effect both a mutation #" & l_mutation_used & " and an item #" & l_item_used & " with equipment #" & l_equipment_used & "", "mstd_spell_effects: Apply_Spell_Effect"
+      Apply_Spell_Effect = False
+      
+    End If
+  Next
+
+Apply_Spell_Effect_Exit:
+  Exit Function
+  
+Apply_Spell_Effect_Err:
+  Simulation_Warning Error, "mstd_spell_effects: Switch_Equipment", , , err.Number
+  GoTo Apply_Spell_Effect_Exit
+  
+End Function
+
+Public Function Unapply_Spell_Effect(gob_target As Game_Object) As Boolean
+'# TO DO #
+'need to consider entries with '<delete>' keyword (rebuild record???)
+
+End Function
+
+Public Function Unapply_Equipped_Item_Spell_Effect(gob_target As Game_Object, l_item_used As Long, l_equipment_used As Long, Optional ByVal l_amount As Long = 1, Optional v_amount_already_should_be As Variant) As Boolean
+On Local Error GoTo Unapply_Equipped_Item_Spell_Effect_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim l_actual_effect_amount As Long
+
+  If Not IsMissing(v_amount_already_should_be) Then
+    If v_amount_already_should_be < l_amount Then
+      Simulation_Remark "The are supposed to be less effects (" & v_amount_already_should_be & ") in place than to be removed (" & l_amount & "), therefore the amount to be removed has now been reduced,", "mstd_spell_effects: Unapply_Equipped_Item_Spell_Effect"
+      l_amount = CLng(v_amount_already_should_be)
+    End If
+      s_sql = "SELECT Count(tdta_spell_in_effect.id_spell_in_effect) AS count_effects, tdta_spell_in_effect.fi_item_used " & _
+              "FROM tdta_spell_in_effect WHERE (((tdta_spell_in_effect.fi_equipment_used) > 0)) " & _
+              "GROUP BY tdta_spell_in_effect.fi_item_used, tdta_spell_in_effect.fi_game_object, tdta_spell_in_effect.dl_game_object_id " & _
+              "HAVING (((tdta_spell_in_effect.fi_game_object)=" & gob_target.type & ") And ((tdta_spell_in_effect.dl_game_object_id)=" & gob_target.id & ") And " & _
+              "((tdta_spell_in_effect.fi_item_used)=" & l_item_used & "));"
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot) 'list of effects actually in effect
+  
+    If rs.EOF Then
+      l_actual_effect_amount = 0
+    Else
+      l_actual_effect_amount = rs!count_effects
+    End If
+    If l_actual_effect_amount <> v_amount_already_should_be Then
+      Simulation_Warning "There are actually " & l_actual_effect_amount & " effects in place for " & Gobject_Type_Name(gob_target.type) & " #" & gob_target.id & " using item #" & l_item_used & " with equipment #" & l_equipment_used & " and which is inconsistent with the predicted amount of " & v_amount_already_should_be & " that should be in effect", "mstd_spell_effects: Unapply_Equipped_Item_Spell_Effect"
+      If l_actual_effect_amount = v_amount_already_should_be - l_amount Then
+        Simulation_Remark "There are already few enough effects in place and therefore no more need to be removed", "mstd_spell_effects: Unapply_Equipped_Item_Spell_Effect"
+        Unapply_Equipped_Item_Spell_Effect = True
+        Exit Function
+      ElseIf l_actual_effect_amount < v_amount_already_should_be - l_amount Then
+        Simulation_Remark "There are too few effects in place and therefore " & ((v_amount_already_should_be - l_amount) - l_actual_effect_amount) & " need to be applied", "mstd_spell_effects: Unapply_Equipped_Item_Spell_Effect"
+        Unapply_Equipped_Item_Spell_Effect = Apply_Spell_Effect(Null_to_Zero(QDLookup("fi_continuous_effect", "tkey_item", "[id_item]=" & l_item_used)), Cvt_GObject_List(gob_target), l_item_used, l_equipment_used, 0, (v_amount_already_should_be - l_amount) - l_actual_effect_amount)
+        Exit Function
+      Else
+        Simulation_Remark "Now removing " & (l_amount + (l_actual_effect_amount - v_amount_already_should_be)) & " effects instead of " & l_amount & " as given", "mstd_spell_effects: Unapply_Equipped_Item_Spell_Effect"
+        l_amount = l_amount + (l_actual_effect_amount - v_amount_already_should_be)
+      End If
+    End If
+  End If
+
+  '-- unapply effects --
+' To Do ********** NEEDS TO BE DONE! **********
+
+  Unapply_Equipped_Item_Spell_Effect = True
+
+Unapply_Equipped_Item_Spell_Effect_Exit:
+  Exit Function
+  
+Unapply_Equipped_Item_Spell_Effect_Err:
+  Simulation_Warning Error, "mstd_spell_effects: Unapply_Equipped_Item_Spell_Effect", , , err.Number
+  GoTo Unapply_Equipped_Item_Spell_Effect_Exit
+  
+End Function
+
+Public Function Unapply_Mutation_Spell_Effect(gob_target As Game_Object, l_mutation As Long) As Boolean
+
+  Unapply_Mutation_Spell_Effect = True
+  
+End Function
+
+Public Sub Time_Passes_for_Short_Spell_Effects(gol_affected As Game_Object_List, d_seconds As Double)
+'any short-term spell effects on any of these game objects may finish
+
+End Sub
+
+Public Sub Day_Passes_for_all_Spell_Effects(l_module_date As Long)
+'a single day passes for spell effects (give the current module date as parameter)
+'all effects ending on or prior to this date will 'pass'
+'NOTE: the sequence of dl_index1,..2,..3 etc. is that the *main* game object (spell targetable) is first, *others* next
+
+End Sub
+
+Public Function Lunar_Cycle_Days(Optional ByVal l_scenario As Long = 0) As Single
+
+Static l_last_scenario As Long
+Static n_last_lunar_days As Single
+
+  If l_scenario = 0 Then l_scenario = Current_Scenario()
+  If n_last_lunar_days = 0 Or l_last_scenario = 0 Or l_last_scenario <> l_scenario Then
+    l_last_scenario = l_scenario
+    n_last_lunar_days = QDLookup("dn_days_per_lunar_cycle", "tkey_Mystic_Realms_scenario", "id_scenario=" & l_scenario)
+  End If
+  Lunar_Cycle_Days = n_last_lunar_days
+  
+End Function
+
+Public Function Current_Lunar_Phase(Optional ByVal i_game As Integer = 0, Optional ByRef b_waxing As Boolean) As Single
+'lunar phases are: -1 =new moon to +1 =full moon
+
+Dim l_scenario As Long
+Dim l_scenario_start_date As Long
+Dim n_starting_lunar_cycle As Single
+Dim d As Double
+
+  If i_game = 0 Then i_game = Current_Game()
+  l_scenario = Current_Scenario()
+  l_scenario_start_date = QDLookup("dl_scenario_date_start", "tkey_Mystic_Realms_game", "id_game=" & i_game)
+  n_starting_lunar_cycle = QDLookup("dn_starting_lunar_phase", "tkey_Mystic_Realms_scenario", "id_scenario=" & l_scenario)
+  d = (l_scenario_start_date + Current_Date(, False, i_game) - 2 + n_starting_lunar_cycle) * 2 * gcd_PI / Lunar_Cycle_Days(l_scenario)
+  Current_Lunar_Phase = -Cos(d)
+  b_waxing = (-Sin(d) >= 0)
+  
+End Function

@@ -1,0 +1,2 @@
+# Preserve the byte-for-byte Access export, including CRLF and trailing spaces.
+reference/2008-02-06/vba/*.txt -text -whitespace

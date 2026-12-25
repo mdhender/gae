@@ -1,0 +1,15 @@
+Attribute VB_Name = "Form_fsub_character_class_titulation"
+Attribute VB_Base = "0{5F853604-F30A-40B6-A00F-B6C628B1002C}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+
+ Me.Parent!lst_titulation.Requery
+ 
+End Sub

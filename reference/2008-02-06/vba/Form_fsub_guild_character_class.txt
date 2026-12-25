@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_guild_character_class"
+Attribute VB_Base = "0{BDC4A049-ECA1-4FFC-B10C-D40F8B47E5EC}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_character_class.Requery
+End Sub
+

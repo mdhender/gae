@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_region_rumor"
+Attribute VB_Base = "0{37F9BC4A-B9A4-4DC3-9371-67ACFB28CF5F}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_rumor.Requery
+End Sub

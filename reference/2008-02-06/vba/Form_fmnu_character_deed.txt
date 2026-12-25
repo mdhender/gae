@@ -1,0 +1,49 @@
+Attribute VB_Name = "Form_fmnu_character_deed"
+Attribute VB_Base = "0{004C3D24-95D7-43EE-8BB2-A7D22617764E}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_cancel_Click()
+On Local Error GoTo Err_cmd_cancel_Click
+
+    DoCmd.Close
+    
+Exit_cmd_cancel_Click:
+    Exit Sub
+Err_cmd_cancel_Click:
+    Warning Error, "Form_fsub_character_deed: cmd_cancel_Click"
+    Resume Exit_cmd_cancel_Click
+End Sub
+
+Private Sub cmd_ok_Click()
+On Local Error GoTo Err_cmd_ok_Click
+
+    
+    Dim rs As DAO.Recordset
+
+  
+    Set rs = Sim_DB.OpenRecordset("trel_standard_deed")
+    
+    rs.AddNew
+    rs![fi_character] = Forms!fdlg_character!id_character
+    rs![fi_deed] = lst_deed
+    rs![dl_date_committed] = txt_date_committed
+    
+    rs.Update
+    rs.Close
+    
+
+    DoCmd.Close
+    
+Exit_cmd_ok_Click:
+    Exit Sub
+Err_cmd_ok_Click:
+    Warning Error, "Form_fsub_character_deed: cmd_ok_Click"
+    Resume Exit_cmd_ok_Click
+End Sub
+

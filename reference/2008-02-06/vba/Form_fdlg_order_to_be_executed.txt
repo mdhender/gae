@@ -1,0 +1,22 @@
+Attribute VB_Name = "Form_fdlg_order_to_be_executed"
+Attribute VB_Base = "0{E7C73941-BD61-4C22-99D8-267E500CED81}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_go_to_body_on_map_Click()
+
+  DoCmd.OpenForm "fdlg_report", , , "id_report=" & Me!txt_fi_execution_report
+  
+End Sub
+
+Private Sub cmd_test_Click()
+
+    RunCommand acCmdDebugWindow
+    Test_Order_to_Exe CLng(Me!txt_id_order_to_be_executed), CInt(Me!txt_fi_game)
+
+End Sub

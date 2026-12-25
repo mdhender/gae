@@ -1,0 +1,943 @@
+Attribute VB_Name = "mod_misc"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_misc
+'
+' PURPOSE: contains various miscellaneous routines
+'
+' HISTORY: ??.??.1996 Daniel   - created
+'          29.06.1996 Channing - reformatted comments
+'          21.10.1996 Harry    - new functions (Echo_On;Echo_Off;Warnings_On;Warnings_Off;Hourglass_On;Hourglass_Off)
+'          29.08.1998 Channing - move AutoReattachTables to mod_database_initialization
+'          11.02.2000 Channing - replaced "'dim db as Database" with "'dim db as Database"
+'          01.08.2001 Alexis - changed "debug=true" to "debug=false"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' -- to allow debug.prints or not --
+Const ci_PRINT_DEBUG = True
+
+'-- to get the name of the current windows user --
+Declare Function GetUserName Lib "advapi32.dll" Alias "GetUserNameA" (ByVal lpBuffer As String, nSize As Long) As Long
+
+'-- to get the name of the current computer user --
+Declare Function GetComputerName Lib "kernel32" Alias "GetComputerNameA" (ByVal lpBuffer As String, nSize As Long) As Long
+
+'-- used for opening the mineral amount report --
+Global gl_Mineral_Selected As Long
+Global gb_Mineral_Select_Use_Density As Boolean
+
+'-- used for generating rumors --
+Global txt_Generate_Rumor As Text_List
+
+Const cs_TEMPLATE_FILE_WEBSITE = "Website Template.htm" 'template file for publishing documents on web-site
+Const cs_TEMPLATE_FILE_WEBSITE_FOR_FRAMES = "Website Template for Frame.htm" 'template file for publishing documents on web-site
+
+Global gi_Echo_Count As Integer
+Global gi_Warnings_Count As Integer
+Global gs_Database_Select As String
+
+Public Sub Warnings_On(Optional b_enforce As Boolean = False)
+On Error Resume Next
+
+  If b_enforce Then
+    gi_Warnings_Count = 0
+    DoCmd.SetWarnings True
+  Else
+    If gi_Warnings_Count <= 1 Then
+      DoCmd.SetWarnings True
+      gi_Warnings_Count = 0
+    Else
+      gi_Warnings_Count = gi_Warnings_Count - 1
+    End If
+  End If
+
+End Sub
+
+Public Sub Warnings_Off()
+On Error Resume Next
+
+  If gi_Warnings_Count <= 0 Then
+    DoCmd.SetWarnings False
+    gi_Warnings_Count = 1
+  Else
+    gi_Warnings_Count = gi_Warnings_Count + 1
+  End If
+      
+End Sub
+
+'*****************************************************************************
+' name: <Echo_On>
+'
+' purpose: turn echo on ?
+'
+' history: unknown - created
+'          03.08.1996 Channing - made comment header
+'
+'*****************************************************************************
+Public Sub Echo_On(Optional v_enforce As Variant)
+On Error Resume Next
+      
+  If (CurrentUser = "Harry") Or (CurrentUser = "Marc") Or (CurrentUser = "Rudi") Then
+    If Not IsMissing(v_enforce) Then
+      gi_Echo_Count = 0
+      DoCmd.Echo True
+    Else
+      If gi_Echo_Count <= 1 Then
+        DoCmd.Echo True
+        gi_Echo_Count = 0
+      Else
+        gi_Echo_Count = gi_Echo_Count - 1
+      End If
+    End If
+  Else
+    If Not IsMissing(v_enforce) Then
+      gi_Echo_Count = 0
+      Application.Echo True
+    Else
+      If gi_Echo_Count <= 1 Then
+        Application.Echo True
+        gi_Echo_Count = 0
+      Else
+        gi_Echo_Count = gi_Echo_Count - 1
+      End If
+    End If
+  End If
+      
+End Sub
+
+'*****************************************************************************
+' name: <Echo_Off>
+'
+' purpose: turn echo off ?
+'
+' history: unknown - created
+'          03.08.1996 Channing - made comment header
+'
+'*****************************************************************************
+Public Sub Echo_Off()
+On Error Resume Next
+      
+  If (CurrentUser = "Harry") Or (CurrentUser = "Marc") Or (CurrentUser = "Rudi") Then
+    If gi_Echo_Count <= 0 Then
+      DoCmd.Echo False
+      gi_Echo_Count = 1
+    Else
+      gi_Echo_Count = gi_Echo_Count + 1
+    End If
+  Else
+    If gi_Echo_Count <= 0 Then
+      Application.Echo False
+      gi_Echo_Count = 1
+    Else
+      gi_Echo_Count = gi_Echo_Count + 1
+    End If
+  End If
+      
+End Sub
+
+'*****************************************************************************
+' name: <Current_Programmer>
+'
+' in: <b_look_in_toolbar> if TRUE any name in the toolbar will be used instead (useful for checking user aliases)
+'
+' out: a String value, the name of the current programmer working on the database
+'
+' purpose: used for automatic documentation,
+'          e.g. insert the name of the programmer into function headers (see Insert_Procedure_Template)
+'
+' history:  14.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Current_Programmer(b_look_in_toolbar As Boolean) As String
+On Local Error GoTo Current_Programmer_Err
+
+  If b_look_in_toolbar Then
+    Current_Programmer = CommandBars("BasicUtility").Controls(7).text
+    If Null_to_Empty_String(Current_Programmer) = "" Then
+      GoSub Default_Current_Programmer
+    End If
+  Else
+    GoSub Default_Current_Programmer
+  End If
+  GoTo Current_Programmer_Exit
+  
+Default_Current_Programmer:
+  If CurrentUser = "Admin" Then
+    Current_Programmer = Get_Windows_User
+  Else
+    Current_Programmer = CurrentUser
+  End If
+  Return
+  
+Current_Programmer_Exit:
+  Exit Function
+
+Current_Programmer_Err:
+  If err.Number = 5 Then 'cannot find this command bar
+    GoSub Default_Current_Programmer
+  Else
+    Warning Error, " mod_misc: Current_Programmer"
+  End If
+  Resume Current_Programmer_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Windows_User>
+'
+' in: --
+'
+' out: a String value,
+'
+' purpose: gets the username of the current Windows user
+'
+' history:  15.01.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Get_Windows_User() As String
+On Local Error GoTo Get_Windows_User_Err
+
+Dim s_buffer As String * 20
+
+  s_buffer = Space(20)
+  Call GetUserName(s_buffer, 20)
+  Get_Windows_User = RTrim(s_buffer)
+  If Len(Get_Windows_User) > 0 Then Get_Windows_User = Left(Get_Windows_User, Len(Get_Windows_User) - 1)
+  
+  'note: could also simply use: Environ("username") (only Win NT/2000)
+  
+Get_Windows_User_Exit:
+  Exit Function
+
+Get_Windows_User_Err:
+  Warning Error, "mod_misc: Get_Windows_User"
+  Resume Get_Windows_User_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Current_Author>
+'
+' in: --
+'
+' out: a Long value, the 'Mitarbeiter-Nr.' from table tkey_Mitarbeiter
+'
+' purpose: returns the 'Mitarbeiter-Nr.' (company worker id) of the current user
+'          as stored in the SeaJay.mdb table tkey_Mitarbeiter
+'
+' history:  02.01.2002 Channing - created
+'
+'*****************************************************************************
+Public Function Current_Author() As Long
+On Local Error GoTo Current_Author_Err
+
+Static v_current_author As Variant
+
+Dim s_current_user_name As String
+Dim rs As DAO.Recordset
+
+  If IsEmpty(v_current_author) Then
+    s_current_user_name = Null_to_Empty_String(Current_Programmer(True))
+    If s_current_user_name = "" Then
+      v_current_author = 0
+    Else
+      Set rs = Sim_DB.OpenRecordset("SELECT id_Mitarbeiter_Nr FROM qsel_Mitarbeiter " & _
+          "WHERE (((ds_Vorname)='" & s_current_user_name & "')) OR (((ds_Windows_Username)='" & s_current_user_name & "'));", dbOpenSnapshot)
+      If rs.EOF Then
+        v_current_author = 0
+      Else
+        v_current_author = rs!id_Mitarbeiter_Nr
+      End If
+      rs.Close
+    End If
+  End If
+  
+  Current_Author = v_current_author
+  
+Current_Author_Exit:
+  Exit Function
+
+Current_Author_Err:
+  Warning Error, "mod_misc: Current_Author"
+  Resume Current_Author_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Draw_Grid>
+'
+' in: <rpt>
+'
+'     the following are optional:
+'     <b_landscape_format>
+'     <l_grid_step>
+'
+' out: --
+'
+' purpose: draw a map grid for the map overview reports
+'
+' history:  02.01.2002 Channing - created
+'
+'*****************************************************************************
+Public Sub Draw_Grid(rpt As Report, Optional b_landscape_format As Boolean = False, Optional l_grid_step As Long = gci_TOTAL_MAP_GRID_STEP)
+On Local Error GoTo Draw_Grid_Err
+
+Dim l As Long
+Dim d_dot_width As Double
+Dim rs_map_boundaries As DAO.Recordset
+
+  If b_landscape_format Then
+    d_dot_width = gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW
+  Else
+    d_dot_width = gci_TOTAL_MAP_DOT_WIDTH
+  End If
+  
+  'draw grid
+  Set rs_map_boundaries = Sim_DB.OpenRecordset("SELECT tkey_map.* FROM tkey_map WHERE (tkey_map.id_map)=" & Current_Map & ";", dbOpenSnapshot)
+  For l = CLng(1 * d_dot_width) To CLng((rs_map_boundaries!dl_max_x + 1) * d_dot_width) Step CLng(l_grid_step * d_dot_width)
+    rpt.Line (CSng(l), 1 * d_dot_width)-(CSng(l), (rs_map_boundaries!dl_max_y + 1) * d_dot_width), 0
+  Next
+  For l = 1 * d_dot_width To (rs_map_boundaries!dl_max_y + 1) * d_dot_width Step l_grid_step * d_dot_width
+    rpt.Line (1 * d_dot_width, CSng(l))-((rs_map_boundaries!dl_max_x + 1) * d_dot_width, CSng(l)), 0
+  Next
+  rs_map_boundaries.Close
+  
+Draw_Grid_Exit:
+  Exit Sub
+
+Draw_Grid_Err:
+  Warning Error, "mod_misc: Draw_Grid"
+  Resume Draw_Grid_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Publish_Order_Documentation>
+'
+' in: <s_path_website>
+'
+'     the following are optional:
+'     <b_interactive>
+'
+' out: a Boolean value, True if successful
+'
+' purpose: publish player order info on web-site
+'
+' history:  02.01.2002 Channing - created
+'           03.07.2002 Channing - now using directory select box
+'           02.07.2003 Channing - also publishes to Moves-database now
+'
+'*****************************************************************************
+Public Function Publish_Order_Documentation(ByVal s_path_website As String, Optional b_interactive As Boolean = True, Optional b_publish_order_mdb As Boolean = True) As Boolean
+On Local Error GoTo Publish_Order_Documentation_Err
+
+Const cs_ORDER_DOCUMENT = "rpt_order_document"
+Const cs_ORDER_DOCUMENT_GERMAN = "rpt_order_document_german"
+Const cs_ORDER_MDB = "orders.mdb"
+Const cs_ORDER_MDB_ZIP = "orders.zip"
+Const cs_DOWNLOARDS_DIRECTORY = "downloads\"
+
+Dim s_template_HTML_file As String
+Dim s_path_website_german As String
+Dim s_order_db_pathname As String
+
+  If b_interactive Then
+    Hourglass_On
+  End If
+  
+  s_path_website = Nz(Directory_Select_Box(Application.hWndAccessApp, "Select web root directory:", True), "")
+  If s_path_website = "" Then Exit Function
+  
+  s_path_website_german = s_path_website & "mysticora_de\"
+  s_path_website = s_path_website & "mysticora_com\"
+  
+  'publish orders as HTML
+  s_template_HTML_file = Directory_Workgroup_Templates(True) & cs_TEMPLATE_FILE_WEBSITE
+  If Dir(s_template_HTML_file) = "" Then
+    Warning "Could not find template file for publishing: " & s_template_HTML_file, "mod_misc: Publish_Order_Documentation"
+    Exit Function
+  End If
+  
+  Print_Report_to_HTML_CSS cs_ORDER_DOCUMENT, s_path_website & "orders\", False, True, True
+  Print_Report_to_HTML_CSS cs_ORDER_DOCUMENT_GERMAN, s_path_website_german & "orders\", False, True, True
+  
+  'publish orders as RTF
+  DoCmd.OutputTo acOutputReport, cs_ORDER_DOCUMENT, acFormatRTF, s_path_website & "player_orders.rtf", False
+  DoCmd.OutputTo acOutputReport, cs_ORDER_DOCUMENT_GERMAN, acFormatRTF, s_path_website_german & "player_orders.rtf", False
+  
+  'publish orders in tabular fashion as HTML
+  Output_HTML_Table "qsel_order_table_info", "order table", s_path_website & "ordexplain.htm", s_template_HTML_file
+  Output_HTML_Table "qsel_order_table_info_german", "Befehlstabelle", s_path_website_german & "ordexplain.htm", s_template_HTML_file
+  
+  'publish order constants table in HTML
+  s_template_HTML_file = Directory_Workgroup_Templates(True) & cs_TEMPLATE_FILE_WEBSITE_FOR_FRAMES
+  Output_HTML_Table "qsel_order_constants", "order constants", s_path_website & "ordconst.html", s_template_HTML_file
+  Output_HTML_Table "qsel_order_constants_german", "Befehlskonstanten", s_path_website_german & "ordconst.html", s_template_HTML_file
+  
+  If b_publish_order_mdb Then
+    s_order_db_pathname = Directory_Application_Central(True) & cs_ORDER_MDB
+    If Dir(s_order_db_pathname, vbNormal) = "" Then s_order_db_pathname = ""
+    Output_Order_Structure s_order_db_pathname
+    'zip and copy files
+    If s_order_db_pathname <> "" Then
+      Create_Compressed_File s_path_website & cs_DOWNLOARDS_DIRECTORY & cs_ORDER_MDB_ZIP, s_order_db_pathname
+      Create_Compressed_File s_path_website_german & cs_DOWNLOARDS_DIRECTORY & cs_ORDER_MDB_ZIP, s_order_db_pathname
+    End If
+    Output_Order_Structure gcs_MOVES_DATABASE_DSN, True 'also export to mySQL database for web-forms
+  End If
+  
+  If b_interactive Then
+    Hourglass_Off
+    MsgBox "Finished publishing order info to web-site directories : " & vbCrLf & s_path_website & " and " & vbCrLf & s_path_website_german, vbOKOnly + vbInformation, gcs_PROGRAMNAME
+  End If
+  
+Publish_Order_Documentation_Exit:
+  Exit Function
+
+Publish_Order_Documentation_Err:
+  Warning Error, "mod_misc: Publish_Order_Documentation"
+  Resume Publish_Order_Documentation_Exit
+
+End Function
+
+Private Function Create_Compressed_File(s_compression_archive As String, s_file_pathname As String) As Boolean
+On Local Error GoTo Create_Compressed_File_Err
+
+Dim obj_polar_zip As New PolarZIP
+Dim l_zip_error As Long
+
+  obj_polar_zip.Action = polZip_ADD
+  obj_polar_zip.IncludeFileMask = Extract_File_Name(s_file_pathname)
+  obj_polar_zip.SourceDirectory = Extract_Path(s_file_pathname)
+  obj_polar_zip.ZipFileName = s_compression_archive
+  obj_polar_zip.StorePaths = False
+  obj_polar_zip.RecurseSubDirectories = False
+  obj_polar_zip.UsePassword = False
+  
+  l_zip_error = obj_polar_zip.Add() 'do zipping
+  
+  If l_zip_error <> 0 Then 'if <>0 then error occured
+    Simulation_Warning "The Zip compression utility reported the following error during compression: " & obj_polar_zip.GetZipErrorDescription(l_zip_error) & ". File " & s_file_pathname & " was not attached to archive " & s_compression_archive & ".", "mod_misc: Create_Compressed_File"
+    Create_Compressed_File = False
+    GoTo Create_Compressed_File_Exit
+  Else
+    Create_Compressed_File = True
+  End If
+
+Create_Compressed_File_Exit:
+  Set obj_polar_zip = Nothing 'reclaim memory
+  Exit Function
+
+Create_Compressed_File_Err:
+  Simulation_Warning Error, "mod_misc: Create_Compressed_File", , , err.Number
+  Resume Create_Compressed_File_Exit
+
+End Function
+
+Private Sub Output_HTML_Table(s_query_name As String, s_query_name_new As String, s_file_pathname As String, s_template_file As String)
+
+  DoCmd.Rename s_query_name_new, acQuery, s_query_name
+  DoCmd.OutputTo acOutputQuery, s_query_name_new, acFormatHTML, s_file_pathname, , s_template_file
+  DoCmd.Rename s_query_name, acQuery, s_query_name_new 'rename back to old name
+
+End Sub
+
+Public Sub Convert_BLOB_Field(db As DAO.Database, s_graphics_field_name As String, s_table_name As String, s_where_condition As String, s_origin_format As String, s_target_format As String, b_origin_is_ole_bitmap As Boolean, Optional s_additional_conversion_options As String = "")
+'converts a BLOB-field from one graphics format to another
+'cannot store as OLE-bitmap (only pure binary format)
+
+Const cs_TEMP_GRAPHICS_FILE_PATHNAME = "C:\Temp\Temp_Graphics_File."
+  
+  If Dir(cs_TEMP_GRAPHICS_FILE_PATHNAME & s_origin_format) <> "" Then Kill cs_TEMP_GRAPHICS_FILE_PATHNAME & s_origin_format
+  If Dir(cs_TEMP_GRAPHICS_FILE_PATHNAME & s_target_format) <> "" Then Kill cs_TEMP_GRAPHICS_FILE_PATHNAME & s_target_format
+  Save_Binary_Graphics_File db, s_graphics_field_name, s_table_name, s_where_condition, cs_TEMP_GRAPHICS_FILE_PATHNAME & s_origin_format, b_origin_is_ole_bitmap
+  Convert_To_Graphical_File_Format cs_TEMP_GRAPHICS_FILE_PATHNAME & s_origin_format, cs_TEMP_GRAPHICS_FILE_PATHNAME & s_target_format, s_additional_conversion_options
+  Load_Binary_Graphics_File db, s_graphics_field_name, s_table_name, s_where_condition, cs_TEMP_GRAPHICS_FILE_PATHNAME & s_target_format
+  Kill cs_TEMP_GRAPHICS_FILE_PATHNAME & s_origin_format
+  Kill cs_TEMP_GRAPHICS_FILE_PATHNAME & s_target_format
+
+End Sub
+
+Public Sub Copy_Pics_To_Setup_DB_For_Character_Class(i_game As Integer, Optional i_character_class As Integer = 0)
+'IMPORTANT: need to have link to [tfix_stp_conf_character_class] from setup-DB!
+'if i_character_class=0 then all character classes are copied
+
+Dim l_picture As Long
+Dim rs As DAO.Recordset
+
+  If i_character_class = 0 Then
+    Set rs = Sim_DB.OpenRecordset("SELECT id_character_class FROM tfix_stp_conf_character_class WHERE id_character_class>0 AND fi_game=" & i_game, dbOpenSnapshot)
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT id_character_class FROM tfix_stp_conf_character_class WHERE id_character_class>0 AND fi_game=" & i_game & " AND id_character_class=" & i_character_class, dbOpenSnapshot)
+  End If
+  Do While Not rs.EOF
+    'get most fitting picture
+    l_picture = QDLookup("fi_picture", "trel_character_std_picture", "fi_character_class=" & rs!id_character_class & " AND fi_mutation=0 AND fi_people=0 AND fi_race=0 AND fi_sex=0", 0)
+    If l_picture = 0 Then l_picture = QDLookup("fi_picture", "trel_character_std_picture", "fi_character_class=" & rs!id_character_class & " AND fi_mutation=0 AND fi_people=0 AND fi_race=1 AND fi_sex=0", 0)
+    If l_picture = 0 Then l_picture = QDLookup("fi_picture", "trel_character_std_picture", "fi_character_class=" & rs!id_character_class & " AND fi_mutation=0 AND fi_people=0 AND fi_race=0 AND fi_sex=1", 0)
+    If l_picture = 0 Then l_picture = QDLookup("fi_picture", "trel_character_std_picture", "fi_character_class=" & rs!id_character_class & " AND fi_mutation=0 AND fi_people=0 AND fi_race=0 AND fi_sex=2", 0)
+    If l_picture = 0 Then l_picture = QDLookup("fi_picture", "trel_character_std_picture", "fi_character_class=" & rs!id_character_class & " AND fi_mutation=0 AND fi_people=0 AND fi_race=1 AND fi_sex=1", 0)
+    If l_picture = 0 Then l_picture = QDLookup("fi_picture", "trel_character_std_picture", "fi_character_class=" & rs!id_character_class & " AND fi_mutation=0 AND fi_people=0 AND fi_race=1 AND fi_sex=2", 0)
+    If l_picture = 0 Then l_picture = QDLookup("fi_picture", "trel_character_std_picture", "fi_character_class=" & rs!id_character_class & " AND fi_mutation=0", 0)
+    If l_picture = 0 Then l_picture = QDLookup("fi_picture", "trel_character_std_picture", "fi_character_class=" & rs!id_character_class, 0)
+    If l_picture > 0 Then
+      'copy from picture table
+      Sim_DB.Execute "UPDATE tkey_picture, tfix_stp_conf_character_class SET tfix_stp_conf_character_class.do_picture = [do_bmp_picture] WHERE (((tfix_stp_conf_character_class.fi_game)=" & i_game & ") AND ((tfix_stp_conf_character_class.id_character_class)=" & rs!id_character_class & ") AND ((tkey_picture.id_picture)=" & l_picture & "));"
+      Convert_BLOB_Field Sim_DB, "do_picture", "tfix_stp_conf_character_class", "id_character_class=" & rs!id_character_class & " AND fi_game=" & i_game, "bmp", "gif", True
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+  Set rs = Nothing
+  
+End Sub
+
+Public Sub Copy_Pics_To_Setup_DB_For_Building_Type(i_game As Integer, Optional i_building_type As Integer = 0)
+'IMPORTANT: need to have link to [tfix_stp_conf_building_type] from setup-DB!
+'if i_building_type=0 then all character classes are copied
+
+Dim l_picture As Long
+Dim rs As DAO.Recordset
+
+  If i_building_type = 0 Then
+    Set rs = Sim_DB.OpenRecordset("SELECT id_building_type FROM tfix_stp_conf_building_type WHERE id_building_type>0 AND fi_game=" & i_game, dbOpenSnapshot)
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT id_building_type FROM tfix_stp_conf_building_type WHERE id_building_type>0 AND fi_game=" & i_game & " AND id_building_type=" & i_building_type, dbOpenSnapshot)
+  End If
+  Do While Not rs.EOF
+    'get most fitting picture
+    l_picture = QDLookup("fi_default_appearance_picture", "tfix_building_type", "id_building_type=" & rs!id_building_type, 0)
+    If l_picture > 0 Then
+      'copy from picture table
+      Sim_DB.Execute "UPDATE tkey_picture, tfix_stp_conf_building_type SET tfix_stp_conf_building_type.do_picture = [do_bmp_picture] WHERE (((tfix_stp_conf_building_type.fi_game)=" & i_game & ") AND ((tfix_stp_conf_building_type.id_building_type)=" & rs!id_building_type & ") AND ((tkey_picture.id_picture)=" & l_picture & "));"
+      Convert_BLOB_Field Sim_DB, "do_picture", "tfix_stp_conf_building_type", "id_building_type=" & rs!id_building_type & " AND fi_game=" & i_game, "bmp", "gif", True
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+  Set rs = Nothing
+  
+End Sub
+
+'*********************************************************************
+' name: Order_By_Random
+'
+' in: <s_id_field>              the field containing the id or another number being quite unique to that record
+'
+'     the following parameters are optional:
+'     <v_rnd>                   a fixed random number
+'     <b_add_order_by_string>   don't add the clause: "ORDER BY"
+'
+' out: <string> the order by clause
+'
+' purpose: creates a part of an sql-query, where random records can be picked out
+'          note: no other ORDER BY clause maybe used in SQL-String
+'          use as: "SELECT TOP xx [PERCENT] * FROM table WHERE cond " & Order_By_Random(id_field)
+'
+' history:  07.06.1998 Alexis * created
+'           27.07.2003 Channing - moved to mod_misc
+'           21.08.2003 Channing - shortened to 10000 to avoid overflow
+'
+'*********************************************************************
+Public Function Order_By_Random(s_id_field As String, Optional v_rnd, Optional b_add_order_by_string As Boolean = True) As String
+  
+  If Not Value_In_Set(Left$(s_id_field, 1), "(", "[", "{") Then s_id_field = "(" & s_id_field & ")"
+  If IsMissing(v_rnd) Then v_rnd = Rnd
+  Order_By_Random = IIf(b_add_order_by_string, " ORDER BY", " ") & " Sin(" & Int(v_rnd * 10000) & "*" & s_id_field & ")"
+
+End Function
+
+'*****************************************************************************
+' name: <D_Print>
+'
+' in: <s>             text to print out
+'
+'     the following are optional:
+'     <s_file>
+'     <b_add_cr>
+'     <i_line_width>
+'
+' out: --
+'
+' purpose: print out long debug texts to the debug window or file so that they are readable
+'
+' history:  01.01.1997 Alexis - created
+'
+'*****************************************************************************
+Public Sub D_Print(ByVal s As String, Optional s_file As String = "", Optional b_add_cr As Boolean = True, Optional i_line_width = 90)
+On Local Error GoTo D_Print_Err
+
+Dim i As Integer, j As Integer
+    
+    If s = "" Then Exit Sub
+    If s_file <> "" Then Open s_file For Append As #1
+    
+    Do Until s = ""
+      
+      ' look for a space
+      i = i_line_width
+      Do While (Mid$(s, Maximum(1, i), 1) <> " ") And (Len(s) > i) And (i >= 0)
+        i = i - 1
+      Loop
+      If i < 0 Then i = i_line_width
+      
+      ' check if there's a CR before that
+      j = 1
+      Do Until (Mid$(s, j, 1) = Chr$(13)) Or (j >= i)
+        j = j + 1
+      Loop
+      If j < i Then i = j
+      
+      Debug.Print Left$(s, i)
+      If s_file <> "" Then
+        Print #1, Left$(s, i);
+        If b_add_cr Then Print #1, ""
+      End If
+      s = Mid$(s, i + 1)
+    Loop
+    
+    If s_file <> "" Then Close #1
+
+D_Print_Exit:
+  Exit Sub
+
+D_Print_Err:
+  Warning Error, "mod_misc: D_Print"
+  Resume D_Print_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Compute_Free_Text_IDs>
+'
+' purpose: used to update the entries of cf_* values in tdta_text_id_interval
+'
+' history:  ??.??.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Compute_Free_Text_IDs()
+On Local Error GoTo Compute_Free_Text_IDs_Err
+  Dim rs As DAO.Recordset
+  Dim l_texts As Long
+  Dim l_total As Long
+  
+  l_total = 0
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_text_id_interval WHERE id_text_id_interval>0")
+  Do Until rs.EOF
+    l_texts = DCount("id_text", "tkey_text", "(id_text>=" & rs!dl_lower_bound & ")AND(id_text<=" & rs!dl_upper_bound & ")")
+    l_total = l_total + l_texts
+    rs.Edit
+    rs!cf_filled_entries = l_texts
+    rs!cf_free_entries = (rs!dl_upper_bound - rs!dl_lower_bound + 1) - l_texts
+    rs.Update
+    rs.MoveNext
+  Loop
+  rs.Close
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_text_id_interval WHERE id_text_id_interval=0")
+  If Not rs.EOF Then
+    l_texts = DCount("id_text", "tkey_text")
+    rs.Edit
+    rs!cf_filled_entries = l_texts - l_total
+    rs.Update
+  End If
+  rs.Close
+Compute_Free_Text_IDs_Exit:
+  Exit Function
+
+Compute_Free_Text_IDs_Err:
+  Warning Error, "mod_database_functionality: Compute_Free_Text_IDs"
+  Resume Compute_Free_Text_IDs_Exit
+
+End Function
+'*****************************************************************************
+' name: <Compute_Free_Text_ID_Intervals>
+'
+' purpose: used to determine which intervals are free
+'
+' history:  12.11.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub Compute_Free_Text_ID_Intervals()
+On Local Error GoTo Compute_Free_Text_ID_Intervals_Err
+  Dim rs As DAO.Recordset
+  Dim l_texts As Long
+  Dim l_min As Long
+  Dim l_max As Long
+  
+  l_min = DMin("dl_lower_bound", "tdta_text_id_interval", "not isnull(dl_lower_bound)")
+  l_max = QDLookup("dl_upper_bound", "tdta_text_id_interval", "dl_lower_bound=" & l_min)
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_text_id_interval " & _
+                                "WHERE (id_text_id_interval>0)AND(dl_lower_bound>" & l_min & ") " & _
+                                "ORDER BY dl_lower_bound")
+  Do Until rs.EOF
+    If rs!dl_lower_bound > l_max + 1 Then
+      Debug.Print l_max + 1 & " --> " & rs!dl_lower_bound - 1;
+      l_texts = DCount("id_text", "tkey_text", "(id_text>=" & l_max + 1 & ")AND(id_text<=" & rs!dl_lower_bound - 1 & ")")
+      If l_texts > 0 Then Debug.Print "    (Not empty, " & l_texts & " entries)";
+      Debug.Print
+    ElseIf rs!dl_lower_bound < l_max + 1 Then
+      Debug.Print rs!dl_lower_bound & " to " & rs!dl_upper_bound & " is also part of the previour interval"
+    End If
+    l_max = rs!dl_upper_bound
+    rs.MoveNext
+  Loop
+  rs.Close
+
+Compute_Free_Text_ID_Intervals_Exit:
+  Exit Sub
+
+Compute_Free_Text_ID_Intervals_Err:
+  Warning Error, "mod_database_functionality: Compute_Free_Text_ID_Intervals"
+  Resume Compute_Free_Text_ID_Intervals_Exit
+End Sub
+
+
+'*****************************************************************************
+' name: <Current_Players_Language>
+'
+' in: <l_player_position> the player position id in the *current* game
+'
+' out: a String value, either english or the alternative language (see constants)
+'
+' purpose: for quick and repeated reference of a player positions language in the current game
+'
+' history:  ??.??.1997 Channing - created
+'           07.08.2000 Alexis - debugged fi_position to id_position
+'
+'*****************************************************************************
+Public Function Current_Players_Language(l_player_position As Long) As String
+On Local Error GoTo Current_Players_Language_Err
+
+Static l_last_position As Long
+Dim rs_position As DAO.Recordset
+
+  If l_player_position <> l_last_position Then
+    Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE id_position=" & l_player_position, dbOpenSnapshot)
+    If rs_position.EOF Then
+      Simulation_Warning "Could not find player position #" & l_player_position & " in game #" & Current_Game, "mstd_current_game_status: Current_Players_Language"
+      Current_Players_Language = gcs_ENGLISH 'default value
+      Exit Function
+    End If
+    gs_Position_Language = Player_Position_Language(rs_position)
+    l_last_position = l_player_position
+    Set rs_position = Nothing
+  End If
+  Current_Players_Language = gs_Position_Language
+
+Current_Players_Language_Exit:
+  Exit Function
+
+Current_Players_Language_Err:
+  Simulation_Warning Error, "mstd_current_game_status: Current_Players_Language", , , err.Number
+  Resume Current_Players_Language_Exit
+
+End Function
+
+Public Function Current_Creation_Origin() As Integer
+
+Static v_last_author As Variant
+Static i_last_creation_origin As Integer
+
+  If IsEmpty(v_last_author) Or v_last_author <> Current_Author Then
+      v_last_author = Current_Author
+      i_last_creation_origin = QDLookup("fi_default_creation_origin", "tdta_author_settings", "fi_Mitarbeiter=" & v_last_author, gci_CREATION_ORIGIN_SCENARIO)
+  End If
+
+Current_Creation_Origin = i_last_creation_origin
+
+End Function
+
+Public Sub Shutdown_Computer(s_message As String, i_show_message_seconds As Integer)
+'see http://www.beyondlogic.org/solutions/ for options
+
+  Shell Directory_Application_Central(True) & "shutdown.exe -l " & i_show_message_seconds & " -f -s shutdown -m """ & s_message & """", vbNormalFocus
+  Pause_Seconds 1 'to make sure other processses catch up
+  DoCmd.Quit acQuitSaveNone
+
+End Sub
+
+Private Function Get_Computer() As String
+
+Dim buffer As String
+Dim gcLen As Long
+Dim a As Long
+
+  buffer = Space$(255)
+  gcLen = Len(buffer)
+  a = GetComputerName(buffer, gcLen)
+  Get_Computer = Left(buffer, gcLen)
+
+End Function
+
+'*****************************************************************************
+' name: <Update_All_Game_Move_News>
+'
+' in: --
+'
+'     the following are optional:
+'     <i_game> if you leave this parameter away it will update for all games
+'
+' out: --
+'
+' purpose: write the moves log to the web-site
+'
+' history:  09.05.2005 Channing - created
+'
+'*****************************************************************************
+Public Function Update_All_Game_Move_News(Optional i_game As Integer = 0)
+On Local Error GoTo Update_All_Game_Move_News_Err
+'write the game move log to the website
+
+Dim rs_game As DAO.Recordset
+Dim rs_module As DAO.Recordset
+Dim l_latest_move_news_game_date As Long
+Dim l_latest_move_log_game_date As Long
+Dim txt_game_name As Text_List
+
+  Set rs_game = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_game" & IIf(i_game > 0, " WHERE id_game=" & i_game, ""), dbOpenSnapshot)
+  Do While Not rs_game.EOF
+    'find the latest game move from this game and both update the current record and insert a new ones
+    l_latest_move_log_game_date = Nz(DMax("dl_game_date", "tdta_Mystic_Realms_game_move_log", "fi_game=" & rs_game!id_game), 0)
+    If l_latest_move_log_game_date > 0 Then
+      l_latest_move_news_game_date = Nz(DMax("dl_game_date", "tdta_move_news", "di_game_number=" & rs_game!id_game), 0)
+      txt_game_name = Empty_Text_List
+      Set rs_module = Sim_DB.OpenRecordset("SELECT tkey_Mystic_Realms_module.ds_module_name, tkey_Mystic_Realms_module.ds_module_name_german " & _
+        "FROM tkey_Mystic_Realms_module INNER JOIN trel_Mystic_Realms_module_in_scenario " & _
+        "ON tkey_Mystic_Realms_module.id_module = trel_Mystic_Realms_module_in_scenario.fi_module " & _
+        "WHERE (((trel_Mystic_Realms_module_in_scenario.fi_game)=" & rs_game!id_game & "));", dbOpenSnapshot)
+      If Not rs_module.EOF Then
+        txt_game_name.text = rs_module!ds_module_name & IIf(rs_game!db_test_mode, " (trial game)", "")
+        txt_game_name.text_german = rs_module!ds_module_name_german & IIf(rs_game!db_test_mode, " (Probespiel)", "")
+      End If
+      rs_module.Close
+      Update_Game_Move_News rs_game!id_game, l_latest_move_news_game_date
+      If l_latest_move_log_game_date > l_latest_move_news_game_date Then
+        Insert_Game_Move_News rs_game!id_game, l_latest_move_news_game_date, txt_game_name
+      End If
+    End If
+    rs_game.MoveNext
+  Loop
+  Set rs_module = Nothing
+  Set rs_game = Nothing
+
+Update_All_Game_Move_News_Exit:
+  Exit Function
+
+Update_All_Game_Move_News_Err:
+  Simulation_Warning Error, "mod_misc: Update_All_Game_Move_News"
+  Resume Update_All_Game_Move_News_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Update_Game_Move_News>
+'
+' in: <l_game>
+'     <l_game_date>
+'
+' out: --
+'
+' purpose:
+'
+' history:  09.05.2005 Channing - created
+'
+'*****************************************************************************
+Private Sub Update_Game_Move_News(l_game As Long, l_game_date As Long)
+On Local Error GoTo Update_Game_Move_News_Err
+
+Dim rs_game_move_log As DAO.Recordset
+Dim rs_game_move_news As DAO.Recordset
+
+  Set rs_game_move_log = Sim_DB.OpenRecordset("SELECT * FROM tdta_Mystic_Realms_game_move_log WHERE fi_game=" & l_game & _
+      " AND dl_game_date=" & l_game_date, dbOpenSnapshot)
+  Set rs_game_move_news = Sim_DB.OpenRecordset("SELECT * FROM tdta_move_news WHERE di_game_number=" & l_game & _
+      " AND dl_game_date=" & l_game_date, dbOpenDynaset)
+  If Not rs_game_move_news.EOF And Not rs_game_move_log.EOF Then
+    rs_game_move_news.Edit
+    rs_game_move_news!dt_date = rs_game_move_log!dt_date
+    rs_game_move_news!dl_moves_sent_out = rs_game_move_log!dl_moves_sent_out
+    rs_game_move_news.Update
+  End If
+  Set rs_game_move_news = Nothing
+  Set rs_game_move_log = Nothing
+
+Update_Game_Move_News_Exit:
+  Exit Sub
+
+Update_Game_Move_News_Err:
+  Simulation_Warning Error, "mod_misc: Update_Game_Move_News"
+  Resume Update_Game_Move_News_Exit
+
+End Sub
+
+Private Sub Insert_Game_Move_News(l_game As Long, l_game_date As Long, txt_game_name As Text_List)
+
+Dim rs_game_move_log As DAO.Recordset
+Dim rs_game_move_news As DAO.Recordset
+
+  Set rs_game_move_log = Sim_DB.OpenRecordset("SELECT * FROM tdta_Mystic_Realms_game_move_log WHERE fi_game=" & l_game & _
+      " AND dl_game_date>" & l_game_date & " ORDER BY dl_game_date", dbOpenSnapshot)
+  Set rs_game_move_news = Sim_DB.OpenRecordset("tdta_move_news")
+  Do While Not rs_game_move_log.EOF
+    rs_game_move_news.AddNew
+    rs_game_move_news!dt_date = rs_game_move_log!dt_date
+    rs_game_move_news!ds_game = txt_game_name.text
+    rs_game_move_news!ds_game_german = txt_game_name.text_german
+    rs_game_move_news!di_game_number = l_game
+    
+    rs_game_move_news!dl_game_date = rs_game_move_log!dl_game_date
+    rs_game_move_news!ds_game_date_text = Datenumber_to_String(rs_game_move_log!dl_game_date, gcs_ENGLISH)
+    rs_game_move_news!ds_game_date_text_german = Datenumber_to_String(rs_game_move_log!dl_game_date, gcs_GERMAN)
+    rs_game_move_news!dl_moves_sent_out = rs_game_move_log!dl_moves_sent_out
+    rs_game_move_news.Update
+    rs_game_move_log.MoveNext
+  Loop
+  Set rs_game_move_news = Nothing
+  Set rs_game_move_log = Nothing
+
+End Sub
+
+Private Function Month_Name_Short(i_month As Integer, s_language As String)
+
+  If s_language = gcs_GERMAN Then
+    Select Case i_month
+    Case 1: Month_Name_Short = "Jan"
+    Case 2: Month_Name_Short = "Feb"
+    Case 3: Month_Name_Short = "Mrz"
+    Case 4: Month_Name_Short = "Apr"
+    Case 5: Month_Name_Short = "Mai"
+    Case 6: Month_Name_Short = "Jun"
+    Case 7: Month_Name_Short = "Jul"
+    Case 8: Month_Name_Short = "Aug"
+    Case 9: Month_Name_Short = "Sep"
+    Case 10: Month_Name_Short = "Okt"
+    Case 11: Month_Name_Short = "Nov"
+    Case 12: Month_Name_Short = "Dez"
+    End Select
+  Else
+    Select Case i_month
+    Case 1: Month_Name_Short = "Jan"
+    Case 2: Month_Name_Short = "Feb"
+    Case 3: Month_Name_Short = "Mar"
+    Case 4: Month_Name_Short = "Apr"
+    Case 5: Month_Name_Short = "May"
+    Case 6: Month_Name_Short = "Jun"
+    Case 7: Month_Name_Short = "Jul"
+    Case 8: Month_Name_Short = "Aug"
+    Case 9: Month_Name_Short = "Sep"
+    Case 10: Month_Name_Short = "Oct"
+    Case 11: Month_Name_Short = "Nov"
+    Case 12: Month_Name_Short = "Dec"
+    End Select
+  End If
+  
+End Function
+
+
+

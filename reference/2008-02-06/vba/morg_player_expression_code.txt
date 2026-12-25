@@ -1,0 +1,900 @@
+Attribute VB_Name = "morg_player_expression_code"
+'------------------------------------------------------------------------
+'
+' MODULE: morg_player_expression_code
+'
+' PURPOSE: contains the code for the expressions in the players orders
+'          i.e. is part of the Mystic Realms order language
+'
+' HISTORY: 20.12.1996 Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          12.06.2000 Alexis - started GOB_by_Name
+'          19.06.2000 Alexis - Search_GOB_By_Name
+'          11.07.2000 Alexis - extended GOB_By_Name
+'          18.07.2000 Alexis - improved performance in search
+'          21.07.2000 Alexis - modified gb_Execute_Order_Mode to gi_Execute_Order_Mode
+'          07.08.2000 Alexis - debugged GOB_by_Name
+'          10.08.2000 Alexis - debugged GOB_by_Name and subs
+'          14.08.2000 Alexis - moved in GOB_By_Name and subs to module morg_player_order_execution
+'          16.01.2002 Alexis - changed code to avoid sim-warnings on not-existing GOBs
+'
+'------------------------------------------------------------------------
+
+Option Compare Database
+Option Explicit
+
+Const cn_STANDARD_MINIMUM_CHARACTER_ABLENESS = 0.01 'need to have this minimum ableness to deliver information
+
+'*****************************************************************************
+' name: <myr_Set_Date>
+'
+' in: <v_new_date> the new default date
+'
+' out: a Long value, the current date
+'
+' purpose: set (during compile time) & get (during execution time) the default date
+'
+' history:  16.12.2000 Channing - created
+'
+'*****************************************************************************
+Public Function myr_Set_Date(Optional v_new_date As Variant) As Long
+On Local Error GoTo myr_Set_Date_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "SD"
+  
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    myr_Set_Date = gl_Default_Date
+    
+    If Not IsMissing(v_new_date) Then
+      If Not IsNull(v_new_date) Then
+        If VarType(v_new_date) = vbString Then
+          myr_Set_Date = Datestring_to_Number(CStr(v_new_date))
+        ElseIf IsNumeric(v_new_date) Then
+          myr_Set_Date = gl_Default_Date + CLng(v_new_date)
+        Else
+          gb_Order_Syntax_OK = False
+          Exit Function
+        End If
+        If myr_Set_Date <= 0 Then
+          gb_Order_Syntax_OK = False
+          txt_Syntax_Error = Cvt_Text_List("wrong date number or format", "falsche Datumszahl oder -format")
+        Else
+          gl_Default_Date = myr_Set_Date 'changing default date here
+        End If
+      End If
+    End If
+  
+     '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  '-- execute order --
+  Else
+  '------------- execution code begin -------------
+    '-- execution of this expression just returns a date number --
+    myr_Set_Date = Current_Date
+    
+    If Not IsMissing(v_new_date) Then
+      If Not IsNull(v_new_date) Then
+        If VarType(v_new_date) = vbString Then
+          myr_Set_Date = Datestring_to_Number(CStr(v_new_date))
+        ElseIf IsNumeric(v_new_date) Then
+          myr_Set_Date = CLng(v_new_date)
+        Else
+          gb_Order_Syntax_OK = False
+          Exit Function
+        End If
+      End If
+    End If
+      
+    'gb_Order_Executed_OK = True 'only set if false?
+  '-------------- execution code end --------------
+  End If
+  
+myr_Set_Date_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_Set_Date_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_Set_Date", , , err.Number
+  Resume myr_Set_Date_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <myr_Set_Urgency>
+'
+' in: <v_urgent> the new urgency level
+'
+'
+' out: a Boolean value, TRUE if currently orders are to be executed with urgency
+'
+' purpose: set (during compile time) & get (during execution time) the urgency level
+'
+' history:  16.12.2000 Channing - created
+'
+'*****************************************************************************
+Public Function myr_Set_Urgency(v_urgent As Variant) As Boolean
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "SU"
+  
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    myr_Set_Urgency = CBool(v_urgent)
+    gb_Order_Urgency = CBool(v_urgent)
+  
+     '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  '-- execute order --
+  Else
+  '------------- execution code begin -------------
+    '-- execution of this expression just returns a date number --
+    myr_Set_Urgency = gb_Order_Urgency
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_Set_Urgency_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_Set_Urgency_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_Set_Urgency", , , err.Number
+  Resume myr_Set_Urgency_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <myr_ORder_SUccessful>
+'
+' in: <v_order> the order that may have successfully been executed
+'
+' the following are optional:
+'     <v_include_half_success> if True, then Half-Successes are considered success
+'
+' out: a Boolean value, TRUE if order was successfully executed
+'
+' purpose:
+'
+' history:  16.12.2000 Channing - created
+'
+'*****************************************************************************
+Public Function myr_ORder_SUccessful(v_order As Variant, Optional v_include_half_success As Variant) As Boolean
+On Local Error GoTo myr_ORder_SUccessful_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "ORSU"
+
+Dim v As Variant
+
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    If VarType(v_order) = vbString Then 'discovered a raw tag (a label)
+      Add_Tag_Found_in_Order_Line CStr(v_order)
+    ElseIf v_order <= 0 Then
+      gb_Order_Syntax_OK = False
+    End If
+    
+    '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  Else
+  '-- execute order --
+  '------------- execution code begin -------------
+    '-- execution of this expression TRUE if the indicated order has been executed successfully --
+    myr_ORder_SUccessful = False 'default value
+    
+    If IsMissing(v_include_half_success) Then
+      v_include_half_success = True
+    ElseIf IsEmpty(v_include_half_success) Or IsNull(v_include_half_success) Then
+      v_include_half_success = True
+    End If
+    
+    If VarType(v_order) = vbString Then
+      Simulation_Warning "String given for order", "morg_player_expression_code: myr_ORder_SUccessful"
+      gb_Order_Syntax_OK = False
+      gb_Order_Executed_OK = False
+      GoTo myr_ORder_SUccessful_Exit
+    ElseIf v_order <= 0 Then
+      Simulation_Warning "Illegal order #" & v_order & " given", "morg_player_expression_code: myr_ORder_SUccessful"
+      gb_Order_Syntax_OK = False
+      gb_Order_Executed_OK = False
+      GoTo myr_ORder_SUccessful_Exit
+    End If
+      
+    v = QDLookup("fi_order_execution_status", "tdta_order_to_be_executed", "[id_order_to_be_executed]=" & v_order)
+    If IsNull(v) Then
+      Simulation_Warning "Unknown order #" & v_order & " given", "morg_player_expression_code: myr_ORder_SUccessful"
+      gb_Order_Syntax_OK = False
+      gb_Order_Executed_OK = False
+      GoTo myr_ORder_SUccessful_Exit
+    End If
+    
+    If v = gci_EXE_FINISHED_SUCCESSFUL Or (CBool(v_include_half_success) And v = gci_EXE_FINISHED_HALF_SUCCESSFUL) Then
+      myr_ORder_SUccessful = True
+    End If
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_ORder_SUccessful_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_ORder_SUccessful_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_ORder_SUccessful", , , err.Number
+  Resume myr_ORder_SUccessful_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <myr_IN_Same_Area>
+'
+' in: <v_gob1> a game object being examined
+'     <v_gob2> another game object being examined
+'
+' out: a Boolean value, TRUE if both game objects are in the same area
+'
+' purpose:
+'
+' history:  16.12.2000 Channing - created
+'           18.12.2000 Alexis - debugged error messages
+'           23.04.2001 Alexis - inserted new Ensure_*
+'
+'*****************************************************************************
+Public Function myr_IN_Same_Area(v_gob1 As Variant, v_gob2 As Variant) As Boolean
+On Local Error GoTo myr_IN_Same_Area_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "INSA"
+
+Dim gob1 As Game_Object
+Dim gob2 As Game_Object
+
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    GOB_by_Name v_gob1, , , , Array(gci_AREA, gci_BUILDING, gci_CHARACTER, gci_GROUP, gci_HABITATION), True, gb_Order_Syntax_OK
+    GOB_by_Name v_gob2, , , , Array(gci_AREA, gci_BUILDING, gci_CHARACTER, gci_GROUP, gci_HABITATION), True, gb_Order_Syntax_OK
+    
+    '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  Else
+  '-- execute order --
+  '------------- execution code begin -------------
+    '-- execution of this expression TRUE if the indicated order has been executed successfully --
+    myr_IN_Same_Area = False 'default value
+    
+    gob1 = GOB_by_Name(v_gob1, , gl_Position_Being_Played, , Array(gci_AREA, gci_BUILDING, gci_CHARACTER, gci_GROUP, gci_HABITATION))
+    gob2 = GOB_by_Name(v_gob2, , gl_Position_Being_Played, , Array(gci_AREA, gci_BUILDING, gci_CHARACTER, gci_GROUP, gci_HABITATION))
+        
+    'check if valid game objects
+    If Not (Is_Proper_Game_Object(gob1, False) And Is_Proper_Game_Object(gob2, False)) Then
+      myr_IN_Same_Area = False
+      GoTo myr_IN_Same_Area_Exit
+    End If
+    
+    'check on non-area gobs if they belong to position
+    If Value_In_Set(gob1.type, gci_BUILDING, gci_CHARACTER, gci_GROUP, gci_HABITATION) Then
+      If gl_Position_Being_Played <> Game_Position_Of(gob1, True) Then
+        myr_IN_Same_Area = False
+        GoTo myr_IN_Same_Area_Exit
+      End If
+    End If
+    'check on non-area gobs if they belong to position
+    If Value_In_Set(gob2.type, gci_BUILDING, gci_CHARACTER, gci_GROUP, gci_HABITATION) Then
+      If gl_Position_Being_Played <> Game_Position_Of(gob2, True) Then
+        myr_IN_Same_Area = False
+        GoTo myr_IN_Same_Area_Exit
+      End If
+    End If
+    If Not Ensure_Correct_Action_Parameters(0, gob1, gob2, Empty_Game_Object, 1, _
+                                            Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE, , gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE), _
+                                            Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE, , gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE), , , , False) Then
+      myr_IN_Same_Area = False
+      GoTo myr_IN_Same_Area_Exit
+    End If
+    
+    myr_IN_Same_Area = Is_Same_GObject(Coords_Of(gob1), Coords_Of(gob2))
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_IN_Same_Area_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_IN_Same_Area_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_IN_Same_Area", , , err.Number
+  Resume myr_IN_Same_Area_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <myr_IS_my_FOllower>
+'
+' in: <v_character> a character being examined
+'
+' out: a Boolean value, TRUE if character belongs to the current game position
+'
+' purpose:
+'
+' history:  12.03.2001  Alexis - debugged
+'
+'*****************************************************************************
+Public Function myr_IS_my_FOllower(v_character As Variant) As Boolean
+On Local Error GoTo myr_IS_my_FOllower_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "ISFO"
+
+Dim gob_follower As Game_Object
+
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    GOB_by_Name v_character, , , , Array(gci_CHARACTER), True, gb_Order_Syntax_OK
+    
+    '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  Else
+  '-- execute order --
+  '------------- execution code begin -------------
+    '-- execution of this expression TRUE if the indicated order has been executed successfully --
+    myr_IS_my_FOllower = False 'default value
+    
+    gob_follower = GOB_by_Name(v_character, , gl_Position_Being_Played, , Array(gci_AREA, gci_BUILDING, gci_CHARACTER, gci_GROUP, gci_HABITATION))
+        
+    'check if belongs to position
+    myr_IS_my_FOllower = (gl_Position_Being_Played = Game_Position_Of(gob_follower, True))
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_IS_my_FOllower_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_IS_my_FOllower_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_IS_my_FOllower", , , err.Number
+  Resume myr_IS_my_FOllower_Exit
+
+End Function
+'*****************************************************************************
+' name: <myr_INside_BUilding>
+'
+' in: <v_gob>           a game object being examined
+'     <v_gob_building>  the building the GOB may be inside
+'
+' the following are optional:
+'     <v_ignore_groups> if True, then ignore any groops the GOB is inside of
+'
+'
+' out: a Boolean value, TRUE if GOB is inside this building
+'
+' purpose:
+'
+' history:  21.08.2001 Alexis - inserted new Ensure_*
+'
+'*****************************************************************************
+Public Function myr_INside_BUilding(v_gob As Variant, v_gob_building As Variant, Optional v_ignore_groups As Variant) As Boolean
+On Local Error GoTo myr_INside_BUilding_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "INBU"
+
+Dim gob As Game_Object
+Dim gob_building As Game_Object
+
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    GOB_by_Name v_gob, , , , Array(gci_CHARACTER, gci_GROUP), True, gb_Order_Syntax_OK
+    GOB_by_Name v_gob_building, , gl_Position_Being_Played, , Array(gci_BUILDING), True, gb_Order_Syntax_OK
+    
+    '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  Else
+  '-- execute order --
+  '------------- execution code begin -------------
+    '-- execution of this expression TRUE if the indicated order has been executed successfully --
+    myr_INside_BUilding = False 'default value
+    
+    gob = GOB_by_Name(v_gob, , gl_Position_Being_Played, , Array(gci_CHARACTER, gci_GROUP))
+    gob_building = GOB_by_Name(v_gob_building, , gl_Position_Being_Played, , Array(gci_BUILDING))
+        
+    If IsMissing(v_ignore_groups) Then
+      v_ignore_groups = True
+    ElseIf IsEmpty(v_ignore_groups) Or IsNull(v_ignore_groups) Then
+      v_ignore_groups = True
+    End If
+            
+    'check on gobs if they belong to position
+    If gl_Position_Being_Played <> Game_Position_Of(gob, True) Then
+      myr_INside_BUilding = False
+      GoTo myr_INside_BUilding_Exit
+    End If
+    'must have one able, non-imprisoned character
+    If Value_In_Set(gob.type, gci_CHARACTER, gci_GROUP) Then
+      If Not Ensure_Correct_Action_Parameters(0, gob, Empty_Game_Object, Empty_Game_Object, 1, Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP)) Then
+        myr_INside_BUilding = False
+        GoTo myr_INside_BUilding_Exit
+      End If
+    End If
+    
+    If CBool(v_ignore_groups) Then
+      myr_INside_BUilding = Is_Same_GObject(Location_Of_Until_Not(gob, gci_GROUP), gob_building, False)
+    Else
+      myr_INside_BUilding = Is_Same_GObject(Location_Of(gob), gob_building, False)
+    End If
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_INside_BUilding_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_INside_BUilding_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_INside_BUilding", , , err.Number
+  Resume myr_INside_BUilding_Exit
+
+End Function
+'*****************************************************************************
+' name: <myr_INside_HAbitation>
+'
+' in: <v_gob>             a game object being examined
+'     <v_gob_habitation>  the habitation the GOB may be inside
+'
+' the following are optional:
+'     <v_ignore_groups>    if True, then ignore any groups the GOB is inside of
+'     <v_ignore_buildings> if True, then ignore any buildings the GOB is inside of
+'
+'
+' out: a Boolean value, TRUE if GOB is inside this habitation
+'
+' purpose:
+'
+' history:  21.08.2001  Alexis - inserted new Ensure_*
+'           13.08.2003  Channing - added buildings parameter
+'
+'*****************************************************************************
+Public Function myr_INside_HAbitation(v_gob As Variant, v_gob_habitation As Variant, Optional v_ignore_groups As Variant, Optional v_ignore_buildings As Variant) As Boolean
+On Local Error GoTo myr_INside_HAbitation_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "INHA"
+
+Dim gob As Game_Object
+Dim gob_habitation As Game_Object
+
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    GOB_by_Name v_gob, , , , Array(gci_CHARACTER, gci_GROUP), True, gb_Order_Syntax_OK
+    GOB_by_Name v_gob_habitation, , gl_Position_Being_Played, , Array(gci_HABITATION), True, gb_Order_Syntax_OK
+    
+    '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  Else
+  '-- execute order --
+  '------------- execution code begin -------------
+    '-- execution of this expression TRUE if the indicated order has been executed successfully --
+    myr_INside_HAbitation = False 'default value
+    
+    gob = GOB_by_Name(v_gob, , gl_Position_Being_Played, , Array(gci_CHARACTER, gci_GROUP))
+    gob_habitation = GOB_by_Name(v_gob_habitation, , gl_Position_Being_Played, , Array(gci_HABITATION))
+        
+    If IsMissing(v_ignore_groups) Then
+      v_ignore_groups = True
+    ElseIf IsEmpty(v_ignore_groups) Or IsNull(v_ignore_groups) Then
+      v_ignore_groups = True
+    End If
+
+    If IsMissing(v_ignore_buildings) Then
+      v_ignore_buildings = True
+    ElseIf IsEmpty(v_ignore_buildings) Or IsNull(v_ignore_buildings) Then
+      v_ignore_buildings = True
+    End If
+            
+    'check on gobs if they belong to position
+    If gl_Position_Being_Played <> Game_Position_Of(gob) Then
+      myr_INside_HAbitation = False
+      GoTo myr_INside_HAbitation_Exit
+    End If
+    'must have one able, non-imprisoned character
+    If Value_In_Set(gob.type, gci_CHARACTER, gci_GROUP) Then
+      If Not Ensure_Correct_Action_Parameters(0, gob, Empty_Game_Object, Empty_Game_Object, 1, Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP)) Then
+        myr_INside_HAbitation = False
+        GoTo myr_INside_HAbitation_Exit
+      End If
+    End If
+    
+    If CBool(v_ignore_groups) Then
+      If CBool(v_ignore_buildings) Then
+        myr_INside_HAbitation = Is_Same_GObject(Location_Of_Until_Not(gob, gci_GROUP, gci_BUILDING), gob_habitation)
+      Else
+        myr_INside_HAbitation = Is_Same_GObject(Location_Of_Until_Not(gob, gci_GROUP), gob_habitation)
+      End If
+    Else
+      If CBool(v_ignore_buildings) Then
+        myr_INside_HAbitation = Is_Same_GObject(Location_Of_Until_Not(gob, gci_BUILDING), gob_habitation)
+      Else
+        myr_INside_HAbitation = Is_Same_GObject(Location_Of(gob), gob_habitation)
+      End If
+    End If
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_INside_HAbitation_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_INside_HAbitation_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_INside_HAbitation", , , err.Number
+  Resume myr_INside_HAbitation_Exit
+
+End Function
+'*****************************************************************************
+' name: <myr_INside_GRoup>
+'
+' in: <v_gob>           a game object being examined
+'     <v_gob_group>  the group the GOB may be inside
+'
+' the following are optional:
+'     <v_ignore_groups> if True, then ignore any groops the GOB is inside of
+'
+'
+' out: a Boolean value, TRUE GOB is inside this group
+'
+' purpose:
+'
+' history:  12.08.2003 Channing - created
+'
+'*****************************************************************************
+Public Function myr_INside_GRoup(v_gob As Variant, v_gob_group As Variant) As Boolean
+On Local Error GoTo myr_INside_GRoup_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "INGR"
+
+Dim gob As Game_Object
+Dim gob_group As Game_Object
+
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    GOB_by_Name v_gob, , , , Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), True, gb_Order_Syntax_OK
+    GOB_by_Name v_gob_group, , gl_Position_Being_Played, , Array(gci_GROUP), True, gb_Order_Syntax_OK
+    
+    '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  Else
+  '-- execute order --
+  '------------- execution code begin -------------
+    '-- execution of this expression TRUE if the indicated order has been executed successfully --
+    myr_INside_GRoup = False 'default value
+    
+    gob = GOB_by_Name(v_gob, , gl_Position_Being_Played, , Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT))
+    gob_group = GOB_by_Name(v_gob_group, , gl_Position_Being_Played, , Array(gci_GROUP))
+        
+    'check on gobs if they belong to position
+    If gl_Position_Being_Played <> Game_Position_Of(gob, True) Then
+      myr_INside_GRoup = False
+      GoTo myr_INside_GRoup_Exit
+    End If
+    'must have one able, non-imprisoned character
+    If Value_In_Set(gob.type, gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT) Then
+      If Not Ensure_Correct_Action_Parameters(0, gob, Empty_Game_Object, Empty_Game_Object, 1, Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT)) Then
+        myr_INside_GRoup = False
+        GoTo myr_INside_GRoup_Exit
+      End If
+    End If
+    
+    myr_INside_GRoup = Is_Same_GObject(Location_Of(gob), gob_group, False)
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_INside_GRoup_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_INside_GRoup_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_INside_GRoup", , , err.Number
+  Resume myr_INside_GRoup_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <myr_HaS_Time_left>
+'
+' in: <v_gob> a character, group or soldier unit being examined
+'
+' out: a Double value, the number of days (usu. between 0 and 1) the GOB currently
+'      has left for executing orders on this day;
+'      returns 0 if gob does not belong to player
+'      does not return any negative values (replaces them with 0)
+'
+' purpose: determine the time left for executing orders of a character
+'
+' history:  28.03.2003 Channing - created
+'
+'*****************************************************************************
+Public Function myr_HaS_Time_left(v_gob As Variant) As Double
+On Local Error GoTo myr_HaS_Time_left_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "HAST"
+
+Dim gob As Game_Object
+
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    GOB_by_Name v_gob, , , , Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), True, gb_Order_Syntax_OK
+    
+    '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  Else
+  '-- execute order --
+  '------------- execution code begin -------------
+    '-- execution of this expression TRUE if the indicated order has been executed successfully --
+    myr_HaS_Time_left = 0 'default value
+    
+    gob = GOB_by_Name(v_gob, , gl_Position_Being_Played, , Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT))
+    If Is_Proper_Game_Object(gob, False) Then
+      If gl_Position_Being_Played = Game_Position_Of(gob, True) Then
+        myr_HaS_Time_left = Round(Maximum(0, Get_GOBs_Time_Left(gob)), 3) 'round to 3 digits
+      End If
+    End If
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_HaS_Time_left_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_HaS_Time_left_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_HaS_Time_left", , , err.Number
+  Resume myr_HaS_Time_left_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <myr_HAS_Ableness>
+'
+' in: <v_gob> a character, group or soldier unit being examined
+'
+' out: a Double value, the ableness level (a value between 0 and 1; 1 = fully able)
+'      that the GOB currently has;
+'      for groups, the average value is calculated
+'      ableness can be reduced due to ailments, wounds, fatigue or excessive encumbrance
+'      it is a direct factor to the success of skill checks
+'
+' purpose: determine the ableness of a game object
+'
+' history:  28.03.2003 Channing - created
+'
+'*****************************************************************************
+Public Function myr_HAS_Ableness(v_gob As Variant) As Double
+On Local Error GoTo myr_HAS_Ableness_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "HASA"
+
+Dim gob As Game_Object
+
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    GOB_by_Name v_gob, , , , Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), True, gb_Order_Syntax_OK
+    
+    '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  Else
+  '-- execute order --
+  '------------- execution code begin -------------
+    '-- execution of this expression TRUE if the indicated order has been executed successfully --
+    myr_HAS_Ableness = 0 'default value
+    
+    gob = GOB_by_Name(v_gob, , gl_Position_Being_Played, , Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT))
+    If Is_Proper_Game_Object(gob, False) Then
+      If gl_Position_Being_Played = Game_Position_Of(gob, True) Then
+        Select Case gob.type
+        Case gci_CHARACTER
+          myr_HAS_Ableness = Current_Ableness(gob.id)
+        Case gci_GROUP
+          myr_HAS_Ableness = Current_Ableness_Group(gob.id, gci_CALCULATE_AVERAGE, True) 'later extension: allow this parameter in player order?
+        Case gci_SOLDIER_UNIT
+          myr_HAS_Ableness = Soldier_Unit_Ableness(gob.id)
+        End Select
+        myr_HAS_Ableness = Round(Maximum(myr_HAS_Ableness, 0), 3)
+      End If
+    End If
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_HAS_Ableness_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_HAS_Ableness_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_HAS_Ableness", , , err.Number
+  Resume myr_HAS_Ableness_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <myr_HAS_Item>
+'
+' in: <v_gob>  a character, group or building being examined
+'     <v_item> the item being sought
+'
+' out: a Double value, the amount of these items the game object possesses
+'
+' purpose: determine the number of items in possession of a game object
+'
+' history:  28.03.2003 Channing - created
+'
+'*****************************************************************************
+Public Function myr_HAS_Item(v_gob As Variant, v_item As Variant) As Double
+On Local Error GoTo myr_HAS_Item_Err
+
+'-- the order code of this function --
+Const cs_MY_ORDER_ID = "HASI"
+
+Dim gob As Game_Object
+Dim gob_item As Game_Object
+Dim pol As Possession_List
+
+  '-- compile order --
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then
+  '-------------- compile code begin --------------
+    GOB_by_Name v_gob, , , , Array(gci_CHARACTER, gci_GROUP, gci_BUILDING), True, gb_Order_Syntax_OK
+    
+    '-- calculate order cost --
+    gd_Player_Order_Count = gd_Player_Order_Count + QDLookup("dd_line_cost", "[tfix_order]", "[id_order_code]='" & cs_MY_ORDER_ID & "'")
+      
+  '--------------- compile code end ---------------
+  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then
+  '----------- get coords of order begin ----------
+  '----------- get coords of order end ------------
+  Else
+  '-- execute order --
+  '------------- execution code begin -------------
+    '-- execution of this expression TRUE if the indicated order has been executed successfully --
+    myr_HAS_Item = 0 'default value
+    
+    gob = GOB_by_Name(v_gob, , gl_Position_Being_Played, , Array(gci_CHARACTER, gci_GROUP, gci_BUILDING))
+    gob_item = GOB_by_Name(v_item, , gl_Position_Being_Played, , Array(gci_ITEM))
+    If Is_Proper_Game_Object(gob, False) And Is_Proper_Game_Object(gob_item, False) Then
+      If gl_Position_Being_Played = Game_Position_Of(gob, True) Then
+        pol = Get_Possession_List(gob)
+        myr_HAS_Item = Round(Maximum(Item_Amount_In_POL(gob_item.id, pol), 0), 3)
+      End If
+    End If
+    
+  '-------------- execution code end --------------
+  End If
+  
+myr_HAS_Item_Exit:
+  gb_Order_Code_Entered = True    'set flag that determines whether order code functions were entered at all
+  Exit Function
+
+myr_HAS_Item_Err:
+  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then
+    gb_Order_Executed_OK = False
+  Else
+    gb_Order_Syntax_OK = False
+  End If
+  Simulation_Warning Error, "morg_player_expression_code: myr_HAS_Item", , , err.Number
+  Resume myr_HAS_Item_Exit
+
+End Function

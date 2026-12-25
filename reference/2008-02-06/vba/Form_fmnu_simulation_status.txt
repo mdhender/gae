@@ -1,0 +1,43 @@
+Attribute VB_Name = "Form_fmnu_simulation_status"
+Attribute VB_Base = "0{21DDEDBF-5D15-436F-BBE7-5F185509C554}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+'*****************************************************************************
+' name: <Form_Timer>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  29.07.2001 Channing - created
+'
+'*****************************************************************************
+Private Sub Form_Timer()
+On Local Error GoTo Form_Timer_Err
+
+Dim t_start As Date
+
+  If Me!acx_progressbar.Value > Me!acx_progressbar.Min And Me!acx_progressbar.Value < Me!acx_progressbar.max Then
+    If Not IsNull(Me!txt_time_started) Then
+      t_start = CDate(Me!txt_time_started)
+      Me!txt_number_of_errors = DCount("id_simulation_log_entry", "tdta_simulation_log", "db_error<>False AND CDbl(dt_time_stamp)>=" & Str(CDbl(t_start)))
+      Me!txt_elapsed_time = Format(Now - t_start, "long time")
+    End If
+  End If
+  
+Form_Timer_Exit:
+  Exit Sub
+
+Form_Timer_Err:
+  Warning Error, "Form_fmnu_simulation_status: Form_Timer"
+  Resume Form_Timer_Exit
+
+End Sub

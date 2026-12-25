@@ -1,0 +1,37 @@
+Attribute VB_Name = "Report_rpt_map_total_view_terrain"
+Attribute VB_Base = "0{F5BF7328-0256-408D-9630-889FA8C9880E}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.fi_terrain_type, tkey_area.id_x_coord, tkey_area.id_y_coord, tfix_terrain_type.dl_color_for_total_map " & _
+           "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+           "WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND ((tkey_area.id_x_coord)>0) AND ((tkey_area.id_y_coord)>0));", dbOpenSnapshot)
+  
+  'set scale to pixels.
+  Me.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  
+  'draw map area by area
+  While Not rs.EOF
+    Me.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW))-Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), rs!dl_color_for_total_map, BF
+    rs.MoveNext
+  Wend
+  
+  rs.Close
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid Me, True, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid Me, True
+  End If
+  
+End Sub

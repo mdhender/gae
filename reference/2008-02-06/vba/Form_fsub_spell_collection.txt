@@ -1,0 +1,15 @@
+Attribute VB_Name = "Form_fsub_spell_collection"
+Attribute VB_Base = "0{92FBF325-0787-4FCB-BE71-7E41C9858644}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_spell_effect_collection.Requery
+  
+End Sub
+

@@ -1,0 +1,162 @@
+Attribute VB_Name = "Form_fmnu_generate_character"
+Attribute VB_Base = "0{AF329742-C48E-4D58-90B6-3E97A112A54B}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cn_RANDOM_ORIGIN_PERCENTAGE = 0.333
+
+Private Sub chk_generate_title_AfterUpdate()
+  
+  If Me!chk_generate_title.Value <> False Then 'explicit comparison done purposely because of bug
+    Me!cbo_title_based_on.Enabled = True
+    Me!chk_append_origin_to_title.Enabled = True
+    Me!txt_random_variation_fame_power.Enabled = True
+  Else
+    Me!cbo_title_based_on.Enabled = False
+    Me!chk_append_origin_to_title.Enabled = False
+    Me!txt_random_variation_fame_power.Enabled = False
+  End If
+
+End Sub
+
+Private Sub cmd_generate_Click()
+
+Dim l_character As Long
+Dim l_title As Long
+Dim s_location_name As String
+Dim gob_origin As Game_Object
+
+  If Null_to_Empty_String(Me!txt_free_id_start) = "" Then
+    Me!txt_free_id_start = InputBox("Enter value for free id search start:", gcs_PROGRAMNAME, 0)
+    If Null_to_Empty_String(Me!txt_free_id_start) = "" Then Exit Sub
+  End If
+    
+  Hourglass_On
+  
+  gob_origin = Location_Of_Until(gob_Generate_Character_Location, gci_HABITATION, gci_AREA)
+  If gob_origin.type = gci_AREA Then
+    gob_origin = Region_Of(gob_origin)
+  End If
+  
+  'generate accompanying title
+  If Me!chk_generate_title.Value <> False Then  'leave explicit comparison with True because of bug
+    If Me!chk_append_origin_to_title.Value <> False Then
+      s_location_name = Name_Of(gob_origin).text
+    Else
+      s_location_name = ""
+    End If
+    l_title = Generate_Title(Me!txt_free_id_start, 0, Me!cbo_title_based_on, IIf(Me!chk_append_origin_to_title.Value = True, s_location_name, ""), Me!cbo_people)
+  End If
+  
+  'generate character
+  If Me!chk_using_this_as_origin.Value = False Then 'let generator select a random origin (explicit comparison necessary because of bug)
+    l_character = Generate_Character(Me!txt_free_id_start, gob_Generate_Character_Location, Me!cbo_people, Me!cbo_class, Me!txt_class_level, Me!cbo_race, Me!cbo_faith, , , , , Me!cbo_sex, Me!cbo_age_phase, Me!cbo_mutation)
+  Else 'take origion of location
+    Select Case gob_origin.type
+    Case gci_HABITATION
+      l_character = Generate_Character(Me!txt_free_id_start, gob_Generate_Character_Location, Me!cbo_people, Me!cbo_class, Me!txt_class_level, Me!cbo_race, Me!cbo_faith, , IIf(l_title > 0, l_title, Empty), , gob_origin.id, Me!cbo_sex, Me!cbo_age_phase, Me!cbo_mutation)
+    Case gci_REGION
+      l_character = Generate_Character(Me!txt_free_id_start, gob_Generate_Character_Location, Me!cbo_people, Me!cbo_class, Me!txt_class_level, Me!cbo_race, Me!cbo_faith, , IIf(l_title > 0, l_title, Empty), gob_origin.id, , Me!cbo_sex, Me!cbo_age_phase, Me!cbo_mutation)
+    End Select
+  End If
+  
+  'give title to character
+  If l_character > 0 And l_title > 0 Then
+  
+    Sim_DB.Execute "UPDATE tkey_title SET tkey_title.fi_title_holder = " & l_character & " WHERE (((tkey_title.id_title)=" & l_title & "));"
+  End If
+
+  Hourglass_Off
+  
+  MsgBox "Generated " & Name_Of(Cvt_Gobject(gci_CHARACTER, l_character)).text & " (#" & l_character & ")" & _
+          IIf(Me!chk_generate_title.Value = True, vbCrLf & "with title #" & l_title, "") & ".", vbOKOnly + vbInformation, gcs_PROGRAMNAME
+  
+  Select Case gob_Generate_Character_Location.type
+  Case gci_HABITATION
+    Forms!fdlg_habitation!lst_characters.Requery
+  Case gci_BUILDING
+    Forms!fdlg_building!lst_characters.Requery
+  Case gci_DUNGEON
+    Forms!fdlg_dungeon_level!lst_characters.Requery
+  Case gci_AREA
+    Forms!fdlg_map_editor!lst_character.Requery
+  Case gci_GROUP
+    Forms!fdlg_group!lst_characters.Requery
+  End Select
+  
+  DoCmd.Minimize
+  
+End Sub
+
+Private Sub Form_Activate()
+
+  Initialize
+
+End Sub
+
+Private Sub Form_Deactivate()
+
+  gob_Generate_Character_Location.type = gci_NO_GAME_OBJECT
+  
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+
+  Cancel = Not Initialize()
+
+End Sub
+
+Private Function Initialize() As Boolean
+
+  If Not Is_Proper_Game_Object(gob_Generate_Character_Location, False) Then
+    MsgBox "Open the character generation form from within a form for a possible character location," & vbCrLf & _
+      "i.e. a building, dungeon, group or habitation.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Initialize = False
+  Else
+    Do_Settings gob_Generate_Character_Location
+    If gl_Generate_Character_Last_Free_Id > 0 Then Me!txt_free_id_start = gl_Generate_Character_Last_Free_Id
+    Initialize = True
+  End If
+    
+End Function
+
+Private Sub Do_Settings(gob_location As Game_Object)
+
+Dim rs_people As DAO.Recordset
+Dim rs_race As DAO.Recordset
+
+  Me!txt_location = Report_GOB_Name(gob_location, , True)
+  Me!cbo_people = Character_Random_People(gob_location)
+  Set rs_people = Sim_DB.OpenRecordset("SELECT * FROM tkey_people WHERE id_people=" & Me!cbo_people, dbOpenSnapshot)
+  If Me!cbo_people = 0 Then 'only happens if in a dungeon
+    Me!cbo_race = Character_Random_Monster_Race(Is_Land_Terrain(Terrain_Of(Coords_Of(gob_location)))) 'select a monster race
+  Else
+    Me!cbo_race = rs_people!fi_dominant_race
+  End If
+  Set rs_race = Sim_DB.OpenRecordset("SELECT * FROM tkey_race WHERE id_race=" & Me!cbo_race, dbOpenSnapshot)
+  If Me!cbo_people > 0 Then
+    Me!cbo_class = Character_Random_Class(Me!cbo_people)
+    Me!txt_class_level = 1 + Bell_Rnd(0.25, Rnd, 2) * 4 'average is about 2
+    Me!cbo_age_phase = Random_Select(Bell_Rnd(0.2 + Me!txt_class_level / 10, Rnd, 3), gci_AGE_PHASE_YOUNG, gci_AGE_PHASE_MIDDLE, gci_AGE_PHASE_OLD)
+    Me!chk_using_this_as_origin.Value = (Rnd > cn_RANDOM_ORIGIN_PERCENTAGE) 'possibly create a foreigner
+  Else 'assume it is a monster
+    Me!cbo_class = 0
+    Me!txt_class_level = 0
+    Me!cbo_age_phase = Random_Integer(Bell_Rnd(0.5, Rnd, 2), gci_AGE_PHASE_VERY_YOUNG, gci_AGE_PHASE_VERY_OLD)
+    Me!chk_using_this_as_origin.Value = False
+  End If
+  Me!cbo_sex = Character_Random_Sex(rs_people!fi_dominant_sex, rs_race!db_sexes)
+  Me!cbo_faith = Character_Random_Faith(rs_people!fi_dominant_faith, rs_race!dn_morality)
+  
+End Sub
+
+Private Sub txt_free_id_start_AfterUpdate()
+  
+  gl_Generate_Character_Last_Free_Id = CLng(Null_to_Zero(Me!txt_free_id_start))
+
+End Sub

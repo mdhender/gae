@@ -1,0 +1,1335 @@
+Attribute VB_Name = "msim_organizational_actions"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_organizational_actions
+'
+' PURPOSE: contains all (non-military) organizational actions
+'
+' HISTORY: 29.10.1999 Channing - created
+'          29.10.1999 Björn    - some work
+'          18.08.2000 Alexis   - implemented revoke_orders
+'          23.02.2001 Alexis   - done some changes AGAIN
+'          09.10.2001 Channing - done some changes AGAIN too... :-)
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' -- constants for the morale calculation --
+Global Const gcd_MORALE_BONUS_CONSTANT = -0.1
+
+' -- the time to decide to leave, join, separate or switch a group --
+Const cd_TIME_TO_LEAVE_GROUP = 120 / gcn_SECONDS_PER_WORK_DAY ' two minutes
+Const cd_TIME_TO_JOIN_GROUP = 120 / gcn_SECONDS_PER_WORK_DAY
+Const cd_TIME_TO_SEPARATE_GROUP_FOR_ONE_CHARACTER = 600 / gcn_SECONDS_PER_WORK_DAY ' 5 minutes
+Const cd_TIME_TO_SWITCH_GROUP_FOR_ONE_CHARACTER = 600 / gcn_SECONDS_PER_WORK_DAY
+
+' -- constants used for loyalty checks in leave_group or join_group --
+Const cd_MORALLY_NEUTRAL = 0
+Const cd_NO_WEALTH_GAIN = 0
+Const cd_NO_PRESTIGE_GAIN = 0
+
+' -- constants for Popularity_For_Loyalty_Check --
+Const cd_POPULARITY_HIGHER_THAN_ZERO = 2 * gci_MEDIUM_ATTRIBUTE
+Const cd_POPULARITY_LOWER_THAN_ZERO = 2 * gci_MEDIUM_ATTRIBUTE
+
+' -- how important soldiers are for the group morale (1/X is the importance of a soldier compared to a character)
+Global Const gcn_SOLDIER_DISLIKE_CONSTANT = 2
+
+'-- texts for leave_group and join_group --
+Const cl_TEXT_LEAVE_GROUP_GROUP_IS_IN_DUNGEON = 8301
+Const cl_TEXT_LEAVE_GROUP_GROUP_LEFT = 8302
+Const cl_TEXT_LEAVE_GROUP_CHARACTER_IS_ALREADY_IN_GROUP = 8303
+Const cl_TEXT_JOIN_GROUP_GROUP_JOINED = 8304
+Const cl_TEXT_LEAVE_GROUP_NO_TIME_TO_LEAVE = 8305
+Const cl_TEXT_JOIN_GROUP_NO_TIME_TO_JOIN = 8306
+Const cl_TEXT_JOIN_GROUP_NEW_LEADER = 8308
+Const cl_TEXT_LEAVE_GROUP_FAILS = 8309
+Const cl_TEXT_LEAVE_GROUP_LAST_CHARACTER_LEFT = 8310
+Const cl_TEXT_JOIN_GROUP_LEADERSHIP_OVERTOOK = 8311
+Const cl_TEXT_JOIN_GROUP_DISLIKED_GROUP = 8312
+Const cl_TEXT_LEAVE_GROUP_LIKED_GROUP = 8313
+Const cl_TEXT_LEAVE_GROUP_DANGEROUS_AREA = 8314
+Const cl_TEXT_LEAVE_GROUP_WRONG_ID_GIVEN = 8325
+Const cl_TEXT_JOIN_GROUP_CHARACTER_TRANSFER_NOT_ALLOWED = 8307
+Const cl_TEXT_JOIN_GROUP_START = 8323
+Const cl_TEXT_LEAVE_GROUP_START = 8326
+Const cl_TEXT_LEAVE_GROUP_NOT_FOLLOWER = 8328
+Const cl_TEXT_JOIN_GROUP_EMPTY_GROUP = 8329
+Const cl_TEXT_JOIN_GROUP_FULL_GROUP = 8330
+
+Const cl_TEXT_REVOKED_ORDERS = 1312                               ' date, cancel date,#number, number, name
+Const cl_TEXT_REVOKED_NO_ORDERS = 1313                            ' date, cancel date,name
+Const cl_TEXT_REVOKED_ORDERS_FROM = 1329                          ' date, cancel date,#number, number, name
+Const cl_TEXT_REVOKED_NO_ORDERS_FROM = 1330                       ' date, cancel date,name
+Const cl_TEXT_REVOKED_ORDERS_NO_DATE = 1335                       ' date, name
+Const cl_TEXT_REVOKED_NO_ORDERS_NO_DATE = 1336                    ' date, name
+
+'-- texts for separate_group and switch_group --
+Const cl_TEXT_SEPARATE_GROUP_GROUP_HAS_NO_PARENT_GROUP = 8315
+Const cl_TEXT_SEPARATE_GROUP_NO_TIME_TO_SEPARATE = 8316
+Const cl_TEXT_SEPARATE_GROUP_START = 8317
+Const cl_TEXT_SEPARATE_GROUP_SUCCESS = 8318
+Const cl_TEXT_SWITCH_GROUP_GROUP_HAS_ALREADY_PARENT_GROUP = 8319
+Const cl_TEXT_SWITCH_GROUP_START = 8320
+Const cl_TEXT_SWITCH_GROUP_NO_TIME_TO_SWITCH = 8321
+Const cl_TEXT_SWITCH_GROUP_SUCCESS = 8322
+Const cl_TEXT_SEPARATE_GROUP_WRONG_GROUP_ID = 8323
+
+'texts for combining and splitting soldier units
+Const cl_TEXT_COMBINE_SOLDIER_UNITS_INTRO = 900
+Const cl_TEXT_COMBINE_SOLDIER_UNITS_SUCCESS = 901
+Const cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_PROPERTIES = 902
+Const cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_BINARY_PROPERTIES = 903
+Const cl_TEXT_SPLIT_SOLDIER_UNIT_INTRO = 904
+Const cl_TEXT_SPLIT_SOLDIER_UNIT_NOT_ENOUGH_TO_SPLIT_OFF = 905
+Const cl_TEXT_SPLIT_SOLDIER_UNIT_SPLIT_SUCCESS = 906
+Const cl_TEXT_SPLIT_SOLDIER_UNIT_SPLIT_SPLIT_OFF_LESS_THAN_1 = 907
+Const cl_TEXT_SOLDIER_UNIT_NO_REORGANIZING_INSIDE_DUNGEON = 915
+
+'*****************************************************************************
+' name: <Leave_Group>
+'
+' in: <l_report_id> the id where the texts can be found
+'     <l_character> the id of the character who shoud leave a group
+'     <d_days> the time to leave the group
+'
+'     the following are optional:
+'     <l_group> the id of the group to be left. If left away, the procedure will
+'               find the group
+'     <b_urgent_order>    if TRUE, then the superior character is firmly demanding, possibly even threatening
+'                         the following character to execute the given order
+'
+' out: a Integer value, the execution status of success of the action
+'
+' purpose: to allow a character to leave a group
+'
+' history:  11.10.99 Björn - created
+'           28.10.99 Björn - optimized
+'           28.03.2001 Alexis - inserted usage of Ensure_*
+'           22.04.2001 Alexis - debugged usage of Ensure_*
+'           30.09.2001 Alexis - debugged cl_TEXT_LEAVE_GROUP_LAST_CHARACTER_LEFT
+'           09.10.2001 Channing - minor debugging, text corrections
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            organizational action
+'
+' executor:              character
+' target(s):             anyone group
+' execution space:       any space
+' execution location:    anywhere outside a dungeon
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/YES
+' while enslaved:        YES/YES
+' while inhospitalized:  YES/YES
+' while imprisoned:      YES/YES
+' need material body:    NO
+'
+' understandability:     easy
+' morality:              morally neutral
+' legality:              legal
+' danger:                depends on the location
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           leave a group. That's all.
+'
+'*****************************************************************************
+Public Function Leave_Group(l_report_id As Long, l_character As Long, ByRef d_days As Double, Optional ByVal l_group As Long = 0, Optional b_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Leave_Group_Err
+
+Dim gob_character As Game_Object
+Dim gob_location As Game_Object
+Dim txt_name As Text_List
+Dim txt_group_name As Text_List
+Dim txt_action_verb As Text_List
+Dim txt_description As Text_List
+Dim txt_date As Text_List
+Dim rs_group_possession As DAO.Recordset
+Dim rs_group As DAO.Recordset
+Dim d_character_popularity As Double
+Dim d_morale_bonus As Double
+Dim i_gender As Integer
+Dim b_still_follower As Boolean
+
+  ' check character conditions
+  gob_character = Cvt_Gobject(gci_CHARACTER, l_character)
+  gob_location = Location_Of(gob_character)
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_character, gob_location, Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                                          Cvt_Check_Parameter(), gci_CHARACTER, gci_GROUP) Then
+    Leave_Group = gci_EXE_USER_ERROR
+    GoTo Leave_Group_Exit
+  End If
+  
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt_date = Date_Text
+  i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_character), gcs_GERMAN) 'same in english and german?
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_START), _
+    Array(txt_date.text, txt_name.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE)), _
+    Array(txt_date.text_german, txt_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE))), False
+  
+  ' check group conditions
+  gob_location = Location_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  If l_group > 0 And l_group <> gob_location.id Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_WRONG_ID_GIVEN), _
+      Array(txt_name.text), _
+      Array(txt_name.text_german))
+    Leave_Group = gci_EXE_USER_ERROR
+    GoTo Leave_Group_Exit
+  ElseIf l_group = 0 Then
+    l_group = gob_location.id
+  End If
+  
+  txt_group_name = Group_Name(l_group)
+  If Location_Of_Until(gob_location, gci_DUNGEON).type = gci_DUNGEON Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_GROUP_IS_IN_DUNGEON), _
+      Array(txt_name.text, txt_group_name.text), _
+      Array(txt_name.text_german, txt_group_name.text_german))
+    Leave_Group = gci_EXE_USER_ERROR
+    GoTo Leave_Group_Exit
+  End If
+  
+  ' check time
+  If Not d_days <= cd_TIME_TO_LEAVE_GROUP Then
+    d_days = d_days - cd_TIME_TO_LEAVE_GROUP
+  Else
+    d_days = 0
+    i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_character), gcs_GERMAN) 'same in english and german
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_NO_TIME_TO_LEAVE), _
+      Array(txt_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+      Array(txt_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+    Leave_Group = gci_EXE_USER_ERROR
+    gi_Order_Returned_Error_Code = gci_EXE_USER_ERROR_NOT_ENOUGH_TIME
+    GoTo Leave_Group_Exit
+  End If
+  
+  ' last character in spirit group
+  If Group_Size_Alt(l_group) = 1 And Is_Inside_Spirit_Space(Cvt_Gobject(gci_GROUP, l_group)) Then
+    Set rs_group_possession = Sim_DB.OpenRecordset("SELECT * FROM trel_group_x_item WHERE fi_group = " & l_group, dbOpenSnapshot)
+    Add_Character_Possession_List l_character, Cvt_Recordset_to_Possession_List(rs_group_possession)
+  End If
+  
+  ' make check for the character
+  txt_action_verb.text = "to leave the " & txt_group_name.text
+  txt_action_verb.text_german = "die " & " zu verlassen"
+  If Not Group_Size(l_group) > 0 Then
+    If Not Loyalty_Check(l_character, Danger_Of_Location_Of(Cvt_Gobject(gci_GROUP, l_group)), cd_MORALLY_NEUTRAL, gci_LEGALITY_LEGAL, cd_NO_WEALTH_GAIN, cd_NO_PRESTIGE_GAIN, b_urgent_order, txt_action_verb, txt_description, b_still_follower, , Group_Morale(l_group), , Popularity_For_Loyalty_Check(d_character_popularity, False)) Then
+      If d_character_popularity < 0 Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_LIKED_GROUP), _
+          Array(txt_name.text, txt_group_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+          Array(txt_name.text_german, txt_group_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_DANGEROUS_AREA), _
+          Array(txt_name.text, txt_group_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+          Array(txt_name.text_german, txt_group_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+      End If
+      If Not b_still_follower Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_NOT_FOLLOWER), _
+          Array(txt_name.text), _
+          Array(txt_name.text_german))
+      End If
+      Leave_Group = gci_EXE_FINISHED_UNSUCCESSFUL
+      GoTo Leave_Group_Exit
+    End If
+  End If
+  
+  ' new location
+  If Remove_Character_From_Group(l_character, l_group) Then
+    ' new morale
+    Update_Leader_Bonus l_group
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_GROUP_LEFT), _
+      Array(txt_name.text, txt_group_name.text), _
+      Array(txt_name.text_german, txt_group_name.text_german))
+    If Count_Characters_In_Group(l_group, True) <= 0 Then
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_LEAVE_GROUP_LAST_CHARACTER_LEFT)
+    End If
+    Leave_Group = gci_EXE_FINISHED_SUCCESSFUL
+  Else
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_FAILS), txt_name.text, txt_name.text_german)
+    Leave_Group = gci_EXE_FINISHED_UNSUCCESSFUL
+  End If
+    
+Leave_Group_Exit:
+  Exit Function
+
+Leave_Group_Err:
+  Simulation_Warning Error, " msim_organizational_actions: Leave_Group"
+  Resume Leave_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Join_Group>
+'
+' in: <l_report_id> the id where the text can be found
+'     <l_character> the id of the character
+'     <d_days> the time to join a group
+'     <l_group> the id of the group
+'
+'     the following are optional:
+'     <b_urgent_order> if TRUE, then the character is ordered with urgency
+'     <b_as_leader> if TRUE, then the new character will be the leader of the group
+'
+' out: a Integer value, the execution status of success of the action
+'
+' purpose: lets a character join a group
+'
+' history:  29.10.1999 Björn - created
+'           28.03.2001 Alexis - insert usage of new Ensure_*
+'           28.05.2001 Channing - moved return down several lines
+'           18.03.2002 Nan - debugged text output
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            organizational action
+'
+' executor:              character
+' target(s):             anyone group
+' execution space:       any space
+' execution location:    anywhere outside a dungeon
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/NO
+' while enslaved:        YES/YES
+' while inhospitalized:  NO/YES
+' while imprisoned:      YES/YES
+' need material body:    NO
+'
+' understandability:     easy
+' morality:              morally neutral
+' legality:              legal
+' danger:                not dangerous
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           find and join a group. If character and group are within an area and in different
+'                        subareas, then the character will move towards the group.
+'
+'*****************************************************************************
+Public Function Join_Group(l_report_id As Long, l_character As Long, ByRef d_days As Double, l_group As Long, Optional b_urgent_order As Boolean = False, Optional b_as_leader As Boolean = False) As Integer
+On Local Error GoTo Join_Group_Err
+
+Dim txt_name As Text_List
+Dim txt_date As Text_List
+Dim txt_group_name As Text_List
+Dim d_character_popularity As Double
+Dim rs_group As DAO.Recordset
+Dim d_morale_bonus As Double
+Dim i_gender As Integer
+Dim b_overtook As Boolean
+Dim b_still_follower As Boolean
+Dim l_old_leader As Long
+Dim txt_failure As Text_List
+Dim txt_action_verb As Text_List
+Dim txt_description As Text_List
+Dim gob_location As Game_Object
+
+  ' check character conditions
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_GROUP, l_group), Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                                          Cvt_Check_Parameter(), gci_CHARACTER) Then
+    Join_Group = gci_EXE_USER_ERROR
+    GoTo Join_Group_Exit
+  End If
+  
+  'Init of values
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt_date = Date_Text
+  
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_JOIN_GROUP_START), _
+    Array(txt_date.text, txt_name.text), _
+    Array(txt_date.text_german, txt_name.text_german)), False
+  
+  gob_location = Location_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  If gob_location.type = gci_GROUP Then
+    txt_group_name = Group_Name(gob_location.id)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_CHARACTER_IS_ALREADY_IN_GROUP), _
+      Array(txt_name.text, txt_group_name.text), _
+      Array(txt_name.text_german, txt_group_name.text_german))
+    Join_Group = gci_EXE_USER_ERROR
+    GoTo Join_Group_Exit
+  End If
+  
+  txt_group_name = Group_Name(l_group)
+  If Location_Of_Until(Cvt_Gobject(gci_GROUP, l_group), gci_DUNGEON).type = gci_DUNGEON Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LEAVE_GROUP_GROUP_IS_IN_DUNGEON), _
+      Array(txt_name.text, txt_group_name.text), _
+      Array(txt_name.text_german, txt_group_name.text_german))
+    Join_Group = gci_EXE_USER_ERROR
+    GoTo Join_Group_Exit
+  End If
+  
+  ' group allows character transfer?
+  If Not Belongs_to_Same_Alliance(l_character, QDLookup("fi_leading_character", "tkey_group", "id_group = " & l_group, 0), gcl_ALLIANCE_TYPE_MILITARY) And Not Belongs_to_Same_Game_Position(Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_GROUP, l_group)) Then
+    If QDLookup("db_allow_character_transfer", "tkey_group", "id_group = " & l_group) = False Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_JOIN_GROUP_CHARACTER_TRANSFER_NOT_ALLOWED), _
+        Array(txt_group_name.text), _
+        Array(txt_group_name.text_german))
+      Join_Group = gci_EXE_FINISHED_UNSUCCESSFUL
+      GoTo Join_Group_Exit
+    End If
+  End If
+  
+  ' check time
+  i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_character), gcs_GERMAN) 'same in english and german?
+  If Not d_days <= cd_TIME_TO_JOIN_GROUP Then
+    d_days = d_days - cd_TIME_TO_LEAVE_GROUP
+  Else
+    txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character), , , , , , , gci_CASE_ACCUSATIVE)
+    d_days = 0
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_JOIN_GROUP_NO_TIME_TO_JOIN), _
+      Array(txt_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+      Array(txt_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+    Join_Group = gci_EXE_FINISHED_UNSUCCESSFUL
+    GoTo Join_Group_Exit
+  End If
+  
+  If Group_Size_Alt(l_group) > 0 Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_JOIN_GROUP_FULL_GROUP), _
+      Array(txt_group_name.text, txt_name.text), _
+      Array(txt_group_name.text_german, txt_name.text_german)), False
+  Else
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_JOIN_GROUP_EMPTY_GROUP), _
+      Array(txt_group_name.text, txt_name.text), _
+      Array(txt_group_name.text_german, txt_name.text_german)), False
+  End If
+  
+  ' calculate the moral
+  If Not Add_Character_To_Group(l_character, l_group) Then
+    Simulation_Warning "character #" & l_character & " was not added to group " & l_group, "msim_organizational_actions"
+    Join_Group = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  End If
+  
+  txt_group_name = Group_Name(l_group)
+  If b_as_leader Then
+    Call Appoint_Leader(l_report_id, l_group, l_character, b_urgent_order, d_days)
+  End If
+  Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_JOIN_GROUP_GROUP_JOINED)
+  
+  Join_Group = gci_EXE_FINISHED_SUCCESSFUL
+  
+Join_Group_Exit:
+  Exit Function
+
+Join_Group_Err:
+  Simulation_Warning Error, "msim_organizational_actions: Join_Group"
+  Resume Join_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Find_Most_Experienced_Character>
+'
+' in: <l_group> the id of the group
+'
+' out: a Long value, the id of the character with the highest effective skill
+'                    level in leadership/oratory within the group
+'
+' purpose: to find a new leader for a group
+'
+' history:  17.10.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Find_Most_Experienced_Character(l_group As Long, i_skill As Integer) As Long
+On Local Error GoTo Find_Most_Experienced_Character_Err
+
+Dim rs_characters As DAO.Recordset
+Dim l_leader As Long
+Dim d_high_skill As Double
+Dim d_skill As Double
+
+  Set rs_characters = Sim_DB.OpenRecordset("SELECT id_character FROM tkey_character INNER JOIN tkey_group ON tkey_character.fi_group=tkey_group.id_group " & _
+                                       "WHERE id_group=" & l_group, dbOpenSnapshot)
+  d_high_skill = 0
+  l_leader = 0
+  If rs_characters.EOF Then
+    Simulation_Warning "Empty group given", "msim_organizational_acions: Find_Most_Experienced_Character"
+    Find_Most_Experienced_Character = 0
+    Resume Find_Most_Experienced_Character_Exit
+  Else
+    Do
+      d_skill = Eff_Skill_Level(rs_characters!id_character, i_skill)
+      If d_high_skill <= d_skill Then
+        d_high_skill = d_skill
+        l_leader = rs_characters!id_character
+      End If
+      rs_characters.MoveNext
+    Loop Until rs_characters.EOF
+  End If
+  Find_Most_Experienced_Character = l_leader
+  
+Find_Most_Experienced_Character_Exit:
+  Exit Function
+
+Find_Most_Experienced_Character_Err:
+  Simulation_Warning Error, "msim_organizational_acions: Find_Most_Experienced_Character", , , err.Number
+  Resume Find_Most_Experienced_Character_Exit
+
+End Function
+'*****************************************************************************
+' name: <Popularity_For_Loyalty_Check>
+'
+' in: <d_popularity> the popularity of a character
+'
+'     the following are optional:
+'     <b_negative_is_good> if TRUE, then a negative value (the character is popular)
+'                          makes the loyalty check easier
+'
+' out: a Double value, the factor which in- or decreases the loyalty
+'
+' purpose: to variate the loyalty of a character
+'
+' history:  30.10.99 Björn - created
+'
+'*****************************************************************************
+Private Function Popularity_For_Loyalty_Check(d_popularity As Double, Optional b_negative_is_good As Boolean = True) As Double
+On Local Error GoTo Popularity_For_Loyalty_Check_Err
+
+  If b_negative_is_good Then
+    Select Case d_popularity
+      Case Is > 0
+        Popularity_For_Loyalty_Check = d_popularity / cd_POPULARITY_HIGHER_THAN_ZERO + 1
+      Case Is = 0
+        Popularity_For_Loyalty_Check = 1
+      Case Is < 0
+        Popularity_For_Loyalty_Check = cd_POPULARITY_LOWER_THAN_ZERO / (cd_POPULARITY_LOWER_THAN_ZERO - d_popularity)
+    End Select
+  Else
+    Select Case d_popularity
+      Case Is > 0
+        Popularity_For_Loyalty_Check = cd_POPULARITY_LOWER_THAN_ZERO / (cd_POPULARITY_LOWER_THAN_ZERO + d_popularity)
+      Case Is = 0
+        Popularity_For_Loyalty_Check = 1
+      Case Is < 0
+        Popularity_For_Loyalty_Check = -1 * d_popularity / cd_POPULARITY_HIGHER_THAN_ZERO + 1
+    End Select
+  End If
+  
+Popularity_For_Loyalty_Check_Exit:
+  Exit Function
+
+Popularity_For_Loyalty_Check_Err:
+  Simulation_Warning Error, "msim_organizational_actions: Popularity_For_Loyalty_Check"
+  Resume Popularity_For_Loyalty_Check_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Separate_Group>
+'
+' in: <l_report_id>
+'     <l_subgroup>
+'     <d_days>
+'
+'     the following are optional:
+'     <l_parentgroup>
+'     <b_urgent_order>
+'
+' out: an integer value,
+'
+' purpose:
+'
+' history:  07.11.99 Onkel Berit - created
+'           21.08.2001 Alexis - inserted new Ensure_*
+'
+'*****************************************************************************
+Public Function Separate_Group(l_report_id As Long, l_subgroup As Long, ByRef d_days As Double, Optional l_parentgroup As Long = 0, Optional b_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Separate_Group_Err
+
+Dim txt_subgroup_name As Text_List
+Dim txt_parentgroup_name As Text_List
+Dim rs_group As DAO.Recordset
+Dim gob_loc_group As Game_Object
+Dim txt_failure As Text_List
+Dim l_group_size As Long
+
+  txt_subgroup_name = Name_Of(Cvt_Gobject(gci_GROUP, l_subgroup))
+  gob_loc_group = Location_Of(Cvt_Gobject(gci_GROUP, l_subgroup))
+  
+  ' check subgroup conditions
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_GROUP, l_subgroup), gob_loc_group, Empty_Game_Object, d_days, _
+                                              Cvt_Check_Parameter(), Cvt_Check_Parameter(), gci_GROUP, gci_GROUP, , False) Then
+    Separate_Group = gci_EXE_USER_ERROR
+    GoTo Separate_Group_Exit
+  End If
+  ' check group conditions
+  If l_parentgroup = 0 Then
+    l_parentgroup = gob_loc_group.id
+  Else
+    If l_parentgroup <> gob_loc_group.id Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEPARATE_GROUP_WRONG_GROUP_ID), _
+        Array(txt_subgroup_name.text), _
+        Array(txt_subgroup_name.text_german))
+      Separate_Group = gci_EXE_USER_ERROR
+      GoTo Separate_Group_Exit
+    End If
+  End If
+  txt_parentgroup_name = Group_Name(l_parentgroup)
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEPARATE_GROUP_START), _
+    Array(txt_subgroup_name.text, txt_parentgroup_name.text), _
+    Array(txt_subgroup_name.text_german, txt_parentgroup_name.text_german))
+  ' check time
+  l_group_size = Group_Size_Alt(l_subgroup)
+  If Not d_days <= cd_TIME_TO_SEPARATE_GROUP_FOR_ONE_CHARACTER * l_group_size Then
+    d_days = d_days - cd_TIME_TO_SEPARATE_GROUP_FOR_ONE_CHARACTER * l_group_size
+  Else
+    d_days = 0
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEPARATE_GROUP_NO_TIME_TO_SEPARATE), _
+      Array(txt_subgroup_name.text), _
+      Array(txt_subgroup_name.text_german))
+    Separate_Group = gci_EXE_FINISHED_UNSUCCESSFUL
+    GoTo Separate_Group_Exit
+  End If
+  ' set new conditions
+  ' new location
+  Set rs_group = Sim_DB.OpenRecordset("SELECT dy_half_axis, dd_traverse_point, db_is_fleet, dy_move_direction FROM tkey_group WHERE id_group = " & l_parentgroup, dbOpenDynaset, dbSeeChanges)
+  If Not Relocate_GObject_with_Text(Cvt_Gobject(gci_GROUP, l_subgroup), Location_Of_Until_Not(Cvt_Gobject(gci_GROUP, l_subgroup), gci_GROUP), txt_failure, , , rs_group!dy_half_axis, rs_group!dd_traverse_point, rs_group!db_is_fleet, rs_group!dy_move_direction) Then
+    Add_Text_to_Report l_report_id, txt_failure
+    Separate_Group = gci_EXE_FINISHED_UNSUCCESSFUL
+    GoTo Separate_Group_Exit
+  End If
+  Separate_Group = gci_EXE_FINISHED_SUCCESSFUL
+  Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_SEPARATE_GROUP_SUCCESS)
+
+Separate_Group_Exit:
+  Exit Function
+
+Separate_Group_Err:
+  Simulation_Warning Error, "msim_organizational_actions: Separate_Group", , , err.Number
+  Resume Separate_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Switch_Group>
+'
+' in: <l_report_id>   the id where the text is found
+'     <l_subgroup>    the id of the group that will switch to the parentgroup
+'     <d_days>        the available time
+'     <l_parentgroup> the id of the parent group (the group that will be switched to)
+'
+'     the following are optional:
+'     <b_urgent_order>
+'
+' out: a Integer value, the execution status of success of the action
+'
+' purpose:
+'
+' history:  07.11.99 Björn - created
+'           21.08.2001 Alexis - inserted new Ensure_*
+'
+'*****************************************************************************
+Public Function Switch_Group(l_report_id As Long, l_subgroup As Long, ByRef d_days As Double, l_parentgroup As Long, Optional b_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Switch_Group_Err
+
+Dim txt_subgroup_name As Text_List
+Dim txt_parentgroup_name As Text_List
+Dim rs_group As DAO.Recordset
+Dim gob_loc_group As Game_Object
+Dim txt_failure As Text_List
+Dim l_group_size As Long
+
+  txt_subgroup_name = Name_Of(Cvt_Gobject(gci_GROUP, l_subgroup))
+  gob_loc_group = Location_Of(Cvt_Gobject(gci_GROUP, l_subgroup))
+  
+  ' check subgroup conditions
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_GROUP, l_subgroup), gob_loc_group, Empty_Game_Object, d_days, _
+                                              Cvt_Check_Parameter(), Cvt_Check_Parameter(), gci_GROUP, , , False) Then
+    Switch_Group = gci_EXE_USER_ERROR
+    GoTo Switch_Group_Exit
+  End If
+  If gob_loc_group.type = gci_GROUP Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SWITCH_GROUP_GROUP_HAS_ALREADY_PARENT_GROUP), _
+      Array(txt_subgroup_name.text), _
+      Array(txt_subgroup_name.text_german))
+    Switch_Group = gci_EXE_USER_ERROR
+    GoTo Switch_Group_Exit
+  End If
+  txt_parentgroup_name = Group_Name(l_parentgroup)
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SWITCH_GROUP_START), _
+    Array(txt_subgroup_name.text, txt_parentgroup_name.text), _
+    Array(txt_subgroup_name.text_german, txt_parentgroup_name.text_german))
+  ' check time
+  l_group_size = Group_Size_Alt(l_subgroup)
+  If Not d_days <= cd_TIME_TO_SWITCH_GROUP_FOR_ONE_CHARACTER * l_group_size Then
+    d_days = d_days - cd_TIME_TO_SWITCH_GROUP_FOR_ONE_CHARACTER * l_group_size
+  Else
+    d_days = 0
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SWITCH_GROUP_NO_TIME_TO_SWITCH), _
+      Array(txt_subgroup_name.text, txt_parentgroup_name.text), _
+      Array(txt_subgroup_name.text_german, txt_parentgroup_name.text_german))
+    Switch_Group = gci_EXE_FINISHED_UNSUCCESSFUL
+    GoTo Switch_Group_Exit
+  End If
+  ' set new conditions
+  ' new location
+  If Not Relocate_GObject_with_Text(Cvt_Gobject(gci_GROUP, l_subgroup), Cvt_Gobject(gci_GROUP, l_parentgroup), txt_failure) Then
+    Add_Text_to_Report l_report_id, txt_failure
+    Switch_Group = gci_EXE_FINISHED_UNSUCCESSFUL
+    GoTo Switch_Group_Exit
+  End If
+  Switch_Group = gci_EXE_FINISHED_SUCCESSFUL
+  Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_SWITCH_GROUP_SUCCESS)
+
+Switch_Group_Exit:
+  Exit Function
+
+Switch_Group_Err:
+  Simulation_Warning Error, "msim_organizational_actions: Switch_Group", , , err.Number
+  Resume Switch_Group_Exit
+
+End Function
+'*****************************************************************************
+' name: <Revoke_Orders>
+'
+' in: <l_report>          the report
+'     <gob>               a character or a group
+'     <l_position>        the object's player position
+'
+'     the following are optional:
+'     <l_from_order_date>           module date from which orders shall be revoked
+'     <l_until_order_date>          module date until which orders shall be revoked
+'     <b_include_group_members>
+'     <b_include_subgroups>
+'     <b_add_only_text_if_revoked>
+'
+' out: a Integer value, containing values of gci_EXE_*
+'
+' purpose: can be used to revoke orders given to a group or a character
+'
+' history:  18.08.2000 Alexis - created
+'           12.03.2001 Alexis - debugged return value
+'           03.04.2001 Alexis - improved performance
+'           30.09.2001 Alexis - improved performance
+'           12.08.2003 Channing - made from and until order date parameters
+'           20.10.2003 Channing - moved actual revoking to separate routine
+'
+'*****************************************************************************
+Public Function Revoke_Orders(l_report_id As Long, gob As Game_Object, l_position As Long, Optional ByVal l_from_order_date As Long = 0, Optional ByVal l_until_order_date As Long = 0, Optional b_include_group_members As Boolean = False, Optional b_include_subgroups As Boolean = False, Optional b_add_only_text_if_revoked As Boolean = False) As Integer
+On Local Error GoTo Revoke_Orders_Err
+
+Dim rs As DAO.Recordset
+Dim s_valid_executing_type As String
+Dim gob_executing As Game_Object
+Dim s_sql As String
+Dim l_template_text As Long
+Dim l_template_text_no_orders As Long
+Dim l_date_for_report As Long
+Dim l_count As Long
+
+  ' the ONLY restriction to this order is that there must be a character or a group
+  If Not Value_In_Set(gob.type, gci_CHARACTER, gci_GROUP) Then
+    Revoke_Orders = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  Revoke_Orders = gci_EXE_FINISHED_SUCCESSFUL
+  
+  l_count = 0
+
+  ' get all orders
+  If gob.type = gci_CHARACTER Then      ' make a short preselection
+    s_valid_executing_type = gcl_ORDER_PARAMETER_TYPE_GOB & "," & gcl_ORDER_PARAMETER_TYPE_CHARACTER & "," & gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP & "," & gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING & "," & gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP_OR_SOLDIER_UNIT
+  Else
+    s_valid_executing_type = gcl_ORDER_PARAMETER_TYPE_GOB & "," & gcl_ORDER_PARAMETER_TYPE_GROUP & "," & gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP & "," & gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP_OR_SOLDIER_UNIT
+  End If
+  If l_from_order_date > 0 And l_until_order_date > 0 Then
+    s_sql = "AND(dl_module_day>=" & l_from_order_date & ")AND(dl_module_day<=" & l_until_order_date & ")"
+    l_template_text = cl_TEXT_REVOKED_ORDERS
+    l_template_text_no_orders = cl_TEXT_REVOKED_NO_ORDERS
+    l_date_for_report = l_until_order_date
+  ElseIf l_from_order_date > 0 Then
+    s_sql = "AND(dl_module_day>=" & l_from_order_date & ")"
+    l_template_text = cl_TEXT_REVOKED_ORDERS_FROM
+    l_template_text_no_orders = cl_TEXT_REVOKED_NO_ORDERS_FROM
+    l_date_for_report = l_from_order_date
+  ElseIf l_until_order_date > 0 Then
+    s_sql = "AND(dl_module_day<=" & l_until_order_date & ")"
+    l_template_text = cl_TEXT_REVOKED_ORDERS
+    l_template_text_no_orders = cl_TEXT_REVOKED_NO_ORDERS
+    l_date_for_report = l_until_order_date
+  Else
+    s_sql = ""
+    l_template_text = cl_TEXT_REVOKED_ORDERS_NO_DATE
+    l_template_text_no_orders = cl_TEXT_REVOKED_NO_ORDERS_NO_DATE
+    l_date_for_report = Current_Date()
+  End If
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_order_to_be_executed.*, tfix_order.* " & _
+                                "FROM tfix_order INNER JOIN tdta_order_to_be_executed ON tfix_order.id_order_code = tdta_order_to_be_executed.fi_order " & _
+                                "WHERE (fi_game=" & Current_Game() & ")AND(fi_position=" & l_position & ")" & s_sql & "AND(Value_In_Set(fi_executor_parameter_type," & s_valid_executing_type & "))AND(" & Create_Order_Executable_SQL() & ")", dbOpenSnapshot, dbInconsistent) 'possibly insert dbSeeChanges here
+  Do Until rs.EOF
+    ' get executing GOB of current order
+    gob_executing = Get_Executing_GOB(rs)
+    ' check whether it is the acting gob
+    If Revoke_Single_Order(rs!id_order_to_be_executed, gob_executing) Then
+      l_count = l_count + 1
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+  
+  Dim txt_name As Text_List
+  
+  txt_name = Name_Of(gob)
+  
+  If l_count > 0 Then
+    If l_from_order_date > 0 Or l_until_order_date > 0 Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_template_text), _
+                                       Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), Datenumber_to_Fancystring(l_date_for_report, gcs_ENGLISH), l_count, Number_Description(l_count, gcs_ENGLISH), txt_name.text), _
+                                       Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), Datenumber_to_Fancystring(l_date_for_report, gcs_GERMAN), l_count, Number_Description(l_count, gcs_GERMAN, , "einen"), txt_name.text_german))
+    Else
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_template_text), _
+                                       Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text), _
+                                       Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german))
+    End If
+  ElseIf Not b_add_only_text_if_revoked Then
+    If l_from_order_date > 0 Or l_until_order_date > 0 Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_template_text_no_orders), _
+                                       Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), Datenumber_to_Fancystring(l_date_for_report, gcs_ENGLISH), txt_name.text), _
+                                       Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), Datenumber_to_Fancystring(l_date_for_report, gcs_GERMAN), txt_name.text_german))
+    Else
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_template_text_no_orders), _
+                                       Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text), _
+                                       Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german))
+    End If
+  End If
+
+  ' now do the same for sub units?
+  Dim gol As Game_Object_List
+  Dim i As Integer
+  
+  If (gob.type = gci_GROUP) And (b_include_group_members Or b_include_subgroups) Then
+    gol = Cvt_GObject_to_Person_List(gob, b_include_subgroups)
+    If gol.non_empty Then
+      For i = LBound(gol.member) To UBound(gol.member)
+        Revoke_Orders l_report_id, gol.member(i), l_position, l_until_order_date, b_include_group_members, b_include_subgroups, True
+      Next
+    End If
+  End If
+
+Revoke_Orders_Exit:
+  Exit Function
+
+Revoke_Orders_Err:
+  Simulation_Warning Error, "msim_organizational_actions: Revoke_Orders", , , err.Number
+  Resume Revoke_Orders_Exit
+End Function
+
+'*****************************************************************************
+' name: <Revoke_All_Orders>
+'
+' in: <l_report>          the report
+'     <l_position>        the object's player position
+'
+'     the following are optional:
+'     <l_from_order_date>           module date from which orders shall be revoked
+'     <l_until_order_date>          module date until which orders shall be revoked
+'     <b_add_only_text_if_revoked>
+'     <l_revoke_all_orders_before_id> revoke all orders lower than this id (ids should be generated in sequence through autovalue)
+'
+' out: a Integer value, containing values of gci_EXE_*
+'
+' purpose: can be used to revoke all orders of a given position
+'
+' history:  12.08.2003 Channing - created
+'           20.10.2003 Channing - moved actual revoking to separate routine
+'
+'*****************************************************************************
+Public Function Revoke_All_Orders(l_report_id As Long, l_position As Long, Optional ByVal l_from_order_date As Long = 0, Optional ByVal l_until_order_date As Long = 0, Optional b_add_only_text_if_revoked As Boolean = False, Optional l_revoke_all_orders_before_id As Long = 0) As Integer
+On Local Error GoTo Revoke_All_Orders_Err
+
+Dim rs As DAO.Recordset
+Dim gob_executing_previous As Game_Object
+Dim gob_executing As Game_Object
+Dim txt_name As Text_List
+Dim s_sql As String
+Dim l_template_text As Long
+Dim l_template_text_no_orders As Long
+Dim l_date_for_report As Long
+Dim l_count As Long
+
+  Revoke_All_Orders = gci_EXE_FINISHED_SUCCESSFUL
+
+  If l_from_order_date > 0 And l_until_order_date > 0 Then
+    s_sql = "AND(dl_module_day>=" & l_from_order_date & ")AND(dl_module_day<=" & l_until_order_date & ")"
+    l_template_text = cl_TEXT_REVOKED_ORDERS
+    l_template_text_no_orders = cl_TEXT_REVOKED_NO_ORDERS
+    l_date_for_report = l_until_order_date
+  ElseIf l_from_order_date > 0 Then
+    s_sql = "AND(dl_module_day>=" & l_from_order_date & ")"
+    l_template_text = cl_TEXT_REVOKED_ORDERS_FROM
+    l_template_text_no_orders = cl_TEXT_REVOKED_NO_ORDERS_FROM
+    l_date_for_report = l_from_order_date
+  ElseIf l_until_order_date > 0 Then
+    s_sql = "AND(dl_module_day<=" & l_until_order_date & ")"
+    l_template_text = cl_TEXT_REVOKED_ORDERS
+    l_template_text_no_orders = cl_TEXT_REVOKED_NO_ORDERS
+    l_date_for_report = l_until_order_date
+  Else
+    s_sql = ""
+    l_template_text = cl_TEXT_REVOKED_ORDERS_NO_DATE
+    l_template_text_no_orders = cl_TEXT_REVOKED_NO_ORDERS_NO_DATE
+    l_date_for_report = Current_Date()
+  End If
+  If l_revoke_all_orders_before_id <> 0 Then
+    s_sql = s_sql & ")OR(id_order_to_be_executed<" & l_revoke_all_orders_before_id & ")"
+  Else
+    s_sql = s_sql & ")"
+  End If
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_order_to_be_executed.*, tfix_order.* " & _
+                                "FROM tfix_order INNER JOIN tdta_order_to_be_executed ON tfix_order.id_order_code = tdta_order_to_be_executed.fi_order " & _
+                                "WHERE (fi_game=" & Current_Game() & ")AND(fi_position=" & l_position & ")AND(((" & Create_Order_Executable_SQL() & ")" & s_sql & ") " & _
+                                "ORDER BY fi_executing_game_object_type,dl_executing_game_object_id", dbOpenSnapshot, dbInconsistent) 'possibly insert dbSeeChanges here
+  l_count = 0
+  Do Until rs.EOF
+    If CBool(rs!db_executor_parameter) Then
+      ' get executing GOB of current order
+      gob_executing = Get_Executing_GOB(rs)
+      If Is_Proper_Game_Object(gob_executing, False) And Not Is_Same_GObject(gob_executing, gob_executing_previous, False) Then
+        GoSub Last_Order_of_GOB
+      End If
+      ' check whether it is the acting gob
+      If Revoke_Single_Order(rs!id_order_to_be_executed, gob_executing) Then
+        l_count = l_count + 1
+      End If
+    End If
+    rs.MoveNext
+  Loop
+  GoSub Last_Order_of_GOB
+  rs.Close
+  
+Revoke_All_Orders_Exit:
+  Exit Function
+
+Last_Order_of_GOB:
+    If Is_Proper_Game_Object(gob_executing_previous, False) Then
+      txt_name = Name_Of(gob_executing_previous)
+      If l_count > 0 Then
+        If l_from_order_date > 0 Or l_until_order_date > 0 Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_template_text), _
+                                           Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), Datenumber_to_Fancystring(l_date_for_report, gcs_ENGLISH), l_count, Number_Description(l_count, gcs_ENGLISH), txt_name.text), _
+                                           Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), Datenumber_to_Fancystring(l_date_for_report, gcs_GERMAN), l_count, Number_Description(l_count, gcs_GERMAN, , "einen"), txt_name.text_german))
+        Else
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_template_text), _
+                                           Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text), _
+                                           Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german))
+        End If
+        Append_CR_To_Report l_report_id
+      ElseIf Not b_add_only_text_if_revoked Then
+        If l_from_order_date > 0 Or l_until_order_date > 0 Then
+         Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_template_text_no_orders), _
+                                          Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), Datenumber_to_Fancystring(l_date_for_report, gcs_ENGLISH), txt_name.text), _
+                                          Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), Datenumber_to_Fancystring(l_date_for_report, gcs_GERMAN), txt_name.text_german))
+        Else
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_template_text_no_orders), _
+                                           Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text), _
+                                           Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german))
+        End If
+        Append_CR_To_Report l_report_id
+      End If
+    End If
+    l_count = 0
+    gob_executing_previous = gob_executing
+  Return
+    
+Revoke_All_Orders_Err:
+  Simulation_Warning Error, "msim_organizational_actions: Revoke_All_Orders", , , err.Number
+  Resume Revoke_All_Orders_Exit
+Resume
+End Function
+
+'*****************************************************************************
+' name: <Revoke_Single_Order>
+'
+' in: <l_order_being_revoked>
+'     <gob_executing>
+'
+' out: a Boolean value,
+'
+' purpose: does all the necessary handling for the revoking of a single order
+'          note that some orders need special handling because they are
+'          continuous multi-day orders
+'          NOTE: you will need to insert additional handling here when new
+'                multi-day continuous order tables are created!
+'
+' history:  20.10.2003 Channing - created
+'
+'*****************************************************************************
+Private Function Revoke_Single_Order(l_order_being_revoked As Long, gob_executing As Game_Object) As Boolean
+On Local Error GoTo Revoke_Single_Order_Err
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_order_to_be_executed WHERE id_order_to_be_executed=" & l_order_being_revoked, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    If rs!fi_order <> gcs_ORDER_CODE_EXPLORE_DUNGEON Then
+      Select Case CStr(rs!fi_order)
+      Case gcs_ORDER_CODE_TRAIN    ' if training order is being revoked, save all exp. points
+        Finish_Training gob_executing
+      Case gcs_ORDER_CODE_MOVE, gcs_ORDER_CODE_MOVE_TO
+        Sim_DB.Execute "DELETE * FROM tdta_movement WHERE fi_order_to_be_executed=" & l_order_being_revoked, dbSeeChanges + dbFailOnError
+      '## insert additional handling of continuous order tables here (e.g. magic rituals?) !!! ##
+      End Select
+      
+      ' revoke order
+      rs.Edit
+      rs!fi_order_execution_status = gci_EXE_REVOKED
+      rs.Update
+      Revoke_Single_Order = True
+    End If
+  End If
+  Set rs = Nothing
+
+Revoke_Single_Order_Exit:
+  Exit Function
+
+Revoke_Single_Order_Err:
+  Simulation_Warning Error, "msim_organizational_actions: Revoke_Single_Order", , , err.Number
+  Resume Revoke_Single_Order_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Split_Soldier_Unit>
+'
+' in: <l_report_id>
+'     <l_soldier_unit>          the affected soldier unit
+'     <l_amount_to_split_off>   the number of soldiers to take away from the soldier unit
+'     <d_days>
+'
+'     the following are optional:
+'     <l_group_to_transfer_to>  if >0 then transfer the new soldier unit to this group
+'     <b_urgent_order>          whether or not the order is urgent,
+'                               only needed if transfering
+'
+' out: a Integer value, the execution status of success of the action
+'
+' purpose: execute the order to split off a number of soldiers from a soldier unit
+'
+' history:  27.07.2003 Channing - created
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            organizational action
+'
+' executor:              soldier unit
+' target(s):             none
+' execution space:       any space
+' execution location:    anywhere outside of a dungeon
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       -/-
+' while enslaved:        -/-
+' while inhospitalized:  -/-
+' while imprisoned:      NO/-
+' need material body:    NO
+'
+' understandability:     easy
+' morality:              morally neutral
+' legality:              legal
+' danger:                none
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           split off a number of soldiers from a soldier unit
+'                        (and possibly immediately transfer to another group)
+'
+'*****************************************************************************
+Public Function Split_Soldier_Unit(l_report_id As Long, l_soldier_unit As Long, l_amount_to_split_off As Long, ByRef d_days As Double, Optional l_group_to_transfer_to As Long = 0, Optional b_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Split_Soldier_Unit_Err
+
+Dim gob_soldier_unit As Game_Object
+Dim gob_group As Game_Object
+Dim rs_soldier_unit As DAO.Recordset
+Dim s_update_sql As String
+Dim l_new_soldier_unit As Long
+
+  gob_soldier_unit = Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit)
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_soldier_unit, Empty_Game_Object, Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), gci_SOLDIER_UNIT, , , False) Then
+    Split_Soldier_Unit = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  Add_Text_to_Report l_report_id, Fill_Template_TXT_3(Get_Text(cl_TEXT_SPLIT_SOLDIER_UNIT_INTRO), Report_GOB_Name_TXT(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit)), Cvt_Number_to_Text_List(l_amount_to_split_off), Datenumber_to_Fancystring_TXT(Current_Date))
+
+  Set rs_soldier_unit = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_unit WHERE id_soldier_unit=" & l_soldier_unit, dbOpenDynaset)
+  If rs_soldier_unit.EOF Then
+    Simulation_Warning "Unknown soldier unit #" & l_soldier_unit & " given as first soldier unit", "msim_organizational_actions: Split_Soldier_Unit"
+    GoTo Split_Soldier_Unit_Exit
+  End If
+
+  gob_group = Location_Of(gob_soldier_unit)
+  If Physical_Location_Of(gob_group).type = gci_DUNGEON Then
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_SOLDIER_UNIT_NO_REORGANIZING_INSIDE_DUNGEON)
+    Split_Soldier_Unit = gci_EXE_USER_ERROR
+    GoTo Split_Soldier_Unit_Exit
+  End If
+  
+  'improper split off amount
+  If l_amount_to_split_off <= 0 Then
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_SPLIT_SOLDIER_UNIT_SPLIT_SPLIT_OFF_LESS_THAN_1)
+    Split_Soldier_Unit = gci_EXE_USER_ERROR
+    GoTo Split_Soldier_Unit_Exit
+  End If
+
+  'amount to split off has to be less than current amount
+  If rs_soldier_unit!dl_amount <= l_amount_to_split_off Then
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_3(Get_Text(cl_TEXT_SPLIT_SOLDIER_UNIT_NOT_ENOUGH_TO_SPLIT_OFF), Cvt_Number_to_Text_List(l_amount_to_split_off), Cvt_Number_to_Text_List(CLng(rs_soldier_unit!dl_amount)), Report_ID_Format_TXT(l_soldier_unit, , False))
+    Split_Soldier_Unit = gci_EXE_USER_ERROR
+    GoTo Split_Soldier_Unit_Exit
+  End If
+  
+  l_new_soldier_unit = Get_Free_GOB_Id(gci_SOLDIER_UNIT, QDLookup("dl_soldier_unit_creation_start_id", "tkey_Mystic_Realms_game", "id_game = " & Current_Game, l_soldier_unit), True)
+  If Duplicate_Soldier_Unit(l_soldier_unit, l_new_soldier_unit) Then
+    Sim_DB.Execute "UPDATE tkey_soldier_unit SET dl_amount=" & l_amount_to_split_off & " WHERE id_soldier_unit=" & l_new_soldier_unit, dbFailOnError
+  
+    rs_soldier_unit.Edit
+    rs_soldier_unit!dl_amount = rs_soldier_unit!dl_amount - l_amount_to_split_off
+    rs_soldier_unit.Update
+    rs_soldier_unit.Close
+  
+    'subtract a 10 minutes from d_days
+    d_days = d_days - 10 / gcn_MINUTES_PER_DAY
+    
+    'note that soldier unit was successfully split off
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_2(Get_Text(cl_TEXT_SPLIT_SOLDIER_UNIT_SPLIT_SUCCESS), Cvt_Number_to_Text_List(l_amount_to_split_off), Report_ID_Format_TXT(l_new_soldier_unit, , False))
+
+    If l_group_to_transfer_to > 0 And l_group_to_transfer_to <> gob_group.id Then
+      'simply call transfer command
+      If Transfer_Soldier_Unit(l_report_id, l_new_soldier_unit, l_group_to_transfer_to, d_days, b_urgent_order) = gci_EXE_FINISHED_SUCCESSFUL Then
+        Split_Soldier_Unit = gci_EXE_FINISHED_SUCCESSFUL
+      Else
+        Split_Soldier_Unit = gci_EXE_FINISHED_HALF_SUCCESSFUL 'if transfer command fails then consider only half successful
+      End If
+    Else
+      Split_Soldier_Unit = gci_EXE_FINISHED_SUCCESSFUL
+    End If
+  Else
+    Split_Soldier_Unit = gci_EXE_SYSTEM_ERROR
+  End If
+
+Split_Soldier_Unit_Exit:
+  Set rs_soldier_unit = Nothing
+  Exit Function
+
+Split_Soldier_Unit_Err:
+  Simulation_Warning Error, "msim_organizational_actions: Split_Soldier_Unit", , , err.Number
+  Resume Split_Soldier_Unit_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Combine_Soldier_Units>
+'
+' in: <l_report_id>
+'     <l_soldier_unit1>
+'     <l_soldier_unit2>
+'     <d_days>
+'
+' out: a Integer value, the execution status of success of the action
+'
+' purpose:
+'
+' history:  25.07.2003 Channing - created
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            organizational action
+'
+' executor:              soldier unit
+' target(s):             soldier unit
+' execution space:       any space
+' execution location:    anywhere outside of a dungeon
+' execution distance:    within same group
+'
+' other execution restrictions (executor/target):
+' while traveling:       -/-
+' while enslaved:        -/-
+' while inhospitalized:  -/-
+' while imprisoned:      NO/-
+' need material body:    NO
+'
+' understandability:     easy
+' morality:              morally neutral
+' legality:              legal
+' danger:                none
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           put all the soldiers in unit 2 into unit 1
+'                        the soldier units must be of the same type and origin
+'
+'*****************************************************************************
+Public Function Combine_Soldier_Units(l_report_id As Long, l_soldier_unit1 As Long, l_soldier_unit2 As Long, ByRef d_days As Double) As Integer
+On Local Error GoTo Combine_Soldier_Units_Err
+
+Dim rs_soldier_unit1 As DAO.Recordset
+Dim rs_soldier_unit2 As DAO.Recordset
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+Dim l_amount1 As Long 'for faster execution
+Dim l_amount2 As Long
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit1), Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit2), Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), gci_SOLDIER_UNIT, gci_SOLDIER_UNIT, , False, , , , , gci_CHECK_SAME_GAME_POSITION, gci_CHECK_SAME_GROUP, gci_CHECK_SAME_OWNER) Then
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  If Physical_Location_Of(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit1)).type = gci_DUNGEON Then
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_SOLDIER_UNIT_NO_REORGANIZING_INSIDE_DUNGEON)
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    GoTo Combine_Soldier_Units_Exit
+  End If
+
+  Set rs_soldier_unit1 = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_unit WHERE id_soldier_unit=" & l_soldier_unit1, dbOpenDynaset)
+  Set rs_soldier_unit2 = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_unit WHERE id_soldier_unit=" & l_soldier_unit2, dbOpenSnapshot)
+  If rs_soldier_unit1.EOF Then
+    Simulation_Warning "Unknown soldier unit #" & l_soldier_unit1 & " given as first soldier unit", "msim_organizational_actions: Combine_Soldier_Units"
+    Exit Function
+  End If
+  If rs_soldier_unit2.EOF Then
+    Simulation_Warning "Unknown soldier unit #" & l_soldier_unit1 & " given as second soldier unit", "msim_organizational_actions: Combine_Soldier_Units"
+    Exit Function
+  End If
+
+  Add_Text_to_Report l_report_id, Fill_Template_TXT_3(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_INTRO), Report_GOB_Name_TXT(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit1)), Report_GOB_Name_TXT(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit2)), Datenumber_to_Fancystring_TXT(Current_Date()))
+
+  'check if everything that needs to equal is equal
+  If rs_soldier_unit1!fi_soldier_type <> rs_soldier_unit2!fi_soldier_type Then
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_PROPERTIES), Report_ID_Format_TXT(l_soldier_unit1, , False), Report_ID_Format_TXT(l_soldier_unit2, , False), Cvt_Number_to_Text_List(2, 2), Cvt_Text_List("types", "Typen"))
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    GoTo Combine_Soldier_Units_Exit
+  ElseIf rs_soldier_unit1!fi_origin_people <> rs_soldier_unit2!fi_origin_people Then
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_PROPERTIES), Report_ID_Format_TXT(l_soldier_unit1, , False), Report_ID_Format_TXT(l_soldier_unit2, , False), Cvt_Number_to_Text_List(2, 1), Cvt_Text_List("peoples", "Volkszugehörigkeit"))
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    GoTo Combine_Soldier_Units_Exit
+  ElseIf rs_soldier_unit1!fi_origin_rural_pop_group <> rs_soldier_unit2!fi_origin_rural_pop_group Or rs_soldier_unit1!fi_origin_urban_pop_group <> rs_soldier_unit2!fi_origin_urban_pop_group Then
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_PROPERTIES), Report_ID_Format_TXT(l_soldier_unit1, , False), Report_ID_Format_TXT(l_soldier_unit2, , False), Cvt_Number_to_Text_List(1, 1), Cvt_Text_List("origins", "Heimatorte"))
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    GoTo Combine_Soldier_Units_Exit
+  ElseIf CBool(rs_soldier_unit1!db_equipped) <> CBool(rs_soldier_unit2!db_equipped) Then
+    If CBool(rs_soldier_unit1!db_equipped) Then
+      txt1 = Cvt_Text_List("equipped", "ausgerüstet")
+    Else
+      txt1 = Cvt_Text_List("not equipped", "nicht ausgerüstet")
+    End If
+    If CBool(rs_soldier_unit2!db_equipped) Then
+      txt2 = Cvt_Text_List("equipped", "ausgerüstet")
+    Else
+      txt2 = Cvt_Text_List("not equipped", "nicht ausgerüstet")
+    End If
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_BINARY_PROPERTIES), Report_ID_Format_TXT(l_soldier_unit1, , False), Report_ID_Format_TXT(l_soldier_unit2, , False), txt1, txt2)
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    GoTo Combine_Soldier_Units_Exit
+  ElseIf CBool(rs_soldier_unit1!db_prisoners) <> CBool(rs_soldier_unit2!db_prisoners) Then
+    If CBool(rs_soldier_unit1!db_prisoners) Then
+      txt1 = Cvt_Text_List("imprisoned", "gefangen")
+    Else
+      txt1 = Cvt_Text_List("not imprisoned", "nicht gefangen")
+    End If
+    If CBool(rs_soldier_unit2!db_prisoners) Then
+      txt2 = Cvt_Text_List("imprisoned", "gefangen")
+    Else
+      txt2 = Cvt_Text_List("not imprisoned", "nicht gefangenv")
+    End If
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_BINARY_PROPERTIES), Report_ID_Format_TXT(l_soldier_unit1, , False), Report_ID_Format_TXT(l_soldier_unit2, , False), txt1, txt2)
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    GoTo Combine_Soldier_Units_Exit
+  ElseIf CBool(rs_soldier_unit1!db_illusion) <> CBool(rs_soldier_unit2!db_illusion) Then
+    If CBool(rs_soldier_unit1!db_illusion) Then
+      txt1 = Cvt_Text_List("an illusion", "eine Illusion")
+    Else
+      txt1 = Cvt_Text_List("not an illusion", "keine Illusion")
+    End If
+    If CBool(rs_soldier_unit2!db_illusion) Then
+      txt2 = Cvt_Text_List("an illusion", "eine Illusion")
+    Else
+      txt2 = Cvt_Text_List("not an illusion", "keine Illusion")
+    End If
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_BINARY_PROPERTIES), Report_ID_Format_TXT(l_soldier_unit1, , False), Report_ID_Format_TXT(l_soldier_unit2, , False), txt1, txt2)
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    GoTo Combine_Soldier_Units_Exit
+  ElseIf CBool(rs_soldier_unit1!db_soul_materializing) <> CBool(rs_soldier_unit2!db_soul_materializing) Then
+    If CBool(rs_soldier_unit1!db_soul_materializing) Then
+      txt1 = Cvt_Text_List("a materializing soul", "eine sich materialisierende Seele")
+    Else
+      txt1 = Cvt_Text_List("not a materializing soul", "eine sich materialisierende Seele")
+    End If
+    If CBool(rs_soldier_unit2!db_soul_materializing) Then
+      txt2 = Cvt_Text_List("a materializing soul", "eine sich materialisierende Seele")
+    Else
+      txt2 = Cvt_Text_List("not a materializing soul", "eine sich materialisierende Seele")
+    End If
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_BINARY_PROPERTIES), Report_ID_Format_TXT(l_soldier_unit1, , False), Report_ID_Format_TXT(l_soldier_unit2, , False), txt1, txt2)
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    GoTo Combine_Soldier_Units_Exit
+  ElseIf CBool(rs_soldier_unit1!db_levied) <> CBool(rs_soldier_unit2!db_levied) Then
+    If CBool(rs_soldier_unit1!db_levied) Then
+      txt1 = Cvt_Text_List("levied", "ausgehoben")
+    Else
+      txt1 = Cvt_Text_List("not levied", "nicht ausgehoben")
+    End If
+    If CBool(rs_soldier_unit2!db_levied) Then
+      txt2 = Cvt_Text_List("levied", "ausgehoben")
+    Else
+      txt2 = Cvt_Text_List("not levied", "nicht ausgehoben")
+    End If
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_DIFFERENT_BINARY_PROPERTIES), Report_ID_Format_TXT(l_soldier_unit1, , False), Report_ID_Format_TXT(l_soldier_unit2, , False), txt1, txt2)
+    Combine_Soldier_Units = gci_EXE_USER_ERROR
+    GoTo Combine_Soldier_Units_Exit
+  End If
+  
+  'take average of other values
+  l_amount1 = rs_soldier_unit1!dl_amount
+  l_amount2 = rs_soldier_unit2!dl_amount
+  If l_amount1 > 0 And l_amount2 > 0 Then
+    rs_soldier_unit1.Edit
+    rs_soldier_unit1!dl_amount = l_amount1 + l_amount2
+    rs_soldier_unit1!dn_experience_level = (rs_soldier_unit1!dn_experience_level * l_amount1 + rs_soldier_unit2!dn_experience_level * l_amount2) / (l_amount1 + l_amount2)
+    rs_soldier_unit1!dd_experience_points = (rs_soldier_unit1!dd_experience_points * l_amount1 + rs_soldier_unit2!dd_experience_points * l_amount2) / (l_amount1 + l_amount2)
+    rs_soldier_unit1!dn_freshness = (rs_soldier_unit1!dn_freshness * l_amount1 + rs_soldier_unit2!dn_freshness * l_amount2) / (l_amount1 + l_amount2)
+    rs_soldier_unit1!dn_unwounded = (rs_soldier_unit1!dn_unwounded * l_amount1 + rs_soldier_unit2!dn_unwounded * l_amount2) / (l_amount1 + l_amount2)
+    rs_soldier_unit1!dn_daily_pay = (rs_soldier_unit1!dn_daily_pay * l_amount1 + rs_soldier_unit2!dn_daily_pay * l_amount2) / (l_amount1 + l_amount2)
+    rs_soldier_unit1!dn_payments_made = (rs_soldier_unit1!dn_payments_made * l_amount1 + rs_soldier_unit2!dn_payments_made * l_amount2) / (l_amount1 + l_amount2)
+    rs_soldier_unit2.Close 'to avoid locking conflict
+    rs_soldier_unit1.Update
+  Else
+    rs_soldier_unit2.Close
+  End If
+  rs_soldier_unit1.Close
+  'remove second soldier unit
+  Sim_DB.Execute "DELETE * FROM tkey_soldier_unit WHERE id_soldier_unit=" & l_soldier_unit2, dbFailOnError
+  
+  'subtract a 10 minutes from d_days
+  d_days = d_days - 10 / gcn_MINUTES_PER_DAY
+  
+  Add_Text_to_Report l_report_id, Fill_Template_TXT_3(Get_Text(cl_TEXT_COMBINE_SOLDIER_UNITS_SUCCESS), Report_ID_Format_TXT(l_soldier_unit1, , False), Report_ID_Format_TXT(l_soldier_unit2, , False), Cvt_Number_to_Text_List(l_amount1 + l_amount2))
+  Combine_Soldier_Units = gci_EXE_FINISHED_SUCCESSFUL
+  
+Combine_Soldier_Units_Exit:
+  Set rs_soldier_unit1 = Nothing
+  Set rs_soldier_unit2 = Nothing
+  Exit Function
+
+Combine_Soldier_Units_Err:
+  Simulation_Warning Error, "msim_organizational_actions: Combine_Soldier_Units", , , err.Number
+  Resume Combine_Soldier_Units_Exit
+
+End Function
+

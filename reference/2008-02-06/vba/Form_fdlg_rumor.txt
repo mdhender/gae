@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fdlg_rumor"
+Attribute VB_Base = "0{2B9365F7-1AF8-4EA6-A3D0-FE3E4592DEF2}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_apply_filter_Click()
+  Apply_Filter "id_rumor", , Me!txt_id_rumor, -2
+End Sub

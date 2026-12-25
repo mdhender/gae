@@ -1,0 +1,75 @@
+Attribute VB_Name = "Report_rpt_map_total_view_dungeons"
+Attribute VB_Base = "0{A8485C02-4A29-419B-B166-72DC4B2EA066}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rs As DAO.Recordset
+Dim l_color As Long
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.id_x_coord, tkey_area.id_y_coord, tfix_terrain_type.fi_terrain_type_category " & _
+           "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+           "WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND ((tkey_area.id_x_coord)>0) AND ((tkey_area.id_y_coord)>0));", dbOpenSnapshot)
+  
+  'set scale to twips.
+  Me.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  
+  'draw map area by area
+  While Not rs.EOF
+    Select Case rs!fi_terrain_type_category
+    Case gci_LAND_TERRAIN
+      l_color = RGB(0, 128, 0)
+    Case gci_LAKE_TERRAIN
+      l_color = RGB(0, 0, 255)
+    Case gci_OCEAN_TERRAIN
+      l_color = RGB(0, 255, 255)
+    Case gci_CELESTIAL_TERRAIN
+      l_color = RGB(255, 255, 128)
+    Case gci_UNDERWORLD_TERRAIN
+      l_color = RGB(0, 0, 0)
+    End Select
+    
+    Me.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW))-Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), l_color, BF
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_dungeon.id_dungeon, tkey_dungeon.fi_map, tkey_dungeon.fi_x_coord, tkey_dungeon.fi_y_coord, tkey_dungeon.ds_dungeon_name, " & _
+    "Count(tkey_dungeon_level.id_dungeon_level) AS levels FROM tkey_dungeon INNER JOIN " & _
+    "tkey_dungeon_level ON tkey_dungeon.id_dungeon = tkey_dungeon_level.fi_dungeon " & _
+    "GROUP BY tkey_dungeon.id_dungeon, tkey_dungeon.fi_map, tkey_dungeon.fi_x_coord, " & _
+    "tkey_dungeon.fi_y_coord, tkey_dungeon.ds_dungeon_name HAVING (((tkey_dungeon.fi_map) = " & Current_Map() & ") And ((tkey_dungeon.fi_x_coord) " & _
+    "> 0) And ((tkey_dungeon.fi_y_coord) > 0)) ORDER BY Count(tkey_dungeon_level.id_dungeon_level);", dbOpenSnapshot)
+           
+  Me.FontName = "Arial"
+  Me.FontSize = 2
+  
+  While Not rs.EOF
+    If rs!levels > 1 Then 'draw a red dot (and name) for each multi-level dungeon
+      Me.Line (CSng(rs!fi_x_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), CSng(rs!fi_y_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW))-Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), vbRed, BF
+      If Nz(rs!ds_dungeon_name, "") <> "" Then
+        Me.ForeColor = vbBlack
+        Me.CurrentY = Me.CurrentY - gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW
+        Me.Print rs!ds_dungeon_name
+      End If
+    Else 'and a yellow dot otherwise (usually a lair)
+      Me.Line (CSng(rs!fi_x_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), CSng(rs!fi_y_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW))-Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), vbYellow, BF
+    End If
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid Me, True, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid Me, True
+  End If
+  
+End Sub

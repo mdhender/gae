@@ -1,0 +1,142 @@
+Attribute VB_Name = "Form_fmnu_hab_bld_grp_new_character"
+Attribute VB_Base = "0{4567EDF5-9476-481B-986A-68A752E34999}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cs_FORM_PREFIX = "fdlg_"
+
+Private Sub cmd_cancel_Click()
+On Local Error GoTo cmd_cancel_Click_Err
+
+    DoCmd.Close
+
+cmd_cancel_Click_Exit:
+  Exit Sub
+cmd_cancel_Click_Err:
+  Warning Error, "Form_fmnu_hab_bld_grp_new_character: cmd_cancel_Click"
+  Resume cmd_cancel_Click_Exit
+End Sub
+
+Private Sub cmd_ok_Click()
+On Local Error GoTo cmd_ok_Click_Err
+
+
+Dim rs As DAO.Recordset
+Dim frm As Form
+Dim ctl As Control
+Dim i_type As Integer 'the game object id
+
+    Set frm = Forms(cs_FORM_PREFIX & Location)
+    
+    If frm("txt_id_" & Location) = 0 Then GoTo cmd_ok_Click_Exit
+    
+    Select Case Location
+    Case Gobject_Type_Name(gci_HABITATION)
+      i_type = gci_HABITATION
+    Case Gobject_Type_Name(gci_BUILDING)
+      i_type = gci_BUILDING
+    Case Gobject_Type_Name(gci_GROUP)
+      i_type = gci_GROUP
+    Case Else
+      Exit Sub
+    End Select
+    
+    Set ctl = Me!lst_characters
+    If ctl.ItemsSelected.count <= 0 Then GoTo cmd_ok_Click_Exit
+    
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT id_character FROM tkey_character WHERE id_character = " & ctl, dbOpenSnapshot)
+
+    ' -- goto the distinct row --
+    If Not rs.EOF Then
+      If Not Relocate_GObject(Cvt_Gobject(gci_CHARACTER, ctl), Cvt_Gobject(i_type, frm("txt_id_" & Location))) Then
+        MsgBox "Could not relocate character", vbOKOnly, gcs_PROGRAMNAME
+      Else
+        frm!lst_characters.Requery
+      End If
+    End If
+    
+    rs.Close
+
+    DoCmd.OpenForm frm.name
+    
+cmd_ok_Click_Exit:
+  Exit Sub
+cmd_ok_Click_Err:
+  Warning Error, "Form_fmnu_hab_bld_grp_new_character: cmd_ok_Click"
+  Resume cmd_ok_Click_Exit
+End Sub
+
+Private Sub cmd_new_Click()
+
+Static l_new_character_id As Long 'starting range for character id
+Dim v_input As Variant
+Dim gob_location As Game_Object
+Dim txt_location_name As Text_List
+Dim gob_new_character As Game_Object
+Dim frm As Form
+Dim i_type As Integer
+
+    Set frm = Forms(cs_FORM_PREFIX & Location)
+    
+    Select Case Location
+    Case Gobject_Type_Name(gci_HABITATION)
+      i_type = gci_HABITATION
+    Case Gobject_Type_Name(gci_BUILDING)
+      i_type = gci_BUILDING
+    Case Gobject_Type_Name(gci_GROUP)
+      i_type = gci_GROUP
+    Case Else
+      Exit Sub
+    End Select
+    
+    v_input = InputBox("Enter new id for character:" & vbCrLf & "(if already taken a the next free id above this one will be taken)", gcs_PROGRAMNAME, l_new_character_id)
+    If IsNull(v_input) Then Exit Sub
+    If Not IsNumeric(v_input) Then Exit Sub
+    l_new_character_id = CLng(v_input)
+    gob_location = Cvt_Gobject(i_type, frm("txt_id_" & Location))
+    txt_location_name = Name_Of(gob_location)
+    gob_new_character = Create_GOB(gci_CHARACTER, Cvt_Text_List("Character in " & txt_location_name.text, "Charakter in " & txt_location_name.text_german), gob_location, Owner_Of(gob_location, False), l_new_character_id, False)
+    
+    frm!lst_characters.Requery
+    DoCmd.OpenForm frm.name
+    
+End Sub
+
+Private Sub Form_Activate()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_characters
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub
+
+Private Function Location() As String
+
+Const cs_DEFAULT_LOCATION = "habitation"
+
+  If Null_to_Empty_String(Me.OpenArgs) = "" Then
+    Location = cs_DEFAULT_LOCATION
+  Else
+    Location = Me.OpenArgs
+  End If
+  
+End Function
+
+Private Sub Form_Open(Cancel As Integer)
+
+  Me!txt_characters_in = "Characters not in " & Capitalize(Location) & ":"
+  
+  Me!lst_characters.RowSource = "SELECT DISTINCTROW tkey_character.id_character AS id, tkey_character.cf_name_presented AS name, [fi_habitation] & ""/"" & [fi_building] & ""/"" & [fi_dungeon] & ""/"" & [fi_group] AS [hab/bld/dun/grp], [fi_body_map] & ""/"" & [fi_body_x_coord] & ""/"" & [fi_body_y_coord] AS [body(m/x/y)], tkey_character.db_separated_soul AS [separated soul] " & _
+                                "FROM tkey_character WHERE (((tkey_character.id_character) <> 0) And ((tkey_character.fi_soul_in_" & Location & ") <> Forms![fdlg_" & Location & "]![txt_id_" & Location & "])) " & _
+                                "ORDER BY tkey_character.id_character;"
+  Me!lst_characters.Requery
+  
+End Sub

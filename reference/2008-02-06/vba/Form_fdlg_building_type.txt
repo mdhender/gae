@@ -1,0 +1,65 @@
+Attribute VB_Name = "Form_fdlg_building_type"
+Attribute VB_Base = "0{0E1A5215-3A88-479B-A8FB-ED7EAFB64B79}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_del_character_class_Click()
+On Local Error GoTo cmd_del_character_class_Click_err
+
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me!lst_character_class.Column(1) & "?", vbYesNo + vbQuestion, gcs_PROGRAMNAME)
+  If i_answer <> vbYes Then GoTo cmd_del_character_class_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_building_type_as_guild WHERE fi_building_type=" & Me.txt_id_building_type & " AND fi_character_class=" & Me!lst_character_class
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_character_class
+
+cmd_del_character_class_Click_Exit:
+  Exit Sub
+  
+cmd_del_character_class_Click_err:
+  Warning Error, "Building type form: cmd_del_character_class_Click"
+  Resume cmd_del_character_class_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_character_class_Click()
+On Local Error GoTo cmd_new_character_class_Click_Err
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_building_type_as_guild", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_character_class = 0
+  rs!fi_building_type = Me!id_building_type
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_character_class
+
+cmd_new_character_class_Click_Exit:
+  Exit Sub
+cmd_new_character_class_Click_Err:
+  Warning Error, "Building type form: cmd_new_character_class_Click"
+  Resume cmd_new_character_class_Click_Exit
+
+End Sub
+
+Private Sub Form_Current()
+  
+  Listbox_Requery Me!lst_character_class
+
+End Sub
+

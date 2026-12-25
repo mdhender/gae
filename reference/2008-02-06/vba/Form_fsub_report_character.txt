@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_report_character"
+Attribute VB_Base = "0{F6BECD3B-13F9-4F89-A9F6-B194CEF2BD0F}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_characters.Requery
+End Sub
+

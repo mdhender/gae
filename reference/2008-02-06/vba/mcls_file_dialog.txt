@@ -1,0 +1,818 @@
+Attribute VB_Name = "mcls_file_dialog"
+Attribute VB_Base = "0{8B06E321-B23C-11CF-89A8-00A0C9054129}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+'------------------------------------------------------------------
+'   Name:           CFileDialogVB4 (CFDLGVB4.CLS)
+'   Prerequisites:  CFileDialogBas (CFDLGVB4.BAS)
+'
+'   Type:           Utility class wrapper
+'   Description:    Procedures for accessing the File Common Dialog services through the Windows API
+'                   without the overhead of the VB Common Dialog OCX control.
+'                   For Visual Basic 4.0 32Bit development
+'
+'   Author(s):      Klaus H. Probst [kprobst@vbbox.com]
+'                   Matthew Beale [matthew@thebeales.screaming.net]
+'   URL:            http://www.vbbox.com/
+'   Copyright:      This work is copyrighted © 1998-1999, Klaus H. Probst
+'                   VB4 specific additions is copyrighted © 1999, Matthew Beale
+'   Usage:          You may use this code as you see fit, provided that you assume all
+'                   responsibilities for doing so.
+'   Distribution:   If you intend to distribute the file(s) that make up this sample to
+'                   any WWW site, online service, electronic bulletin board system (BBS),
+'                   CD or any other electronic or physical media, you must notify the
+'                   author(s) in advance to obtain their express permission.
+'
+'   Notes:
+'
+'       The .FileName property is the standard entry point to this class.
+'       After you've initialized all relevant property members, just assign
+'       the value of the FileName property to a variable. The class will open
+'       the dialog and return the selected file path, or an empty string if the
+'       user canceled or there was an error.
+'
+'       You Must Ensure that both CFLDLGVB4.CLS and CFLDLGVB4.BAS are added to
+'       the Project. The General Module contains Public Constants which are not
+'       permitted under a Class Module in Visual Basic 4.
+'
+'       The following illustrates how you might use the class:
+'
+'
+'   Form:
+'
+'        Dim hDlg As CFileDialog
+'        Dim strFileName As String
+'
+'        Set hDlg = New CFileDialog
+'        With hDlg
+'
+'            .DialogMode = cdlgOpen
+'            .Extension = "DOC"
+'            .Path = "C:\My Documents"
+'            .Flags = cdlgOFNFileMustExist Or cdlgOFNHideReadOnly Or cdlgOFNExplorer
+'            .hwndOwner = Me.hWnd
+'            .Mask = "Word Documents (*.doc)|*.doc|All Files (*.*)|*.*"
+'            .Title = "Select Document"
+'            strFileName = .FileName
+'
+'        End With
+'
+'        Set hDlg = Nothing
+'
+'       If you set the AllowMultiSelect() property to True, make sure you use
+'       a variant instead of a string when getting the value of FileName, because
+'       that's what it will return (a variant array). You can then iterate through
+'       each index in the array using UBound to retreive each filename.
+'       Please see the code comments and method headers for specific info on how the
+'       class works.
+'
+'
+'   Platform:
+'
+'       I've tested this class with all versions of 32-bit Windows known to man, except NT5.
+'       It has also been extensively tested with Novell NetWare 4.x.
+'       If you encounter any problems I'd like to hear about it. My e-mail address is above.
+'
+'   Dependencies:
+'
+'       (none)
+'
+'------------------------------------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Private Type tagOPENFILENAME
+    lStructSize As Long
+    hwndOwner As Long
+    hInstance As Long
+    lpstrFilter As String
+    lpstrCustomFilter As String
+    nMaxCustFilter As Long
+    nFilterIndex As Long
+    lpstrFile As String
+    nMaxFile As Long
+    lpstrFileTitle As String
+    nMaxFileTitle As Long
+    lpstrInitialDir As String
+    lpstrTitle As String
+    flags As Long
+    nFileOffset As Integer
+    nFileExtension As Integer
+    lpstrDefExt As String
+    lCustData As Long
+    lpfnHook As Long
+    lpTemplateName As String
+End Type
+
+'// Module-wide
+Private m_ofn As tagOPENFILENAME
+
+'// Declarations
+Private Declare Function GetOpenFileName Lib "comdlg32.dll" Alias "GetOpenFileNameA" (pOpenfilename As tagOPENFILENAME) As Long
+Private Declare Function GetSaveFileName Lib "comdlg32.dll" Alias "GetSaveFileNameA" (pOpenfilename As tagOPENFILENAME) As Long
+Private Declare Function CommDlg_GetFileTitle Lib "comdlg32.dll" Alias "GetFileTitleA" (ByVal lpszFile As String, ByVal lpszTitle As String, ByVal cbBuf As Long) As Long
+Private Declare Function CommDlgExtendedError Lib "comdlg32.dll" () As Long
+Private Declare Sub ZeroMemory Lib "kernel32" Alias "RtlZeroMemory" (Destination As Any, ByVal length As Long)
+
+'// Default "All Files" filter mask
+Private Const m_strcdlgDefMask = "All Files (*.*)" & vbNullChar & "*.*" & vbNullChar & vbNullChar
+Private m_bAllowMultiSelect As Boolean
+
+'// Dialog Type Property variable
+Private m_Mode As Integer
+
+'// if the call to GetxxxxFileName() fails, we save this here
+Private m_enlastError As Long
+
+'
+'   Read only. If the call to GetxxxxFileName() fails
+'   when reading the FileName property, the class will call
+'   CommDlgExtendedError() and store the error value, which
+'   you can retreive later.
+'
+'
+Public Property Get LastError() As Long
+
+LastError = m_enlastError
+
+End Property
+
+
+'
+'   Read only. Returns the zero-based position
+'   in the FileName string where the path ends
+'   and the actual filename begins.
+'
+Public Property Get FileOffset() As Long
+
+    FileOffset = m_ofn.nFileOffset
+
+End Property
+
+'
+'   Read only. Returns the zero-based position
+'   in the FileName string where the filename ends
+'   and the extension begins.
+'
+Public Property Get ExtensionOffset() As Long
+
+    ExtensionOffset = m_ofn.nFileExtension
+
+End Property
+
+'
+'   Read only. Returns any custom filters the user
+'   may have entered while in the dialog. Note that
+'   even if the user does not enter any different filters
+'   than those on the Mask property, this will be filled
+'   with the last filter selected. In other words, if the
+'   first filter in the Mask property is "*.DOC", and the
+'   user just selects a file, this property will be "*.doc".
+'   Also, note that user-entered filters are modified by
+'   the dialog in that the extension will have a wildcard
+'   appended if the user does not enter one. This means that
+'   if the user entered "*.xls", the dialog will return
+'   "*.xls*". This is even if the wildcard is obviously
+'   not desired or needed by the user. Weird, but true.
+'
+Public Property Get CustomFilter() As String
+
+    CustomFilter = m_ofn.lpstrCustomFilter
+
+End Property
+
+
+'
+'   Read only. After showing the dialog, this
+'   will contain the display title of the selected
+'   file (the string that shows up on the Explorer
+'   views, depending on whether or not registered
+'   extensions are displayed by the shell, and so on),
+'   except if there was a multiple selection, in which
+'   case it will be empty. For this cases, you can
+'   use the GetFileTitle() function.
+'
+Public Property Get FileTitle() As String
+
+FileTitle = m_ofn.lpstrFileTitle
+
+End Property
+
+'
+'   Sets/returns the flags that make the dialog tick.
+'   As with the OCX, you must OR the enumerated constants
+'   together. if you don't assign anything here, the class
+'   will use its defaults, which are defined in the [Declarations]
+'   section
+'
+Public Property Get flags() As Long
+
+flags = m_ofn.flags
+
+End Property
+
+'
+'
+'
+Public Property Let flags(ByVal vData As Long)
+
+m_ofn.flags = vData
+
+End Property
+
+
+
+'
+'   Sets/returns the mode of the dialog, either
+'   "Open" or "Save".
+'
+Public Property Get DialogMode() As Integer
+
+DialogMode = m_Mode
+
+End Property
+'
+'
+'
+Public Property Let DialogMode(ByVal vData As Integer)
+
+m_Mode = vData
+
+'// this resets the flags, so make sure you set this
+'// before the flags or reset the flags after this.
+If m_Mode = cdlgOpen Then
+    m_ofn.flags = cdlgofnOpenDefault
+    
+ElseIf m_Mode = cdlgSave Then
+    m_ofn.flags = cdlgOFNSaveDefault
+    
+Else
+    m_ofn.flags = 0
+
+End If
+
+End Property
+
+'
+'   Sets/returns the index (zero-based) of the filter
+'   contained in the Mask property that will be initially
+'   used by the dialog. Default is, of course, zero.
+'
+Public Property Get DefaultFilterIndex() As Integer
+
+DefaultFilterIndex = m_ofn.nFilterIndex
+
+End Property
+'
+'
+'
+Public Property Let DefaultFilterIndex(ByVal vData As Integer)
+
+m_ofn.nFilterIndex = vData
+
+End Property
+
+
+'
+'   Sets/returns the default extension for the
+'   file(s) selected in the dialog. You can leave
+'   this alone if you don't need it.
+'
+Public Property Get Extension() As String
+
+Extension = m_ofn.lpstrDefExt
+
+End Property
+'
+'
+'
+Public Property Let Extension(ByVal vData As String)
+
+m_ofn.lpstrDefExt = vData
+
+End Property
+
+
+'
+'   Sets/returns the form or window that will act
+'   as "parent" of the dialog so that it is shown
+'   modally. If you leave this alone, the class will
+'   attempt to use Screen.ActiveForm to obtain a valid
+'   hWnd. If you don't want this, assign a -1 to this
+'   property to force a non-modal display.
+'
+Public Property Get hwndOwner() As Long
+
+hwndOwner = m_ofn.hwndOwner
+
+End Property
+'
+'
+'
+Public Property Let hwndOwner(ByVal vData As Long)
+
+m_ofn.hwndOwner = vData
+
+End Property
+
+
+
+'
+'   Sets/returns the title of the dialog box. Default is "Open"
+'   for cdlgOpen and "Save" for cdlgSave modes. Not to be confused
+'   with the FileTitle property.
+'
+Public Property Let title(ByVal vData As String)
+
+m_ofn.lpstrTitle = vData
+
+End Property
+
+'
+'
+'
+Public Property Get title() As String
+
+title = m_ofn.lpstrTitle
+
+End Property
+
+
+'
+'   You can set this to initialize the
+'   dialog. If it is empty, the value of CurDir$
+'   is used (by the CommDlg DLL, not the class)
+'
+Public Property Get Path() As String
+
+    Path = m_ofn.lpstrInitialDir
+
+End Property
+
+Public Property Let Path(ByVal vData As String)
+
+    m_ofn.lpstrInitialDir = vData
+
+End Property
+
+
+'
+'   You can set this to a valid filename to initialize
+'   the dialog.
+'
+Public Property Let Filename(ByVal vData As Variant)
+
+If VarType(vData) = vbString Then m_ofn.lpstrFile = vData
+
+End Property
+
+'
+'   Standard entry point for the class. Upon
+'   using this property in an assignment, the class
+'   shows the dialog and returns whatever the user
+'   selected, or an emtpty string is it was canceled
+'   or an error ocurred. Note that if you're using
+'   multiple selections, you must do the assignment
+'   to a variant (instead of a string) for this to work.
+'
+Public Property Get Filename() As Variant
+
+If GetOpenSaveFileName() = True Then
+Dim charDelimiter As String
+
+    '// If we're working with the Explorer-type dialog,
+    '// the delimiter between elements is a NULL char.
+    '// Otherwise it's a space, since old-style dialogs
+    '// don't return long filenames.
+    
+    '** Determine Delimiter before executing rest of code **
+    If m_ofn.flags And cdlgOFNExplorer Then
+        charDelimiter = vbNullChar
+    Else
+        charDelimiter = Chr$(32)
+    End If
+    
+    If m_bAllowMultiSelect = True Then
+        m_ofn.lpstrFile = TrimString(m_ofn.lpstrFile, charDelimiter)
+        Filename = ResolveMultiSelection()
+    
+    Else
+        Filename = m_ofn.lpstrFile
+    
+    End If
+
+Else
+    Filename = ""
+
+End If
+
+End Property
+
+'
+'   This trims the specified Delimiter in strdelimiter from the
+'   end of the selection. This is needed, encase only one file
+'   is selected in a multiselect dialog box.
+'
+Private Function TrimString(strValue As String, strDelimiter As String) As String
+Dim i As Integer
+For i = Len(strValue) To 1 Step -1
+    If Mid$(strValue, i, 1) <> strDelimiter Then
+        TrimString = Left$(strValue, i)
+        Exit Function
+    End If
+Next
+End Function
+
+
+
+'
+'   Sets/returns whether or not the dialog will allow
+'   multiple document selections. Note that you must use
+'   a variant to get the FileName property if this is True,
+'   because multiple filenames are returned as a variant
+'   array.
+'
+Public Property Get AllowMultiSelect() As Boolean
+
+AllowMultiSelect = m_bAllowMultiSelect
+
+End Property
+'
+'
+'
+Public Property Let AllowMultiSelect(ByVal vData As Boolean)
+
+m_bAllowMultiSelect = vData
+
+End Property
+
+
+'
+'   Sets/returns the mask or filter mask that the dialog
+'   will use. A valid mask string looks like this:
+'
+'       Databases (*.mdb;*.mda;*.mdw)|*.mdb;*.mda;*.mdw|All files (*.*)|*.*
+'
+'   Note the use of pipe characters ("|", Chr$(124)) as delimiters
+'   between filters. If this is an empty string, it is set to "*.*"
+'
+Public Property Get Mask() As String
+
+Mask = m_ofn.lpstrFilter
+
+End Property
+
+'
+'
+'
+Public Property Let Mask(ByVal vData As String)
+
+m_ofn.lpstrFilter = vData
+
+End Property
+
+
+'
+'   Resolves individual char delimited filenames from
+'   a multiple-selection GetOpenFileName call and
+'   returns a variant array with each element as
+'   an array index
+'
+Private Function ResolveMultiSelection() As Variant
+Dim arrFileNames() As String
+Dim intNullPos As Integer
+Dim strSelection As String
+Dim intCounter As Integer
+Dim charDelimiter As String
+Dim strPath As String
+
+'On Error GoTo catch
+strSelection = m_ofn.lpstrFile
+If Len(strSelection) = 0 Then Exit Function
+
+ReDim arrFileNames(0 To 0)
+
+'// If we're working with the Explorer-type dialog,
+'// the delimiter between elements is a NULL char.
+'// Otherwise it's a space, since old-style dialogs
+'// don't return long filenames.
+If m_ofn.flags And cdlgOFNExplorer Then
+    charDelimiter = vbNullChar
+Else
+    charDelimiter = Chr$(32)
+End If
+
+'// We Previously stripped the trailing delimiters from
+'// the selection string. If only one file was selected
+'// in a multiselect dialog box, the string should contain
+'// no other delimiters.
+If InStr(strSelection, vbNullChar) Then
+    '// More than one file selected
+    
+    '// Append two delimiters to the end of the string
+    strSelection = strSelection & String$(2, charDelimiter)
+    
+    '// The first null delimiter is the path, so get it.
+    intNullPos = InStr(strSelection, charDelimiter)
+    '// Save this
+    m_ofn.lpstrInitialDir = Left$(strSelection, intNullPos - 1)
+    
+    '** Correctly appends a slash to the end of the returned
+    '   Foldername if it is missing. **'
+    If Right$(m_ofn.lpstrInitialDir, 1) = "\" Then
+        strPath = m_ofn.lpstrInitialDir
+    ElseIf Right$(m_ofn.lpstrInitialDir, 1) <> "\" Then
+        strPath = m_ofn.lpstrInitialDir & "\"
+    End If
+    
+    '// re-trim
+    strSelection = Mid$(strSelection, intNullPos + 1)
+    Do
+        intNullPos = InStr(strSelection, charDelimiter)
+        
+        '// this incredible, but in non-explorer mode the last filename
+        '// is delimited by NULLs, *not* spaces!!
+        If intNullPos = 0 And Not (m_ofn.flags And cdlgOFNExplorer) Then intNullPos = InStr(strSelection, vbNullChar)
+        If intNullPos <= 1 Then Exit Do      '// egads, we trimmed everything and there's only
+                                             '// NULLs left. This is less expensive than trimming
+                                             '// nulls off the string from the right.
+                                             
+        ReDim Preserve arrFileNames(0 To intCounter)
+        
+        '// append the path to each filename
+        arrFileNames(intCounter) = strPath & Left$(strSelection, intNullPos - 1)
+        strSelection = Mid$(strSelection, intNullPos + 1)
+        
+        intCounter = intCounter + 1
+        
+    Loop While Len(strSelection) > 2        '// because theoretically, the string is delimited
+                                           '// by two ending NULLs or spaces
+
+Else
+    '// Only one file selected
+    
+    '// Store the only Filename in the Array
+    arrFileNames(0) = strSelection
+End If
+
+'// return the array
+ResolveMultiSelection = arrFileNames()
+
+cleanup:
+On Error Resume Next
+Erase arrFileNames
+Exit Function
+
+catch:
+
+'// whooops
+ResolveMultiSelection = Empty
+Resume cleanup
+
+End Function
+
+
+'
+'   This is an attempt to get the owner window so that
+'   the dialog is shown modally. If you absolutely must
+'   show the dialog non-modally, set the hWndOwner property
+'   to -1. The class checks for this and leaves it alone.
+'
+Private Function GetOwnerWindow() As Long
+
+On Error Resume Next        '// this could throw
+
+    GetOwnerWindow = Screen.ActiveForm.hwnd
+
+
+End Function
+
+
+'
+'   Creates a null-delimited filter mask string that the
+'   GetxxxxFilename() APIs can understand from a pipe-delimited
+'   "|" string that is more what the VB user is used to
+'
+Private Function MAKEFILTERMASK(ByVal szFilter As String) As String
+
+On Error GoTo catch
+
+Dim lpszOutMask As String
+Dim a%
+Dim intPipePos As Integer
+
+'// if the string is empty or null, return NULL;
+If szFilter = "" Then MAKEFILTERMASK = vbNullString: Exit Function
+
+'// Sample string:
+'// Databases (*.mdb;*.mda;*.mdw)|*.mdb;*.mda;*.mdw|All files (*.*)|*.*
+
+'// assign a temp mask string, since the param is passed by value
+lpszOutMask = Trim$(szFilter)
+
+For a% = 0 To Len(lpszOutMask)
+
+    '// Find the next pipe character
+    intPipePos = InStr(lpszOutMask, Chr$(124))
+        
+        If intPipePos <> 0 Then                 '// if there actually is a pipe left...
+            
+            Mid$(lpszOutMask, intPipePos, 1) = vbNullChar      '// replace it with a NULLL
+        
+        Else                                '// we're out of pipes
+        
+            '// append the last two delimiters and quit the loop
+            lpszOutMask = lpszOutMask & vbNullChar & vbNullChar
+            Exit For
+        
+        End If
+
+Next a%
+
+'// return the ANSI string
+MAKEFILTERMASK = lpszOutMask
+
+Exit Function
+
+catch:
+    
+    '// return the default mask
+    MAKEFILTERMASK = m_strcdlgDefMask
+
+End Function
+
+
+'
+'   This is what actually does the work.
+'
+Private Function GetOpenSaveFileName() As Boolean
+
+'Debug.Assert 0
+
+Dim lngReturn As Long
+Dim lngBuffSize As Long
+
+On Error Resume Next
+
+With m_ofn
+
+    '// initialize these
+    .lpstrFileTitle = String$(260, vbNullChar)
+    .nMaxFileTitle = Len(.lpstrFileTitle)
+    
+    .lpstrCustomFilter = String$(60, vbNullChar)      '// this is arbitrary, really.
+    .nMaxCustFilter = Len(.lpstrCustomFilter)
+    
+    '// If the user provided a filename for initialization, we pad the
+    '// string with null chars to the size of the buffer so that whatever
+    '// comes back will fit on it.
+    
+    '// IMPORTANT:  If you're using multiple selection and the call is failing,
+    '//             try increasing the size of the buffer below from 1024 to
+    '//             something like 2048.
+    If m_bAllowMultiSelect Then
+        lngBuffSize = 32000
+    Else
+        lngBuffSize = 260
+    End If
+    
+    .lpstrFile = .lpstrFile & String$(lngBuffSize - Len(.lpstrFile), vbNullChar)
+    .nMaxFile = Len(.lpstrFile)
+
+    '// if the filter is NULL, assign the default "All Files"
+    '// else, build the string from the incoming filter
+    If Len(.lpstrFilter) = 0 Then
+        .lpstrFilter = m_strcdlgDefMask
+    Else
+        .lpstrFilter = MAKEFILTERMASK(.lpstrFilter)
+    End If
+
+    '// if the flags come in as NULL, assign the default flags depending on the action
+    If .flags = 0 Then
+        If m_Mode = cdlgOpen Then
+            .flags = cdlgofnOpenDefault
+        
+        ElseIf m_Mode = cdlgSave Then
+            .flags = cdlgOFNSaveDefault
+        
+        End If
+    
+    Else
+    
+        If m_bAllowMultiSelect = True Then .flags = .flags Or OFN_ALLOWMULTISELECT
+        
+    End If
+
+    .lStructSize = Len(m_ofn)
+    
+    '// Try to get an owner window. This of course does not always work.
+    '// If you are showing the dialog from a form and need it to be
+    '// non-modal, set the hWndOwner property to -1 so that it is set
+    '// to zero here and the class doesn't attempt to get the hWnd of the
+    '// active form.
+    If .hwndOwner = 0 Then
+        .hwndOwner = GetOwnerWindow()
+    
+    ElseIf .hwndOwner = -1 Then
+        .hwndOwner = 0
+    
+    End If
+    
+    '// reset the error value
+    m_enlastError = 0
+    
+    '// actually call the function and show the dialog box, depending
+    '// on what the user set the DialogMode property to
+    If m_Mode = cdlgOpen Then
+        lngReturn = GetOpenFileName(m_ofn)
+    
+    ElseIf m_Mode = cdlgSave Then
+        lngReturn = GetSaveFileName(m_ofn)
+    
+    End If
+
+    '// if the function returned True
+    If lngReturn = 1 Then
+    
+        '// return the stripped FileName. If the Allow Multiselect flag is set,
+        '// return the whole thing as is, but clear the title property
+        If m_bAllowMultiSelect = True Then
+            .lpstrFileTitle = ""        '// this is... um, invalid? I never checked it
+        
+        Else
+        
+            '// return the full path and filename
+            .lpstrFile = Left$(.lpstrFile, InStr(.lpstrFile, vbNullChar) - 1)
+            
+            '// return the path only. Note that this will include the "\" at the end.
+            .lpstrInitialDir = Mid$(.lpstrFile, 1, .nFileOffset)
+            
+            '// return the file title
+            .lpstrFileTitle = Left$(.lpstrFileTitle, _
+                              InStr(.lpstrFileTitle, vbNullChar) - 1)
+            
+            '// return the selected file's extension using the nFileExtension
+            .lpstrDefExt = Mid$(Left$(.lpstrFile, _
+                           InStr(.lpstrFile, vbNullChar) - 1), .nFileExtension + 1)
+            
+        End If
+        
+       
+        '// return any custom filter the user may have entered. This string
+        '// is a bit weird; it has a null at the beggining. Thus the "2" offset
+        '// in the Mid$() and InStr() calls.
+        .lpstrCustomFilter = Mid$(.lpstrCustomFilter, 2, InStr(2, .lpstrCustomFilter, vbNullChar) - 2)
+        
+        
+        GetOpenSaveFileName = True
+        
+    Else
+        
+        '// EEEKKK! Get the error code and clean everything up
+        m_enlastError = CommDlgExtendedError()
+        If m_enlastError = 0 Then m_enlastError = CDERR_CANCELED
+        Call ZeroMemory(m_ofn, Len(m_ofn))
+        
+    End If
+
+
+End With        '// m_ofn
+
+End Function
+
+'
+'   Returns the shell display string used for a given file
+'   (you must pass a full path), which varies depending on
+'   the user's preferences (for example, if registered extensions
+'   are not displayed, etc.). Handy if you need to get titles
+'   after a multiple-selection dialog was shown.
+'
+Public Function GetFileTitle(ByVal Filename As String) As String
+
+Dim szBuffer As String
+Dim lReturn As Long
+
+szBuffer = String$(255, vbNullChar)
+
+lReturn = CommDlg_GetFileTitle(Filename, szBuffer, Len(szBuffer))
+
+'// NOTE:   The SDK states that GetFileTitle() returns 0 if it succeeds,
+'//         a negative number if it fails, or a positive number if the
+'//         buffer is too small. But for some strange reason, this is
+'//         not the case at all. It suceeds, but it returns a ridiculous
+'//         large value that means... I don't know what it means. So just
+'//         make sure you check your return values from this.
+
+On Error Resume Next    '// the InStr() could fail, so...
+
+GetFileTitle = Left$(szBuffer, InStr(szBuffer, vbNullChar) - 1)
+
+
+End Function
+
+
+
+

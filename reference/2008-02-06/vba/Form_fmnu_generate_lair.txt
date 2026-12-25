@@ -1,0 +1,127 @@
+Attribute VB_Name = "Form_fmnu_generate_lair"
+Attribute VB_Base = "0{A66EA4DD-5027-42BB-B8EA-01D877C1F9AC}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Refresh_Map_Editor()
+On Error Resume Next
+
+  Forms!fdlg_map_editor!lst_dungeon.Requery
+  
+End Sub
+
+Private Sub chk_specific_AfterUpdate()
+
+Dim b_enable As Boolean
+
+ b_enable = Me!chk_specific.Value
+ 
+ Me!cbo_race.Enabled = b_enable
+ Me!cbo_class.Enabled = b_enable
+ Me!txt_monster_amount.Enabled = b_enable
+ Me!grp_monster_strength.Enabled = Not b_enable
+ Me!cbo_mutation.Enabled = b_enable
+ 
+End Sub
+
+Private Sub cmd_generate_Click()
+    
+Dim ttp As Treasure_Type_Percentiles
+Dim s_msgbox_text As String
+Dim d_money_perc As Double
+Dim v_specific_number_of_monsters As Variant
+
+  If Me!txt_other_perc < 0 Then
+    MsgBox "Sum of treasure composition percentages must be 100%!", vbCritical + vbOKOnly, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  
+  If Null_to_Empty_String(Me!txt_free_id_start) = "" Then
+    Me!txt_free_id_start = InputBox("Enter value for free id search start:", gcs_PROGRAMNAME, 0)
+    If Null_to_Empty_String(Me!txt_free_id_start) = "" Then Exit Sub
+  End If
+    
+  Hourglass_On
+  
+  'divide up percentages of item categories (total must be 100%)
+  d_money_perc = Me!txt_money_perc
+  ttp.armor = Me!txt_armor_perc / d_money_perc
+  ttp.food = Me!txt_food_perc / d_money_perc
+  ttp.magic_item = Me!txt_magic_item_perc / d_money_perc
+  ttp.mundane_item = Me!txt_other_perc / d_money_perc
+  ttp.mineral_good = Me!txt_minerals_perc / d_money_perc
+  ttp.non_mineral_good = Me!txt_non_mineral_goods_perc / d_money_perc
+  ttp.skill_utensil = Me!txt_skill_utensils_perc / d_money_perc
+  ttp.valuable = Me!txt_valuables_perc / d_money_perc
+  ttp.weapon = Me!txt_weapons_perc / d_money_perc
+  
+  'set race if missing
+  If CBool(Me!chk_specific.Value) And Null_to_Zero(Me!cbo_race) = 0 Then  'explicit comparison done purposely because of bug
+    Me!cbo_race = QDLookup("fi_dominant_race", "tkey_people", "id_people=" & QDLookup("fi_dominant_people", "tkey_realm", "id_realm=" & Realm_Of(Cvt_Gobject(gci_AREA, Me!cbo_map, Me!txt_x_coord, Me!txt_y_coord)).id))
+  End If
+  
+  'get specific number of monsters
+  If Me!chk_specific.Value <> False Then 'explicit comparison done purposely because of bug
+    If IsNumeric(Me!txt_monster_amount) Then
+      v_specific_number_of_monsters = CInt(Me!txt_monster_amount)
+    Else
+      v_specific_number_of_monsters = Empty
+    End If
+  Else
+    v_specific_number_of_monsters = Empty
+  End If
+  
+  If Generate_Lair(Me!txt_free_id_start, Cvt_Gobject(gci_AREA, Me!cbo_map, Me!txt_x_coord, Me!txt_y_coord), Me!grp_monster_strength, Me!chk_allow_packs.Value, Me!chk_user_confirm_monster.Value, Me!grp_treasure_size, d_money_perc, ttp, Me!chk_user_confirm_treasure.Value, s_msgbox_text, IIf(Me!chk_specific.Value, Me!cbo_race, 0), Me!cbo_class, Me!cbo_mutation, v_specific_number_of_monsters, Me!chk_confirm_name.Value) > 0 Then
+    MsgBox s_msgbox_text, vbOKOnly, gcs_PROGRAMNAME
+    DoCmd.Minimize
+    Refresh_Map_Editor
+  Else
+    MsgBox "Lair generation failed.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+  End If
+  
+  Hourglass_Off
+
+End Sub
+
+Private Sub Form_Activate()
+  Initialize
+End Sub
+
+Private Sub Form_Load()
+  Randomize Timer
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+  Initialize
+  Play_Random_Sound "wound", "grawl", "godzilla", "roar", "dungeon", "pointy"
+End Sub
+
+Private Sub Initialize()
+
+Static gob_area As Game_Object
+
+  If gob_Generate_Lair_Area.type <> 0 And Not Is_Same_GObject(gob_area, gob_Generate_Estate_Area, False) Then
+    gob_area = gob_Generate_Lair_Area
+    If gob_area.type = gci_AREA Then
+      If gob_area.id <> Null_to_Zero(Me!cbo_map) Or gob_area.id2 <> Null_to_Zero(Me!txt_x_coord) Or gob_area.id3 <> Null_to_Zero(Me!txt_y_coord) Then
+        Me!cbo_map = gob_area.id
+        Me!txt_x_coord = gob_area.id2
+        Me!txt_y_coord = gob_area.id3
+      End If
+    End If
+  End If
+  
+End Sub
+
+Private Sub txt_monster_amount_GotFocus()
+  
+  If Me!txt_monster_amount = Mid(Me!txt_monster_amount.DefaultValue, 2, Len(Me!txt_monster_amount.DefaultValue) - 2) Then
+    Me!txt_monster_amount = 1
+  End If
+
+End Sub

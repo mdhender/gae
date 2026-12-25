@@ -1,0 +1,15 @@
+Attribute VB_Name = "Form_fsub_spell_effect_subtarget"
+Attribute VB_Base = "0{EB06B9DF-3649-4D8D-8889-7D807350ACC9}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_subtargets.Requery
+  
+End Sub
+

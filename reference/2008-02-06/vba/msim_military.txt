@@ -1,0 +1,899 @@
+Attribute VB_Name = "msim_military"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_military
+'
+' PURPOSE: contains the routines for executing military operations,
+'          these are for groups of usually at least 30 persons
+'
+' HISTORY: 29.08.1998 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cl_ALL = -1 'use to declare the maximum value (e.g. for raising troops)
+
+'---- for recruiting soldiers via feudal levy (call-to-arms) ----
+Const cs_CALL_TO_ARMS_ACTION_TEXT = "calling to arms"
+Const cs_CALL_TO_ARMS_ACTION_TEXT_GERMAN = "man zu den Waffen rief"
+Const cl_CTA_DAYS_BETWEEN_FEUDAL_LEVY = 180 'at least 6 months between levies (taxation is annually)
+Const cn_CTA_DAYS_BETWEEN_FEUDAL_LEVY_RND_VAR = 0.05 'random variation of the above value
+Const cn_CTA_LOW_COMMONER_OR_BONDED_FREQUENCY = 0.1 'below this frequency do not assign melee/missile soldier types to social classes
+Const cn_CTA_LOW_FREQUENCY_MELEE_PORTION = 0.5 'when above low frequency is given then convert this portion of commoners+bonded into melee soldier types
+Const cn_CTA_LOW_FREQUENCY_MELEE_PORTION_RND_VAR = 0.2 'random variation of the above portion
+Const cn_CTA_FEUDAL_DUTY_DURATION_RND_VAR = 1 / 3 'random variation of the duration of feudal duty
+Const cn_CTA_RAISE_SUCCESSFUL_PORTION = 0.9 'if 90% of possible amount raised, then this is considered successful
+Const cn_CTA_MORALE_CHECK_LEVEL = 1 'check morale of population against this minus below loss per ownership level
+Const cn_CTA_MORALE_CHECK_URGENT_BONUS = 0.5 'add this to morale level if order is urgent (has more dire consequences if fails)
+Const cn_CTA_URGENT_FAIL_MORALE_LOSS = 0.25 'subtract this from morale level if order was urgent and failed
+Const cn_CTA_URGENT_FAIL_MORALE_LOSS_RND_VAR = 0.333 'randomly variate above morale loss
+Const cn_CTA_MORALE_LOSS_FOR_FULL_MOBILIZATION = 1.5 'this amount of morale is lost after full mobilization
+Const cn_CTA_MORALE_LOSS_INCREASE_PER_OWNERSHIP_DISTANCE = 0.5 'this amount of morale is added per ownership distance to full mobilization morale loss
+Const cn_CTA_MORALE_LOSS_RND_VAR = 0.05 'random variation of morale loss
+Const cn_CTA_ELITE_TROOPS_PERCENTAGE = 0.2 'targeted percentage of elite troops when calling to arms
+Const cn_CTA_ELITE_TROOPS_PERCENTAGE_RND_VAR = 0.5 'the targeted percentage varies by 50%
+
+'-- texts --
+Const gcl_TEXT_CTA_NO_POPULATION = 5800
+Const gcl_TEXT_CTA_NO_OBLIGATION = 5801
+Const gcl_TEXT_CTA_TOO_RECENTLY = 5802
+Const gcl_TEXT_CTA_REFUSAL = 5803
+Const gcl_TEXT_CTA_SOLDIERS_RAISED = 5804
+Const gcl_TEXT_CTA_LEADING_SENTENCE = 5805
+Const gcl_TEXT_CTA_PROPER_CLASS_MISSING = 5806
+Const gcl_TEXT_CTA_PROPER_NO_TRADITION = 5807
+
+Public Function Under_Siege(gob_under_siege As Game_Object, Optional ByRef l_besieging_group As Long) As Boolean
+
+
+End Function
+
+Public Function Under_Blockade(gob_under_blockade As Game_Object, Optional ByRef l_blockading_fleet As Long) As Boolean
+
+
+End Function
+
+'*****************************************************************************
+' name: <Call_to_Arms>
+'
+' in: <l_report_id>             the id of the report that will be generated
+'     <l_position_being_played> the position id currently being player - usually give the global variable 'gl_Position_Being_Played'
+'     <gob_target>              the habitation, estate or region that shall supply the troops
+'
+'     the following parameters are optional:
+'     <l_troops_amount>  the number of troops to raise, default is ALL (i.e. as many as possible)
+'     <b_urgent_order>   TRUE if the player is ordering the target (i.e. owner's of target) with urgency
+'
+' out: a Integer value, returns the execution status/level of success of the action
+'
+' purpose: executes the call-to-arms military action
+'
+' history:  20.11.2002  Channing - created
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            military action
+'
+' executor:              none
+' target(s):             any 1 habitation, estate or region
+' execution space:       anywhere
+' execution location:    anywhere
+' execution distance:    not applicable
+'
+' other execution restrictions (executor/target):
+' while traveling:       -/NO
+' while enslaved:        -/NO
+' while inhospitalized:  -/NO
+' while imprisoned:      -/NO
+' need material body:    -/NO
+'
+' understandability:     easy
+' morality:              morally neutral
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           raise troops by feudal levy (or whatever the appropriate term for the culture is), i.e. mobilize;
+'                        if a region is ordered to mobilize then this simply causes a subsequent order to each estate and habitation therein to be issued
+'                        the player must then either own the region or be its feudal lord
+'
+'*****************************************************************************
+Public Function Call_to_Arms(l_report_id As Long, l_position_being_played As Long, gob_target As Game_Object, Optional l_troops_amount As Long = cl_ALL, Optional b_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Call_to_Arms_Err
+
+Const cn_DUMMY_DAYS = 1 'just so that the error message for lack of time does not appear
+
+Dim gol_target As Game_Object_List
+Dim gob_regional_feudal_lord As Game_Object
+Dim gob_local_feudal_lord As Game_Object
+Dim gob_current As Game_Object
+Dim b_region_belongs_to_player As Boolean
+Dim b_estate_or_habitation_belongs_to_player As Boolean
+Dim l_index As Long
+Dim l_group_leading_character As Long
+Dim i_ownership_distance As Integer '0=direct owner, 1=one level of vassalage, 2=two levels of vassalage
+Dim l_regional_soldier_limit As Long 'if callig a region to arms then count down the regional limit (by feudal duty) to 0
+Dim i_result() As Integer
+
+  If gob_target.type = gci_REGION Then
+    'check region parameters
+    If Not Ensure_Correct_Action_Parameters(l_report_id, Empty_Game_Object, gob_target, Empty_Game_Object, cn_DUMMY_DAYS, _
+                                            Cvt_Check_Parameter(), Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER), , _
+                                            Array(gci_REGION), , , , , , , , , , cs_CALL_TO_ARMS_ACTION_TEXT, cs_CALL_TO_ARMS_ACTION_TEXT_GERMAN) Then
+      Call_to_Arms = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    gol_target = Estates_and_Habitations_of_Region(gob_target.id)
+    If Not gol_target.non_empty Then
+      '# check all calls of Leading_Sentence_For_User_Error() for correct parameters!!!
+      Add_Text_to_Report l_report_id, _
+        Concat_Texts(Leading_Sentence_For_User_Error(gob_target, Cvt_Text_List("one", "man"), Empty_Text_List, Report_GOB_Name_TXT(gob_target, True), Empty_Text_List), _
+        Fill_Template_Text_List(Get_Text(gcl_TEXT_CTA_NO_POPULATION)))
+      Call_to_Arms = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    'player must also either own the region or be its feudal lord
+    b_region_belongs_to_player = (l_position_being_played = Game_Position_Of(gob_target))
+    If Not b_region_belongs_to_player Then
+      'check if at least if the target is a vassal to a character of this position
+      gob_regional_feudal_lord = Feudal_Lord_Of(gob_target)
+      '# TO DO # future extension: if realm is being ruled by an alliance, then allow the alliance to temporarily give control to a game position for a certain purpose
+      If l_position_being_played <> Game_Position_Of(gob_regional_feudal_lord) Then
+        Add_Text_to_Report l_report_id, _
+          Concat_Texts(Leading_Sentence_For_User_Error(gob_target, Cvt_Text_List("one", "man"), Empty_Text_List, Report_GOB_Name_TXT(gob_target, True), Empty_Text_List), _
+          Fill_Template_Text_List(Get_Text(gcl_TEXT_CTA_NO_POPULATION)))
+        Call_to_Arms = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+      'determine the regional limit of soldiers than can be called upon
+      l_regional_soldier_limit = Random_Round(QDLookup("dn_regional_military_duty", "tkey_region", "id_region=" & gob_target.id), Random_Roll())
+      If l_regional_soldier_limit <= 0 Then
+        Add_Text_to_Report l_report_id, _
+        Concat_Texts(Leading_Sentence_For_User_Error(gob_target, Cvt_Text_List("one", "man"), Empty_Text_List, Report_GOB_Name_TXT(gob_target, True), Empty_Text_List), _
+          Fill_Template_Text_List(Get_Text(gcl_TEXT_CTA_NO_OBLIGATION)))
+        Call_to_Arms = gci_EXE_FINISHED_UNSUCCESSFUL
+        Exit Function
+      End If
+    End If
+    
+  Else 'in the case of an estate or habitation
+    gol_target = Cvt_GObject_List(gob_target)
+    
+  End If
+  
+  For l_index = LBound(gol_target.member) To UBound(gol_target.member)
+    gob_current = gol_target.member(l_index)
+    If Not Ensure_Correct_Action_Parameters(l_report_id, Empty_Game_Object, gob_current, Empty_Game_Object, cn_DUMMY_DAYS, _
+                                            Cvt_Check_Parameter(), Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER), , _
+                                            Array(gci_HABITATION, gci_ESTATE), , , , , , , , , , cs_CALL_TO_ARMS_ACTION_TEXT, cs_CALL_TO_ARMS_ACTION_TEXT_GERMAN) Then
+      GoSub Increment_Result_Array
+      i_result(UBound(i_result)) = gci_EXE_USER_ERROR
+      GoTo Do_Next
+    End If
+  
+    ' check on positions & ownership
+    b_estate_or_habitation_belongs_to_player = (l_position_being_played = Game_Position_Of(gob_current))
+    If Not b_estate_or_habitation_belongs_to_player Then
+      If gob_target.type <> gci_REGION Then
+        gob_local_feudal_lord = Feudal_Lord_Of(gob_current)
+        'check if at least if the target is a vassal to a character of this position
+        If l_position_being_played <> Game_Position_Of(gob_local_feudal_lord) Then
+          Add_Text_to_Report l_report_id, _
+            Concat_Texts(Leading_Sentence_For_User_Error(gob_target, Cvt_Text_List("one", "man"), Empty_Text_List, Report_GOB_Name_TXT(gob_target, True), Empty_Text_List), _
+            Fill_Template_Text_List(Get_Text(gcl_TEXT_CTA_NO_POPULATION)))
+          GoSub Increment_Result_Array
+          i_result(UBound(i_result)) = gci_EXE_USER_ERROR
+          GoTo Do_Next
+        End If
+      ElseIf b_region_belongs_to_player Then
+        gob_local_feudal_lord = Feudal_Lord_Of(gob_current)
+      End If
+    End If
+    
+    'determine ownership distance & group leader
+    If b_estate_or_habitation_belongs_to_player Then
+      i_ownership_distance = 0
+      l_group_leading_character = Owner_Of(gob_current, True).id
+    Else
+      If gob_target.type = gci_REGION And Not b_region_belongs_to_player Then
+        i_ownership_distance = 2
+        l_group_leading_character = gob_regional_feudal_lord.id
+      Else
+        i_ownership_distance = 1
+        l_group_leading_character = gob_local_feudal_lord.id
+      End If
+    End If
+    
+    'determining of result & actual recruiting of troops
+    If gob_target.type = gci_REGION And Not b_region_belongs_to_player Then 'if calling as feudal lord of region
+      If l_regional_soldier_limit <= 0 Then 'finish calling soldiers when no more feudal duty left
+        Exit For
+      End If
+      GoSub Increment_Result_Array
+      i_result(UBound(i_result)) = Call_to_Arms_Execute(l_report_id, l_position_being_played, gob_current, l_troops_amount, b_urgent_order, i_ownership_distance, l_group_leading_character, , l_regional_soldier_limit)
+    Else
+      GoSub Increment_Result_Array
+      i_result(UBound(i_result)) = Call_to_Arms_Execute(l_report_id, l_position_being_played, gob_current, l_troops_amount, b_urgent_order, i_ownership_distance, l_group_leading_character)
+    End If
+    
+Do_Next:
+  Next
+  
+  Call_to_Arms = Get_Single_Result_From_Multiple_Results(i_result)
+  GoTo Call_to_Arms_Exit
+  
+Increment_Result_Array:
+  If IsEmptyDynamicIntegerArray(i_result) Then
+    ReDim i_result(0 To 0)
+  Else
+    ReDim i_result(0 To UBound(i_result) + 1)
+  End If
+  Return
+
+Call_to_Arms_Exit:
+  Erase i_result
+  Exit Function
+  
+Call_to_Arms_Err:
+  Simulation_Warning Error, "msim_military: Call_to_Arms", , , err.Number
+  Resume Call_to_Arms_Exit
+
+End Function
+
+Private Function Estates_and_Habitations_of_Region(l_region As Long) As Game_Object_List
+'used by Call_to_Arms()
+
+Dim rs As DAO.Recordset
+Dim l As Long
+
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_estate.id_estate FROM tkey_area INNER JOIN tkey_estate ON (tkey_area.id_y_coord " & _
+    "= tkey_estate.fi_y_coord) AND (tkey_area.id_x_coord = tkey_estate.fi_x_coord) " & _
+    "AND (tkey_area.fi_map = tkey_estate.fi_map) WHERE (((tkey_area.fi_region)=" & l_region & ")) ORDER BY Sgn(tkey_estate.id_estate)*Rnd;", dbOpenSnapshot) 'doing this order by to get a random sequence of records
+  Do While Not rs.EOF
+    Estates_and_Habitations_of_Region = Combine_GObject_List(Estates_and_Habitations_of_Region, Cvt_GObject_List(Cvt_Gobject(gci_ESTATE, rs!id_estate)))
+    rs.MoveNext
+  Loop
+  rs.Close
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT id_habitation FROM tkey_habitation WHERE fi_region=" & l_region & ";", dbOpenSnapshot)
+  Do While Not rs.EOF
+    Estates_and_Habitations_of_Region = Combine_GObject_List(Estates_and_Habitations_of_Region, Cvt_GObject_List(Cvt_Gobject(gci_HABITATION, rs!id_habitation)))
+    rs.MoveNext
+  Loop
+  rs.Close
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_habitation.id_habitation FROM tkey_area INNER JOIN tkey_habitation ON (tkey_area.id_y_coord " & _
+    "= tkey_habitation.fi_y_coord) AND (tkey_area.id_x_coord = tkey_habitation.fi_x_coord) " & _
+    "AND (tkey_area.fi_map = tkey_habitation.fi_map) WHERE (tkey_area.fi_region=" & l_region & ") AND (tkey_habitation.fi_region=0) ORDER BY Sgn(tkey_habitation.id_habitation)*Rnd;", dbOpenSnapshot) 'doing this order by to get a random sequence of records
+  Do While Not rs.EOF
+    Estates_and_Habitations_of_Region = Combine_GObject_List(Estates_and_Habitations_of_Region, Cvt_GObject_List(Cvt_Gobject(gci_HABITATION, rs!id_habitation)))
+    rs.MoveNext
+  Loop
+  rs.Close
+  
+  'randomize sequence of GOL
+  For l = LBound(Estates_and_Habitations_of_Region.member) To UBound(Estates_and_Habitations_of_Region.member)
+    Switch_GOL_Members Estates_and_Habitations_of_Region, _
+      Random_Integer(Rnd, LBound(Estates_and_Habitations_of_Region.member), UBound(Estates_and_Habitations_of_Region.member)), _
+      Random_Integer(Rnd, LBound(Estates_and_Habitations_of_Region.member), UBound(Estates_and_Habitations_of_Region.member))
+  Next
+  
+End Function
+
+Private Function Get_Single_Result_From_Multiple_Results(i_result() As Integer) As Integer
+'used by Call_to_Arms()
+
+Dim l As Long
+Dim b_abort As Boolean
+
+  'check if all successful
+  b_abort = False
+  For l = LBound(i_result) To UBound(i_result)
+    If i_result(l) <> gci_EXE_FINISHED_SUCCESSFUL Then
+      b_abort = True
+      Exit Function
+    End If
+  Next
+  If Not b_abort Then
+    Get_Single_Result_From_Multiple_Results = gci_EXE_FINISHED_SUCCESSFUL
+    Exit Function
+  End If
+  
+  'check if at least one success or partial success
+  b_abort = False
+  For l = LBound(i_result) To UBound(i_result)
+    If i_result(l) = gci_EXE_FINISHED_SUCCESSFUL Or i_result(l) = gci_EXE_FINISHED_HALF_SUCCESSFUL Then
+      b_abort = True
+      Exit Function
+    End If
+  Next
+  If b_abort Then
+    Get_Single_Result_From_Multiple_Results = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    Exit Function
+  End If
+  
+  'if the rest is no success then use that
+  b_abort = False
+  For l = LBound(i_result) To UBound(i_result)
+    If i_result(l) <> gci_EXE_FINISHED_UNSUCCESSFUL Then
+      b_abort = True
+      Exit Function
+    End If
+  Next
+  If Not b_abort Then
+    Get_Single_Result_From_Multiple_Results = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+
+  'if the rest is all user error then that is what it is
+  b_abort = False
+  For l = LBound(i_result) To UBound(i_result)
+    If i_result(l) <> gci_EXE_USER_ERROR Then
+      b_abort = True
+      Exit Function
+    End If
+  Next
+  If b_abort Then
+    Get_Single_Result_From_Multiple_Results = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  Else
+    Get_Single_Result_From_Multiple_Results = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Call_to_Arms_Execute>
+'
+' in: <l_report_id>
+'     <l_position_being_played>
+'     <gob_estate_or_habitation>
+'     <l_troops_amount>
+'     <b_urgent_order>
+'     <i_ownership_distance>
+'     <l_group_leading_character>
+'
+'     the following are optional:
+'     <l_group_to_place>
+'     <l_regional_soldier_limit>
+'
+' out: a Integer value, the execution status
+'
+' purpose: do the actual recruiting for a call-to-arms order
+'
+' history:  23.11.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Call_to_Arms_Execute(l_report_id As Long, l_position_being_played As Long, gob_estate_or_habitation As Game_Object, l_troops_amount As Long, b_urgent_order As Boolean, i_ownership_distance As Integer, l_group_leading_character As Long, Optional ByVal l_group_to_place As Long = 0, Optional ByRef l_regional_soldier_limit As Long = 0) As Integer
+On Local Error GoTo Call_to_Arms_Execute_Err
+
+Dim rs_pop_group As DAO.Recordset
+Dim rs_people As DAO.Recordset
+Dim txt_group_name As Text_List
+Dim txt_report As Text_List
+Dim txt_race As Text_List
+Dim l_last_duty_date As Long
+Dim l_total_population As Long
+Dim l_local_soldier_limit As Long
+Dim l_soldiers_per_pop_group() As Long
+Dim l_soldiers_available As Long
+Dim l_soldiers_raised As Long
+Dim l_pop_group_total As Long
+Dim l_soldier_unit_creation_start_id As Long
+Dim i_index As Integer
+Dim rs_month As DAO.Recordset
+Dim b_group_created As Boolean
+Dim b_new_group_morale_set As Boolean
+
+  b_group_created = False
+  b_new_group_morale_set = True
+  If i_ownership_distance > 0 Then
+    If gob_estate_or_habitation.type = gci_ESTATE Then
+      l_last_duty_date = QDLookup("dl_last_payment_date", "tkey_estate", "id_estate=" & gob_estate_or_habitation.id)
+    Else 'habitation
+      l_last_duty_date = QDLookup("dl_last_payment_date", "tkey_habitation", "id_habitation=" & gob_estate_or_habitation.id)
+    End If
+    If Current_Date < l_last_duty_date + cl_CTA_DAYS_BETWEEN_FEUDAL_LEVY * Random_Variation(cn_CTA_DAYS_BETWEEN_FEUDAL_LEVY_RND_VAR, Random_Roll()) Then
+      Set rs_month = Sim_DB.OpenRecordset("SELECT * FROM tfix_month WHERE id_month=" & Get_Month(l_last_duty_date), dbOpenSnapshot)
+      Add_Text_to_Report l_report_id, _
+        Concat_Texts(Leading_Sentence_For_User_Error(gob_estate_or_habitation, Empty_Text_List, Empty_Text_List, Report_GOB_Name_TXT(gob_estate_or_habitation, True), Empty_Text_List), _
+        Fill_Template_Text_List(Get_Text(gcl_TEXT_CTA_TOO_RECENTLY), rs_month!ds_month_name, rs_month!ds_month_name_german))
+      Call_to_Arms_Execute = gci_EXE_USER_ERROR
+      GoTo Call_to_Arms_Execute_Exit
+    End If
+  End If
+
+  'get total number of available recruits
+  If gob_estate_or_habitation.type = gci_ESTATE Then
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT * FROM tkey_rural_pop_group WHERE fi_estate=" & gob_estate_or_habitation.id, dbOpenDynaset)
+  Else 'is a habitation
+    'get total of non-suppressed population first
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT Sum(trel_urban_pop_subgroup.dl_number_of_individuals) AS total FROM trel_urban_pop_subgroup " & _
+      "INNER JOIN tkey_urban_pop_group ON trel_urban_pop_subgroup.fi_urban_pop_group " & _
+      "= tkey_urban_pop_group.id_urban_pop_group WHERE (((tkey_urban_pop_group.db_suppressed)=False) AND " & _
+      "((tkey_urban_pop_group.fi_habitation)=" & gob_estate_or_habitation.id & "));", dbOpenSnapshot)
+    l_total_population = Nz(rs_pop_group!total, 0)
+    rs_pop_group.Close
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT * FROM tkey_urban_pop_group WHERE db_suppressed=False AND fi_habitation=" & gob_estate_or_habitation.id, dbOpenDynaset)
+  End If
+    
+  'determine number of recruits per population group
+  Do While Not rs_pop_group.EOF
+    If gob_estate_or_habitation.type = gci_ESTATE Then
+      l_pop_group_total = DSum("dl_number_of_individuals", "trel_rural_pop_subgroup", "fi_estate=" & rs_pop_group!fi_estate)
+      l_total_population = l_pop_group_total 'since only 1 pop group for estate
+    Else 'habitation
+      l_pop_group_total = DSum("dl_number_of_individuals", "trel_urban_pop_subgroup", "fi_urban_pop_group=" & rs_pop_group!id_urban_pop_group)
+    End If
+    If IsEmptyDynamicLongArray(l_soldiers_per_pop_group) Then
+      ReDim l_soldiers_per_pop_group(0 To 0)
+      i_index = 0
+    Else
+      i_index = i_index + 1
+      ReDim l_soldiers_per_pop_group(0 To i_index)
+    End If
+    l_soldiers_per_pop_group(i_index) = New_Soldiers_Available((gob_estate_or_habitation.type = gci_HABITATION), rs_pop_group!fi_people, rs_pop_group!fi_race, l_pop_group_total, rs_pop_group!dn_grown_males, rs_pop_group!dn_grown_females)
+    l_soldiers_available = l_soldiers_available + l_soldiers_per_pop_group(i_index)
+    rs_pop_group.MoveNext
+  Loop
+  
+  'get local limitation on feudal duty
+  If i_ownership_distance > 0 Then
+    If gob_estate_or_habitation.type = gci_ESTATE Then
+      l_local_soldier_limit = Random_Round(QDLookup("dn_estate_military_duty", "tkey_estate", "db_refuse_payment=False AND id_estate=" & gob_estate_or_habitation.id, 0), Random_Roll())
+    Else 'habitation
+      l_local_soldier_limit = Random_Round(QDLookup("dn_habitation_military_duty", "tkey_habitation", "db_refuse_payment=False AND id_habitation=" & gob_estate_or_habitation.id, 0), Random_Roll())
+    End If
+    If l_local_soldier_limit <= 0 Then
+      Add_Text_to_Report l_report_id, _
+        Concat_Texts(Leading_Sentence_For_User_Error(gob_estate_or_habitation, Empty_Text_List, Empty_Text_List, Report_GOB_Name_TXT(gob_estate_or_habitation, True), Empty_Text_List), _
+        Fill_Template_Text_List(Get_Text(gcl_TEXT_CTA_NO_OBLIGATION)))
+      Call_to_Arms_Execute = gci_EXE_FINISHED_UNSUCCESSFUL
+      GoTo Call_to_Arms_Execute_Exit
+    End If
+  Else
+    l_local_soldier_limit = l_soldiers_available
+  End If
+  
+  If l_regional_soldier_limit > 0 Then l_local_soldier_limit = Minimum(l_local_soldier_limit, l_regional_soldier_limit)
+  
+  'if called by feudal lord then reduce amount of soldiers available to level required only by duty
+  If l_local_soldier_limit < l_soldiers_available Then
+    For i_index = LBound(l_soldiers_per_pop_group) To UBound(l_soldiers_per_pop_group)
+      l_soldiers_per_pop_group(i_index) = Random_Round(l_soldiers_per_pop_group(i_index) * l_local_soldier_limit / l_soldiers_available, Random_Roll())
+    Next
+    'sum up new amount total
+    l_soldiers_available = 0
+    For i_index = LBound(l_soldiers_per_pop_group) To UBound(l_soldiers_per_pop_group)
+      l_soldiers_available = l_soldiers_available + l_soldiers_per_pop_group(i_index)
+    Next
+  End If
+  
+  'reduce amount of soldiers if more than desired amount (otherwise, just leave the available amount)
+  If l_troops_amount <> cl_ALL And l_troops_amount < l_soldiers_available Then
+    For i_index = LBound(l_soldiers_per_pop_group) To UBound(l_soldiers_per_pop_group)
+      l_soldiers_per_pop_group(i_index) = Random_Round(l_soldiers_per_pop_group(i_index) * l_troops_amount / l_soldiers_available, Random_Roll())
+    Next
+    'sum up new amount total
+    l_soldiers_available = 0
+    For i_index = LBound(l_soldiers_per_pop_group) To UBound(l_soldiers_per_pop_group)
+      l_soldiers_available = l_soldiers_available + l_soldiers_per_pop_group(i_index)
+    Next
+  End If
+  
+  If l_regional_soldier_limit > 0 Then 'subtract number of soldiers recruited from regional limit
+    l_regional_soldier_limit = l_regional_soldier_limit - l_soldiers_available
+  End If
+  
+  If l_total_population > 0 And l_soldiers_available > 0 Then
+    'loop over each population group
+    l_soldier_unit_creation_start_id = QDLookup("dl_soldier_unit_creation_start_id", "tkey_Mystic_Realms_game", "id_game = " & Current_Game)
+    rs_pop_group.MoveFirst
+    i_index = 0
+    Do While Not rs_pop_group.EOF
+      'possibly create soldier unit for each type
+      If Random_Roll() <= Opposed_Skill_Test_Prob(rs_pop_group!dn_morale + IIf(b_urgent_order, cn_CTA_MORALE_CHECK_URGENT_BONUS, 0), cn_CTA_MORALE_CHECK_LEVEL + cn_CTA_MORALE_LOSS_INCREASE_PER_OWNERSHIP_DISTANCE * i_ownership_distance) Then
+        'create group to place soldiers in
+        If l_group_to_place = 0 Then
+          txt_group_name = Name_Of(gob_estate_or_habitation)
+          txt_group_name = Concat_Texts(Cvt_Text_List(" from ", " aus "), txt_group_name)
+          txt_group_name = Concat_Texts(Group_Default_Name(Name_Of(Cvt_Gobject(gci_CHARACTER, l_group_leading_character))), txt_group_name)
+          l_group_to_place = Create_GOB(gci_GROUP, txt_group_name, gob_estate_or_habitation, Cvt_Gobject(gci_CHARACTER, l_group_leading_character), QDLookup("dl_group_creation_start_id", "tkey_Mystic_Realms_game", "id_game = " & Current_Game)).id
+          b_group_created = True
+          b_new_group_morale_set = False
+        End If
+        l_soldiers_raised = Create_All_Soldier_Types(txt_report, gob_estate_or_habitation.type = gci_HABITATION, rs_pop_group, l_soldiers_per_pop_group(i_index), Cvt_Gobject(gci_GROUP, l_group_to_place), Cvt_Gobject(gci_CHARACTER, l_group_leading_character), l_soldier_unit_creation_start_id, l_total_population)
+        If l_soldiers_raised <= 0 Then
+          txt_report = Concat_Texts(txt_report, _
+            Concat_Texts(Leading_Sentence_For_User_Error(gob_estate_or_habitation, Empty_Text_List, Empty_Text_List, Report_GOB_Name_TXT(gob_estate_or_habitation, True), Empty_Text_List), _
+            Fill_Template_Text_List(Get_Text(gcl_TEXT_CTA_NO_POPULATION))))
+          Call_to_Arms_Execute = gci_EXE_FINISHED_UNSUCCESSFUL
+        Else
+          If Is_Empty_Text_List(txt_report) Then txt_report = Fill_Template_TXT_1(Get_Text(gcl_TEXT_CTA_LEADING_SENTENCE), Datenumber_to_Fancystring_TXT(Current_Date))
+          Text_List_Insert_CR txt_report
+          'report: that X soldiers were raised into group Y in place Z
+          txt_report = Concat_Texts(txt_report, _
+            Fill_Template_TXT_3(Get_Text(gcl_TEXT_CTA_SOLDIERS_RAISED), Cvt_Text_List(CStr(l_soldiers_raised), CStr(l_soldiers_raised)), Report_GOB_Name_TXT(Cvt_Gobject(gci_GROUP, l_group_to_place), True, , , , , True), Report_GOB_Name_TXT(gob_estate_or_habitation, True)))
+          'set morale of new group
+          If b_group_created And Not b_new_group_morale_set Then
+            DSave "dd_morale", "tkey_group", _
+              Maximum(0, rs_pop_group!dn_morale - Random_Variation(cn_CTA_MORALE_LOSS_RND_VAR, Random_Roll()) * cn_CTA_MORALE_LOSS_INCREASE_PER_OWNERSHIP_DISTANCE * i_ownership_distance), _
+              "id_group=" & l_group_to_place 'use morale of population for group
+            b_new_group_morale_set = True
+          End If
+          'population loses morale
+          Call_to_Arms_Morale_Loss gob_estate_or_habitation.type = gci_HABITATION, l_soldiers_raised, l_pop_group_total, i_ownership_distance, rs_pop_group
+          'set current date as date when last raising of troops done
+          If i_ownership_distance > 0 Then
+            If gob_estate_or_habitation.type = gci_ESTATE Then
+              DSave "dl_last_payment_date", "tkey_estate", Current_Date, "id_estate=" & gob_estate_or_habitation.id
+            Else 'habitation
+              DSave "dl_last_payment_date", "tkey_habitation", Current_Date, "id_habitation=" & gob_estate_or_habitation.id
+            End If
+          End If
+          If l_soldiers_raised >= l_soldiers_per_pop_group(i_index) * cn_CTA_RAISE_SUCCESSFUL_PORTION Then
+            Call_to_Arms_Execute = gci_EXE_FINISHED_SUCCESSFUL
+          Else
+            Call_to_Arms_Execute = gci_EXE_FINISHED_HALF_SUCCESSFUL
+          End If
+        End If
+      Else
+        If b_urgent_order Then
+          rs_pop_group.Edit
+          rs_pop_group!dn_morale = Maximum(0, rs_pop_group!dn_morale - cn_CTA_URGENT_FAIL_MORALE_LOSS * Random_Variation(cn_CTA_URGENT_FAIL_MORALE_LOSS_RND_VAR, Random_Roll()))
+          rs_pop_group.Update
+        End If
+        If Is_Empty_Text_List(txt_report) Then txt_report = Concat_Texts(txt_report, Leading_Sentence_For_User_Error(gob_estate_or_habitation, Empty_Text_List, Empty_Text_List, Report_GOB_Name_TXT(gob_estate_or_habitation, True), Empty_Text_List))
+        If rs_pop_group!fi_race = gci_RACE_HUMAN Then
+          txt_race = Cvt_Text_List(Random_Select(Rnd, "people", "populace"), Random_Select(Rnd, "Die Bewohner", "Die Leute"))
+        Else
+          txt_race = Name_Of(Cvt_Gobject(gci_RACE, rs_pop_group!fi_race), True)
+          txt_race.text_german = Definite_Article(gcs_GERMAN, QDLookup("fi_name_gender_german", "tkey_race", "id_race=" & rs_pop_group!fi_race), gci_CASE_NOMINATIVE) & " " & txt_race.text_german
+        End If
+        txt_report = Concat_Texts(txt_report, Fill_Template_TXT_1(Get_Text(gcl_TEXT_CTA_REFUSAL), txt_race))
+        Call_to_Arms_Execute = gci_EXE_FINISHED_UNSUCCESSFUL
+      End If
+      i_index = i_index + 1
+      rs_pop_group.MoveNext
+    Loop
+  Else
+    Add_Text_to_Report l_report_id, _
+      Concat_Texts(Leading_Sentence_For_User_Error(gob_estate_or_habitation, Cvt_Text_List("one", "man"), Empty_Text_List, Report_GOB_Name_TXT(gob_estate_or_habitation, True), Empty_Text_List), _
+    Fill_Template_Text_List(Get_Text(gcl_TEXT_CTA_NO_POPULATION)))
+    Call_to_Arms_Execute = gci_EXE_FINISHED_UNSUCCESSFUL
+  End If
+  
+  If Not Is_Empty_Text_List(txt_report) Then Add_Text_to_Report l_report_id, txt_report
+  rs_pop_group.Close
+  Erase l_soldiers_per_pop_group
+  
+Call_to_Arms_Execute_Exit:
+  If Not Is_Empty_Text_List(txt_report) Then
+    If l_group_to_place > 0 Then
+      Link_Report Cvt_Gobject(gci_GROUP, l_group_to_place), l_report_id
+    End If
+  End If
+  Exit Function
+
+Call_to_Arms_Execute_Err:
+  Simulation_Warning Error, "msim_military: Call_to_Arms_Execute", , , err.Number
+  Resume Call_to_Arms_Execute_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Create_All_Soldier_Types>
+'
+' in: <txt_report>
+'     <b_urban>
+'     <rs_pop_group>
+'     <l_soldier_amount>
+'     <gob_group_to_place>
+'     <gob_leading_character>
+'     <l_soldier_unit_creation_start_id>
+'
+' out: a Long value, the number of soldiers created (size of soldier units)
+'
+' purpose: create the 3 standard soldier types from a habitation or estate and subtract this number from population
+'          used by Call_to_Arms_Execute()
+'
+' history:  24.11.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Create_All_Soldier_Types(txt_report As Text_List, b_urban As Boolean, rs_pop_group As DAO.Recordset, l_soldier_amount As Long, gob_group_to_place As Game_Object, gob_leading_character As Game_Object, l_soldier_unit_creation_start_id As Long, l_total_population As Long) As Long
+On Local Error GoTo Create_All_Soldier_Types_Err
+
+Dim rs_people As DAO.Recordset
+Dim rs_class As DAO.Recordset
+Dim rs_race As DAO.Recordset
+Dim l_pop_group_id As Long
+Dim l_amount_privileged_class As Long
+Dim l_amount_commoner_class As Long
+Dim l_amount_bonded_class As Long
+Dim l_amount_elite_soldiers As Long
+Dim l_amount_melee_soldiers As Long
+Dim l_amount_missile_soldiers As Long
+Dim l_feudal_duty_left As Long
+Dim d_portion As Double
+Dim b_low_std_freq_of_commoners_or_bonded As Boolean
+
+  Create_All_Soldier_Types = 0 'default
+  If b_urban Then
+    l_pop_group_id = rs_pop_group!id_urban_pop_group
+    Set rs_class = Sim_DB.OpenRecordset("SELECT Sum(trel_urban_pop_subgroup.dl_number_of_individuals) AS total, tfix_profession_category.fi_main_social_class " & _
+      "FROM tfix_profession_category INNER JOIN trel_urban_pop_subgroup ON tfix_profession_category.id_profession_category " & _
+      "= trel_urban_pop_subgroup.fi_profession_category WHERE (((trel_urban_pop_subgroup.fi_urban_pop_group) " & _
+      "= " & l_pop_group_id & ")) GROUP BY tfix_profession_category.fi_main_social_class HAVING (((tfix_profession_category.fi_main_social_class) " & _
+      "In (" & gci_SOCIAL_CLASS_PRIVILEGED & "," & gci_SOCIAL_CLASS_COMMON & "," & gci_SOCIAL_CLASS_BONDED & ")));", dbOpenSnapshot)
+    Do While Not rs_class.EOF
+      Select Case rs_class!fi_main_social_class
+      Case gci_SOCIAL_CLASS_PRIVILEGED
+        l_amount_privileged_class = Nz(rs_class!total, 0)
+      Case gci_SOCIAL_CLASS_COMMON
+        l_amount_commoner_class = Nz(rs_class!total, 0)
+      Case gci_SOCIAL_CLASS_BONDED
+        l_amount_bonded_class = Nz(rs_class!total, 0)
+      End Select
+      rs_class.MoveNext
+    Loop
+    rs_class.Close
+  Else 'rural
+    l_pop_group_id = rs_pop_group!id_rural_pop_group
+    l_amount_privileged_class = QDLookup("dl_number_of_individuals", "tkey_rural_pop_subgroup", "fi_social_class=" & gci_SOCIAL_CLASS_PRIVILEGED & " AND fi_estate=" & l_pop_group_id)
+    l_amount_commoner_class = QDLookup("dl_number_of_individuals", "tkey_rural_pop_subgroup", "fi_social_class=" & gci_SOCIAL_CLASS_COMMON & " AND fi_estate=" & l_pop_group_id)
+    l_amount_bonded_class = QDLookup("dl_number_of_individuals", "tkey_rural_pop_subgroup", "fi_social_class=" & gci_SOCIAL_CLASS_BONDED & " AND fi_estate=" & l_pop_group_id)
+  End If
+  If l_amount_privileged_class + l_amount_commoner_class + l_amount_bonded_class <= 0 Then
+    If Is_Empty_Text_List(txt_report) Then txt_report = Fill_Template_TXT_1(Get_Text(gcl_TEXT_CTA_LEADING_SENTENCE), Datenumber_to_Fancystring_TXT(Current_Date))
+    txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(gcl_TEXT_CTA_PROPER_CLASS_MISSING)))
+    Exit Function
+  End If
+  
+  'determine number of elite soldiers (trying to get a ratio of about 20% elite warriors in total force)
+  Set rs_race = Sim_DB.OpenRecordset("SELECT * FROM tkey_race WHERE id_race=" & rs_pop_group!fi_race, dbOpenSnapshot)
+  Set rs_people = Sim_DB.OpenRecordset("SELECT * FROM tkey_people WHERE id_people=" & rs_pop_group!fi_people, dbOpenSnapshot)
+  If CBool(rs_race!db_sexes) And rs_people!fi_dominant_sex > 0 Then
+    If rs_people!fi_dominant_sex = gci_GENDER_FEMALE Then
+      l_amount_elite_soldiers = rs_pop_group!dn_grown_females * l_amount_privileged_class
+    ElseIf rs_people!fi_dominant_sex = gci_GENDER_MALE Then
+      l_amount_elite_soldiers = rs_pop_group!dn_grown_males * l_amount_privileged_class
+    End If
+  Else
+    l_amount_elite_soldiers = (rs_pop_group!dn_grown_males + rs_pop_group!dn_grown_females) * l_amount_privileged_class
+  End If
+  l_amount_elite_soldiers = Minimum(cn_CTA_ELITE_TROOPS_PERCENTAGE * l_soldier_amount * Random_Variation(cn_CTA_ELITE_TROOPS_PERCENTAGE_RND_VAR, Random_Roll()), l_amount_elite_soldiers)
+  
+  b_low_std_freq_of_commoners_or_bonded = Low_Std_Frequency_of_Commoners_or_Bonded(b_urban, rs_pop_group!fi_people)
+  If b_low_std_freq_of_commoners_or_bonded Then
+    'split melee and missile by constant value (with some slight random variation)
+    l_amount_melee_soldiers = Random_Round((l_soldier_amount - l_amount_elite_soldiers) * cn_CTA_LOW_FREQUENCY_MELEE_PORTION * Random_Variation(cn_CTA_LOW_FREQUENCY_MELEE_PORTION_RND_VAR, Random_Roll()), Random_Roll())
+  Else
+    l_amount_melee_soldiers = Random_Round((l_soldier_amount - l_amount_elite_soldiers) * l_amount_commoner_class / (l_amount_commoner_class + l_amount_bonded_class), Random_Roll()) 'make commoners class into melee soldier type
+  End If
+  l_amount_missile_soldiers = Maximum(0, l_soldier_amount - l_amount_elite_soldiers - l_amount_melee_soldiers) 'remaining amount is made into missile soldier type
+  
+  'subtract soldiers from class individuals in pop-group
+  If l_amount_elite_soldiers > 0 Then
+    Change_Individuals_Pop_Subgroup b_urban, 1 - Minimum(1, l_amount_elite_soldiers / l_amount_privileged_class), l_pop_group_id, gci_SOCIAL_CLASS_PRIVILEGED
+  End If
+  If b_low_std_freq_of_commoners_or_bonded Then
+    d_portion = 1 - Minimum(1, Save_Division(l_amount_melee_soldiers + l_amount_missile_soldiers, l_amount_commoner_class + l_amount_bonded_class, 0)) 'calculate remaining portion
+    If d_portion < 1 Then
+      Change_Individuals_Pop_Subgroup b_urban, d_portion, l_pop_group_id, gci_SOCIAL_CLASS_COMMON
+      Change_Individuals_Pop_Subgroup b_urban, d_portion, l_pop_group_id, gci_SOCIAL_CLASS_BONDED
+    End If
+  Else
+    d_portion = 1 - Minimum(1, l_amount_melee_soldiers / l_amount_commoner_class) 'calculate remaining portion
+    If d_portion < 1 Then Change_Individuals_Pop_Subgroup b_urban, d_portion, l_pop_group_id, gci_SOCIAL_CLASS_COMMON
+    d_portion = 1 - Minimum(1, l_amount_missile_soldiers / l_amount_bonded_class) 'calculate remaining portion
+    If d_portion < 1 Then Change_Individuals_Pop_Subgroup b_urban, d_portion, l_pop_group_id, gci_SOCIAL_CLASS_BONDED
+  End If
+  
+  'reduce the percentage of grown males/females accordingly
+  rs_pop_group.Edit
+  If CBool(rs_race!db_sexes) And rs_people!fi_dominant_sex > 0 Then
+    If rs_people!fi_dominant_sex = gci_GENDER_FEMALE Then
+      rs_pop_group!dn_grown_females = (rs_pop_group!dn_grown_females * l_total_population - l_soldier_amount) / (l_total_population - l_soldier_amount)
+    ElseIf rs_people!fi_dominant_sex = gci_GENDER_MALE Then
+      rs_pop_group!dn_grown_males = (rs_pop_group!dn_grown_males * l_total_population - l_soldier_amount) / (l_total_population - l_soldier_amount)
+    End If
+  Else
+    d_portion = Save_Division(rs_pop_group!dn_grown_males, rs_pop_group!dn_grown_females, 1)
+    rs_pop_group!dn_grown_males = (rs_pop_group!dn_grown_males * l_total_population - l_soldier_amount * d_portion) / (l_total_population - l_soldier_amount * d_portion)
+    d_portion = 1 - d_portion
+    rs_pop_group!dn_grown_females = (rs_pop_group!dn_grown_females * l_total_population - l_soldier_amount * d_portion) / (l_total_population - l_soldier_amount * d_portion)
+  End If
+  rs_pop_group.Update
+  
+  'actual creation of soldier units
+  l_feudal_duty_left = Round(QDLookup("dl_military_duty_duration", "tfix_civilization", "id_civilization=" & rs_people!fi_civilization) * Random_Variation(cn_CTA_FEUDAL_DUTY_DURATION_RND_VAR, Random_Roll()), -1) 'round to multiples of 10 days
+  If l_feudal_duty_left > 0 Then
+    If l_amount_elite_soldiers > 0 Then
+      If Soldier_Unit_Settings(Create_GOB(gci_SOLDIER_UNIT, txt_dummy, gob_group_to_place, gob_leading_character, l_soldier_unit_creation_start_id, True, CDbl(l_amount_elite_soldiers), rs_people!fi_std_elite_soldier_type).id, b_urban, rs_pop_group!fi_people, l_pop_group_id, l_feudal_duty_left) Then
+        Create_All_Soldier_Types = Create_All_Soldier_Types + l_amount_elite_soldiers
+      End If
+    End If
+    If l_amount_melee_soldiers > 0 Then
+      If Soldier_Unit_Settings(Create_GOB(gci_SOLDIER_UNIT, txt_dummy, gob_group_to_place, gob_leading_character, l_soldier_unit_creation_start_id, True, CDbl(l_amount_melee_soldiers), rs_people!fi_std_melee_soldier_type).id, b_urban, rs_pop_group!fi_people, l_pop_group_id, l_feudal_duty_left) Then
+        Create_All_Soldier_Types = Create_All_Soldier_Types + l_amount_melee_soldiers
+      End If
+    End If
+    If l_amount_missile_soldiers > 0 Then
+      If Soldier_Unit_Settings(Create_GOB(gci_SOLDIER_UNIT, txt_dummy, gob_group_to_place, gob_leading_character, l_soldier_unit_creation_start_id, True, CDbl(l_amount_missile_soldiers), rs_people!fi_std_missile_soldier_type).id, b_urban, rs_pop_group!fi_people, l_pop_group_id, l_feudal_duty_left) Then
+        Create_All_Soldier_Types = Create_All_Soldier_Types + l_amount_missile_soldiers
+      End If
+    End If
+  Else
+    If Is_Empty_Text_List(txt_report) Then txt_report = Fill_Template_TXT_1(Get_Text(gcl_TEXT_CTA_LEADING_SENTENCE), Datenumber_to_Fancystring_TXT(Current_Date))
+    txt_report = Concat_Texts(txt_report, Get_Text(gcl_TEXT_CTA_PROPER_NO_TRADITION))
+    Exit Function
+  End If
+  
+  rs_people.Close
+  rs_race.Close
+  
+Create_All_Soldier_Types_Exit:
+  Exit Function
+
+Create_All_Soldier_Types_Err:
+  Simulation_Warning Error, "msim_military: Create_All_Soldier_Types", , , err.Number
+  Resume Create_All_Soldier_Types_Exit
+
+End Function
+
+Private Function Soldier_Unit_Settings(l_soldier_unit_id As Long, b_urban As Boolean, l_people As Long, l_pop_group_id As Long, l_feudal_duty_left As Long) As Boolean
+
+Dim rs_soldier_unit As DAO.Recordset 'soldier unit
+
+  Set rs_soldier_unit = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_unit WHERE id_soldier_unit=" & l_soldier_unit_id, dbOpenDynaset)
+  rs_soldier_unit.Edit
+  If b_urban Then
+    rs_soldier_unit!fi_origin_urban_pop_group = l_pop_group_id
+    rs_soldier_unit!fi_origin_rural_pop_group = 0
+  Else
+    rs_soldier_unit!fi_origin_urban_pop_group = 0
+    rs_soldier_unit!fi_origin_rural_pop_group = l_pop_group_id
+  End If
+  rs_soldier_unit!fi_origin_people = l_people
+  rs_soldier_unit!db_levied = True
+  rs_soldier_unit!dl_feudal_duty_left = l_feudal_duty_left
+  rs_soldier_unit!dn_daily_pay = 0 'since troops are levied via feudal duty no pay is asked for (yet)
+  rs_soldier_unit.Update
+  Soldier_Unit_Settings = True
+  
+End Function
+
+Private Function Low_Std_Frequency_of_Commoners_or_Bonded(b_urban As Boolean, l_people As Long) As Boolean
+
+Dim rs As DAO.Recordset
+
+  If b_urban Then
+    Low_Std_Frequency_of_Commoners_or_Bonded = False
+    Set rs = Sim_DB.OpenRecordset("SELECT Sum([dn_frequency]*[dn_frequency_factor]) AS freq, tfix_profession_category.fi_main_social_class " & _
+      "FROM tfix_profession_category INNER JOIN trel_people_x_profession_category ON " & _
+      "tfix_profession_category.id_profession_category = trel_people_x_profession_category.fi_profession_category " & _
+      "WHERE (((trel_people_x_profession_category.fi_people) = " & l_people & ")) GROUP BY tfix_profession_category.fi_main_social_class " & _
+      "HAVING (((tfix_profession_category.fi_main_social_class) In (" & gci_SOCIAL_CLASS_COMMON & "," & gci_SOCIAL_CLASS_BONDED & ")));", dbOpenSnapshot)
+    Do While Not rs.EOF
+      If rs!freq <= cn_CTA_LOW_COMMONER_OR_BONDED_FREQUENCY Then
+        Low_Std_Frequency_of_Commoners_or_Bonded = True
+        Exit Do
+      Else
+        rs.MoveNext
+      End If
+    Loop
+  Else 'rural
+    If QDLookup("dn_frequency", "trel_people_x_rural_social_classes", "fi_social_class=" & gci_SOCIAL_CLASS_COMMON & " AND fi_people=" & l_people, 0) <= cn_CTA_LOW_COMMONER_OR_BONDED_FREQUENCY Then
+      Low_Std_Frequency_of_Commoners_or_Bonded = True
+    ElseIf QDLookup("dn_frequency", "trel_people_x_rural_social_classes", "fi_social_class=" & gci_SOCIAL_CLASS_BONDED & " AND fi_people=" & l_people, 0) <= cn_CTA_LOW_COMMONER_OR_BONDED_FREQUENCY Then
+      Low_Std_Frequency_of_Commoners_or_Bonded = True
+    Else
+      Low_Std_Frequency_of_Commoners_or_Bonded = False
+    End If
+  End If
+  
+End Function
+
+Private Function New_Soldiers_Available(b_urban As Boolean, l_people As Long, l_race As Long, l_total_population As Long, n_grown_males As Single, n_grown_females As Single) As Long
+
+Dim rs_people As DAO.Recordset
+Dim rs_race As DAO.Recordset
+Dim n_dominant_sex_portion As Single
+  
+  If b_urban Then
+    Set rs_people = Sim_DB.OpenRecordset("SELECT tfix_civilization.dn_mobilization_level, tkey_people.fi_dominant_sex, " & _
+      "tkey_people.dn_grown_females_urban AS dn_grown_females_by_people, tkey_people.dn_grown_males_urban AS dn_grown_males_by_people " & _
+      "FROM tfix_civilization INNER JOIN tkey_people ON tfix_civilization.id_civilization = tkey_people.fi_civilization " & _
+      "WHERE (((tkey_people.id_people)=" & l_people & "));", dbOpenSnapshot)
+  Else
+    Set rs_people = Sim_DB.OpenRecordset("SELECT tfix_civilization.dn_mobilization_level, tkey_people.fi_dominant_sex, " & _
+      "tkey_people.dn_grown_females_rural AS dn_grown_females_by_people, tkey_people.dn_grown_males_rural AS dn_grown_males_by_people " & _
+      "FROM tfix_civilization INNER JOIN tkey_people ON tfix_civilization.id_civilization = tkey_people.fi_civilization " & _
+      "WHERE (((tkey_people.id_people)=" & l_people & "));", dbOpenSnapshot)
+  End If
+  If Not rs_people.EOF Then
+    Set rs_race = Sim_DB.OpenRecordset("SELECT * FROM tkey_race WHERE id_race=" & l_race, dbOpenSnapshot)
+    If CBool(rs_race!db_sexes) And rs_people!fi_dominant_sex > 0 Then
+      If rs_people!fi_dominant_sex = gci_GENDER_FEMALE Then
+        n_dominant_sex_portion = 1 - rs_race!dn_male_percentage
+        New_Soldiers_Available = Random_Round(l_total_population * (n_grown_females - n_grown_males * n_dominant_sex_portion / (1 - n_dominant_sex_portion) * (1 - rs_people!dn_mobilization_level)), Random_Roll())
+      ElseIf rs_people!fi_dominant_sex = gci_GENDER_MALE Then
+        n_dominant_sex_portion = rs_race!dn_male_percentage
+        New_Soldiers_Available = Random_Round(l_total_population * (n_grown_males - n_grown_females * n_dominant_sex_portion / (1 - n_dominant_sex_portion) * (1 - rs_people!dn_mobilization_level)), Random_Roll())
+      Else
+        Simulation_Warning "Dominant sex is neither male nor female", "msim_military: New_Soldiers_Available"
+      End If
+    Else
+      New_Soldiers_Available = Random_Round(l_total_population * ((n_grown_females + n_grown_males) - (rs_people!dn_grown_females_by_people + rs_people!dn_grown_females_by_people) * (1 - rs_people!dn_mobilization_level)), Random_Roll())
+    End If
+    rs_race.Close
+  End If
+  rs_people.Close
+  
+End Function
+
+Private Sub Call_to_Arms_Morale_Loss(b_urban As Boolean, l_soldiers_raised As Long, ByVal l_pop_group_total As Long, i_ownership_distance As Integer, ByRef rs_pop_group As DAO.Recordset)
+
+Dim rs_people As DAO.Recordset
+Dim n_dominant_sex_portion As Single
+Dim d_approx_maximum_mobilization As Double
+
+  Set rs_people = Sim_DB.OpenRecordset("SELECT * FROM tkey_people WHERE id_people=" & rs_pop_group!fi_people, dbOpenSnapshot)
+  If b_urban Then
+    Select Case rs_people!fi_dominant_sex
+    Case gci_GENDER_FEMALE
+      n_dominant_sex_portion = rs_people!dn_grown_females_urban
+    Case gci_GENDER_MALE
+      n_dominant_sex_portion = rs_people!dn_grown_males_urban
+    Case Else
+      n_dominant_sex_portion = rs_people!dn_grown_females_urban + rs_people!dn_grown_males_urban
+    End Select
+  Else
+    Select Case rs_people!fi_dominant_sex
+    Case gci_GENDER_FEMALE
+      n_dominant_sex_portion = rs_people!dn_grown_females_rural
+    Case gci_GENDER_MALE
+      n_dominant_sex_portion = rs_people!dn_grown_males_rural
+    Case Else
+      n_dominant_sex_portion = rs_people!dn_grown_females_rural + rs_people!dn_grown_males_rural
+    End Select
+  End If
+  
+  'raise total population because of missing members of dominant sex already recruited
+  Select Case rs_people!fi_dominant_sex
+  Case gci_GENDER_FEMALE
+    l_pop_group_total = l_pop_group_total + Maximum(0, n_dominant_sex_portion - rs_pop_group!dn_grown_females) * l_pop_group_total
+  Case gci_GENDER_MALE
+    l_pop_group_total = l_pop_group_total + Maximum(0, n_dominant_sex_portion - rs_pop_group!dn_grown_males) * l_pop_group_total
+  Case Else
+    l_pop_group_total = l_pop_group_total + Maximum(0, n_dominant_sex_portion - rs_pop_group!dn_grown_females - rs_pop_group!dn_grown_males) * l_pop_group_total
+  End Select
+
+  d_approx_maximum_mobilization = l_pop_group_total * n_dominant_sex_portion * QDLookup("dn_mobilization_level", "tfix_civilization", "id_civilization=" & rs_people!fi_civilization)
+  rs_pop_group.Edit
+  If d_approx_maximum_mobilization > 0 Then
+    rs_pop_group!dn_morale = Maximum(0, rs_pop_group!dn_morale - Maximum(0, Random_Variation(cn_CTA_MORALE_LOSS_RND_VAR, Random_Roll()) * (cn_CTA_MORALE_LOSS_FOR_FULL_MOBILIZATION + cn_CTA_MORALE_LOSS_INCREASE_PER_OWNERSHIP_DISTANCE * i_ownership_distance) * l_soldiers_raised / d_approx_maximum_mobilization))
+  Else
+    Simulation_Warning "Maximum mobilization level of " & d_approx_maximum_mobilization & " calculated.", "msim_military: Call_to_Arms_Morale_Loss"
+  End If
+  rs_pop_group.Update
+  rs_people.Close
+
+End Sub
+
+Private Sub Change_Individuals_Pop_Subgroup(b_urban As Boolean, d_change_factor As Double, l_pop_group As Long, l_social_class As Long)
+
+  If b_urban Then
+    Sim_DB.Execute "UPDATE tfix_profession_category INNER JOIN trel_urban_pop_subgroup ON tfix_profession_category.id_profession_category " & _
+      "= trel_urban_pop_subgroup.fi_profession_category SET trel_urban_pop_subgroup.dl_number_of_individuals = [dl_number_of_individuals] * " & Str(d_change_factor) & " " & _
+      "WHERE (((trel_urban_pop_subgroup.fi_urban_pop_group)=" & l_pop_group & ") AND ((tfix_profession_category.fi_main_social_class)=" & l_social_class & "));"
+  Else 'estate
+    Sim_DB.Execute "UPDATE trel_rural_pop_subgroup SET trel_rural_pop_subgroup.dl_number_of_individuals = [dl_number_of_individuals] * " & Str(d_change_factor) & " " & _
+      "WHERE (((trel_rural_pop_subgroup.fi_estate)=" & l_pop_group & ") AND ((trel_rural_pop_subgroup.fi_social_class)=" & l_social_class & "));"
+  End If
+
+End Sub

@@ -1,0 +1,660 @@
+Attribute VB_Name = "mstd_grammar"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_grammar
+'
+' PURPOSE: enables creation of grammatically correct report texts
+'          (needed especially for German texts)
+'
+' HISTORY: 29.08.1998 Channing - created
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- grammatical cases --
+Global Const gci_CASE_NOMINATIVE = 1
+Global Const gci_CASE_GENITIVE = 2
+Global Const gci_CASE_DATIVE = 3
+Global Const gci_CASE_ACCUSATIVE = 4
+
+'-- for Pluralize --
+Const cs_DEFAULT_PLURAL_APPEND = "s"
+Const cs_DEFAULT_PLURAL_APPEND_GERMAN = "e"
+
+Public Function Pluralize(v_number As Variant, s_word As String, s_language As String, Optional s_append As String = cs_DEFAULT_PLURAL_APPEND, Optional s_append_german As String = cs_DEFAULT_PLURAL_APPEND_GERMAN) As String
+
+  If IsNull(s_word) Then
+    Pluralize = ""
+  Else
+    Pluralize = s_word
+  End If
+  
+  If v_number <> 1 Then 'plural case
+    If s_language = gcs_GERMAN Then
+      Pluralize = Pluralize & s_append_german
+    Else 'otherwise assume English language
+      Pluralize = Pluralize & s_append
+    End If
+  End If
+
+End Function
+
+Public Function Personal_Pronoun_Text_List(i_gender As Integer, i_case As Integer, Optional b_singular As Boolean = True) As Text_List
+
+  Personal_Pronoun_Text_List = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, i_case, b_singular), Personal_Pronoun(gcs_GERMAN, i_gender, i_case, b_singular))
+  
+End Function
+
+Public Function Personal_Pronoun(s_language As String, i_gender As Integer, i_case As Integer, Optional b_singular As Boolean = True) As String
+
+  If s_language = gcs_GERMAN Then
+    If b_singular Then
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Personal_Pronoun = "sie"
+        Case gci_CASE_DATIVE, gci_CASE_GENITIVE: Personal_Pronoun = "ihr"
+        End Select
+      Case gci_GENDER_MALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE: Personal_Pronoun = "er"
+        Case gci_CASE_ACCUSATIVE: Personal_Pronoun = "ihn"
+        Case gci_CASE_DATIVE, gci_CASE_GENITIVE: Personal_Pronoun = "ihm"
+        End Select
+      Case gci_GENDER_NEUTER
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Personal_Pronoun = "es"
+        Case gci_CASE_DATIVE, gci_CASE_GENITIVE: Personal_Pronoun = "ihm"
+        End Select
+      End Select
+    Else 'plural
+      Select Case i_gender
+      Case gci_GENDER_FEMALE, gci_GENDER_MALE, gci_GENDER_NEUTER
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE: Personal_Pronoun = "sie"
+        Case gci_CASE_ACCUSATIVE: Personal_Pronoun = "sie"
+        Case gci_CASE_DATIVE: Personal_Pronoun = "ihnen"
+        Case gci_CASE_GENITIVE: Personal_Pronoun = "ihre"
+        End Select
+      End Select
+    End If
+    
+  Else 'assume English otherwise
+    If b_singular Then
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE: Personal_Pronoun = "she"
+        Case gci_CASE_ACCUSATIVE, gci_CASE_DATIVE: Personal_Pronoun = "her"
+        Case gci_CASE_GENITIVE: Personal_Pronoun = "of her"
+        End Select
+      Case gci_GENDER_MALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE: Personal_Pronoun = "he"
+        Case gci_CASE_ACCUSATIVE, gci_CASE_DATIVE: Personal_Pronoun = "him"
+        Case gci_CASE_GENITIVE: Personal_Pronoun = "of him"
+        End Select
+      Case gci_GENDER_NEUTER
+        Personal_Pronoun = "it"
+      End Select
+    Else 'plural
+      Select Case i_gender
+      Case gci_GENDER_FEMALE, gci_GENDER_MALE, gci_GENDER_NEUTER
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE: Personal_Pronoun = "they"
+        Case gci_CASE_ACCUSATIVE, gci_CASE_DATIVE: Personal_Pronoun = "them"
+        Case gci_CASE_GENITIVE: Personal_Pronoun = "of theirs"
+        End Select
+      End Select
+    End If
+  
+  End If
+End Function
+
+Public Function Definite_Article(s_language As String, i_gender As Integer, i_case As Integer, Optional b_singular As Boolean = True) As String
+
+  If s_language = gcs_GERMAN Then
+    If b_singular Then
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Definite_Article = "die"
+        Case gci_CASE_DATIVE, gci_CASE_GENITIVE: Definite_Article = "der"
+        End Select
+      Case gci_GENDER_MALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE: Definite_Article = "der"
+        Case gci_CASE_ACCUSATIVE: Definite_Article = "den"
+        Case gci_CASE_DATIVE: Definite_Article = "dem"
+        Case gci_CASE_GENITIVE: Definite_Article = "des"
+        End Select
+      Case gci_GENDER_NEUTER
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Definite_Article = "das"
+        Case gci_CASE_DATIVE: Definite_Article = "dem"
+        Case gci_CASE_GENITIVE: Definite_Article = "des"
+        End Select
+      End Select
+      
+    Else 'plural case
+      Select Case i_case
+      Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Definite_Article = "die"
+      Case gci_CASE_DATIVE: Definite_Article = "den"
+      Case gci_CASE_GENITIVE: Definite_Article = "der"
+      End Select
+    End If
+    
+  Else 'assume English otherwise
+    Select Case i_case
+    Case gci_CASE_GENITIVE
+      Definite_Article = "of the"
+    Case Else
+      Definite_Article = "the"
+    End Select
+  
+  End If
+
+End Function
+'*****************************************************************************
+' name: <Demonstrative_Pronoun>
+'
+' in: <s_language>
+'     <i_gender>
+'     <i_case>
+'
+'     the following are optional:
+'     <b_singular>
+'
+' out: a String value,
+'
+' purpose:
+'
+' history:  19.05.2001 Alexis - created
+'
+'*****************************************************************************
+Public Function Demonstrative_Pronoun(s_language As String, i_gender As Integer, i_case As Integer, Optional b_singular As Boolean = True) As String
+On Local Error GoTo Demonstrative_Pronoun_Err
+
+  If s_language = gcs_GERMAN Then
+    If b_singular Then
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Demonstrative_Pronoun = "diese"
+        Case gci_CASE_DATIVE, gci_CASE_GENITIVE: Demonstrative_Pronoun = "dieser"
+        End Select
+      Case gci_GENDER_MALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE: Demonstrative_Pronoun = "dieser"
+        Case gci_CASE_GENITIVE: Demonstrative_Pronoun = "dieses"
+        Case gci_CASE_DATIVE: Demonstrative_Pronoun = "diesem"
+        Case gci_CASE_ACCUSATIVE: Demonstrative_Pronoun = "diesen"
+        End Select
+      Case gci_GENDER_NEUTER
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Demonstrative_Pronoun = "dieses"
+        Case gci_CASE_GENITIVE: Demonstrative_Pronoun = "dieses"
+        Case gci_CASE_DATIVE: Demonstrative_Pronoun = "diesem"
+        End Select
+      End Select
+      
+    Else 'plural case
+      Select Case i_case
+      Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Demonstrative_Pronoun = "diese"
+      Case gci_CASE_DATIVE: Demonstrative_Pronoun = "diesen"
+      Case gci_CASE_GENITIVE: Demonstrative_Pronoun = "dieser"
+      End Select
+    End If
+    
+  Else 'assume English otherwise
+    If b_singular Then
+      Select Case i_case
+      Case gci_CASE_GENITIVE
+        Demonstrative_Pronoun = "of this"
+      Case Else
+        Demonstrative_Pronoun = "this"
+      End Select
+    Else
+      Select Case i_case
+      Case gci_CASE_GENITIVE
+        Demonstrative_Pronoun = "of these"
+      Case Else
+        Demonstrative_Pronoun = "these"
+      End Select
+    End If
+  End If
+
+Demonstrative_Pronoun_Exit:
+  Exit Function
+
+Demonstrative_Pronoun_Err:
+  Simulation_Warning Error, "mstd_grammar: Demonstrative_Pronoun", , , err.Number
+  Resume Demonstrative_Pronoun_Exit
+End Function
+
+Public Function Indefinite_Article(s_language As String, i_gender As Integer, i_case As Integer, Optional s_following_word As String = "") As String
+
+  If s_language = gcs_GERMAN Then
+    Select Case i_gender
+    Case gci_GENDER_FEMALE
+      Select Case i_case
+      Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Indefinite_Article = "eine"
+      Case gci_CASE_DATIVE, gci_CASE_GENITIVE: Indefinite_Article = "einer"
+      End Select
+    Case gci_GENDER_MALE
+      Select Case i_case
+      Case gci_CASE_NOMINATIVE: Indefinite_Article = "ein"
+      Case gci_CASE_ACCUSATIVE: Indefinite_Article = "einen"
+      Case gci_CASE_DATIVE: Indefinite_Article = "einem"
+      Case gci_CASE_GENITIVE: Indefinite_Article = "eines"
+      End Select
+    Case gci_GENDER_NEUTER
+      Select Case i_case
+      Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Indefinite_Article = "ein"
+      Case gci_CASE_DATIVE: Indefinite_Article = "einem"
+      Case gci_CASE_GENITIVE: Indefinite_Article = "eines"
+      End Select
+    End Select
+    
+  Else 'assume English otherwise
+    Indefinite_Article = "a"
+    If s_following_word <> "" Then
+      If Value_In_Set(Left(s_following_word, 1), "a", "e", "i", "o", "u") Then
+        Indefinite_Article = "an"
+      End If
+    End If
+    If i_case = gci_CASE_GENITIVE Then Indefinite_Article = "of " & Indefinite_Article
+    
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Possessive_Pronoun>
+'
+' in: <s_language>                the language of the possessive pronoun needed
+'     <i_gender>                  the gender of the possessing subject
+'     <i_case>                    the case of the possessing subject
+'
+'     the following are optional:
+'     <b_singular>                whether the possessing subject is singular or plural
+'     <i_gender_of_possession>    only needed for german: the gender of the possessed thing
+'     <b_singular_of_possession>  only needed for german: whether the possessed thing is singular or plural
+'
+' out: a String value, the possessive pronoun
+'
+' purpose:
+'
+' history:  14.12.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Possessive_Pronoun(s_language As String, i_gender As Integer, i_case As Integer, Optional b_singular As Boolean = True, Optional i_gender_of_possession As Integer = gci_GENDER_NEUTER, Optional b_singular_of_possession As Boolean = True) As String
+On Local Error GoTo Possessive_Pronoun_Err
+  
+  If s_language = gcs_GERMAN Then
+    If b_singular Then
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE
+          If i_gender_of_possession = gci_GENDER_FEMALE Or Not b_singular_of_possession Then Possessive_Pronoun = "ihre" Else: Possessive_Pronoun = "ihr"
+        Case gci_CASE_ACCUSATIVE
+          If i_gender_of_possession = gci_GENDER_FEMALE Or Not b_singular_of_possession Then Possessive_Pronoun = "ihre" Else: Possessive_Pronoun = "ihren"
+        Case gci_CASE_DATIVE
+          If b_singular_of_possession Then
+            If i_gender_of_possession = gci_GENDER_FEMALE Then Possessive_Pronoun = "ihrer" Else: Possessive_Pronoun = "ihrem"
+          Else
+            Possessive_Pronoun = "ihren"
+          End If
+        Case gci_CASE_GENITIVE
+          If i_gender_of_possession = gci_GENDER_FEMALE Or Not b_singular_of_possession Then Possessive_Pronoun = "ihrer" Else: Possessive_Pronoun = "ihres"
+        End Select
+      Case gci_GENDER_MALE, gci_GENDER_NEUTER
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE
+          If i_gender_of_possession = gci_GENDER_FEMALE Or Not b_singular_of_possession Then Possessive_Pronoun = "seine" Else: Possessive_Pronoun = "sein"
+        Case gci_CASE_ACCUSATIVE
+          If i_gender_of_possession = gci_GENDER_FEMALE Or Not b_singular_of_possession Then Possessive_Pronoun = "seine" Else: Possessive_Pronoun = IIf(i_gender_of_possession = gci_GENDER_MALE, "seinen", "sein")
+        Case gci_CASE_DATIVE
+          If b_singular_of_possession Then
+            If i_gender_of_possession = gci_GENDER_FEMALE Then Possessive_Pronoun = "seiner" Else: Possessive_Pronoun = "seinem"
+          Else
+            Possessive_Pronoun = "seinen"
+          End If
+        Case gci_CASE_GENITIVE
+          If i_gender_of_possession = gci_GENDER_FEMALE Or Not b_singular_of_possession Then Possessive_Pronoun = "seiner" Else: Possessive_Pronoun = "seines"
+        End Select
+      End Select
+      
+    Else 'plural case
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Possessive_Pronoun = "ihre"
+        Case gci_CASE_DATIVE: Possessive_Pronoun = "ihren"
+        Case gci_CASE_GENITIVE: Possessive_Pronoun = "ihrer"
+        End Select
+      Case gci_GENDER_MALE, gci_GENDER_NEUTER
+        Select Case i_case
+        Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE: Possessive_Pronoun = "ihre"
+        Case gci_CASE_DATIVE: Possessive_Pronoun = "ihren"
+        Case gci_CASE_GENITIVE: Possessive_Pronoun = "ihrer"
+        End Select
+      End Select
+    End If
+    
+  Else 'assume English otherwise
+    If b_singular Then
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Possessive_Pronoun = "her"
+      Case gci_GENDER_MALE
+        Possessive_Pronoun = "his"
+      Case gci_GENDER_NEUTER
+        Possessive_Pronoun = "its"
+      End Select
+    Else 'plural
+      Possessive_Pronoun = "their"
+    End If
+  End If
+
+Possessive_Pronoun_Exit:
+  Exit Function
+
+Possessive_Pronoun_Err:
+  Simulation_Warning Error, "mstd_grammar: Possessive_Pronoun", , , err.Number
+  Resume Possessive_Pronoun_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Adjective_Postfix_German>
+'
+' in: <i_gender> gender of noun
+'     <i_case>   case of noun
+'
+'     the following are optional:
+'     <b_singular>                   noun singular or plural
+'                                    default value is true
+'     <b_preceding_definite_article> needed for singular -> indicates whether indefinite or definite
+'     <b_definite_description>       needed for plural -> indicates whether indefinite or definite
+'
+' out: a String value put behind a german adjective
+'
+' purpose: allow adaptation of adjectives to cases
+'
+' history:  29.08.2001 Nan - created header
+'
+'*****************************************************************************
+Public Function Adjective_Postfix_German(i_gender As Integer, i_case As Integer, Optional b_singular As Boolean = True, Optional b_preceding_definite_article As Boolean = True, Optional b_definite_description As Boolean = False) As String
+On Local Error GoTo Adjective_Postfix_German_Err
+        
+  If b_singular Then
+    Select Case i_case
+    Case gci_CASE_NOMINATIVE
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Adjective_Postfix_German = "e"
+      Case gci_GENDER_MALE
+        Adjective_Postfix_German = IIf(b_definite_description, "e", "er")
+      Case gci_GENDER_NEUTER
+        Adjective_Postfix_German = IIf(b_definite_description, "e", "es")
+      End Select
+    Case gci_CASE_ACCUSATIVE
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Adjective_Postfix_German = "e"
+      Case gci_GENDER_MALE
+        Adjective_Postfix_German = "en"
+      Case gci_GENDER_NEUTER
+        Adjective_Postfix_German = IIf(b_definite_description, "e", "es")
+      End Select
+    Case gci_CASE_DATIVE
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Adjective_Postfix_German = IIf(b_definite_description, "en", "er")
+      Case gci_GENDER_MALE
+        Adjective_Postfix_German = "em"
+      Case gci_GENDER_NEUTER
+        Adjective_Postfix_German = "en"
+      End Select
+    Case gci_CASE_GENITIVE
+      Select Case i_gender
+      Case gci_GENDER_FEMALE
+        Adjective_Postfix_German = "en"
+      Case gci_GENDER_MALE
+        Adjective_Postfix_German = "en"
+      Case gci_GENDER_NEUTER
+        Adjective_Postfix_German = "en"
+      End Select
+    End Select
+    
+  Else 'plural
+    If Not b_preceding_definite_article Then
+      Select Case i_case
+      Case gci_CASE_NOMINATIVE
+        Select Case i_gender
+        Case gci_GENDER_FEMALE
+          Adjective_Postfix_German = "e"
+        Case gci_GENDER_MALE
+          Adjective_Postfix_German = "e"
+        Case gci_GENDER_NEUTER
+          Adjective_Postfix_German = "e"
+        End Select
+      Case gci_CASE_ACCUSATIVE
+        Select Case i_gender
+        Case gci_GENDER_FEMALE
+          Adjective_Postfix_German = "e"
+        Case gci_GENDER_MALE
+          Adjective_Postfix_German = "e"
+        Case gci_GENDER_NEUTER
+          Adjective_Postfix_German = "e"
+        End Select
+      Case gci_CASE_DATIVE
+        Select Case i_gender
+        Case gci_GENDER_FEMALE
+          Adjective_Postfix_German = "en"
+        Case gci_GENDER_MALE
+          Adjective_Postfix_German = "en"
+        Case gci_GENDER_NEUTER
+          Adjective_Postfix_German = "en"
+        End Select
+      Case gci_CASE_GENITIVE
+        Select Case i_gender
+        Case gci_GENDER_FEMALE
+          Adjective_Postfix_German = "er"
+        Case gci_GENDER_MALE
+          Adjective_Postfix_German = "er"
+        Case gci_GENDER_NEUTER
+          Adjective_Postfix_German = "er"
+        End Select
+      End Select
+    Else
+      Adjective_Postfix_German = "en"
+    End If
+  
+  End If
+
+Adjective_Postfix_German_Exit:
+  Exit Function
+
+Adjective_Postfix_German_Err:
+  Simulation_Warning Error, "mstd_grammar: Adjective_Postfix_German", , , err.Number
+  Resume Adjective_Postfix_German_Exit
+
+End Function
+'*****************************************************************************
+' name: <Check_Item_Name>
+'
+' in: <l_item_id>  the id of the item being checked
+'     <s_language> the language for which the item name is checked
+'
+' out: a Integer value, which tells whether the item has no plural name (is unique)
+'      or has the same name in plural and singular (e.g. wood).
+'
+' purpose: To determinate whether a item gets an article or not
+'
+' history:  23.08.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Check_Item_Name(l_item As Long, s_language As String) As Integer
+On Local Error GoTo Check_Item_Name_Err
+
+Dim rs_item As DAO.Recordset
+  
+  Set rs_item = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item = " & l_item, dbOpenSnapshot)
+  If rs_item.EOF Then
+    Check_Item_Name = gci_CHECK_ITEM_NAME_ERROR
+    Simulation_Warning "Unknown item #" & l_item & " given", "mstd_grammar: Check_Item_Name"
+    Exit Function
+  Else
+    If s_language = gcs_ENGLISH Then
+      If Null_to_Empty_String(rs_item!ds_plural_name) = "" Then
+        Check_Item_Name = gci_NO_PLURAL
+      ElseIf rs_item!ds_item_name = rs_item!ds_plural_name Then
+        Check_Item_Name = gci_PLURAL_SAME_AS_SINGULAR
+      Else
+        Check_Item_Name = gci_PLURAL_DIFFERENT_TO_SINGULAR
+      End If
+    ElseIf s_language = gcs_GERMAN Then
+      If Null_to_Empty_String(rs_item!ds_plural_name_german) = "" Then
+        Check_Item_Name = gci_NO_PLURAL
+      ElseIf rs_item!ds_item_name_german = rs_item!ds_plural_name_german Then
+        Check_Item_Name = gci_PLURAL_SAME_AS_SINGULAR
+      Else
+        Check_Item_Name = gci_PLURAL_DIFFERENT_TO_SINGULAR
+      End If
+    End If
+  End If
+  
+Check_Item_Name_Exit:
+  Exit Function
+
+Check_Item_Name_Err:
+  Simulation_Warning Error, "mstd_grammar: Check_Item_Name", , , err.Number
+  Resume Check_Item_Name_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Grammatical_Gender>
+'
+' in: <gob>        the tested game object, must be an ailment, item or character
+'
+' the following are optional:
+'     <s_language> the report language for which this is needed, default is German since this is most problematic
+'
+' out: a Integer value, watch global constants for the gender descriptions
+'
+' purpose: to get the grammatical gender of an item, ailment or character,
+'          used for other grammar procedures
+'          note: for characters it makes no difference which language you choose!
+'
+' history:  22.09.1999 Björn - created
+'           25.09.2002 Channing - added language parameter and some additiona game object types
+'
+'*****************************************************************************
+Public Function Get_Gramatical_Gender(gob As Game_Object, Optional s_language As String = "") As Integer
+On Local Error GoTo Get_Gender_Err
+
+  If s_language = "" Then s_language = gcs_GERMAN 'for some strange reason, could not put this default value in parameter list
+  Select Case gob.type
+    Case gci_CHARACTER
+      Get_Gramatical_Gender = Gender_Of(gob.id)
+    Case gci_AILMENT
+      If s_language = gcs_GERMAN Then
+        Get_Gramatical_Gender = QDLookup("fi_name_gender_german", "tfix_ailment", "id_ailment=" & gob.id, "")
+      Else
+        Get_Gramatical_Gender = gci_GENDER_NEUTER
+      End If
+    Case gci_ITEM
+      If s_language = gcs_GERMAN Then
+        Get_Gramatical_Gender = QDLookup("fi_name_gender_german", "tkey_item", "id_item=" & gob.id, "")
+      Else
+        Get_Gramatical_Gender = gci_GENDER_NEUTER
+      End If
+    Case gci_GROUP
+      If s_language = gcs_GERMAN Then
+        Get_Gramatical_Gender = gci_GENDER_FEMALE
+      Else
+        Get_Gramatical_Gender = gci_GENDER_NEUTER
+      End If
+    Case gci_BUILDING
+      If s_language = gcs_GERMAN Then
+        Get_Gramatical_Gender = QDLookup("fi_name_gender_german", "tfix_building_type", "id_building_type=" & QDLookup("fi_building_type", "tkey_building", "id_building=" & gob.id))
+      Else
+        Get_Gramatical_Gender = gci_GENDER_NEUTER
+      End If
+    Case Else
+      Simulation_Warning "Game object type of " & Gobject_Type_Name(gob.type) & " not handled by this routine", "mstd_game_object: Name_Of"
+  End Select
+
+Get_Gender_Exit:
+  Exit Function
+
+Get_Gender_Err:
+  Simulation_Warning Error, "mstd_grammar: Get_Gender"
+  Resume Get_Gender_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Genitive_Form_of_Noun>
+'
+' in: <s_noun>      a general name (of anything or any person)
+'     <s_language>  one of the database languages (german or english)
+'
+' out: a String value, the noun as give plus the genitive appended
+'      e.g. in english: Richard -> Richard's
+'           in german:  Richard -> Richards
+'
+' purpose: a standardized way of making the genitive form of a noun
+'
+' history:  21.01.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Possessive_Form_of_Noun(s_noun As String, s_language As String) As String
+On Local Error GoTo Possessive_Form_of_Noun_Err
+
+Dim s_id_number As String 'any id number in parentheses appended to name
+Dim l_pointer As Long
+
+  Possessive_Form_of_Noun = s_noun
+  If InStr(1, Possessive_Form_of_Noun, "(") > 0 Then
+    l_pointer = InStr(1, Possessive_Form_of_Noun, " (")
+    If l_pointer = 0 Then
+      l_pointer = InStr(1, Possessive_Form_of_Noun, "(")
+    End If
+    s_id_number = Mid(Possessive_Form_of_Noun, l_pointer)
+    Possessive_Form_of_Noun = Left(Possessive_Form_of_Noun, l_pointer - 1)
+  Else
+    s_id_number = ""
+  End If
+  If s_language = gcs_GERMAN Then
+    Select Case Right(Possessive_Form_of_Noun, 1)
+    Case "s", "z", "x"
+      Possessive_Form_of_Noun = Possessive_Form_of_Noun & "es"
+    Case Else
+      Possessive_Form_of_Noun = Possessive_Form_of_Noun & "s"
+    End Select
+  Else 'english
+    If Right(Possessive_Form_of_Noun, 1) = "s" Then
+      Possessive_Form_of_Noun = Possessive_Form_of_Noun & "'"
+    Else
+      Possessive_Form_of_Noun = Possessive_Form_of_Noun & "'s"
+    End If
+  End If
+  Possessive_Form_of_Noun = Possessive_Form_of_Noun & s_id_number
+  
+Possessive_Form_of_Noun_Exit:
+  Exit Function
+
+Possessive_Form_of_Noun_Err:
+  Simulation_Warning Error, "mstd_grammar: Possessive_Form_of_Noun", , , err.Number
+  Resume Possessive_Form_of_Noun_Exit
+
+End Function
+

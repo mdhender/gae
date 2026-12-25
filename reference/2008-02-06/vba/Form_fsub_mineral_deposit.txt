@@ -1,0 +1,28 @@
+Attribute VB_Name = "Form_fsub_mineral_deposit"
+Attribute VB_Base = "0{CBF4B632-A48F-4C0E-8FE1-BF9A34EC2222}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub cmd_set_randomly_Click()
+
+Dim i_depth As Integer
+Dim d_density As Double
+Dim d_amount As Double
+
+  Mineral_Deposit_Create i_depth, d_amount, d_density
+
+  Me!cbo_id_depth = i_depth
+  Me!txt_dn_density = d_density
+  Me!txt_dd_amount = d_amount
+
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_mineral_deposit.Requery
+  
+End Sub

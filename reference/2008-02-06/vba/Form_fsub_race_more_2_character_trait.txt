@@ -1,0 +1,19 @@
+Attribute VB_Name = "Form_fsub_race_more_2_character_trait"
+Attribute VB_Base = "0{997694A9-D0DF-41D4-B06C-312910B40594}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Exit_
+
+   Me.Parent!lst_b.Requery
+
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": Form_AfterUpdate"
+       Resume Exit_
+End Sub

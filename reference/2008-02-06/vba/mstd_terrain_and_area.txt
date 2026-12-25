@@ -1,0 +1,1625 @@
+Attribute VB_Name = "mstd_terrain_and_area"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_terrain_and_area
+'
+' PURPOSE: contains constants and functions for terrain and area effects
+'
+' HISTORY: 26.11.1996 Channing - created
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- terrain type categories --
+Global Const gci_LAND_TERRAIN = 1
+Global Const gci_LAKE_TERRAIN = 2
+Global Const gci_OCEAN_TERRAIN = 3
+Global Const gci_CELESTIAL_TERRAIN = 4
+Global Const gci_UNDERWORLD_TERRAIN = 5
+
+'-- terrain types --
+Global Const gci_TERRAIN_TYPE_NO_TERRAIN = 0
+Global Const gci_TERRAIN_TYPE_SEA = 1
+Global Const gci_TERRAIN_TYPE_GRASSLAND = 2
+Global Const gci_TERRAIN_TYPE_FOREST = 3
+Global Const gci_TERRAIN_TYPE_HILLS = 4
+Global Const gci_TERRAIN_TYPE_MOUNTAINS = 5
+Global Const gci_TERRAIN_TYPE_MARSH = 6
+Global Const gci_TERRAIN_TYPE_WASTELAND = 7
+Global Const gci_TERRAIN_TYPE_DESERT = 8
+Global Const gci_TERRAIN_TYPE_JUNGLE = 9
+Global Const gci_TERRAIN_TYPE_ICE_WASTE = 10
+Global Const gci_TERRAIN_TYPE_ALPINE_HEIGHTS = 11
+Global Const gci_TERRAIN_TYPE_REEFS = 12
+Global Const gci_TERRAIN_TYPE_LAKE = 13
+Global Const gci_TERRAIN_TYPE_DENSE_FOREST = 14
+Global Const gci_TERRAIN_TYPE_FOREST_HILLS = 15
+Global Const gci_TERRAIN_TYPE_SEA_WITH_N_CURRENT = 16
+Global Const gci_TERRAIN_TYPE_SEA_WITH_NE_CURRENT = 17
+Global Const gci_TERRAIN_TYPE_SEA_WITH_E_CURRENT = 18
+Global Const gci_TERRAIN_TYPE_SEA_WITH_SE_CURRENT = 19
+Global Const gci_TERRAIN_TYPE_SEA_WITH_S_CURRENT = 20
+Global Const gci_TERRAIN_TYPE_SEA_WITH_SW_CURRENT = 21
+Global Const gci_TERRAIN_TYPE_SEA_WITH_W_CURRENT = 22
+Global Const gci_TERRAIN_TYPE_SEA_WITH_NW_CURRENT = 23
+Global Const gci_TERRAIN_TYPE_LAVALAND = 24
+Global Const gci_TERRAIN_TYPE_MAGIC_FOREST = 25
+Global Const gci_TERRAIN_TYPE_POISONOUS_MARSH = 26
+Global Const gci_TERRAIN_TYPE_GLOOMY_WASTELAND = 27
+Global Const gci_TERRAIN_TYPE_HAUNTED_FOREST = 28
+Global Const gci_TERRAIN_TYPE_VOLCANO = 29
+Global Const gci_TERRAIN_TYPE_ACID_LAKE = 30
+Global Const gci_TERRAIN_TYPE_MISTY_LAKE = 31
+Global Const gci_TERRAIN_TYPE_ROTTING_LAKE = 32
+Global Const gci_TERRAIN_TYPE_GLASS_WASTE = 33
+Global Const gci_TERRAIN_TYPE_QUICKSAND_FLATS = 34
+Global Const gci_TERRAIN_TYPE_WHIRLPOOL = 35
+Global Const gci_TERRAIN_TYPE_MUSHROOM_FOREST = 36
+Global Const gci_TERRAIN_TYPE_FOGLANDS = 37
+
+'-- water edges for land areas, values returned by Edge_Crossing() --
+Global Const gci_EDGE_ERROR = 0
+Global Const gci_EDGE_LAND = 1
+Global Const gci_EDGE_OPEN_COAST = 2
+Global Const gci_EDGE_SEA_INLET = 3
+Global Const gci_EDGE_JUST_RIVER = 4
+Global Const gci_EDGE_RIVER_WITH_FORD = 5
+Global Const gci_EDGE_RIVER_WITH_FERRY = 6
+Global Const gci_EDGE_RIVER_WITH_BRIDGE = 7
+
+'-- widths of rivers and sea inlets --
+Global Const gcn_RELATIVE_COAST_WIDTH = 0.05 'the percentage of the side length of an area that is assumed to be the coast
+Global Const gcn_NAVIGABLE_RIVER_WIDTH = 0.2 'the standard width for navigable rivers in km
+Global Const gcn_NON_NAVIGABLE_RIVER_WIDTH = 0.05 'the standard width for non-navigable rivers in km
+
+'-- lakes and rivers --
+Global Const gci_TERRAIN_TYPE_FOR_TRAVELING_ON_RIVER = gci_TERRAIN_TYPE_LAKE 'use lake terrain type when traveling on rivers
+Global Const gci_TEMPERATURE_LEVEL_TO_FREEZE_TERRAIN = 2 'temperature level (see tfix_temperature) at which lakes and rivers freeze over
+Global Const gci_TERRAIN_TYPE_FOR_FROZEN_RIVER = gci_TERRAIN_TYPE_ICE_WASTE 'ice waste terrain type replaces frozen rivers and lake terrain
+
+'-- searching for edge terrain --
+Const ci_EDGE_TERRAIN_DEFAULT_TYPE = gci_TERRAIN_TYPE_LAKE 'use lake terrain if no adjacent water area is found
+Const ci_EDGE_TERRAIN_STANDARD_SEARCH_RADIUS = 4 'search at most this many coordinates away from original area; ***DANGER***: INCREASING THIS VALUE MAY COST TOO MUCH PERFORMANCE!!!
+
+'-- requirements to build and maintain bridges --
+Const cl_HAB_SIZE_FOR_BRIDGES = 500
+Const cs_MIN_INFRASTRUCTRUE_FOR_BRIDGES = "0.9" 'store as string so it can be used for SQL strings, otherwise trouble with German decimal point
+Const ci_BRIDGE_BUILDING_ADVANCEMENT = 2
+Const ci_ANARCHY_GOVERNMENT_TYPE = 1 'must NOT have this government type for bridges
+
+'-- use lake as default terrain type for coasts not next to another water terrain --
+
+'--- magicalness of areas ---
+'-- minimum aura level safe from flux holes, i.e. safe from daily chance of destroying everything magical within --
+Global Const gcn_SAFE_FLUX_LEVEL = 0.2 'must be >0
+
+'-- handling subarea locations --
+Global Const gcd_NEGLIGIBLE_TRAVERSE_POINT_DISTANCE = 0.001 'equals 20m if area has a size of 20km
+
+'-- constants for timber growth --
+Const cd_TIMBER_VOLUME_IN_FOREST = 150# 'average amount of timber in cubic meters per hectar (standard: 150m^3/ha)
+Const cd_TIMBER_VOLUME_REGROWTH = 1.5   'average regrowth amount of timber in cubic meters per hectar per year (standard: 1.5m^3/ha)
+Const cd_TIMBER_DENSITY = 0.75          'number of tons per cubic meter of timber
+Const cd_GROWN_TREE_SIZE = 20#          'average amount of timber per tree in cubic meters (a grown tree often has 15-25m^3 of timber)
+
+Const cd_SUBAREA_NONDIAGONAL_HALF_AXIS_LENGTH = 0.5
+
+'-- area naming options --
+Global Const gci_AREA_NAME_WITHOUT_MAP = 1
+Global Const gci_AREA_NAME_WITH_MAP_ID = 2
+Global Const gci_AREA_NAME_WITH_MAP_NAME = 3
+
+'*****************************************************************************
+' name: <Daily_Flux_Hole_Chance>
+'
+' in: <n_area_flux> the flux rate of the area
+'
+' out: returns a value between 0 and 1, used as a probability
+'
+' purpose: defines a probability per day that a 'flux hole' will occur, i.e. destroys
+'          all magical objects within that area on that day
+'          is explained with the natural fluctuation of magic
+'          see constant for 'safe level'
+'
+' example:
+' flux  | average number of days between flux hole occurance
+' ------+---------------------------------------------
+' 0     |      1,00
+' 0,02         2,28
+' 0,04         3,02
+' 0,06         3,85
+' 0,08         4,88
+' 0,1          6,29
+' 0,12         8,34
+' 0,14         11,72
+' 0,16         18,43
+' 0,18         38,47
+'
+' history: 19.01.1997 Channing - created
+'          29.08.1997 Channing - added condition with gcn_NONMAGIC_FLUX_LEVEL
+'
+'*****************************************************************************
+Public Function Daily_Flux_Hole_Chance(n_area_flux As Single) As Double
+On Local Error GoTo Daily_Flux_Hole_Chance_Err
+
+  If n_area_flux >= gcn_SAFE_FLUX_LEVEL Then
+    Daily_Flux_Hole_Chance = 0
+  ElseIf n_area_flux > gcn_NONMAGIC_FLUX_LEVEL Then
+    Daily_Flux_Hole_Chance = (1# - (n_area_flux / gcn_SAFE_FLUX_LEVEL) ^ 0.25) / (1 - (gcn_NONMAGIC_FLUX_LEVEL / gcn_SAFE_FLUX_LEVEL) ^ 0.25)
+  Else
+    Daily_Flux_Hole_Chance = 1
+  End If
+
+Daily_Flux_Hole_Chance_Exit:
+  Exit Function
+  
+Daily_Flux_Hole_Chance_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Daily_Flux_Hole_Chance", , , err.Number
+  GoTo Daily_Flux_Hole_Chance_Exit
+  
+End Function
+
+Public Function Is_Land_Terrain(i_terrain_type As Integer) As Boolean
+
+Dim i_terrain_type_category As Integer
+
+  i_terrain_type_category = Null_to_Zero(QDLookup("fi_terrain_type_category", "tfix_terrain_type", "[id_terrain_type]=" & i_terrain_type))
+  If i_terrain_type_category <> gci_OCEAN_TERRAIN And i_terrain_type_category <> gci_LAKE_TERRAIN Then
+    Is_Land_Terrain = True
+  Else
+    Is_Land_Terrain = False
+  End If
+
+End Function
+
+Public Function Is_Water_Terrain(i_terrain_type As Integer) As Boolean
+
+  If Null_to_Zero(QDLookup("fi_terrain_type_category", "tfix_terrain_type", "[id_terrain_type]=" & i_terrain_type)) <> gci_LAND_TERRAIN Then
+    Is_Water_Terrain = True
+  Else
+    Is_Water_Terrain = False
+  End If
+
+End Function
+
+Public Function Is_Water_Terrain_Coord(gob_coord As Game_Object) As Boolean
+
+  If gob_coord.type = gci_AREA Then
+    Is_Water_Terrain_Coord = Is_Water_Terrain(Terrain_Of(gob_coord))
+  Else
+    Simulation_Warning "Wrong gob_type given: " & gob_coord.type & ", gci_MAP expected.", "mstd_terrain_and_area: Is_Water_Terrain_Coord()"
+  End If
+
+End Function
+
+Public Function Is_Lake_Terrain(i_terrain_type As Integer) As Boolean
+
+  If Null_to_Zero(QDLookup("fi_terrain_type_category", "tfix_terrain_type", "[id_terrain_type]=" & i_terrain_type)) = gci_LAKE_TERRAIN Then
+    Is_Lake_Terrain = True
+  Else
+    Is_Lake_Terrain = False
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Area_on_Material_Plane>
+'
+' in: <gob_area>  the area being checked
+'
+'     the following are optional:
+'     <b_use_cache> if FALSE the cache is disabled and the routin will look up the table
+'
+' out: a Boolean value,
+'
+' purpose: find out whether an area is on a material plane or not;
+'          now uses a cache for fast determinantion
+'
+' history:  22.09.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Area_on_Material_Plane(gob_area As Game_Object, Optional b_use_cache As Boolean = True) As Boolean
+On Local Error GoTo Area_on_Material_Plane_Err
+
+Dim s_sql As String
+Dim rs As DAO.Recordset
+
+Static i_cached_map As Integer
+Static b_cached_material As Boolean
+
+  If Not gob_area.type = gci_AREA Or gob_area.id = 0 Then
+    Simulation_Warning "Object given is not an area", "mstd_terrain_and_area: Area_on_Material_Plane"
+  Else
+    If b_use_cache And i_cached_map = gob_area.id Then
+      Area_on_Material_Plane = b_cached_material 'using cache
+    Else
+      s_sql = "SELECT tkey_plane.db_material FROM tkey_plane INNER JOIN tkey_map ON tkey_plane.id_plane = tkey_map.fi_plane WHERE (((tkey_map.id_map)=" & gob_area.id & "));"
+      Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+      If Not rs.EOF Then
+        Area_on_Material_Plane = rs!db_material
+      Else
+        Simulation_Warning "Couldn't find a plane for map #" & gob_area.id & "", "mstd_terrain_and_area: Area_on_Material_Plane"
+      End If
+      rs.Close
+      'store cache for later use
+      i_cached_map = gob_area.id
+      b_cached_material = Area_on_Material_Plane
+    End If
+  End If
+  
+Area_on_Material_Plane_Exit:
+  Exit Function
+
+Area_on_Material_Plane_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Area_on_Material_Plane", , , err.Number
+  Resume Area_on_Material_Plane_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Edge_Crossing>
+'
+' in: <gob_start_area> the starting area (i.e. where the travelers are currently in)
+'     <i_direction> the step direction (1-8) in which the travelers wish to go
+'                   this determines which of the adjacent areas is targeted
+'
+'     the following are optional:
+'     <b_river_is_navigable> in this variable the routine will save whether the river is navigable or not
+'     <n_water_width> in this variable the routine will save the width in KM of the body of water to be crossed
+'     <b_put_to_water_in_start_area_possible> in this variable the routine will save
+'                                             whether land units can put to water in the start area
+'     <b_land_in_target_area_possible> in this variable the routine will save
+'                                      whether water units can land in the target area
+'
+' out: returns a number that represents what has to be crossed (see constants","mstd_global_constants)
+'
+' purpose: give information for travelers to describe what must be done to cross from one land area into
+'          an neighboring land area
+'
+' history: 05.08.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Edge_Crossing(gob_start_area As Game_Object, i_direction As Integer, Optional ByRef b_river_is_navigable As Boolean, Optional ByRef n_water_width As Single, Optional ByRef b_put_to_water_in_start_area_possible As Boolean, Optional ByRef b_land_in_target_area_possible As Boolean) As Integer
+On Local Error GoTo Edge_Crossing_Err
+
+Dim rs_start_area As DAO.Recordset
+Dim rs_target_area As DAO.Recordset
+Dim rs_map As DAO.Recordset
+Dim rs_habitation As DAO.Recordset
+Dim s_sql As String
+Dim gob_target_area As Game_Object
+Dim i_start_area_river As Integer
+Dim i_target_area_river As Integer
+Dim b_off_edge_of_map As Boolean
+Dim i_opposite_direction As Integer
+Dim b_ferry_exists As Boolean
+Dim b_bridge_exists As Boolean
+Dim d_passage_toll As Double
+  
+  Edge_Crossing = gci_EDGE_ERROR 'default value
+  
+  '-- check starting area --
+  Set rs_start_area = Sim_DB.OpenRecordset("SELECT tkey_area.* FROM tkey_area WHERE [fi_map]=" & gob_start_area.id & " AND [id_x_coord]=" & gob_start_area.id2 & " AND [id_y_coord]=" & gob_start_area.id3 & ";", dbOpenSnapshot)
+  If rs_start_area.EOF Then
+    Simulation_Warning "Unknown area " & gob_start_area.id & "/" & gob_start_area.id2 & "/" & gob_start_area.id3 & " given", "mstd_terrain_and_area: Edge_Crossing"
+    rs_start_area.Close
+    Exit Function
+  ElseIf Not Is_Land_Terrain(rs_start_area!fi_terrain_type) Then
+    Simulation_Warning "Area " & gob_start_area.id & "/" & gob_start_area.id2 & "/" & gob_start_area.id3 & " is not land given", "mstd_terrain_and_area: Edge_Crossing"
+    rs_start_area.Close
+    Exit Function
+  End If
+   
+  '-- get coordinates of target area --
+  gob_target_area = Adjacent_Area(gob_start_area, i_direction)
+  
+  '-- check if map exists --
+  s_sql = "SELECT tkey_map.* FROM tkey_map WHERE tkey_map.id_map=" & gob_start_area.id & ";"
+  Set rs_map = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If rs_map.EOF Then
+    Simulation_Warning "Unknown map #" & gob_start_area.id & " given", "mstd_terrain_and_area: Edge_Crossing"
+    rs_map.Close
+    rs_start_area.Close
+    Exit Function
+  End If
+  
+  '-- check if area is on map --
+  If Not Area_Exists(gob_target_area, b_off_edge_of_map, False) Then
+    If b_off_edge_of_map Then
+      Simulation_Warning "Neighbor area " & gob_target_area.id & "/" & gob_target_area.id2 & "/" & gob_target_area.id3 & " off edge of map", "mstd_terrain_and_area: Edge_Crossing"
+    Else
+      Simulation_Warning "Unknown target area " & gob_target_area.id & "/" & gob_target_area.id2 & "/" & gob_target_area.id3 & " given", "mstd_terrain_and_area: Edge_Crossing"
+    End If
+    rs_map.Close
+    rs_start_area.Close
+    Exit Function
+  End If
+  
+  '-- check if target area exists --
+  Set rs_target_area = Sim_DB.OpenRecordset("SELECT tkey_area.* FROM tkey_area WHERE [fi_map]=" & gob_target_area.id & " AND [id_x_coord]=" & gob_target_area.id2 & " AND [id_y_coord]=" & gob_target_area.id3 & ";", dbOpenSnapshot)
+  If rs_target_area.EOF Then
+    Simulation_Warning "Unknown target area " & gob_target_area.id & "/" & gob_target_area.id2 & "/" & gob_target_area.id3 & " given", "mstd_terrain_and_area: Edge_Crossing"
+    GoTo Edge_Crossing_Exit
+  End If
+
+  b_put_to_water_in_start_area_possible = rs_start_area!db_landing_possible
+  b_land_in_target_area_possible = rs_target_area!db_landing_possible
+  
+  '-- check if target area is sea --
+  If Not Is_Land_Terrain(rs_target_area!fi_terrain_type) Then
+    If (rs_start_area!fi_coastal_form And 2 ^ (i_direction - 1)) <> 0 Then
+      Edge_Crossing = gci_EDGE_OPEN_COAST
+      n_water_width = rs_map!dn_area_size
+    Else
+      Edge_Crossing = gci_EDGE_ERROR
+    End If
+    GoTo Edge_Crossing_Exit
+  End If
+  
+  i_opposite_direction = (i_direction - 1 + 4) Mod 8 + 1
+  
+  '-- check if opposing coasts --
+  If (rs_start_area!fi_coastal_form And 2 ^ (i_direction - 1)) <> 0 And (rs_target_area!fi_coastal_form And 2 ^ (i_opposite_direction - 1)) <> 0 Then
+    Edge_Crossing = gci_EDGE_SEA_INLET
+    n_water_width = rs_map!dn_area_size * gcn_RELATIVE_COAST_WIDTH * 2 'times 2 because both areas have a coast
+    GoTo Edge_Crossing_Exit
+  End If
+  
+  i_start_area_river = River_Structure_into_Single_Byte(rs_start_area!dy_river_sides, rs_start_area!dy_river_entries, rs_start_area!dy_river_exits)
+  i_target_area_river = River_Structure_into_Single_Byte(rs_target_area!dy_river_sides, rs_target_area!dy_river_entries, rs_target_area!dy_river_exits)
+  
+  '-- check if no river --
+  If (i_start_area_river And 2 ^ (i_direction - 1)) = 0 And (i_target_area_river And 2 ^ (i_opposite_direction - 1)) = 0 Then
+    Edge_Crossing = gci_EDGE_LAND
+    n_water_width = 0
+    GoTo Edge_Crossing_Exit
+  End If
+  
+  'calculate the width & navigableness of the river --
+  n_water_width = 0
+  b_river_is_navigable = False
+  If (i_start_area_river And 2 ^ (i_direction - 1)) <> 0 Then
+    If rs_start_area!db_river_navigable Then
+      n_water_width = gcn_NAVIGABLE_RIVER_WIDTH
+      b_river_is_navigable = True
+    Else
+      n_water_width = gcn_NON_NAVIGABLE_RIVER_WIDTH
+    End If
+  End If
+  If (i_target_area_river And 2 ^ (i_direction - 1)) <> 0 Then
+    If rs_target_area!db_river_navigable Then
+      n_water_width = n_water_width + gcn_NAVIGABLE_RIVER_WIDTH
+      b_river_is_navigable = True
+    Else
+      n_water_width = n_water_width + gcn_NON_NAVIGABLE_RIVER_WIDTH
+    End If
+  End If
+  
+  '-- check for fords --
+  If ((i_start_area_river And 2 ^ (i_direction - 1)) = 0 Or (rs_start_area!dy_fords And 2 ^ (i_direction - 1)) <> 0) And ((i_target_area_river And 2 ^ (i_opposite_direction - 1)) = 0 Or (rs_target_area!dy_fords And 2 ^ (i_opposite_direction - 1)) <> 0) Then
+    Edge_Crossing = gci_EDGE_RIVER_WITH_FORD
+    GoTo Edge_Crossing_Exit
+  End If
+
+  '-- check for ferry --
+  s_sql = "SELECT tkey_habitation.* FROM tkey_habitation " & _
+          "WHERE (((tkey_habitation.fi_map=" & gob_start_area.id & " AND tkey_habitation.fi_x_coord=" & gob_start_area.id2 & " AND tkey_habitation.fi_y_coord=" & gob_start_area.id3 & ") " & _
+          "OR (tkey_habitation.fi_map=" & gob_target_area.id & " AND tkey_habitation.fi_x_coord=" & gob_target_area.id2 & " AND tkey_habitation.fi_y_coord=" & gob_target_area.id3 & "))) AND tkey_habitation.db_on_river_or_lake<>False;"
+  Set rs_habitation = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  b_ferry_exists = Not rs_habitation.EOF 'true if at least one habitation exists with above conditions
+  rs_habitation.Close
+  
+  If Not b_ferry_exists Then 'check if a road ends on either side
+    If (rs_start_area!dy_roads And 2 ^ (i_direction - 1)) <> 0 Or (rs_target_area!dy_roads And 2 ^ (i_opposite_direction - 1)) <> 0 Then
+      b_ferry_exists = True
+    End If
+  End If
+  
+  If Not b_ferry_exists Then 'if still no ferry exists then there is just river
+    Edge_Crossing = gci_EDGE_JUST_RIVER
+    GoTo Edge_Crossing_Exit
+  ElseIf (CBool(rs_start_area!db_river_navigable) And (i_start_area_river And 2 ^ (i_direction - 1)) <> 0) Or (CBool(rs_target_area!db_river_navigable) And (i_target_area_river And 2 ^ (i_opposite_direction - 1)) <> 0) Then 'if the river is navigable then there are no bridges
+    Edge_Crossing = gci_EDGE_RIVER_WITH_FERRY
+    GoTo Edge_Crossing_Exit
+  End If
+  
+  '-- check for bridge (must have found a ferry) --
+  b_bridge_exists = False 'default value
+  s_sql = "SELECT tkey_habitation.* FROM (tkey_habitation INNER JOIN tkey_urban_pop_group ON tkey_habitation.id_habitation = tkey_urban_pop_group.fi_habitation) INNER JOIN trel_people_x_advancement ON tkey_urban_pop_group.fi_people = trel_people_x_advancement.fi_people " & _
+          "WHERE ((((tkey_habitation.fi_x_coord)=" & gob_start_area.id2 & ") AND ((tkey_habitation.fi_y_coord)=" & gob_start_area.id3 & ") AND ((tkey_habitation.fi_map)=" & gob_start_area.id & ") AND ((trel_people_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & ")) " & _
+          "OR (((tkey_habitation.fi_x_coord)=" & gob_target_area.id2 & ") AND ((tkey_habitation.fi_y_coord)=" & gob_target_area.id3 & ") AND ((tkey_habitation.fi_map)=" & gob_target_area.id & ") AND ((trel_people_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & "))) " & _
+          "AND tkey_habitation.db_on_river_or_lake<>False AND tkey_habitation.cf_inhabitants>=" & cl_HAB_SIZE_FOR_BRIDGES & " AND tkey_habitation.dd_infrastructure>= " & cs_MIN_INFRASTRUCTRUE_FOR_BRIDGES & " AND tkey_habitation.fi_government_type<>" & ci_ANARCHY_GOVERNMENT_TYPE & ";"
+  Set rs_habitation = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  b_bridge_exists = Not rs_habitation.EOF
+  rs_habitation.Close
+  
+  If Not b_bridge_exists Then 'check for local advancements of habitation
+    s_sql = "SELECT tkey_habitation.* FROM tkey_habitation INNER JOIN trel_region_x_advancement ON tkey_habitation.fi_region = trel_region_x_advancement.fi_region " & _
+            "WHERE ((((tkey_habitation.fi_x_coord)=" & gob_start_area.id2 & ") AND ((tkey_habitation.fi_y_coord)=" & gob_start_area.id3 & ") AND ((tkey_habitation.fi_map)=" & gob_start_area.id & ") AND ((trel_region_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & ")) " & _
+            "OR (((tkey_habitation.fi_x_coord)=" & gob_target_area.id2 & ") AND ((tkey_habitation.fi_y_coord)=" & gob_target_area.id3 & ") AND ((tkey_habitation.fi_map)=" & gob_target_area.id & ") AND ((trel_region_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & "))) " & _
+            "AND tkey_habitation.db_on_river_or_lake<>False AND tkey_habitation.cf_inhabitants>=" & cl_HAB_SIZE_FOR_BRIDGES & " AND tkey_habitation.dd_infrastructure>= " & cs_MIN_INFRASTRUCTRUE_FOR_BRIDGES & " AND tkey_habitation.fi_government_type<>" & ci_ANARCHY_GOVERNMENT_TYPE & ";"
+    Set rs_habitation = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    b_bridge_exists = Not rs_habitation.EOF
+    rs_habitation.Close
+  End If
+  
+  If Not b_bridge_exists Then 'check for advancements of estates
+    s_sql = "SELECT trel_people_x_advancement.fi_advancement, tkey_estate.fi_x_coord, tkey_estate.fi_y_coord " & _
+            "FROM (tkey_estate INNER JOIN tkey_rural_pop_group ON tkey_estate.id_estate = tkey_rural_pop_group.fi_estate) INNER JOIN trel_people_x_advancement ON tkey_rural_pop_group.fi_people = trel_people_x_advancement.fi_people "
+    If (rs_start_area!dy_roads And 2 ^ (i_direction - 1)) <> 0 And (rs_target_area!dy_roads And 2 ^ (i_opposite_direction - 1)) = 0 Then
+      s_sql = s_sql & "WHERE (((trel_people_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & ") AND ((tkey_estate.fi_map)=" & gob_start_area.id & ") AND ((tkey_estate.fi_x_coord)=" & gob_start_area.id2 & ") AND ((tkey_estate.fi_y_coord)=" & gob_start_area.id3 & "));"
+    ElseIf (rs_start_area!dy_roads And 2 ^ (i_direction - 1)) = 0 And (rs_target_area!dy_roads And 2 ^ (i_opposite_direction - 1)) <> 0 Then
+      s_sql = s_sql & "WHERE (((trel_people_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & ") AND ((tkey_estate.fi_map)=" & gob_target_area.id & ") AND ((tkey_estate.fi_x_coord)=" & gob_target_area.id2 & ") AND ((tkey_estate.fi_y_coord)=" & gob_target_area.id3 & "));"
+    ElseIf (rs_start_area!dy_roads And 2 ^ (i_direction - 1)) <> 0 And (rs_target_area!dy_roads And 2 ^ (i_opposite_direction - 1)) <> 0 Then
+      s_sql = s_sql & "WHERE (((trel_people_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & ") AND ((tkey_estate.fi_map)=" & gob_start_area.id & ") AND ((tkey_estate.fi_x_coord)=" & gob_start_area.id2 & ") AND ((tkey_estate.fi_y_coord)=" & gob_start_area.id3 & ")) OR (((trel_people_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & ") AND ((tkey_estate.fi_map)=" & gob_target_area.id & ") AND ((tkey_estate.fi_x_coord)=" & gob_target_area.id2 & ") AND ((tkey_estate.fi_y_coord)=" & gob_target_area.id3 & "));"
+    Else
+      s_sql = ""
+    End If
+    If s_sql <> "" Then
+      Set rs_habitation = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+      b_bridge_exists = Not rs_habitation.EOF
+      rs_habitation.Close
+    End If
+  End If
+  
+  If Not b_bridge_exists Then 'check for regional advancements
+    s_sql = "SELECT trel_region_x_advancement.fi_advancement FROM tkey_area INNER JOIN trel_region_x_advancement ON tkey_area.fi_region = trel_region_x_advancement.fi_region "
+    If (rs_start_area!dy_roads And 2 ^ (i_direction - 1)) <> 0 And (rs_target_area!dy_roads And 2 ^ (i_opposite_direction - 1)) = 0 Then
+      s_sql = s_sql & "WHERE (((tkey_area.fi_map)=" & gob_start_area.id & ") AND ((tkey_area.id_x_coord)=" & gob_start_area.id2 & ") AND ((tkey_area.id_y_coord)=" & gob_start_area.id3 & ") AND ((trel_region_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & "));"
+    ElseIf (rs_start_area!dy_roads And 2 ^ (i_direction - 1)) = 0 And (rs_target_area!dy_roads And 2 ^ (i_opposite_direction - 1)) <> 0 Then
+      s_sql = s_sql & "WHERE (((tkey_area.fi_map)=" & gob_target_area.id & ") AND ((tkey_area.id_x_coord)=4) AND ((tkey_area.id_y_coord)=" & gob_target_area.id2 & ") AND ((trel_region_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & "));"
+    ElseIf (rs_start_area!dy_roads And 2 ^ (i_direction - 1)) <> 0 And (rs_target_area!dy_roads And 2 ^ (i_opposite_direction - 1)) <> 0 Then
+      s_sql = s_sql & "WHERE (((tkey_area.fi_map)=" & gob_start_area.id & ") AND ((tkey_area.id_x_coord)=" & gob_start_area.id2 & ") AND ((tkey_area.id_y_coord)=" & gob_start_area.id3 & ") AND ((trel_region_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & ")) OR (((tkey_area.fi_map)=" & gob_target_area.id & ") AND ((tkey_area.id_x_coord)=4) AND ((tkey_area.id_y_coord)=" & gob_target_area.id2 & ") AND ((trel_region_x_advancement.fi_advancement)=" & ci_BRIDGE_BUILDING_ADVANCEMENT & "));"
+    Else
+      s_sql = ""
+    End If
+    If s_sql <> "" Then
+      Set rs_habitation = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+      b_bridge_exists = Not rs_habitation.EOF
+      rs_habitation.Close
+    End If
+  End If
+  
+  If b_bridge_exists Then
+    Edge_Crossing = gci_EDGE_RIVER_WITH_BRIDGE
+  ElseIf b_ferry_exists Then
+    Edge_Crossing = gci_EDGE_RIVER_WITH_FERRY
+  End If
+  
+Edge_Crossing_Exit:
+  Set rs_target_area = Nothing
+  Set rs_map = Nothing
+  Set rs_start_area = Nothing
+  Exit Function
+  
+Edge_Crossing_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Edge_Crossing", , , err.Number
+  GoTo Edge_Crossing_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Connected_Water_Edge>
+'
+' in: <i_starting_point> the starting point along the edge as one of the usual 1-8 corners & side centers
+'                        from which the travelers will start moving
+'                        note: if a Subarea_Location-variable is given then convert it using Neighbor_Direction_of_SAL()
+'     <i_destination_point> the destination point (see starting point)
+'     <y_coastal_form> the coastal form of this area as stored in the record of tkey_area
+'     <y_river_form> the river form of this area as returned by the function River_Structure_into_Single_Byte()
+'     <b_clockwise> if TRUE, then movement will be attempted clockwise, otherwise counterclockwise
+'                   to make sure both possibilities have been covered this function should be called TWICE
+'     <i_half_edge_steps_made> optional, this ByRef variable will store the number of half-edges that need to be
+'                              traversed to reach the destination point
+'                              this variable must be SET TO 0 when the function is originally called
+'
+' out: TRUE if there is a uninterrupted water connection, FALSE otherwise
+'
+' purpose: figure out whether aquatic travelers can move along the edge of an area to reach a certain point
+'          inside an area and calculate the distance traversed
+'
+' history: 02.08.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Connected_Water_Edge(i_starting_point As Integer, i_destination_point As Integer, y_coastal_form As Byte, y_river_form As Byte, b_clockwise As Boolean, Optional ByRef i_half_edge_steps_made As Integer = 0) As Boolean
+On Local Error GoTo Connected_Water_Edge_Err
+
+Dim i_next_point As Integer
+Dim y_water_form As Byte
+
+  y_water_form = (y_coastal_form Or y_river_form)
+  If (i_starting_point < 1 Or i_starting_point > 8) Or (i_destination_point < 1 Or i_destination_point > 8) Then
+    Simulation_Warning "Incorrect subarea points given", "mstd_movement: Connected_Water_Edge"
+    Connected_Water_Edge = False
+  ElseIf ((2 ^ (i_starting_point - 1)) And y_water_form) = 0 Then  'starting point not in water
+    Connected_Water_Edge = False
+  ElseIf ((2 ^ (i_destination_point - 1)) And y_water_form) = 0 Then  'destination point not in water
+    Connected_Water_Edge = False
+  ElseIf i_starting_point = i_destination_point Then
+    Connected_Water_Edge = True 'starting point and destination were the same
+  Else
+    If b_clockwise Then
+      i_next_point = ((i_starting_point - 1) + 1) Mod 8 + 1
+    Else
+      i_next_point = ((i_starting_point - 1) - 1)
+      If i_next_point < 0 Then i_next_point = i_next_point + 8
+      i_next_point = i_next_point Mod 8 + 1
+    End If
+    
+    If ((2 ^ (i_next_point - 1)) And y_water_form) = 0 Then
+      Connected_Water_Edge = False 'destination not found
+    ElseIf i_next_point = i_destination_point Then
+      i_half_edge_steps_made = i_half_edge_steps_made + 1
+      Connected_Water_Edge = True 'destination found
+    Else
+      '-- recursive step --
+      i_half_edge_steps_made = i_half_edge_steps_made + 1
+      Connected_Water_Edge = Connected_Water_Edge(i_next_point, i_destination_point, y_coastal_form, y_river_form, b_clockwise, i_half_edge_steps_made)
+    End If
+  End If
+
+Connected_Water_Edge_Exit:
+  Exit Function
+  
+Connected_Water_Edge_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Connected_Water_Edge", , , err.Number
+  GoTo Connected_Water_Edge_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <River_Structure_into_Single_Byte>
+'
+' in: <y_river_sides> the river sides byte in the record of tkey_area
+'     <y_river_entries> the river entries byte in the record of tkey_area
+'     <y_river_exits> the river exits byte in the record of tkey_area
+'
+' out: the river form as a single byte, a bit is allocated to each of the 8 directions out of an area
+'
+' purpose: transform the 3-byte river information stored in a record of tkey_area into a single byte,
+'          to be interpreted in the same fashion as the coastal-form byte
+'
+' history: 02.08.1997 Channing - created
+'
+'*****************************************************************************
+Public Function River_Structure_into_Single_Byte(y_river_sides As Byte, y_river_entries As Byte, y_river_exits As Byte) As Byte
+On Local Error GoTo River_Structure_into_Single_Byte_Err
+
+Dim i As Integer
+
+  River_Structure_into_Single_Byte = 0
+  For i = 0 To 3
+    If (2 ^ i And y_river_sides) <> 0 Then
+      Select Case i
+        Case 0: River_Structure_into_Single_Byte = River_Structure_into_Single_Byte Or 2 ^ 0 Or 2 ^ 1 Or 2 ^ 7
+        Case 1: River_Structure_into_Single_Byte = River_Structure_into_Single_Byte Or 2 ^ 1 Or 2 ^ 2 Or 2 ^ 3
+        Case 2: River_Structure_into_Single_Byte = River_Structure_into_Single_Byte Or 2 ^ 3 Or 2 ^ 4 Or 2 ^ 5
+        Case 3: River_Structure_into_Single_Byte = River_Structure_into_Single_Byte Or 2 ^ 5 Or 2 ^ 6 Or 2 ^ 7
+      End Select
+    End If
+  Next
+
+  For i = 0 To 7
+    If (2 ^ i And y_river_entries) <> 0 Or (2 ^ i And y_river_exits) <> 0 Then
+      Select Case i
+        Case 0, 1: River_Structure_into_Single_Byte = River_Structure_into_Single_Byte Or 2 ^ 1
+        Case 2, 3: River_Structure_into_Single_Byte = River_Structure_into_Single_Byte Or 2 ^ 3
+        Case 4, 5: River_Structure_into_Single_Byte = River_Structure_into_Single_Byte Or 2 ^ 5
+        Case 6, 7: River_Structure_into_Single_Byte = River_Structure_into_Single_Byte Or 2 ^ 7
+      End Select
+    End If
+  Next
+  
+River_Structure_into_Single_Byte_Exit:
+  Exit Function
+  
+River_Structure_into_Single_Byte_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: River_Structure_into_Single_Byte", , , err.Number
+  GoTo River_Structure_into_Single_Byte_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Current_Temperature>
+'
+' in: <gob_area> the area being examined for temperature
+'     <v_module_date> optionally, the module date can be explicitly given,
+'                     if missing the current value in gi_Module_Season will be used
+'
+' out: the temperature level (see tfix_temperature) that is currently prevailent in this area
+'
+' purpose: get a current, average temperature as determined by the season and climate zone
+'          short-term variations due to weather are not taken into consideration
+'
+' history: 02.08.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Current_Temperature(gob_area As Game_Object, Optional ByVal v_module_date As Variant) As Integer
+On Local Error GoTo Current_Temperature_Err
+
+Dim i_climate_zone As Integer
+Dim i_season As Integer
+
+  If IsMissing(v_module_date) Then
+    If gi_Module_Season > 0 Then
+      i_season = gi_Module_Season
+    Else
+      i_season = Get_Season(Current_Date)
+    End If
+  Else
+    i_season = Get_Season(CLng(v_module_date))
+  End If
+  
+  If gob_area.type <> gci_AREA Then
+    Simulation_Warning "Game object is not an area", "mstd_terrain_and_area: Current_Temperature"
+    Exit Function
+  ElseIf gob_area.id = 0 Then
+    Simulation_Warning "Invalid map #0 given", "mstd_terrain_and_area: Current_Temperature"
+    Exit Function
+  End If
+  
+  If i_season = 0 Then
+    Simulation_Warning "Invalid season #0 found out", "mstd_terrain_and_area: Current_Temperature"
+    Exit Function
+  End If
+  
+  i_climate_zone = QDLookup("fi_climate_zone", "tkey_area", "[fi_map]=" & gob_area.id & " AND [id_x_coord]=" & gob_area.id2 & " AND [id_y_coord]=" & gob_area.id3)
+  If i_climate_zone = 0 Then
+    Simulation_Warning "Invalid climate zone #0 found out", "mstd_terrain_and_area: Current_Temperature"
+  End If
+  
+  Current_Temperature = QDLookup("fi_temperature", "trel_climate_zone_x_season", "[fi_climate_zone]=" & i_climate_zone & " AND [fi_season]=" & i_season)
+
+Current_Temperature_Exit:
+  Exit Function
+  
+Current_Temperature_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Current_Temperature", , , err.Number
+  GoTo Current_Temperature_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Get_Neighbor_Coords>
+'
+' in: <i_direction> the step direction which determines which of the adjacent areas is targeted
+'     <l_x_coord> the x-coordinate to be recalculated, the x-value of the adjacent area is also stored here
+'     <l_x_coord> the y-coordinate to be recalculated, the y-value of the adjacent area is also stored here
+'
+' out: (all calculated values are stored in byref variables)
+'
+' purpose: calculate the coordinates of neighboring areas
+'
+' history: 02.08.1997 Channing - created
+'
+'*****************************************************************************
+Public Sub Get_Neighbor_Coords(i_direction As Integer, ByRef l_x_coord As Long, ByRef l_y_coord As Long)
+On Local Error GoTo Get_Neighbor_Coords_Err
+
+  Select Case i_direction
+  Case 1
+    l_y_coord = l_y_coord - 1
+  Case 2
+    l_x_coord = l_x_coord + 1
+    l_y_coord = l_y_coord - 1
+  Case 3
+    l_x_coord = l_x_coord + 1
+  Case 4
+    l_x_coord = l_x_coord + 1
+    l_y_coord = l_y_coord + 1
+  Case 5
+    l_y_coord = l_y_coord + 1
+  Case 6
+    l_x_coord = l_x_coord - 1
+    l_y_coord = l_y_coord + 1
+  Case 7
+    l_x_coord = l_x_coord - 1
+  Case 8
+    l_x_coord = l_x_coord - 1
+    l_y_coord = l_y_coord - 1
+  Case Else
+    Simulation_Warning "Invalid direction #" & i_direction & " given", "mstd_terrain_and_area: Get_Neighbor_Coords"
+  End Select
+
+Get_Neighbor_Coords_Exit:
+  Exit Sub
+  
+Get_Neighbor_Coords_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Get_Neighbor_Coords", , , err.Number
+  GoTo Get_Neighbor_Coords_Exit
+
+End Sub
+
+Public Function Is_Same_Area(gob_area1 As Game_Object, gob_area2 As Game_Object) As Boolean
+
+  If (gob_area1.type <> gci_AREA Or gob_area2.type <> gci_AREA) Then
+    Is_Same_Area = False
+  Else
+    Is_Same_Area = (gob_area1.id = gob_area2.id And gob_area1.id2 = gob_area2.id2 And gob_area1.id3 = gob_area2.id3)
+  End If
+
+End Function
+
+Public Function Is_Same_Subarea_Location(sal1 As Subarea_Location, sal2 As Subarea_Location, Optional d_tolerable_distance As Double = gcd_NEGLIGIBLE_TRAVERSE_POINT_DISTANCE) As Boolean
+
+  If sal1.half_axis < 1 Or sal1.half_axis > 8 Then
+    Simulation_Warning "Invalid half axis #" & sal1.half_axis & " given", "mstd_terrain_and_area: Is_Same_Subarea_Location"
+    Exit Function
+  ElseIf sal2.half_axis < 1 Or sal2.half_axis > 8 Then
+    Simulation_Warning "Invalid half axis #" & sal1.half_axis & " given", "mstd_terrain_and_area: Is_Same_Subarea_Location"
+    Exit Function
+  ElseIf sal1.traverse_point < 0 Or sal1.traverse_point > 1 Then
+    Simulation_Warning "Invalid traverse point #" & sal1.traverse_point & " given", "mstd_terrain_and_area: Is_Same_Subarea_Location"
+    Exit Function
+  ElseIf sal2.traverse_point < 0 Or sal2.traverse_point > 1 Then
+    Simulation_Warning "Invalid traverse point #" & sal2.traverse_point & " given", "mstd_terrain_and_area: Is_Same_Subarea_Location"
+    Exit Function
+  End If
+  
+  If Not sal1.on_edge And Not sal2.on_edge Then 'both not on edge
+    If sal1.traverse_point <= d_tolerable_distance And sal2.traverse_point <= d_tolerable_distance Then
+      Is_Same_Subarea_Location = True
+    ElseIf sal1.half_axis = sal2.half_axis And Abs(sal1.traverse_point - sal2.traverse_point) <= d_tolerable_distance Then
+      Is_Same_Subarea_Location = True
+    Else
+      Is_Same_Subarea_Location = False
+    End If
+  ElseIf sal1.on_edge And sal2.on_edge Then 'both on edge
+    If sal1.half_axis = sal2.half_axis And Abs(sal1.traverse_point - sal2.traverse_point) <= d_tolerable_distance Then
+      Is_Same_Subarea_Location = True
+    ElseIf (sal1.half_axis Mod 8) + 1 = sal2.half_axis And sal1.traverse_point <= d_tolerable_distance And 1 - sal2.traverse_point <= d_tolerable_distance Then 'adjacent edge portions
+      Is_Same_Subarea_Location = True
+    ElseIf (sal2.half_axis Mod 8) + 1 = sal1.half_axis And sal2.traverse_point <= d_tolerable_distance And 1 - sal1.traverse_point <= d_tolerable_distance Then  'adjacent edge portions
+      Is_Same_Subarea_Location = True
+    Else
+      Is_Same_Subarea_Location = False
+    End If
+  ElseIf sal1.on_edge And Not sal2.on_edge Then 'sal1 on edge, sal2 not
+    If sal1.half_axis = sal2.half_axis And 1 - sal1.traverse_point <= d_tolerable_distance And 1 - sal2.traverse_point <= d_tolerable_distance Then
+      Is_Same_Subarea_Location = True
+    ElseIf (sal1.half_axis Mod 8) + 1 = sal2.half_axis And sal1.traverse_point <= d_tolerable_distance And 1 - sal2.traverse_point <= d_tolerable_distance Then
+      Is_Same_Subarea_Location = True
+    Else
+      Is_Same_Subarea_Location = False
+    End If
+  ElseIf sal2.on_edge And Not sal1.on_edge Then 'sal2 on edge, sal1 not
+    If sal2.half_axis = sal1.half_axis And 1 - sal2.traverse_point <= d_tolerable_distance And 1 - sal1.traverse_point <= d_tolerable_distance Then
+      Is_Same_Subarea_Location = True
+    ElseIf (sal2.half_axis Mod 8) + 1 = sal1.half_axis And sal2.traverse_point <= d_tolerable_distance And 1 - sal1.traverse_point <= d_tolerable_distance Then
+      Is_Same_Subarea_Location = True
+    Else
+      Is_Same_Subarea_Location = False
+    End If
+  End If
+End Function
+
+'*****************************************************************************
+' name: <Subarea_Location_In>
+'
+' in: <gob_target>              the game object whose subarea location is being searched
+'
+'     the following are optional:
+'     <b_use_character_soul>    set to FALSE if a character's body location is needed
+'     <i_area_terrain>          if known give the terrain of the surrounding area to increase performance
+'     <b_bypass_location_check> set this to TRUE if it is already known that game object is directly inside an area
+'
+' out: the subarea location of the game object
+'
+' purpose: calculate the coordinates of neighboring areas
+'
+' history: ??.??.1997 Channing - created
+'          03.06.1998 Channing - finished
+'
+'*****************************************************************************
+Public Function Subarea_Location_In(gob_target As Game_Object, Optional b_use_character_soul As Boolean = True, Optional ByVal i_area_terrain As Integer = 0, Optional b_bypass_location_check As Boolean = False) As Subarea_Location
+
+Dim rs As DAO.Recordset
+Dim gob_location As Game_Object
+
+  If Not Is_Proper_Game_Object(gob_target) Then
+    Simulation_Warning "Improper game object given", "mstd_terrain_and_area: Subarea_Location_In"
+    Exit Function
+  End If
+  
+  Subarea_Location_In.on_edge = False 'default value
+  
+  Select Case gob_target.type
+  Case gci_CHARACTER
+    If Not b_bypass_location_check Then
+      gob_location = Location_Of(gob_target)
+      If gob_location.type <> gci_AREA Then
+        Subarea_Location_In = Subarea_Location_In(gob_location)
+        Exit Function
+      End If
+    End If
+    Set rs = Sim_DB.OpenRecordset("SELECT db_is_fleet, db_separated_soul, dy_soul_half_axis, dd_soul_traverse_point, dy_half_axis, dd_traverse_point FROM tkey_character WHERE ((tkey_character.id_character)=" & gob_target.id & ");", dbOpenSnapshot)
+    If rs.EOF Then
+      Simulation_Warning "Unknown character #" & gob_target.id & " given", "mstd_terrain_and_area: Subarea_Location_In"
+    Else
+      If b_use_character_soul And rs!db_separated_soul Then
+        Subarea_Location_In.half_axis = rs!dy_soul_half_axis
+        Subarea_Location_In.traverse_point = rs!dd_soul_traverse_point
+      Else
+        Subarea_Location_In.half_axis = rs!dy_half_axis
+        Subarea_Location_In.traverse_point = rs!dd_traverse_point
+      End If
+      If rs!db_is_fleet Then
+        If i_area_terrain <= 0 Then i_area_terrain = Terrain_Of(Coords_Of(gob_target))
+        If Not Is_Water_Terrain(i_area_terrain) Then Subarea_Location_In.on_edge = True
+      End If
+    End If
+    rs.Close
+  
+  Case gci_GROUP
+    If Not b_bypass_location_check Then
+      gob_location = Location_Of(gob_target)
+      If gob_location.type <> gci_AREA Then
+        Subarea_Location_In = Subarea_Location_In(gob_location)
+        Exit Function
+      End If
+    End If
+    Set rs = Sim_DB.OpenRecordset("SELECT db_is_fleet, dy_half_axis, dd_traverse_point FROM tkey_group WHERE ((tkey_group.id_group)=" & gob_target.id & ");", dbOpenSnapshot)
+    If rs.EOF Then
+      Simulation_Warning "Unknown group #" & gob_target.id & " given", "mstd_terrain_and_area: Subarea_Location_In"
+    Else
+      Subarea_Location_In.half_axis = rs!dy_half_axis
+      Subarea_Location_In.traverse_point = rs!dd_traverse_point
+      If rs!db_is_fleet Then
+        If i_area_terrain <= 0 Then i_area_terrain = Terrain_Of(Coords_Of(gob_target))
+        If Not Is_Water_Terrain(i_area_terrain) Then Subarea_Location_In.on_edge = True
+      End If
+    End If
+    rs.Close
+    
+  Case Else
+    '-- currently not planning to place habitations/buildings/etc. anywhere else than the middle --
+    Subarea_Location_In = Subarea_Center
+    
+  End Select
+  
+End Function
+
+Public Function Cvt_Subarea_Location(ByVal i_half_axis As Integer, ByVal d_traverse_point As Double, b_on_edge As Boolean) As Subarea_Location
+
+  If i_half_axis < 1 Or i_half_axis > 8 Then
+    Simulation_Warning "Invalid half axis #" & i_half_axis & " given", "mstd_terrain_and_area: Cvt_Subarea_Location"
+    i_half_axis = 1 'set default value in case of error
+  ElseIf d_traverse_point < 0 Or d_traverse_point > 1 Then
+    Simulation_Warning "Invalid traverse point #" & d_traverse_point & " given", "mstd_terrain_and_area: Cvt_Subarea_Location"
+    d_traverse_point = 0 'set default value in case of error
+  End If
+
+  Cvt_Subarea_Location.half_axis = i_half_axis
+  Cvt_Subarea_Location.traverse_point = d_traverse_point
+  Cvt_Subarea_Location.on_edge = b_on_edge
+  
+End Function
+
+Public Function Subarea_Center() As Subarea_Location
+    Subarea_Center.half_axis = 1
+    Subarea_Center.traverse_point = 0
+    Subarea_Center.on_edge = False
+End Function
+
+Public Function Subarea_Edge(i_direction As Integer, Optional b_on_edge As Boolean = False) As Subarea_Location
+    Subarea_Edge.half_axis = i_direction
+    Subarea_Edge.traverse_point = 1
+    Subarea_Edge.on_edge = b_on_edge
+End Function
+
+'*****************************************************************************
+' name: <Area_Exists>
+'
+' in: <gob_area>      the area whose existance is being tested
+'
+'     the following parameters are optional:
+'     <b_edge_of_map> this ByRef variable hands over TRUE if the area does not exist
+'                     because it is over the edge of the map
+'     <b_check_area_record> if TRUE, then a check will be made if the record exists,
+'                           otherwise only a map boundary check will be made
+'
+' out: TRUE if an adjacent exists in the given direction
+'      FALSE if not
+'
+' purpose: used to determine if movement can proceed into a target area
+'
+' history: 25.03.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Area_Exists(gob_area As Game_Object, Optional ByRef b_edge_of_map As Boolean, Optional b_check_area_record As Boolean = True) As Boolean
+On Local Error GoTo Area_Exists_Err
+
+Dim rs As DAO.Recordset
+  
+  Area_Exists = False 'default value
+  b_edge_of_map = False
+  
+  If gob_area.type <> gci_AREA Then
+    Simulation_Warning "Game object given is not an area", "mstd_terrain_and_area: Area_Exists"
+    Area_Exists = False
+    Exit Function
+  ElseIf gob_area.id <= gci_NO_GAME_OBJECT Then
+    Simulation_Warning "Invalid map id #" & gob_area.id & " given", "mstd_terrain_and_area: Area_Exists"
+    Area_Exists = False
+    Exit Function
+  End If
+  
+
+  Set rs = Sim_DB.OpenRecordset("SELECT dl_min_x, dl_max_x, dl_min_y, dl_max_y FROM tkey_map WHERE tkey_map.id_map=" & gob_area.id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Unknown map id #" & gob_area.id & " given", "mstd_terrain_and_area: Area_Exists"
+    Area_Exists = False
+    Exit Function
+  End If
+  
+  '-- check if area is within map boundaries --
+  If gob_area.id2 < rs!dl_min_x Or gob_area.id2 > rs!dl_max_x Or gob_area.id3 < rs!dl_min_y Or gob_area.id3 > rs!dl_max_y Then
+    rs.Close
+    Area_Exists = False
+    b_edge_of_map = True
+    Exit Function
+  End If
+  
+  '-- check if record of area exists --
+  If b_check_area_record Then
+    If IsNull(QDLookup("fi_map", "tkey_area", "[fi_map]=" & gob_area.id & " And [id_x_coord]=" & gob_area.id2 & " And [id_y_coord]=" & gob_area.id3)) Then
+      Area_Exists = False
+    Else
+      Area_Exists = True
+    End If
+  Else
+    Area_Exists = True 'assume existance although no check was made
+  End If
+  rs.Close
+  
+Area_Exists_Exit:
+  Exit Function
+  
+Area_Exists_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Area_Exists", , , err.Number
+  GoTo Area_Exists_Exit
+  
+End Function
+
+Public Function Adjacent_Area(gob_area As Game_Object, i_direction As Integer) As Game_Object
+On Local Error GoTo Adjacent_Area_Err
+  
+  If gob_area.type <> gci_AREA Then
+    Simulation_Warning "Game object given is not an area", "mstd_terrain_and_area: Adjacent_Area"
+    Adjacent_Area.type = gci_NO_GAME_OBJECT
+    Exit Function
+  ElseIf gob_area.id <= gci_NO_GAME_OBJECT Then
+    Simulation_Warning "Invalid map id #" & gob_area.id & " given", "mstd_terrain_and_area: Adjacent_Area"
+    Adjacent_Area.type = gci_NO_GAME_OBJECT
+    Exit Function
+  End If
+
+  '-- get coordinates of adjacent area --
+  Adjacent_Area = gob_area
+  Get_Neighbor_Coords i_direction, Adjacent_Area.id2, Adjacent_Area.id3
+
+Adjacent_Area_Exit:
+  Exit Function
+  
+Adjacent_Area_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Adjacent_Area", , , err.Number
+  GoTo Adjacent_Area_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <New_Current_Weather>
+'
+' in: <d_rnd> a random number between 0 and 1
+'     <n_average_weather> the average weather of an area (between 0 and 1)
+'
+' out: a new current weather for this area
+'
+' purpose: generate a random number between 0 and 1 with an average value at n_average_weather
+'
+' history: 22.10.1997 Channing - created
+'
+'*****************************************************************************
+Public Function New_Current_Weather(d_rnd As Double, n_average_weather As Single) As Single
+
+  New_Current_Weather = d_rnd ^ (1 / n_average_weather - 1)
+  
+End Function
+
+Public Function Edge_Terrain_Type(gob_area As Game_Object, i_direction As Integer, Optional i_search_radius As Integer = ci_EDGE_TERRAIN_STANDARD_SEARCH_RADIUS, Optional ByRef b_adjacent_water_found As Boolean) As Integer
+On Local Error GoTo Edge_Terrain_Type_Err
+
+Dim rs As DAO.Recordset
+Dim i_coasts As Integer
+Dim i_loop As Integer
+
+  If gob_area.type <> gci_AREA Then
+    Simulation_Warning "Illegal game object type of " & Gobject_Type_Name(gob_area.type) & " given", "mstd_terrain_and_area: Edge_Terrain_Type"
+    Exit Function
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_terrain_type, fi_coastal_form FROM tkey_area WHERE (tkey_area.fi_map)=" & gob_area.id & " AND (tkey_area.id_x_coord)=" & gob_area.id2 & " AND (tkey_area.id_y_coord)=" & gob_area.id3 & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Unknown area (" & gob_area.id & "/" & gob_area.id2 & "/" & gob_area.id3 & ") found", "mstd_terrain_and_area: Edge_Terrain_Type"
+    Edge_Terrain_Type = 0
+    Exit Function
+  End If
+  
+  Edge_Terrain_Type = rs!fi_terrain_type 'default value
+  
+  If Is_Water_Terrain(Edge_Terrain_Type) Then 'finished if already inside a water area
+    b_adjacent_water_found = True
+    Exit Function
+  Else
+    b_adjacent_water_found = False
+  End If
+  
+  i_coasts = rs!fi_coastal_form
+  rs.Close 'close recordset before any recursive calls are made
+  
+  If (i_coasts And 2 ^ ((i_direction - 1) Mod 8)) <> 0 Then
+    For i_loop = 0 To 7
+      If (i_coasts And 2 ^ ((i_direction + i_loop - 1) Mod 8)) <> 0 Then 'if there is any coast at all in that direction (clockwise search)
+        If Connected_Water_Edge(i_direction, (i_direction + i_loop - 1) Mod 8 + 1, CByte(i_coasts), 0, True) Then 'and if it is connected to the point of origin
+          If i_search_radius <= 1 Then
+            Edge_Terrain_Type = Terrain_Of(Adjacent_Area(gob_area, (i_direction + i_loop - 1) Mod 8 + 1)) 'then use the terrain type of the adjacent area
+            If Is_Water_Terrain(Edge_Terrain_Type) Then b_adjacent_water_found = True
+          Else 'i_search_radius > 1
+            Edge_Terrain_Type = Edge_Terrain_Type(Adjacent_Area(gob_area, (i_direction + i_loop - 1) Mod 8 + 1), (i_direction + i_loop + 4 - 1) Mod 8 + 1, i_search_radius - 1, b_adjacent_water_found)
+          End If
+          If b_adjacent_water_found Then Exit For
+        ElseIf Connected_Water_Edge(i_direction, (i_direction + i_loop - 1) Mod 8 + 1, CByte(i_coasts), 0, False) Then 'counterclockwise search
+          If i_search_radius <= 1 Then
+            Edge_Terrain_Type = Terrain_Of(Adjacent_Area(gob_area, (i_direction + i_loop - 1) Mod 8 + 1)) 'then use the terrain type of the adjacent area
+            If Is_Water_Terrain(Edge_Terrain_Type) Then b_adjacent_water_found = True
+          Else 'i_search_radius > 1
+            Edge_Terrain_Type = Edge_Terrain_Type(Adjacent_Area(gob_area, (i_direction + i_loop - 1) Mod 8 + 1), (i_direction + i_loop + 4 - 1) Mod 8 + 1, i_search_radius - 1, b_adjacent_water_found)
+          End If
+          If b_adjacent_water_found Then Exit For
+        End If
+      End If
+    Next
+    If Not b_adjacent_water_found Then
+      Edge_Terrain_Type = ci_EDGE_TERRAIN_DEFAULT_TYPE
+    End If
+    
+  Else 'use terrain type of area itself (=default value from above), even if it is not water
+  End If
+
+Edge_Terrain_Type_Exit:
+  Exit Function
+  
+Edge_Terrain_Type_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Edge_Terrain_Type", , , err.Number
+  GoTo Edge_Terrain_Type_Exit
+End Function
+
+Public Function Terrain_Of(gob_area As Game_Object) As Integer
+
+  Terrain_Of = Null_to_Zero(QDLookup("fi_terrain_type", "tkey_area", "[fi_map]=" & gob_area.id & " AND [id_x_coord]=" & gob_area.id2 & " AND [id_y_coord]=" & gob_area.id3))
+
+End Function
+
+Private Function Coastal_Form_Of(gob_area As Game_Object) As Integer
+
+  Coastal_Form_Of = Null_to_Zero(QDLookup("fi_coastal_form", "tkey_area", "[fi_map]=" & gob_area.id & " AND [id_x_coord]=" & gob_area.id2 & " AND [id_y_coord]=" & gob_area.id3))
+  
+End Function
+
+Public Function Neighbor_Direction_of_SAL(sal As Subarea_Location) As Integer
+
+  If Not sal.on_edge Then
+    If sal.traverse_point > 0 Then
+      Neighbor_Direction_of_SAL = sal.half_axis 'for subarea locations not on edge the direction is trivial
+    Else
+      Neighbor_Direction_of_SAL = 0 'give no direction for subarea center
+    End If
+    Exit Function
+  End If
+ 
+  If (sal.half_axis Mod 2) = 0 Then 'even-numbered edge
+    If 1 - sal.traverse_point <= gcd_NEGLIGIBLE_TRAVERSE_POINT_DISTANCE Then
+      Neighbor_Direction_of_SAL = sal.half_axis
+    Else
+      Neighbor_Direction_of_SAL = (sal.half_axis Mod 8) + 1
+    End If
+  Else 'odd-numbered edge
+    If sal.traverse_point <= gcd_NEGLIGIBLE_TRAVERSE_POINT_DISTANCE Then
+      Neighbor_Direction_of_SAL = (sal.half_axis Mod 8) + 1
+    Else
+      Neighbor_Direction_of_SAL = sal.half_axis
+    End If
+  End If
+  
+End Function
+
+'length of a half-axis
+Public Function Subarea_Half_Axis_Length(sal As Subarea_Location) As Double
+
+  If Not sal.on_edge Then
+    Subarea_Half_Axis_Length = IIf((sal.half_axis Mod 2) = 0, Sqr(2), 1) * cd_SUBAREA_NONDIAGONAL_HALF_AXIS_LENGTH
+  Else
+    Subarea_Half_Axis_Length = cd_SUBAREA_NONDIAGONAL_HALF_AXIS_LENGTH
+  End If
+
+End Function
+
+'only for 2 points that are already known to be on the same half axis!!!
+Public Function Subarea_Distance(sal1 As Subarea_Location, sal2 As Subarea_Location) As Double
+
+Dim i_node1 As Integer
+Dim i_node2 As Integer
+
+  If Is_Same_Subarea_Location(sal1, sal2) Then
+    Subarea_Distance = 0
+  Else
+    If sal1.half_axis = sal2.half_axis Then
+      Subarea_Distance = Abs(sal1.traverse_point - sal2.traverse_point) * Subarea_Half_Axis_Length(sal1)
+    ElseIf 0 < sal1.traverse_point And sal1.traverse_point < 1 Then
+      If sal2.traverse_point = 0 And Not sal2.on_edge Then
+        Subarea_Distance = sal1.traverse_point * Subarea_Half_Axis_Length(sal1)
+      Else
+        If sal1.on_edge Then
+          If sal2.traverse_point = 1 Then
+            Subarea_Distance = sal1.traverse_point * Subarea_Half_Axis_Length(sal1)
+          Else
+            Subarea_Distance = (1 - sal1.traverse_point) * Subarea_Half_Axis_Length(sal1)
+          End If
+        Else
+          Subarea_Distance = (1 - sal1.traverse_point) * Subarea_Half_Axis_Length(sal1)
+        End If
+      End If
+      
+    ElseIf 0 < sal2.traverse_point And sal2.traverse_point < 1 Then
+      If sal1.traverse_point = 0 And Not sal1.on_edge Then
+        Subarea_Distance = sal2.traverse_point * Subarea_Half_Axis_Length(sal2)
+      Else
+        If sal2.on_edge Then
+          If sal1.traverse_point = 1 Then
+            Subarea_Distance = sal2.traverse_point * Subarea_Half_Axis_Length(sal2)
+          Else
+            Subarea_Distance = (1 - sal2.traverse_point) * Subarea_Half_Axis_Length(sal2)
+          End If
+        Else
+          Subarea_Distance = (1 - sal2.traverse_point) * Subarea_Half_Axis_Length(sal2)
+        End If
+      End If
+      
+    ElseIf sal1.traverse_point = 0 And Not sal1.on_edge Then
+      Subarea_Distance = Subarea_Half_Axis_Length(Cvt_Subarea_Location(Neighbor_Direction_of_SAL(sal2), 1, False))
+    
+    ElseIf sal2.traverse_point = 0 And Not sal2.on_edge Then
+      Subarea_Distance = Subarea_Half_Axis_Length(Cvt_Subarea_Location(Neighbor_Direction_of_SAL(sal1), 1, False))
+      
+    Else
+      Subarea_Distance = cd_SUBAREA_NONDIAGONAL_HALF_AXIS_LENGTH
+    
+    End If
+  End If
+  
+End Function
+
+Public Function Subarea_Map_Distance(sal1 As Subarea_Location, sal2 As Subarea_Location, gob_area As Game_Object) As Double
+'calculate euclidean distance between SALs in Kilometers, only for rough estimates!!!
+
+Dim d_x1 As Double
+Dim d_y1 As Double
+Dim d_x2 As Double
+Dim d_y2 As Double
+
+  SAL_as_coordinates sal1, d_x1, d_y1
+  SAL_as_coordinates sal2, d_x2, d_y2
+  Subarea_Map_Distance = Dist(d_x1, d_y1, d_x2, d_y2) * Area_Side_Length(gob_area) / 2
+  
+End Function
+
+Public Sub SAL_as_coordinates(sal As Subarea_Location, ByRef d_x As Double, ByRef d_y As Double)
+
+Const cd_ROOT_OF_2 = 1.4142135623731
+
+  If sal.on_edge Then
+    Select Case sal.half_axis
+    Case 1
+      d_x = 1 - sal.traverse_point
+      d_y = 1
+    Case 2
+      d_x = 1
+      d_y = sal.traverse_point
+    Case 3
+      d_x = -1
+      d_y = -1 + sal.traverse_point
+    Case 4
+      d_x = sal.traverse_point
+      d_y = -1
+    Case 5
+      d_x = -1 + sal.traverse_point
+      d_y = -1
+    Case 6
+      d_x = -1
+      d_y = -sal.traverse_point
+    Case 7
+      d_x = -1
+      d_y = 1 - sal.traverse_point
+    Case 8
+      d_x = -sal.traverse_point
+      d_y = 1
+    End Select
+  Else 'not on edge
+    If sal.traverse_point = 0 Then
+      d_x = 0
+      d_y = 0
+    Else
+      Select Case sal.half_axis
+      Case 1
+        d_x = 0
+        d_y = sal.traverse_point
+      Case 2
+        d_x = sal.traverse_point * cd_ROOT_OF_2
+        d_y = sal.traverse_point * cd_ROOT_OF_2
+      Case 3
+        d_x = sal.traverse_point
+        d_y = 0
+      Case 4
+        d_x = sal.traverse_point * cd_ROOT_OF_2
+        d_y = -sal.traverse_point * cd_ROOT_OF_2
+      Case 5
+        d_x = 0
+        d_y = -sal.traverse_point
+      Case 6
+        d_x = -sal.traverse_point * cd_ROOT_OF_2
+        d_y = -sal.traverse_point * cd_ROOT_OF_2
+      Case 7
+        d_x = -sal.traverse_point
+        d_y = 0
+      Case 8
+        d_x = -sal.traverse_point * cd_ROOT_OF_2
+        d_y = sal.traverse_point * cd_ROOT_OF_2
+      End Select
+    End If
+  End If
+
+End Sub
+'*****************************************************************************
+' name: <Area_Size>
+'
+' in: <gob_area>
+'
+' out: a Double value, the area of this Area in km²
+'
+' purpose: calculate the area of an Area on the map,
+'          this function called be repeatedly called without detriment to performance,
+'          since it caches the previously determined value
+'
+' history:  13.04.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Area_Size(gob_area As Game_Object) As Double
+On Local Error GoTo Area_Size_Err
+
+  Area_Size = Area_Side_Length(gob_area) ^ 2
+
+Area_Size_Exit:
+  Exit Function
+
+Area_Size_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Area_Size", , , err.Number
+  Resume Area_Size_Exit
+End Function
+
+'*****************************************************************************
+' name: <Area_Side_Length>
+'
+' in: <gob_area>
+'
+' out: a Double value, the side length of this Area in km
+'
+' purpose: calculate the side length of an Area on the map,
+'          this function called be repeatedly called without detriment to performance,
+'          since it caches the previously determined value
+'
+' history:  29.08.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Area_Side_Length(gob_area As Game_Object) As Double
+On Local Error GoTo Area_Size_Err
+
+Static i_map As Integer
+Static d_area_side_length As Double
+
+  If d_area_side_length = 0 Or i_map <> gob_area.id Then
+    i_map = gob_area.id
+    d_area_side_length = Nz(QDLookup("dn_area_size", "tkey_map", "id_map=" & i_map), 0)
+  End If
+  Area_Side_Length = d_area_side_length
+
+Area_Size_Exit:
+  Exit Function
+
+Area_Size_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Area_Size", , , err.Number
+  Resume Area_Size_Exit
+End Function
+
+Public Function Opposite_Direction(i_direction As Integer) As Integer
+
+  Opposite_Direction = (i_direction + 3) Mod 8 + 1
+  
+End Function
+
+'*****************************************************************************
+' name: <Area_Name>
+'
+' in: <gob_area>
+'
+'     the following are optional:
+'     <i_map_option>          check constants in header of module, may be with, without or name of map
+'     <b_include_parentheses> whether or not to include parentheses in name
+'
+' out: a Text_List value, containing the coordinates of the area in a single string
+'
+' purpose: a standardized format of outputting map coordinates
+'
+' history:  02.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Area_Name(gob_area As Game_Object, Optional i_map_option As Integer = gci_AREA_NAME_WITH_MAP_NAME, Optional b_include_parentheses As Boolean = True) As Text_List
+On Local Error GoTo Area_Name_Err
+
+  Select Case i_map_option
+  Case gci_AREA_NAME_WITHOUT_MAP
+    Area_Name.text = IIf(b_include_parentheses, "(", "") & gob_area.id2 & gcs_MAP_COORDINATE_DELIMITER & gob_area.id3 & IIf(b_include_parentheses, ")", "")
+    Area_Name.text_german = Area_Name.text
+  Case gci_AREA_NAME_WITH_MAP_ID
+    Area_Name.text = IIf(b_include_parentheses, "(", "") & gob_area.id & gcs_MAP_COORDINATE_DELIMITER & gob_area.id2 & gcs_MAP_COORDINATE_DELIMITER & gob_area.id3 & IIf(b_include_parentheses, ")", "")
+    Area_Name.text_german = Area_Name.text
+  Case gci_AREA_NAME_WITH_MAP_NAME
+    Area_Name.text = Null_to_Empty_String(QDLookup("ds_map_name", "tkey_map", "[id_map]=" & gob_area.id)) & " " & IIf(b_include_parentheses, "(", "") & gob_area.id2 & gcs_MAP_COORDINATE_DELIMITER & gob_area.id3 & IIf(b_include_parentheses, ")", "")
+    Area_Name.text_german = Null_to_Empty_String(QDLookup("ds_map_name_german", "tkey_map", "[id_map]=" & gob_area.id)) & " " & IIf(b_include_parentheses, "(", "") & gob_area.id2 & gcs_MAP_COORDINATE_DELIMITER & gob_area.id3 & IIf(b_include_parentheses, ")", "")
+  End Select
+
+Area_Name_Exit:
+  Exit Function
+
+Area_Name_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Area_Name", , , err.Number
+  Resume Area_Name_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Direction_Towards>
+'
+' in: <gob_area_start>  the starting area
+'     <gob_area_goal>   the target area
+'
+' out: a Integer value, one of the eight heavenly directions (1-8)
+'
+' purpose: a rough estimate of the direction towards a goal coordinates from a starting coordinates
+'
+' history:  11.06.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Direction_Towards(gob_area_start As Game_Object, gob_area_goal As Game_Object) As Integer
+On Local Error GoTo Direction_Towards_Err
+
+Dim gob1 As Game_Object
+Dim gob2 As Game_Object
+Dim gob3 As Game_Object 'third point with which to determine a triangle
+Dim d_angle As Double
+
+  gob1 = gob_area_start
+  gob2 = gob_area_goal
+  gob1.id3 = -gob1.id3 'because y-axis is inverted in Mysticora system
+  gob2.id3 = -gob2.id3 'because y-axis is inverted in Mysticora system
+  
+  If gob1.type <> gci_AREA Or gob2.type <> gci_AREA Then Exit Function
+  If gob1.id <> gob2.id Then
+    Simulation_Warning "Not possible to determine direction between two areas from different maps: " & Print_GOB(gob1) & " and " & Print_GOB(gob2), "mstd_terrain_and_area: Direction_Towards"
+    Exit Function
+  End If
+  If Is_Same_GObject(gob1, gob2) Then
+    Simulation_Warning "Identical areas given for start and goal: " & Print_GOB(gob1), "mstd_terrain_and_area: Direction_Towards"
+    Exit Function
+  End If
+  
+  gob3 = Cvt_Gobject(gci_AREA, gob1.id, gob1.id2, gob2.id3) 'third point has x-coordinate of start and y-coordinate of goal
+  d_angle = ArcSin(Abs(gob2.id2 - gob3.id2) / Dist(gob1.id2, gob1.id3, gob2.id2, gob2.id3)) * 180 / gcd_PI
+  
+  'check quadrants
+  If gob1.id2 <= gob2.id2 Then
+    If gob1.id3 <= gob2.id3 Then
+      d_angle = d_angle + 0
+    Else
+      d_angle = 180 - d_angle
+    End If
+  Else
+    If gob1.id3 <= gob2.id3 Then
+      d_angle = 360 - d_angle
+    Else
+      d_angle = d_angle + 180
+    End If
+  End If
+  
+  Select Case d_angle
+  Case 0 To 22.5, 337.5 To 360
+    Direction_Towards = gci_DIRECTION_NORTH
+  Case 22.5 To 67.5
+    Direction_Towards = gci_DIRECTION_NORTH_EAST
+  Case 67.5 To 112.5
+    Direction_Towards = gci_DIRECTION_EAST
+  Case 112.5 To 157.5
+    Direction_Towards = gci_DIRECTION_SOUTH_EAST
+  Case 157.5 To 202.5
+    Direction_Towards = gci_DIRECTION_SOUTH
+  Case 202.5 To 247.5
+    Direction_Towards = gci_DIRECTION_SOUTH_WEST
+  Case 247.5 To 292.5
+    Direction_Towards = gci_DIRECTION_WEST
+  Case 292.5 To 337.5
+    Direction_Towards = gci_DIRECTION_NORTH_WEST
+  End Select
+  
+Direction_Towards_Exit:
+  Exit Function
+
+Direction_Towards_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Direction_Towards", , , err.Number
+  Resume Direction_Towards_Exit
+
+End Function
+
+Public Function Is_Wilderness(l_region As Long) As Boolean
+
+  Is_Wilderness = QDLookup("db_wilderness", "tkey_region", "id_region = " & l_region)
+
+End Function
+
+'*****************************************************************************
+' name: <Adjacent_Regions>
+'
+' in: <l_region> a region's ID
+'
+'     the following are optional:
+'     <b_traditional> if TRUE, function is looking for traditional regions
+'
+' out: a Game_Object_List value, containing the regions adjacent to the given region
+'
+' purpose: for natural spreading of rumors, maybe travelling
+'
+' history:  26.09.2003 Björn - created
+'
+'*****************************************************************************
+Public Function Adjacent_Regions(l_region As Long, Optional b_traditional As Boolean = False) As Game_Object_List
+On Local Error GoTo Adjacent_Regions_Err
+Dim l As Long
+Dim l2 As Long
+Dim l_adjacent_region As Long
+Dim gol_area As Game_Object_List
+Dim gol_adjacent_area As Game_Object_List
+
+  Adjacent_Regions = Empty_GOL
+  gol_area = Areas_Of_Region(l_region, b_traditional)
+  For l = LBound(gol_area.member) To UBound(gol_area.member)
+    
+    gol_adjacent_area = Empty_GOL
+    gol_adjacent_area = Add_GOB_To_GOL(Adjacent_Area(gol_area.member(l), gci_DIRECTION_EAST), gol_adjacent_area)
+    gol_adjacent_area = Add_GOB_To_GOL(Adjacent_Area(gol_area.member(l), gci_DIRECTION_NORTH), gol_adjacent_area)
+    gol_adjacent_area = Add_GOB_To_GOL(Adjacent_Area(gol_area.member(l), gci_DIRECTION_NORTH_EAST), gol_adjacent_area)
+    gol_adjacent_area = Add_GOB_To_GOL(Adjacent_Area(gol_area.member(l), gci_DIRECTION_NORTH_WEST), gol_adjacent_area)
+    gol_adjacent_area = Add_GOB_To_GOL(Adjacent_Area(gol_area.member(l), gci_DIRECTION_SOUTH), gol_adjacent_area)
+    gol_adjacent_area = Add_GOB_To_GOL(Adjacent_Area(gol_area.member(l), gci_DIRECTION_SOUTH_EAST), gol_adjacent_area)
+    gol_adjacent_area = Add_GOB_To_GOL(Adjacent_Area(gol_area.member(l), gci_DIRECTION_SOUTH_WEST), gol_adjacent_area)
+    gol_adjacent_area = Add_GOB_To_GOL(Adjacent_Area(gol_area.member(l), gci_DIRECTION_WEST), gol_adjacent_area)
+    
+    For l2 = LBound(gol_adjacent_area.member) To UBound(gol_adjacent_area.member)
+      
+      If Not GObject_inside_GObject_List(gol_adjacent_area.member(l2), gol_area) And gol_adjacent_area.member(l2).type = gci_AREA Then
+        
+        If b_traditional Then
+          l_adjacent_region = QDLookup("fi_traditional_region", "tkey_area", "id_x_coord = " & gol_adjacent_area.member(l2).id & " AND id_y_coord = " & gol_adjacent_area.member(l2).id2 & " AND fi_map = " & gol_adjacent_area.member(l2).id3, 0)
+        Else
+          l_adjacent_region = QDLookup("fi_region", "tkey_area", "id_x_coord = " & gol_adjacent_area.member(l2).id & " AND id_y_coord = " & gol_adjacent_area.member(l2).id2 & " AND fi_map = " & gol_adjacent_area.member(l2).id3, 0)
+        End If
+        If l_adjacent_region <> 0 Then
+          Adjacent_Regions = Add_GOB_To_GOL(Cvt_Gobject(gci_REGION, l_adjacent_region), Adjacent_Regions)
+        End If
+      
+      End If
+    
+    Next l2
+    
+  Next l
+  
+  l = 1
+  
+Adjacent_Regions_Exit:
+  Exit Function
+
+Adjacent_Regions_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Adjacent_Regions", , , err.Number
+  Resume Adjacent_Regions_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Areas_Of_Region>
+'
+' in: <l_region> a region's ID
+'
+'     the following are optional:
+'     <b_tradition> if true, then all area traditionally belonging to the given region are used
+'
+' out: a Game_Object_List value, a list of all areas belonging to the given region
+'
+' purpose: to find out which regions are next the given one.
+'
+' history:  26.09.2003 Björn - created
+'
+'*****************************************************************************
+Public Function Areas_Of_Region(l_region As Long, Optional b_traditional As Boolean = False) As Game_Object_List
+On Local Error GoTo Areas_Of_Region_Err
+Dim rs_area As DAO.Recordset
+  
+  Areas_Of_Region = Empty_GOL
+  If Not b_traditional Then
+    Set rs_area = Sim_DB.OpenRecordset("SELECT id_x_coord, id_y_coord, fi_map FROM tkey_area WHERE fi_region = " & l_region, dbOpenSnapshot)
+  Else
+    Set rs_area = Sim_DB.OpenRecordset("SELECT id_x_coord, id_y_coord, fi_map FROM tkey_area WHERE fi_traditional_region = " & l_region, dbOpenSnapshot)
+  End If
+
+  While Not rs_area.EOF
+    Areas_Of_Region = Add_GOB_To_GOL(Cvt_Gobject(gci_AREA, rs_area!id_x_coord, rs_area!id_y_coord, rs_area!fi_map), Areas_Of_Region)
+    rs_area.MoveNext
+  Wend
+  
+Areas_Of_Region_Exit:
+  Exit Function
+
+Areas_Of_Region_Err:
+  Simulation_Warning Error, "mstd_terrain_and_area: Areas_Of_Region", , , err.Number
+  Resume Areas_Of_Region_Exit
+
+End Function
+
+Public Function Is_Adjacent_Area(gob_area1 As Game_Object, gob_area2 As Game_Object, Optional i_direction As Integer = gci_DIRECTION_NONE) As Boolean
+
+  Select Case i_direction
+    Case gci_DIRECTION_EAST, gci_DIRECTION_NORTH, gci_DIRECTION_NORTH_EAST, gci_DIRECTION_NORTH_WEST, gci_DIRECTION_SOUTH, gci_DIRECTION_SOUTH_EAST, gci_DIRECTION_SOUTH_WEST, gci_DIRECTION_WEST
+      Is_Adjacent_Area = Is_Same_GObject(Adjacent_Area(gob_area1, i_direction), gob_area2)
+    Case gci_DIRECTION_NONE
+      Is_Adjacent_Area = (Is_Same_GObject(Adjacent_Area(gob_area1, gci_DIRECTION_EAST), gob_area2) Or Is_Same_GObject(Adjacent_Area(gob_area1, gci_DIRECTION_NORTH), gob_area2) Or Is_Same_GObject(Adjacent_Area(gob_area1, gci_DIRECTION_NORTH_EAST), gob_area2) Or Is_Same_GObject(Adjacent_Area(gob_area1, gci_DIRECTION_NORTH_WEST), gob_area2) Or Is_Same_GObject(Adjacent_Area(gob_area1, gci_DIRECTION_SOUTH), gob_area2) Or Is_Same_GObject(Adjacent_Area(gob_area1, gci_DIRECTION_SOUTH_EAST), gob_area2) Or Is_Same_GObject(Adjacent_Area(gob_area1, gci_DIRECTION_SOUTH_WEST), gob_area2) Or Is_Same_GObject(Adjacent_Area(gob_area1, gci_DIRECTION_WEST), gob_area2))
+    Case Else
+      Is_Adjacent_Area = False
+      Simulation_Warning "given direction #" & i_direction & " does not exist", "Is_Adjacent_Area"
+  End Select
+    
+End Function
+
+
+Public Function Is_Adjacent_Region(l_region1 As Long, l_region2 As Long, Optional b_traditional As Boolean = False) As Boolean
+Dim l As Long
+Dim l2 As Long
+Dim gol_area1 As Game_Object_List
+Dim gol_area2 As Game_Object_List
+
+  Is_Adjacent_Region = False
+  gol_area1 = Areas_Of_Region(l_region1, b_traditional)
+  gol_area2 = Areas_Of_Region(l_region2, b_traditional)
+  
+  For l = LBound(gol_area1.member) To UBound(gol_area2.member)
+    
+    For l2 = LBound(gol_area2.member) To UBound(gol_area2.member)
+  
+      If Is_Adjacent_Area(gol_area1.member(l), gol_area2.member(l2)) Then
+        Is_Adjacent_Region = True
+        Exit Function
+      End If
+        
+    Next l2
+  
+  Next l
+  
+End Function

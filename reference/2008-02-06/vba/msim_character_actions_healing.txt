@@ -1,0 +1,359 @@
+Attribute VB_Name = "msim_character_actions_healing"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_character_actions_healing
+'
+' PURPOSE: contains the routines for characters to heal and rest
+'
+' HISTORY: 31.08.2000 Alexis - created
+'
+'------------------------------------------------------------------------
+
+Option Compare Database
+Option Explicit
+
+Const cn_MINIMUM_SKILL_LEVEL_NEEDED_TO_HEAL = 1#
+Const cd_MODIFIER_ADVENTURING_TO_HEALING_SKILL = 0.6
+
+' text ids
+Const cl_TEXT_HEALING_LEADING_SENTENCE1 = 9200      ' date, healer, poss.prnn, #victims, patient(s)
+Const cl_TEXT_HEALING_LEADING_SENTENCE2 = 9201
+Const cl_TEXT_HEALING_LEADING_SENTENCE3 = 9202
+Const cl_TEXT_HEALING_THERE_IS_NOONE1 = 9203          ' date, healer, victims
+Const cl_TEXT_HEALING_THERE_IS_NOONE2 = 9204
+Const cl_TEXT_HEALING_THERE_IS_NO_WOUNDED1 = 9205     ' date, healer, victims
+Const cl_TEXT_HEALING_THERE_IS_NO_WOUNDED2 = 9206
+'Const cl_TEXT_HEALING_SUCCEDED1 = 9207
+'Const cl_TEXT_HEALING_SUCCEDED2 = 9208
+'Const cl_TEXT_HEALING_SUCCEDED3 = 9209
+'Const cl_TEXT_HEALING_DID_NOT_SUCCED1 = 9210
+'Const cl_TEXT_HEALING_DID_NOT_SUCCED2 = 9211
+'Const cl_TEXT_HEALING_DID_NOT_SUCCED3 = 9212
+Const cl_TEXT_REST_DID_RESTING1 = 9213        ' date, #characters, characters
+Const cl_TEXT_REST_DID_RESTING2 = 9214
+Const cl_TEXT_REST_DID_RESTING3 = 9215
+Const cl_TEXT_REST_DID_NOT_REST1 = 9216       ' date, name
+Const cl_TEXT_REST_DID_NOT_REST2 = 9217
+Const cl_TEXT_TOO_SMALL_HEALING_SKILL = 9218  ' name
+'--- not written
+
+'*****************************************************************************
+' name: <Rest>
+'
+' in: <l_report>
+'     <gob_resting>
+'     <d_days>
+'
+' out: a Integer value,
+'
+' purpose:
+'
+' history:  14.10.2000 Alexis - created
+'           03.04.2001 Alexis - inserted new Ensure_*
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, group or soldier unit
+' target(s):             -
+' execution space:       outside spirit space
+' execution location:    anywhere
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO
+' while enslaved:        NO
+' while inhospitalized:  NO
+' while imprisoned:      YES
+' need material body:    YES
+'
+' understandability:     easy
+' morality:              not immoral
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           just let it happen :o)
+'
+'*****************************************************************************
+Public Function Rest(l_report As Long, gob_resting As Game_Object, d_days As Double) As Integer
+On Local Error GoTo Rest_Err
+  
+  Dim gol As Game_Object_List
+  Dim rs As DAO.Recordset
+  Dim i As Integer
+  Dim b_rested As Boolean
+  Dim nl As Name_List
+  Dim l_amount As Long
+  
+  Rest = gci_EXE_USER_ERROR
+  'If Not Ensure_Correct_Parameters(l_report, gob_resting, Cvt_GObject(gci_NO_GAME_OBJECT, 0), d_days, "Rest", _
+                                   Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), Array(gci_NO_GAME_OBJECT), _
+                                   gci_MUST_BE_TRUE, , , , False) Then
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_resting, Empty_Game_Object, Empty_Game_Object, d_days, _
+                                    Cvt_Check_Parameter(, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                                    Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), , , False) Then
+    Exit Function
+  End If
+  
+  gol = Cvt_GObject_to_Person_List(gob_resting, , , , False, , False)
+  b_rested = False
+  nl = Empty_Name_List
+  l_amount = 0
+  If gol.non_empty Then
+    For i = LBound(gol.member) To UBound(gol.member)
+      Select Case gol.member(i).type
+        Case gci_CHARACTER
+          Set rs = Sim_DB.OpenRecordset("SELECT dn_constitution,dd_current_freshness FROM tkey_character WHERE id_character=" & gol.member(i).id, dbOpenDynaset, dbSeeChanges)
+          If rs.EOF Then
+            Simulation_Warning "No data for character #" & gol.member(i).id, "msim_character_actions_healing: Rest", , , err.Number
+          Else
+            rs.Edit
+            '## TO DO: check if use gcn_SECONDS_PER_work_DAY instead:
+            rs!dd_current_freshness = Freshness_after_Resting(d_days * gcn_SECONDS_PER_DAY, Nz(rs!dd_current_freshness, 0), Nz(rs!dn_constitution, gci_MEDIUM_ATTRIBUTE))
+            rs.Update
+          End If
+          rs.Close
+          b_rested = True
+          Add_Name_To_List nl, Name_Of(gol.member(i))
+          l_amount = l_amount + 1
+        Case gci_SOLDIER_UNIT
+          Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.dn_freshness, tkey_race.dn_constitution " & _
+                                        "FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race " & _
+                                        "WHERE tkey_soldier_unit.id_soldier_unit = " & gol.member(i).id, dbOpenDynaset, dbSeeChanges)
+          If rs.EOF Then
+            Simulation_Warning "No data for soldier unit #" & gol.member(i).id, "msim_character_actions_healing: Rest", , , err.Number
+          Else
+            rs.Edit
+            '## TO DO: check if use gcn_SECONDS_PER_work_DAY instead:
+            rs!dn_freshness = Freshness_after_Resting(d_days * gcn_SECONDS_PER_DAY, Nz(rs!dn_freshness, 0), Nz(rs!dn_constitution, gci_MEDIUM_ATTRIBUTE))
+            rs.Update
+          End If
+          rs.Close
+          b_rested = True
+          Add_Name_To_List nl, Name_Of(gol.member(i))
+          l_amount = l_amount + Soldier_Unit_Size(gol.member(i).id)
+        Case Else
+          Simulation_Warning "Game object type " & Gobject_Type_Name(gol.member(i).type) & " not supported yet", "msim_character_actions_healing: Rest", , , err.Number
+      End Select
+    Next
+  End If
+  
+  If Not nl.non_empty Then Stop ' 20.6.2002 - debug
+  
+  ' finally add some text
+  If b_rested Then
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_REST_DID_RESTING1, cl_TEXT_REST_DID_RESTING2, cl_TEXT_REST_DID_RESTING3)), _
+        Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), l_amount, Name_List_Output(nl, gcs_ENGLISH)), _
+        Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), l_amount, Name_List_Output(nl, gcs_GERMAN)))
+    Rest = gci_EXE_FINISHED_SUCCESSFUL
+  Else
+    Dim txt As Text_List
+    txt = Name_Of(gob_resting)
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_REST_DID_NOT_REST1, cl_TEXT_REST_DID_NOT_REST2)), _
+                                          Array(Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH), txt.text), _
+                                          Array(Datenumber_to_Fancystring(Current_Date, gcs_GERMAN), txt.text_german))
+    Rest = gci_EXE_FINISHED_UNSUCCESSFUL
+  End If
+  
+Rest_Exit:
+  Exit Function
+
+Rest_Err:
+  Simulation_Warning Error, "msim_character_actions_healing: Rest", , , err.Number
+  Resume Rest_Exit
+End Function
+'*****************************************************************************
+' name: <Treat_Wounds>
+'
+' in: <l_report>        put the text in here
+'     <gob_healing>     the healer (a character only)
+'     <gob_wounded>     the wounded (a character or group)
+'     <d_days>          amount of time needed
+'
+' out: a Integer value, representing the success.
+'
+' purpose: used to heal some characters faster
+'
+' history:  14.10.2000 Alexis - created
+'           21.08.2001 Alexis - inserted new Ensure_*
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any character or group
+' execution space:       outside spirit space
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/NO
+' while enslaved:        NO/YES
+' while inhospitalized:  NO/YES
+' while imprisoned:      NO/YES
+' need material body:    YES
+'
+' understandability:     slightly difficult
+' morality:              virtuous
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         healing-medicine, adventuring
+'
+' description:           try to heal the characters by using mundane skills
+'
+'*****************************************************************************
+Public Function Treat_Wounds(l_report As Long, gob_healing As Game_Object, gob_wounded As Game_Object, d_days As Double) As Integer
+On Local Error GoTo Treat_Wounds_Err
+  
+  Dim d_skill_level As Double
+  Dim dam_wound As Damage_Effects
+  Dim gol As Game_Object_List
+  Dim i As Integer
+  Dim txt_descr As Text_List
+  Dim rs As DAO.Recordset
+  Dim txt_healer_name As Text_List
+  Dim txt_victims_name As Text_List
+  Dim i_healer_gender As Integer
+  
+  Dim d_time_per_character As Double
+  Dim d_total_health_loss As Double
+  Dim d_health As Double
+  Dim i_characters As Integer
+  Dim b_success  As Boolean
+  
+  Dim i_success As Integer
+  Dim i_failed As Integer
+  
+  'use First_Aid or First_Aid_Kernel
+  Treat_Wounds = gci_EXE_USER_ERROR
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_healing, gob_wounded, Empty_Game_Object, d_days, _
+                                    Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                    Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                    gci_CHARACTER, Array(gci_CHARACTER, gci_GROUP)) Then
+    Exit Function
+  End If
+  
+  ' inserted by Alexis for debugging on Sep 30th 2001
+  Stop
+  
+  
+  txt_healer_name = Name_Of(gob_healing)
+  txt_victims_name = Name_Of(gob_wounded)
+  i_healer_gender = QDLookup("fi_sex", "tkey_character", "id_character=" & gob_healing.id, 2)
+  
+  ' do preparations
+      ' get wounded ones
+      gol = Cvt_GObject_to_Person_List(gob_wounded, , , False)
+        
+      ' get sum of health loss and divide time
+      i_characters = 0
+      d_total_health_loss = 0
+      If gol.non_empty Then
+        For i = LBound(gol.member) To UBound(gol.member)
+          If gol.member(i).type = gci_CHARACTER Then
+            d_health = QDLookup("dd_current_health", "tkey_character", "id_character=" & gol.member(i).id, 0)
+            If d_health > 0 Then
+              i_characters = i_characters + 1
+              d_total_health_loss = d_total_health_loss + (1 - d_health)
+            End If
+          Else
+            Simulation_Warning "Game object type " & Gobject_Type_Name(gol.member(i).type) & " not yet allowed in Treat_Wounds", "msim_character_actions_healing: Treat_Wounds", , , err.Number
+          End If
+        Next
+      End If
+        
+      ' print text there is noone
+      If i_characters = 0 Then
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HEALING_THERE_IS_NOONE1, cl_TEXT_HEALING_THERE_IS_NOONE2)), _
+                                              Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_healer_name.text, txt_victims_name.text), _
+                                              Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_healer_name.text_german, txt_victims_name.text_german))
+        Treat_Wounds = gci_EXE_FINISHED_HALF_SUCCESSFUL
+        Exit Function
+      End If
+      
+      ' print text there is no wounded
+      If d_total_health_loss = 0 Then
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HEALING_THERE_IS_NO_WOUNDED1, cl_TEXT_HEALING_THERE_IS_NO_WOUNDED2)), _
+                                              Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_healer_name.text, txt_victims_name.text), _
+                                              Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_healer_name.text_german, txt_victims_name.text_german))
+        Treat_Wounds = gci_EXE_FINISHED_SUCCESSFUL
+        Exit Function
+      End If
+      
+      ' get skill level
+      d_skill_level = Multiple_Eff_Skill_Level(gob_healing.id, gci_SKILL_HEALING_MEDICINE, _
+                                                gci_SKILL_ADVENTURING, cd_MODIFIER_ADVENTURING_TO_HEALING_SKILL)
+  
+  ' print leadings sentence
+  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HEALING_LEADING_SENTENCE1, cl_TEXT_HEALING_LEADING_SENTENCE2, cl_TEXT_HEALING_LEADING_SENTENCE3)), _
+                                        Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_healer_name.text, Possessive_Pronoun(gcs_ENGLISH, i_healer_gender, gci_CASE_NOMINATIVE, i_characters = 1, gci_GENDER_NEUTER), i_characters, txt_victims_name.text), _
+                                        Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_healer_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_healer_gender, gci_CASE_NOMINATIVE, i_characters = 1, gci_GENDER_NEUTER), i_characters, txt_victims_name.text_german))
+  
+      If d_skill_level < cn_MINIMUM_SKILL_LEVEL_NEEDED_TO_HEAL Then
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_TOO_SMALL_HEALING_SKILL), txt_healer_name.text, txt_healer_name.text_german)
+        Treat_Wounds = gci_EXE_FINISHED_UNSUCCESSFUL
+        Exit Function
+      End If
+  
+  i_success = 0
+  i_failed = 0
+  For i = LBound(gol.member) To UBound(gol.member)
+    If gol.member(i).type = gci_CHARACTER Then
+      Set rs = Sim_DB.OpenRecordset("SELECT dd_current_health,dd_current_freshness FROM tkey_character WHERE id_character=" & gol.member(i).id, dbOpenSnapshot)
+      If Not rs.EOF Then
+        ' create damage report
+        dam_wound.freshness_loss = 1 - Nz(rs!dd_current_freshness, 0)
+        dam_wound.health_loss = 1 - Nz(rs!dd_current_health, 0)
+        ' check for wounded, but not dead
+        If (dam_wound.health_loss > 0) And (dam_wound.health_loss < 1) Then
+          ' calculate time available for this wound
+          d_time_per_character = dam_wound.health_loss * (d_days / d_total_health_loss)
+          ' heal
+          b_success = First_Aid_Kernel(d_skill_level, gol.member(i).id, dam_wound, txt_descr, d_time_per_character * gcn_SECONDS_PER_WORK_DAY, , , False, d_skill_level, , _
+                           txt_healer_name.text, txt_healer_name.text_german, i_healer_gender, gob_healing.id = gol.member(i).id)
+          If b_success Then i_success = i_success + 1 Else i_failed = i_failed + 1
+          ' return text
+          Add_Text_to_Report l_report, txt_descr
+          'If b_success Then
+          '  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HEALING_SUCCEDED1, cl_TEXT_HEALING_SUCCEDED2, cl_TEXT_HEALING_SUCCEDED3)), _
+          '                                        Array(), Array())
+          'Else
+          '  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HEALING_DID_NOT_SUCCED1, cl_TEXT_HEALING_DID_NOT_SUCCED2, cl_TEXT_HEALING_DID_NOT_SUCCED3)), _
+          '                                        Array(), Array())
+          'End If
+        End If
+      Else
+        Simulation_Warning "No data for character #" & gol.member(i).id, "msim_character_actions_healing: Treat_Wounds", , , err.Number
+      End If
+      rs.Close
+    End If
+  Next
+  
+  If i_success > i_failed Then
+    Treat_Wounds = gci_EXE_FINISHED_SUCCESSFUL
+  ElseIf i_success < i_failed Then
+    Treat_Wounds = gci_EXE_FINISHED_UNSUCCESSFUL
+  Else
+    Treat_Wounds = gci_EXE_FINISHED_HALF_SUCCESSFUL
+  End If
+    
+Treat_Wounds_Exit:
+  Exit Function
+
+Treat_Wounds_Err:
+  Simulation_Warning Error, "msim_character_actions_healing: Treat_Wounds", , , err.Number
+  Resume Treat_Wounds_Exit
+End Function
+Public Function Treat_Ailment(l_report As Long, gob_healing As Game_Object, gob_wounded As Game_Object, d_days As Double) As Integer
+  '?
+End Function
+

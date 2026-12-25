@@ -1,0 +1,48 @@
+Attribute VB_Name = "Form_fmnu_map_editor_overview"
+Attribute VB_Base = "0{A84DAA69-41E5-41E7-8CB7-4017BD524B14}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_Open(Cancel As Integer)
+On Local Error GoTo Form_Open_Err
+
+Dim s_map_file As String
+
+  s_map_file = Current_DBPath(True) & QDLookup("ds_overview_map_filename", "tkey_map", "[id_map]=" & Current_Map)
+  If Dir(s_map_file, vbNormal) <> "" And Right(s_map_file, 1) <> "\" Then
+    If s_map_file <> Me!img_total_map.picture Then 'only change if necessary
+      Me!img_total_map.picture = Current_DBPath(True) & QDLookup("ds_overview_map_filename", "tkey_map", "[id_map]=" & Current_Map)
+    End If
+  Else
+    Me!img_total_map.picture = ""
+  End If
+  DoCmd.OpenForm "fdlg_map_editor"
+  
+Form_Open_Exit:
+  Exit Sub
+  
+Form_Open_Err:
+  Warning Error, "fmnu_map_editor_overview: Form_Open"
+  Resume Form_Open_Exit
+  
+End Sub
+
+Private Sub img_total_map_MouseDown(Button As Integer, Shift As Integer, x As Single, y As Single)
+On Local Error GoTo img_total_map_MouseDown_Err
+
+  Open_Map_Editor_at_XY CInt(x / 24), CInt(y / 24)
+  
+img_total_map_MouseDown_Exit:
+  gb_Using_Terrain_Select_Box = False 'revert to prevous mode
+  Exit Sub
+  
+img_total_map_MouseDown_Err:
+  Warning Error, "fmnu_map_editor_overview: img_total_map_MouseDown"
+  Resume img_total_map_MouseDown_Exit
+  
+End Sub

@@ -1,0 +1,263 @@
+Attribute VB_Name = "mod_temp"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_temp
+'
+' PURPOSE: contains all temporary routines, e.g. for debugging and testing
+'          nearly all these routines can be removed
+'
+' HISTORY: 11.01.1997 Channing - created
+'
+'---------------------------------------------------------+---------------
+Option Compare Database
+Option Explicit
+
+'-- the default game choice for debugging --
+Const ci_DEBUG_DEFAULT_GAME = 1 'Paths to Power
+
+Private Type str_DEVNAMES
+  RGB As String * 100
+End Type
+
+Private Type DEVNAMES
+  wDriverOffset As Integer
+  wDeviceOffset As Integer
+  wOutputOffset As Integer
+  wDefault As Integer
+  extra As String * 100
+End Type
+
+'*****************************************************************************
+' name: <Prep_Debug>
+'
+' in: --
+'
+'     the following are optional:
+'     <b_random_module_date> if True, then a random date will be generated,
+'                            otherwise the current of the game will be taken
+'     <i_game>               if a game other than the default one is desired,
+'                            then it can be given here
+'     <b_stop_on_errors>     whether to halt execution when a simulation_warning occurs
+'     <b_leave_module_date_unchanged> do not change the current module date, default if False
+'
+' out: --
+'
+' purpose: assign proper values to scenario variables, to enable testing
+'          do not remove!!!
+'
+' history:  15.01.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Prep_Debug(Optional b_random_module_date As Boolean = True, Optional i_game As Integer = 0, Optional b_stop_on_errors As Boolean = True, Optional b_leave_module_date_unchanged As Boolean = False)
+On Local Error GoTo Prep_Debug_Err
+  
+  Randomize Timer
+  
+  Sim_DB 'load the global database variable
+  
+  If i_game = 0 Then
+    gi_Game = ci_DEBUG_DEFAULT_GAME
+  Else
+    gi_Game = i_game
+  End If
+  If Not b_leave_module_date_unchanged Then
+    If b_random_module_date Then
+      gl_Module_Date = Int(361 * Rnd + 1)
+    Else
+      gl_Module_Date = Null_to_Zero(QDLookup("dl_current_module_date", "tkey_Mystic_Realms_game", "id_game=" & gi_Game))
+    End If
+  End If
+  gi_Module_Month = Get_Month(Current_Date)
+  gi_Module_Season = Get_Season(Current_Date)
+  gl_Position_Being_Played = 1
+  gl_Player_Being_Accounted = 1
+  gb_Order_Syntax_OK = True
+  gb_Debug_Output = True
+  gb_Debug_Output_to_Status_Bar = True
+  gb_Stop_on_Errors = b_stop_on_errors
+  
+Prep_Debug_Exit:
+  Exit Function
+
+Prep_Debug_Err:
+  Warning Error, "mod_temp: Prep_Debug"
+  Resume Prep_Debug_Exit
+
+End Function
+
+'FOR TESTING PURPOSES
+
+Public Function Exe_Result(i As Integer) As String
+  Select Case i
+    Case gci_EXE_BEGUN_BUT_NOT_FINISHED: Exe_Result = "gci_EXE_BEGUN_BUT_NOT_FINISHED"
+    Case gci_EXE_FINISHED_HALF_SUCCESSFUL: Exe_Result = "gci_EXE_FINISHED_HALF_SUCCESSFUL"
+    Case gci_EXE_FINISHED_SUCCESSFUL: Exe_Result = "gci_EXE_FINISHED_SUCCESSFUL"
+    Case gci_EXE_FINISHED_UNSUCCESSFUL: Exe_Result = "gci_EXE_FINISHED_UNSUCCESSFUL"
+    Case gci_EXE_PENDING_FIRST_TRY: Exe_Result = "gci_EXE_PENDING_FIRST_TRY"
+    Case gci_EXE_USER_ERROR: Exe_Result = "gci_EXE_USER_ERROR"
+    Case gci_EXE_REVOKED: Exe_Result = "gci_EXE_REVOKED"
+    Case Else: Exe_Result = "Unknown value"
+  End Select
+End Function
+
+Public Function Reset_Position_to_Zero_Moves(l_position As Long)
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE id_position=" & l_position, dbOpenDynaset)
+  rs.Edit
+  rs!dl_number_of_moves_sent_in = 0
+  rs!dl_number_of_reports_sent_out = 0
+  rs!dl_current_turn_number = 0
+  rs!dt_last_move_sendin_date = 0
+  rs!dl_last_move_game_date = 0
+  rs!dd_last_move_size = 0
+  rs!dl_last_move_syntax_errors = 0
+  rs!dl_last_report_game_date = 0
+  rs.Update
+  
+  Sim_DB.Execute "UPDATE tkey_character SET dn_time_left=1 WHERE (id_character>0)and(id_character<100)"
+  Sim_DB.Execute "UPDATE tkey_Mystic_Realms_game SET dl_current_module_date=1"
+  
+End Function
+
+'!!!! DO NOT DELETE !!! (I need this code!)
+Public Sub Test_Aureleon_Print()
+
+  DoCmd.OpenReport "rpt_function_documentation", acViewPreview
+  DoCmd.PrintOut acPages, 1, 1
+  Pause_Seconds 1
+  'SendKeys "%{TAB}", False
+  AppActivate "Aureleon", True
+  Pause_Seconds 1
+  SendKeys vbCrLf, False
+  Pause_Seconds 1
+  SendKeys "%{TAB}", False
+  Pause_Seconds 1
+  SendKeys vbCrLf, False
+  Pause_Seconds 1
+  'SendKeys "%{TAB}", False
+  AppActivate "Microsoft Access", True
+  Pause_Seconds 1
+
+End Sub
+
+Sub Show_Default_Printer(s_report_name As String)
+
+Dim DN As DEVNAMES
+Dim DevString As str_DEVNAMES
+Dim rpt As Report
+Dim strDevModeExtra As String
+  
+  DoCmd.OpenReport s_report_name, acDesign      ' Opens report in Design view.
+  Set rpt = reports(s_report_name)
+  If Not IsNull(rpt.PrtDevNames) Then
+    strDevModeExtra = rpt.PrtDevNames
+    DevString.RGB = strDevModeExtra
+    LSet DN = DevString
+    Debug.Print "Default=" & DN.wDefault
+  End If
+  
+End Sub
+
+Sub test_snp_print(s_rpt_name As String)
+
+Dim PDFObj As New PDFClass 'use dim here so that routine can also run without this variable
+
+    With PDFObj
+      .ReportName = s_rpt_name
+      .ImageType = "Snapshot"
+      .PDFNoShowPropDlg = True
+      .OutputFile = "c:\temp\" & s_rpt_name & ".snp"
+      .PrintImage
+    End With
+
+  Set PDFObj = Nothing
+  
+End Sub
+
+Sub test_pdf_print(s_rpt_name As String)
+
+Dim PDFObj As New PDFClass 'use dim here so that routine can also run without this variable
+
+    With PDFObj
+      .ReportName = s_rpt_name
+      .ImageType = "PDF"
+      .PDFNoShowPropDlg = True
+      .OutputFile = "c:\temp\" & s_rpt_name & ".pdf"
+      .PrintImage
+    End With
+
+  Set PDFObj = Nothing
+  
+End Sub
+
+Public Function Test_Buy2(l_report_id As Long, ByVal d_days As Double, gob_buyer As Game_Object, pol_to_buy As Possession_List, ByVal d_max_price As Double, Optional b_called_from_other_character_action As Boolean = False) As Integer
+
+Dim d() As Double
+Dim i As Integer
+
+  ReDim d(LBound(pol_to_buy.slot) To UBound(pol_to_buy.slot))
+  For i = LBound(pol_to_buy.slot) To UBound(pol_to_buy.slot)
+    d(i) = d_max_price
+  Next
+  Test_Buy2 = Buy(l_report_id, d_days, gob_buyer, pol_to_buy, d, b_called_from_other_character_action)
+  
+End Function
+
+Public Sub Test_Findfirst()
+
+Dim rs As DAO.Recordset
+Dim t As Date
+
+  t = Now
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_character_x_item.* FROM trel_character_x_item WHERE (trel_character_x_item.fi_item)>0;", dbOpenSnapshot)
+  rs.FindFirst "fi_item=" & 40
+  MsgBox Format(Now - t, "Long Time")
+  
+  t = Now
+  QFindFirst rs, "trel_character_x_item", "fi_item", 40
+  MsgBox Format(Now - t, "Long Time")
+  
+End Sub
+
+Public Sub find_table(s)
+
+Dim tdf
+
+  For Each tdf In CurrentDb.TableDefs
+  If tdf.name Like "*" & s & "*" Then Debug.Print tdf.name
+  Next
+End Sub
+
+Public Sub test_cvt_person_list(l_group As Long)
+
+Dim gol As Game_Object_List
+
+  gol = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group))
+  Stop
+  
+End Sub
+
+Public Function test_telnet()
+
+  Shell "C:\temp\test.bat", vbNormalFocus
+  DoCmd.Quit
+  
+End Function
+
+Public Sub monster_threats()
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("xx")
+  Do While Not rs.EOF
+    rs.Edit
+    rs!threat = Threat_Level(Cvt_Gobject(gci_CHARACTER, rs!id_character))
+    Debug.Print rs!threat
+    rs.Update
+    rs.MoveNext
+  Loop
+  Set rs = Nothing
+  
+End Sub

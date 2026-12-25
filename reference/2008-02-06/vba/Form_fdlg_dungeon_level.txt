@@ -1,0 +1,491 @@
+Attribute VB_Name = "Form_fdlg_dungeon_level"
+Attribute VB_Base = "0{5297FB87-B213-4D3F-AECD-D8DA49DC6F05}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_add_area_entry_Click()
+
+  Sim_DB.Execute "INSERT INTO trel_dungeon_level_x_area (fi_dungeon, fi_dungeon_level, fi_map, fi_x_coord, fi_y_coord) VALUES (" & Me!fi_dungeon & ", " & Me!txt_id_dungeon_level & ", 0, 0, 0);"
+  Listbox_Requery Me!lst_area_entries
+
+End Sub
+
+Private Sub cmd_add_building_entry_Click()
+
+  Sim_DB.Execute "INSERT INTO trel_dungeon_level_x_building (fi_dungeon, fi_dungeon_level, fi_building) VALUES (" & Me!fi_dungeon & ", " & Me!txt_id_dungeon_level & ", 0);"
+  Listbox_Requery Me!lst_building_entries, , 0
+  
+End Sub
+
+Private Sub cmd_add_habitation_entry_Click()
+
+  Sim_DB.Execute "INSERT INTO trel_dungeon_level_x_habitation (fi_dungeon, fi_dungeon_level, fi_habitation) VALUES (" & Me!fi_dungeon & ", " & Me!txt_id_dungeon_level & ", 0);"
+  Listbox_Requery Me!lst_habitation_entries, , 0
+
+End Sub
+
+Private Sub cmd_add_Click()
+
+  DoCmd.RunCommand acCmdRecordsGoToNew
+  Me!txt_fi_dungeon = Forms!fdlg_dungeon!txt_id_dungeon
+    
+End Sub
+
+'*****************************************************************************
+' name: <cmd_add_item_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  18.11.1998 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_add_item_Click()
+On Local Error GoTo Err_cmd_add_item_Click
+
+  Sim_DB.Execute "INSERT INTO trel_dungeon_level_x_item (fi_dungeon, fi_dungeon_level, fi_item) VALUES (" & Me!fi_dungeon & ", " & Me!txt_id_dungeon_level & ", 0);"
+  Listbox_Requery Me!lst_dungeon_level_item, , 0
+    
+Exit_cmd_add_item_Click:
+    Exit Sub
+Err_cmd_add_item_Click:
+    Warning Error, "Form_fdlg_dungeon_level: cmd_add_item_Click"
+    Resume Exit_cmd_add_item_Click
+End Sub
+
+Private Sub cmd_add_random_treasure_Click()
+
+  Add_Dungeon_Level_Treasure Cvt_Gobject(gci_DUNGEON, Me!txt_fi_dungeon, Me!txt_id_dungeon_level), Me!chk_confirm.Value
+  Me!lst_dungeon_level_item.Requery
+  
+End Sub
+
+'*****************************************************************************
+' name: <cmd_add_story_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  18.11.1998 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_add_story_Click()
+On Local Error GoTo cmd_add_story_Click_Err
+
+  Sim_DB.Execute "INSERT INTO trel_dungeon_level_x_story (fi_dungeon, fi_dungeon_level, fi_story) VALUES (" & Me!fi_dungeon & ", " & Me!txt_id_dungeon_level & ", 0);"
+  Listbox_Requery Me!lst_dungeon_level_story, , 0
+
+cmd_add_story_Click_Exit:
+  Exit Sub
+
+cmd_add_story_Click_Err:
+  Warning Error, "Form_fdlg_dungeon_level: cmd_add_story_Click"
+  Resume cmd_add_story_Click_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_add_trap_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  18.11.1998 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_add_trap_Click()
+On Local Error GoTo cmd_add_trap_Click_Err
+
+  Sim_DB.Execute "INSERT INTO trel_dungeon_level_x_trap (fi_dungeon, fi_dungeon_level, fi_trap) VALUES (" & Me!fi_dungeon & ", " & Me!txt_id_dungeon_level & ", 0);"
+  Listbox_Requery Me!lst_dungeon_level_trap, , 0
+
+cmd_add_trap_Click_Exit:
+  Exit Sub
+
+cmd_add_trap_Click_Err:
+  Warning Error, " Form_fdlg_dungeon_level: cmd_add_trap_Click"
+  Resume cmd_add_trap_Click_Exit
+
+End Sub
+
+Private Sub cmd_close_Click()
+On Error Resume Next
+  
+  DoCmd.Close acForm, "fmnu_dungeon_level_new_character"
+  DoCmd.Close acForm, "fmnu_dungeon_level_new_group"
+  Forms!fdlg_dungeon!lst_id_dungeon_level.Requery
+  DoCmd.Close
+
+End Sub
+
+Private Sub cmd_del_area_entry_Click()
+
+Dim rs As DAO.Recordset
+Dim ctl As Control
+  
+  Set ctl = Me!lst_area_entries
+  If IsNull(ctl) Then
+    MsgBox "Please select an area connection to delete.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_dungeon_level_x_area WHERE [fi_dungeon]=" & Me![txt_fi_dungeon] & " AND [fi_dungeon_level]=" & Me![txt_id_dungeon_level] & " AND [fi_x_coord]=" & ctl.Column(2) & " AND [fi_y_coord]=" & ctl.Column(3) & " AND [fi_map]=" & ctl.Column(1), dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then rs.Delete
+  rs.Close
+  Listbox_Requery ctl
+  
+End Sub
+
+Private Sub cmd_del_building_entry_Click()
+
+Dim rs As DAO.Recordset
+Dim ctl As Control
+  
+  Set ctl = Me!lst_building_entries
+  If IsNull(ctl) Then
+    MsgBox "Please select a building connection to delete.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_dungeon_level_x_building WHERE [fi_dungeon]=" & Me![txt_fi_dungeon] & " AND [fi_dungeon_level]=" & Me![txt_id_dungeon_level] & " AND [fi_building]=" & ctl.Column(0), dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then rs.Delete
+  rs.Close
+  Listbox_Requery ctl
+
+End Sub
+
+Private Sub cmd_del_habitation_entry_Click()
+
+Dim rs As DAO.Recordset
+Dim ctl As Control
+  
+  Set ctl = Me!lst_habitation_entries
+  If IsNull(ctl) Then
+    MsgBox "Please select a habitation connection to delete.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_dungeon_level_x_habitation WHERE [fi_dungeon]=" & Me![txt_fi_dungeon] & " AND [fi_dungeon_level]=" & Me![txt_id_dungeon_level] & " AND [fi_habitation]=" & ctl.Column(0), dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then rs.Delete
+  rs.Close
+  Listbox_Requery ctl
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_del_item_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  18.11.1998 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_del_item_Click()
+On Local Error GoTo cmd_del_item_Click_Err
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_dungeon_level_item
+  If ctl.ItemsSelected.count <= 0 Then
+    MsgBox "Please select an item to delete.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    GoTo cmd_del_item_Click_Exit
+  End If
+  
+  ' -- ask for user confirmation
+  If Me!chk_confirm.Value <> False Then 'explicit comparison done purposely because of bug
+    If MsgBox("Do you really want to DELETE the relation to the marked item?", vbYesNo + vbExclamation, gcs_PROGRAMNAME) = vbNo Then
+      GoTo cmd_del_item_Click_Exit
+    End If
+  End If
+
+  ' -- delete the record --
+  Sim_DB.Execute "DELETE trel_dungeon_level_x_item.* FROM trel_dungeon_level_x_item WHERE (((trel_dungeon_level_x_item.fi_dungeon)=" & Me!fi_dungeon & ") AND ((trel_dungeon_level_x_item.fi_dungeon_level)=" & Me!txt_id_dungeon_level & ") AND ((trel_dungeon_level_x_item.fi_item)=" & Me!lst_dungeon_level_item & "));"
+  
+  ' -- refresh the listbox --
+  Listbox_Requery ctl
+
+cmd_del_item_Click_Exit:
+  Exit Sub
+
+cmd_del_item_Click_Err:
+  Warning Error, " Form_fdlg_dungeon_level: cmd_del_item_Click"
+  Resume cmd_del_item_Click_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_del_story_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  18.11.1998 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_del_story_Click()
+On Local Error GoTo cmd_del_story_Click_Err
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_dungeon_level_story
+  If ctl.ItemsSelected.count <= 0 Then
+    MsgBox "Please select a story to delete.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    GoTo cmd_del_story_Click_Exit
+  End If
+  
+  ' -- ask for user confirmation
+  If MsgBox("Do you really want to DELETE the relation to the marked story?", vbYesNo + vbExclamation, gcs_PROGRAMNAME) = vbNo Then
+    GoTo cmd_del_story_Click_Exit
+  End If
+
+  ' -- delete the record --
+  Sim_DB.Execute "DELETE trel_dungeon_level_x_story.* FROM trel_dungeon_level_x_story WHERE (((trel_dungeon_level_x_story.fi_dungeon)=" & Me!fi_dungeon & ") AND ((trel_dungeon_level_x_story.fi_dungeon_level)=" & Me!txt_id_dungeon_level & ") AND ((trel_dungeon_level_x_story.fi_story)=" & Me!lst_dungeon_level_story & "));"
+  
+  ' -- refresh the listbox --
+  Listbox_Requery ctl
+
+cmd_del_story_Click_Exit:
+  Exit Sub
+
+cmd_del_story_Click_Err:
+  Warning Error, " Form_fdlg_dungeon_level: cmd_del_story_Click"
+  Resume cmd_del_story_Click_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_del_trap_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  18.11.1998 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_del_trap_Click()
+On Local Error GoTo cmd_del_trap_Click_Err
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_dungeon_level_trap
+  If ctl.ItemsSelected.count <= 0 Then
+    MsgBox "Please select a trap to delete.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    GoTo cmd_del_trap_Click_Exit
+  End If
+  
+  ' -- ask for user confirmation
+  If MsgBox("Do you really want to DELETE the relation to the marked trap?", vbYesNo + vbExclamation, gcs_PROGRAMNAME) = vbNo Then
+    GoTo cmd_del_trap_Click_Exit
+  End If
+
+  ' -- delete the record --
+  Sim_DB.Execute "DELETE trel_dungeon_level_x_trap.* FROM trel_dungeon_level_x_trap WHERE (((trel_dungeon_level_x_trap.fi_dungeon)=" & Me!fi_dungeon & ") AND ((trel_dungeon_level_x_trap.fi_dungeon_level)=" & Me!txt_id_dungeon_level & ") AND ((trel_dungeon_level_x_trap.fi_trap)=" & Me!lst_dungeon_level_trap & "));"
+  
+  ' -- refresh the listbox --
+  Listbox_Requery ctl
+
+cmd_del_trap_Click_Exit:
+  Exit Sub
+
+cmd_del_trap_Click_Err:
+  Warning Error, " Form_fdlg_dungeon_level: cmd_del_trap_Click"
+  Resume cmd_del_trap_Click_Exit
+
+End Sub
+
+Private Sub cmd_add_character_Click()
+On Local Error GoTo Err_cmd_add_character_Click
+
+    DoCmd.OpenForm "fmnu_dungeon_level_new_character"
+
+Exit_cmd_add_character_Click:
+    Exit Sub
+Err_cmd_add_character_Click:
+    Warning Error, "Form_fdlg_dungeon_level: cmd_add_character_Click"
+    Resume Exit_cmd_add_character_Click
+End Sub
+
+'*****************************************************************************
+' name: <cmd_entry_of_dungeon_area_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  22.12.1998 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_entry_of_dungeon_area_Click()
+On Local Error GoTo cmd_entry_of_dungeon_area_Click_Err
+
+Dim rs As DAO.Recordset
+Dim frm As Form
+
+  Set frm = Forms!fdlg_dungeon
+  
+  Sim_DB.Execute "INSERT INTO trel_dungeon_level_x_area ( fi_dungeon, fi_dungeon_level, fi_map, fi_x_coord, fi_y_coord ) SELECT " & Me!txt_fi_dungeon & " AS Expr1, " & Me!txt_id_dungeon_level & " AS Expr2, " & frm!cbo_fi_map & " AS Expr3, " & frm!txt_fi_x_coord & " AS Expr4, " & frm!txt_fi_y_coord & " AS Expr5;"
+  Listbox_Requery Me!lst_area_entries
+
+cmd_entry_of_dungeon_area_Click_Exit:
+  Exit Sub
+
+cmd_entry_of_dungeon_area_Click_Err:
+  If err.Number <> 2450 Then Warning Error, "Form_fdlg_dungeon_level: cmd_entry_of_dungeon_area_Click" 'ignore error due to missing form
+  Resume cmd_entry_of_dungeon_area_Click_Exit
+
+End Sub
+
+Private Sub cmd_generate_group_Click()
+
+Dim b_random_number_of_monsters As Boolean
+
+  If Null_to_Zero(Me!txt_free_id_start) > 0 Then
+    b_random_number_of_monsters = (Not IsNumeric(Null_to_Empty_String(Me!txt_monster_amount)))
+    Generate_Character_Group Me!txt_free_id_start, Cvt_Gobject(gci_DUNGEON, Me!txt_fi_dungeon, Me!txt_id_dungeon_level), IIf(b_random_number_of_monsters, Empty, Me!txt_monster_amount), Me!cbo_race, Me!cbo_class, Me!cbo_mutation
+    Me!lst_groups.Requery
+  Else
+    MsgBox "Enter a free start id.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+  End If
+  
+End Sub
+
+Private Sub cmd_new_character_Click()
+
+  gob_Generate_Character_Location = Cvt_Gobject(gci_DUNGEON, Me!txt_fi_dungeon, Me!txt_id_dungeon_level)
+  DoCmd.OpenForm "fmnu_generate_character"
+
+End Sub
+
+Private Sub cmd_relocate_character_Click()
+On Local Error GoTo cmd_relocate_character_Click_Err
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_characters
+  
+  If IsNull(ctl) Then
+    MsgBox "Please select a character for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_CHARACTER, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "character " & ctl & " was relocated to area 1/0/0.", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    Listbox_Requery ctl
+  End If
+  
+cmd_relocate_character_Click_Exit:
+  Exit Sub
+cmd_relocate_character_Click_Err:
+  Warning Error, "Form_fdlg_dungeon_level: cmd_relocate_character_Click"
+  Resume cmd_relocate_character_Click_Exit
+End Sub
+
+Private Sub cmd_add_group_Click()
+On Local Error GoTo Err_cmd_add_group_Click
+
+  DoCmd.OpenForm "fmnu_dungeon_level_new_group"
+
+Exit_cmd_add_group_Click:
+    Exit Sub
+Err_cmd_add_group_Click:
+    Warning Error, "Form_fdlg_dungeon_level: cmd_add_group_Click"
+    Resume Exit_cmd_add_group_Click
+End Sub
+
+Private Sub cmd_relocate_group_Click()
+On Local Error GoTo cmd_relocate_group_Click_Err
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_groups
+  
+  If IsNull(ctl) Then
+    MsgBox "Please select a group for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_GROUP, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "group " & ctl & " was relocated to area 1/0/0.", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    Listbox_Requery ctl
+  End If
+  
+cmd_relocate_group_Click_Exit:
+  Exit Sub
+cmd_relocate_group_Click_Err:
+  Warning Error, "Form_fdlg_dungeon_level: cmd_relocate_group_Click"
+  Resume cmd_relocate_group_Click_Exit
+End Sub
+
+Private Sub Form_Current()
+On Local Error GoTo Err_Form_Current
+  
+  Listbox_Requery Me!lst_dungeon_level_item
+  Listbox_Requery Me!lst_dungeon_level_story
+  Listbox_Requery Me!lst_dungeon_level_trap
+  Listbox_Requery Me!lst_characters
+  Listbox_Requery Me!lst_groups
+  Listbox_Requery Me!lst_area_entries
+  Listbox_Requery Me!lst_building_entries
+  Listbox_Requery Me!lst_habitation_entries
+  
+Exit_Form_Current:
+  Exit Sub
+Err_Form_Current:
+  Warning Error, "Form_fsub_dungeon_level: Form_Current"
+  Resume Exit_Form_Current
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+
+  If Not IsNull(Me.OpenArgs) Then
+    If IsNumeric(Me.OpenArgs) Then
+      DoCmd.GoToControl "txt_id_dungeon_level"
+      DoCmd.FindRecord CInt(Me.OpenArgs)
+    End If
+  End If
+  
+End Sub
+
+Private Sub lst_groups_DblClick(Cancel As Integer)
+
+  cmd_edit_group_Click
+  
+End Sub
+
+Private Sub cmd_edit_group_Click()
+
+  DoCmd.OpenForm "fdlg_group", acNormal, , "[id_group]=" & Me!lst_groups
+  
+End Sub
+
+Private Sub cmd_edit_character_Click()
+  
+  DoCmd.OpenForm "fdlg_character", acNormal, , "[id_character]=" & Me!lst_characters
+  
+End Sub
+
+Private Sub lst_characters_DblClick(Cancel As Integer)
+
+  cmd_edit_character_Click
+
+End Sub
+

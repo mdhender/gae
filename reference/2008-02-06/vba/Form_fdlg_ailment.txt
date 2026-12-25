@@ -1,0 +1,24 @@
+Attribute VB_Name = "Form_fdlg_ailment"
+Attribute VB_Base = "0{B880CC24-D9B8-4977-8699-32A9EE0176D8}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub cmd_close_Click()
+On Local Error GoTo Err_cmd_close_Click
+
+
+    DoCmd.Close
+
+Exit_cmd_close_Click:
+    Exit Sub
+
+Err_cmd_close_Click:
+    MsgBox Error$
+    Resume Exit_cmd_close_Click
+    
+End Sub
+

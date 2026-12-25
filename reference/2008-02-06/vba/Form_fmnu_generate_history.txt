@@ -1,0 +1,17 @@
+Attribute VB_Name = "Form_fmnu_generate_history"
+Attribute VB_Base = "0{DD937712-0308-42C4-8312-F3E551E0185B}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Private Sub cmd_generated_Click()
+
+  If Generate_History(IIf(Me!fra_language = 1, gcs_ENGLISH, gcs_GERMAN), Me!txt_current_year, Me!txt_begin_of_history, Me!fra_period) Then
+    Me!sub_historic_events.Requery
+    Me!sub_historic_events.Visible = True
+  Else
+    MsgBox "History generation UNsuccessful.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+  End If
+  
+End Sub

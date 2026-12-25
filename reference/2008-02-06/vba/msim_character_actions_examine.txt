@@ -1,0 +1,2000 @@
+Attribute VB_Name = "msim_character_actions_examine"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_character_actions_information
+'
+' PURPOSE: contains the routines for informational character actions
+'
+' HISTORY: 14.02.1999 Alexis - created
+'
+'------------------------------------------------------------------------
+
+' constants for checking market prices
+Const cn_TIME_NEEDED_TO_CHECK_MARKET_PRICES = 2 / gcn_HOURS_PER_DAY
+Const cn_VARIATION_OF_TIME_NEEDED_TO_CHECK_MARKET_PRICES = 0.3
+Const cn_MINIMUM_TIME_NEEDED_TO_CHECK_MARKET_PRICES = 15 / gcn_MINUTES_PER_DAY
+Const cn_MARKET_PRICES_EXACTNESS_BONUS_PER_TRADING_SKILL = 0.5
+Const cn_MARKET_PRICES_MIN_FACTOR_DISPLAY_PERC_SKILL = 0.75 'the minimum skill level as factor to display percentage
+
+Const cd_DISPLAY_PERCENT_OF_WARES = 2 / 3
+Const cd_VARIATION_OF_DISPLAYED_AMOUNT = 0.5
+Const cd_VARIATION_MODIFIER_FOR_PRICES = 2
+
+'conditions for examining buildings
+Const cn_EXAMINE_BUILDING_MINIMUM_ABLENESS = 0.1
+
+' Conditions for examining items
+Const cn_EXAMINE_ITEM_MINIMUM_ABLENESS = 0.1
+Const cn_EXAMINE_ITEM_MINIMUM_INTELLIGENCE = 1.5
+Const cn_EXAMINE_ITEM_MINIMUM_INTELLIGENCE_RANDOM_VARIATION = 0.2
+Const cn_EXAMINE_ITEM_USAGE_SIZE_VARIATION = 0.15
+Const cn_EXAMINE_ITEM_MINIMUM_AGE_RANDOM_VARIATION = 0.1
+Const cl_EXAMINE_ITEM_AILMENT_NUMBER_FOR_BLINDNESS = 50
+Const cn_EXAMINE_ITEM_UPKEEP_COST_VARIATION = 0.4
+Const cn_EXAMINE_ITEM_MONEY_VALUE_SKILL_TEST_SUCCEEDED_VARIATION = 0.15
+Const cn_EXAMINE_ITEM_MONEY_VALUE_SKILL_TEST_FAILED_VARIATION = 0.5
+Const cn_EXAMINE_ITEM_RANDOM_VARIATION_PRICE_TRADING_SUCCESSFUL = 0.1
+Const cn_EXAMINE_ITEM_RANDOM_VARIATION_PRICE_TRADING_UNSUCCESSFUL = 0.5
+
+' All statements are in seconds, all minimun time, may be altered in the function
+Const cd_EXAMINE_ITEM_TIME_PICTURE = 1
+Const cd_EXAMINE_ITEM_TIME_TYPE = 5
+Const cd_EXAMINE_ITEM_TIME_APPEARENCE_TEXT = 10
+Const cd_EXAMINE_ITEM_TIME_ANIMAL = 30
+Const cd_EXAMINE_ITEM_TIME_RACE = 180
+Const cd_EXAMINE_ITEM_TIME_MAIN_MATERIAL = 2
+Const cd_EXAMINE_ITEM_TIME_LENGTH_AND_WEIGHT = 13
+Const cd_EXAMINE_ITEM_TIME_DEGRADABLE_AND_DIVISIBLE = 30
+Const cd_EXAMINE_ITEM_TIME_SHIP = 300
+Const cd_EXAMINE_ITEM_TIME_SHIP_TYPE = 1800
+Const cd_EXAMINE_ITEM_TIME_WEAPON = 15
+Const cd_EXAMINE_ITEM_TIME_EXTREMLY_FRAGILE = 30
+Const cd_EXAMINE_ITEM_TIME_BREAK_CHANCE = 600
+Const cd_EXAMINE_ITEM_TIME_EQUIP_AND_BODY_ZONE = 30
+Const cd_EXAMINE_ITEM_TIME_ARMOR = 5
+Const cd_EXAMINE_ITEM_TIME_ARMOR_PROTECTION_TYPE = 60
+Const cd_EXAMINE_ITEM_TIME_ARMOR_HINDRANCE_TYPE = 300
+Const cd_EXAMINE_ITEM_TIME_CHECK_AND_USAGE_SIZE = 60
+Const cd_EXAMINE_ITEM_TIME_CONSECRATE_SAME_FAITH = 20
+Const cd_EXAMINE_ITEM_TIME_CONSECRATE_OTHER_FAITH = 120
+Const cd_EXAMINE_ITEM_TIME_PRAYER_FOCUS = 30
+Const cd_EXAMINE_ITEM_TIME_MAGICAL = 300
+Const cd_EXAMINE_ITEM_TIME_SPELL_FLAVOR = 300
+Const cd_EXAMINE_ITEM_TIME_SPELL_ENERGY = 600
+Const cd_EXAMINE_ITEM_TIME_WEAPON_SKILL_FACTOR = 60
+Const cd_EXAMINE_ITEM_TIME_NON_MAGICAL_SPECIAL_ATTACK = 300
+Const cd_EXAMINE_ITEM_TIME_MAGICAL_SPECIAL_ATTACK = 600
+Const cd_EXAMINE_ITEM_TIME_SPECIAL_SKILL_RANGE_FACTOR = 300
+Const cd_EXAMINE_ITEM_TIME_ACTICATED_EFFECT_EXISTS = 450
+Const cd_EXAMINE_ITEM_TIME_ACTIVATION_SKILL = 300
+Const cd_EXAMINE_ITEM_TIME_ACTIVATED_EFFECT = 400
+Const cd_EXAMINE_ITEM_TIME_continuous_EFFECT = 1200
+Const cd_EXAMINE_ITEM_TIME_OTHER_USE = 300
+Const cd_EXAMINE_ITEM_TIME_TRAVEL_SPEED = 60
+Const cd_EXAMINE_ITEM_TIME_TRAVEL_MODE = 30
+Const cd_EXAMINE_ITEM_TIME_RIDER_AMOUNT = 30
+Const cd_EXAMINE_ITEM_TIME_CONTROL_NEEDED = 60
+Const cd_EXAMINE_ITEM_TIME_CARRYING_CAPACITY = 120
+Const cd_EXAMINE_ITEM_TIME_FOOD_CONSUMPTION = 120
+Const cd_EXAMINE_ITEM_TIME_UPKEEP_COST = 300
+Const cd_EXAMINE_ITEM_TIME_MONEY = 10
+Const cd_EXAMINE_ITEM_TIME_MONEY_VALUE = 60
+Const cd_EXAMINE_ITEM_TIME_GOOD = 30
+Const cd_EXAMINE_ITEM_TIME_BULK = 20
+Const cd_EXAMINE_ITEM_TIME_SUPPLY_VALUE = 120
+Const cd_EXAMINE_ITEM_TIME_PRICE = 300
+Const cd_EXAMINE_ITEM_TIME_TEXT = 600
+Const cd_EXAMINE_ITEM_TIME_EDIBLE = 20
+Const cd_EXAMINE_ITEM_TIME_INTOXICANT = 300
+Const cd_EXAMINE_ITEM_TIME_SPOIL_CHANCE = 300
+
+' No german article
+Const cs_NO_ARTICLE = ""
+
+' Condition of items
+Const cd_ITEM_NOT_DEGRADED = 1
+Const cd_ITEM_LITTLE_DEGRADED = 0.75
+Const cd_ITEM_QUITE_DEGRADED = 0.5
+Const cd_ITEM_VERY_DEGRADED = 0.25
+
+' Break chance for weapons
+Const cd_ITEM_VERY_FRAGILE = 0.5
+Const cd_ITEM_QUITE_FRAGILE = 0.15
+Const cd_ITEM_LITTLE_FRAGILE = 0.05
+
+' Prayer focus
+Const cn_PRAYER_FOCUS_POOR = 1
+Const cn_PRAYER_FOCUS_MIDDLE = 2
+Const cn_PRAYER_FOCUS_STRONG = 3
+Const cn_PRAYER_FOCUS_VERY_STRONG = 4
+
+' Difficulties - the skill a character usually needs to succeed in a test
+Const cd_EXAMINE_ITEM_SKILL_SHIP_TYPE = 2
+Const cd_EXAMINE_ITEM_SKILL_BREAK_CHANCE = 2.5
+Const cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_SMITHING = 2
+Const cd_EXAMINE_ITEM_SKILL_CONSECRATION_BY_PRAYING = 2
+Const cd_EXAMINE_ITEM_SKILL_CONSECRATION_AT_ALL = 1.5
+Const cd_EXAMINE_ITEM_SKILL_PRAYER_FOCUS = 2
+Const cd_EXAMINE_ITEM_SKILL_SPELL_FLAVOR = 2.5
+Const cd_EXAMINE_ITEM_SKILL_SPECIAL_ATTACK_AND_PROJECTION_TYPE = 2.5
+Const cd_EXAMINE_ITEM_SKILL_ACTIVATED_EFFECT_EXISTS = 3
+Const cd_EXAMINE_ITEM_SKILL_ACTIVATION_SKILL = 2.5
+Const cd_EXAMINE_ITEM_SKILL_SPECIAL_ATTACK_NON_MAGICAL = 2
+Const cd_EXAMINE_ITEM_SKILL_MONEY_VALUE = 2
+Const cd_EXAMINE_ITEM_SKILL_GOODS = 1.5
+Const cd_EXAMINE_ITEM_SKILL_INTOXICANT = 2
+Const cd_EXAMINE_ITEM_SKILL_SPOIL_CHANCE = 5
+Const cd_EXAMINE_ITEM_SKILL_PRICE = 2
+
+' These constants represent the lower possibility to recognize the armor type by other skills than smithing
+Const cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_INTELLIGENCE_TO_SMITHING = 0.625
+Const cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_ADVENTURING_TO_SMITHING = 0.625
+Const cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_PERSONAL_COMBAT_TO_SMITHING = 0.715
+Const cd_EXAMINE_ITEM_INTELLIGENCE_TO_TRADING = 0.75
+
+' Fragility easy to see
+Const cn_EXAMINE_ITEM_EXTREMLY_FRAGILE = 0.9
+
+' spell energy
+Const cn_SPELL_ENERGY_COMMON = 1
+Const cn_SPELL_ENERGY_UNCOMMON = 2
+Const cn_SPELL_ENERGY_RARE = 3
+Const cn_SPELL_ENERGY_LEGENDARY = 4
+Const cn_FOOD_CONSUMPTION_SPLIT = 0.3
+Const cn_FOOD_CONSUMPTION_HALF = 0.7
+Const cn_FOOD_CONSUMPTION_ONE = 1.5
+Const cn_FOOD_CONSUMPTION_TWO = 2.5
+
+' average travel speed
+Const cn_TRAVEL_SPEED_SLOWER = -0.5
+Const cn_TRAVEL_SPEED_FASTER = 3.5
+
+' consts for examine_building
+Const cd_DEFAULT_REPORT_ACCURACY = 1    ' digits for report round
+Const cd_TIME_USED_TO_EXAMINE_BUILDING = 30 / gcn_MINUTES_PER_DAY
+
+' consts for examine habitation
+Const cd_MINIMUM_UNDERSTANDEMENT_LEVEL_NEEDED = 0.33
+Const cd_VARIATION_OF_LAW_IF_GUESSED_BY_FOREIGNER = 0.4
+Const cd_MINIMUM_INFRASTRUCTURE_FOR_REGULAR_WORK = 0.5
+
+' Text numbers
+Const cl_TEXT_EXAMINE_ITEM_ITEM_NOT_OWNED = 8000
+Const cl_TEXT_EXAMINE_ITEM_CHARACTER_TOO_YOUNG = 8001
+Const cl_TEXT_EXAMINE_ITEM_CHARACTER_NOT_ABLE = 8002
+Const cl_TEXT_EXAMINE_ITEM_CHARACTER_TOO_STUPID = 8003
+Const cl_TEXT_EXAMINE_ITEM_CHARACTER_IS_BLIND = 8004
+Const cl_TEXT_EXAMINE_ITEM_ANOTHER_SPHERE = 8005
+Const cl_TEXT_EXAMINE_ITEM_TIME_EXCEEDED = 8006
+Const cl_TEXT_EXAMINE_ITEM_ITEM_ANIMAL = 8007
+Const cl_TEXT_EXAMINE_ITEM_ITEM_IS_ENSLAVED_BEING_RACE = 8008
+Const cl_TEXT_EXAMINE_ITEM_SAME_RACE = 8009
+Const cl_TEXT_EXAMINE_ITEM_RACE_RECOGNIZED = 8010
+Const cl_TEXT_EXAMINE_ITEM_RACE_NOT_RECOGNIZED = 8011
+Const cl_TEXT_EXAMINE_ITEM_ITEM_LENGTH_AND_WEIGHT = 8012
+Const cl_TEXT_EXAMINE_ITEM_DEGRADABLE_AND_DIVISIBLE = 8013
+Const cl_TEXT_EXAMINE_ITEM_ITEM_SHIP = 8014
+Const cl_TEXT_EXAMINE_ITEM_SHIP_RECOGNIZED = 8015
+Const cl_TEXT_EXAMINE_ITEM_SHIP_NOT_RECOGNIZED = 8016
+Const cl_TEXT_EXAMINE_ITEM_ITEM_WEAPON = 8017
+Const cl_TEXT_EXAMINE_ITEM_EXTREMLY_FRAGILE = 8018
+Const cl_TEXT_EXAMINE_ITEM_SKILL_SMITHING_SUCCESSFUL = 8019
+Const cl_TEXT_EXAMINE_ITEM_SKILL_SMITHING_UNSUCCSESSFUL = 8020
+Const cl_TEXT_EXAMINE_ITEM_NON_MAGICAL_SPECIAL_ATTACK = 8021
+Const cl_TEXT_EXAMINE_ITEM_EQUIP_AND_BODY_ZONE = 8022
+Const cl_TEXT_EXAMINE_ITEM_NO_ARMOR = 8023
+Const cl_TEXT_EXAMINE_ITEM_KIND_OF_ARMOR_AND_HINDRANCE = 8024
+Const cl_TEXT_EXAMINE_ITEM_KIND_OF_ARMOR_ONLY = 8025
+Const cl_TEXT_EXAMINE_ITEM_USAGE_SIZE = 8026
+Const cl_TEXT_EXAMINE_ITEM_CHARACTER_HAS_RIGHT_SIZE = 8027
+Const cl_TEXT_EXAMINE_ITEM_SAME_FAITH = 8028
+Const cl_TEXT_EXAMINE_ITEM_PRAYER_FOCUS_AND_POWER = 8029
+Const cl_TEXT_EXAMINE_ITEM_NO_PRAYER_FOCUS = 8030
+Const cl_TEXT_EXAMINE_ITEM_OTHER_FAITH_SUCCESSFUL = 8031
+Const cl_TEXT_EXAMINE_ITEM_PRAYER_FOCUS_UNSUCCESSFUL = 8032
+Const cl_TEXT_EXAMINE_ITEM_ITEM_MAGICAL = 8033
+Const cl_TEXT_EXAMINE_ITEM_SPELL_FLAVOR = 8034
+Const cl_TEXT_EXAMINE_ITEM_NO_SPELL_FLAVOR = 8035
+Const cl_TEXT_EXAMINE_ITEM_SPELL_FLAVOR_UNSUCCESSFUL = 8036
+Const cl_TEXT_EXAMINE_ITEM_MAGICAL_SPECIAL_ATTACK = 8037
+Const cl_TEXT_EXAMINE_ITEM_MAGICAL_SPECIAL_ATTACK_UNSUCCESSFUL = 8038
+Const cl_TEXT_EXAMINE_ITEM_NO_MAGICAL_SPECIAL_ATTACK = 8039
+Const cl_TEXT_EXAMINE_ITEM_CONTINUOUS_EFFECT = 8040
+Const cl_TEXT_EXAMINE_ITEM_NO_CONTINUOUS_EFFECT = 8041
+Const cl_TEXT_EXAMINE_ITEM_CONTINUOUS_EFFECT_UNSUCCESSFUL = 8042
+Const cl_TEXT_EXAMINE_ITEM_ACTIVATED_EFFECT_EXISTS = 8043
+Const cl_TEXT_EXAMINE_ITEM_ACTIVATION_SKILL = 8044
+Const cl_TEXT_EXAMINE_ITEM_ACTIVATION_SKILL_UNSUCCESSFUL = 8045
+Const cl_TEXT_EXAMINE_ITEM_NO_ACTIVATED_EFFECT = 8046
+Const cl_TEXT_EXAMINE_ITEM_SPELL_ENERGY = 8047
+Const cl_TEXT_EXAMINE_ITEM_SPELL_ENERGY_UNSUCCESSFUL = 8048
+Const cl_TEXT_EXAMINE_ITEM_NOT_MAGICAL = 8049
+Const cl_TEXT_EXAMINE_ITEM_RIDER_AMOUNT = 8052
+Const cl_TEXT_EXAMINE_ITEM_NO_RIDERS = 8053
+Const cl_TEXT_EXAMINE_ITEM_CONTROL_NEEDED_MORE_THAN_ONE = 8054
+Const cl_TEXT_EXAMINE_ITEM_CONTROL_NEEDED_ONE_PERSON = 8055
+Const cl_TEXT_EXAMINE_ITEM_EDIBLE = 8056
+Const cl_TEXT_EXAMINE_ITEM_INTOXICANT = 8057
+Const cl_TEXT_EXAMINE_ITEM_CARRYING_CAPACITY = 8058
+Const cl_TEXT_EXAMINE_ITEM_NO_CARRYING_CAPACITY = 8059
+Const cl_TEXT_EXAMINE_ITEM_FOOD_CONSUMPTION = 8060
+Const cl_TEXT_EXAMINE_ITEM_UPKEEP_COST = 8061
+Const cl_TEXT_EXAMINE_ITEM_LITTLE_UPKEEP = 8062
+Const cl_TEXT_EXAMINE_ITEM_MAIN_MATERIAL = 8064
+Const cl_TEXT_EXAMINE_ITEM_MAGICAL_UNSUCCESSFUL = 8065
+Const cl_TEXT_EXAMINE_ITEM_ARCANE_LORE_IS_ZERO = 8066
+Const cl_TEXT_EXAMINE_ITEM_ACTIVATED_EFFECT_UNSUCCESSFUL = 8067
+Const cl_TEXT_EXAMINE_ITEM_SHILLING = 8068
+Const cl_TEXT_EXAMINE_ITEM_MONEY_VALUE = 8069
+Const cl_TEXT_EXAMINE_ITEM_PRAYER_FOCUS_AND_POWER_UNSUCCESSFUL = 8070
+Const cl_TEXT_EXAMINE_ITEM_SPOIL_IN_MORE_DAYS = 8071
+Const cl_TEXT_EXAMINE_ITEM_SPOIL_IN_ONE_DAY = 8072
+Const cl_TEXT_EXAMINE_ITEM_START2 = 8073
+Const cl_TEXT_EXAMINE_ITEM_FOOD_CONSUMPTION_ONE_RATION = 8074
+Const cl_TEXT_EXAMINE_ITEM_TOTAL_TIME = 8075
+Const cl_TEXT_EXAMINE_ITEM_PRICE = 8076
+Const cl_TEXT_EXAMINE_ITEM_PRICE_OF_MONEY = 8077
+Const cl_TEXT_EXAMINE_ITEM_START = 8078
+Const cl_TEXT_EXAMINE_ITEM_ITEM_WEIGHT = 8079
+Const cl_TEXT_EXAMINE_ITEM_NON_LIVING_THING = 8080
+Const cl_TEXT_EXAMINE_ITEM_RELIGIOUS_ITEM = 8081
+Const cl_TEXT_EXAMINE_ITEM_EQUIP_AND_NO_BODY_ZONE = 8085
+Const cl_TEXT_EXAMINE_ITEM_NO_PRICE = 8086
+Const cl_TEXT_EXAMINE_ITEM_ONE_RIDER = 8087
+Const cl_TEXT_EXAMINE_ITEM_PRICE_UNDER_ONE_SHILLING = 8088
+Const cl_TEXT_EXAMINE_ITEM_TRAVEL_SPEED_ONE = 8089
+Const cl_TEXT_EXAMINE_ITEM_TRAVEL_MODE_ONE = 8090
+Const cl_TEXT_EXAMINE_ITEM_CHARACTER_HAS_NOT_RIGHT_SIZE = 8092
+Const cl_TEXT_EXAMINE_ITEM_GOODS_SAME_FORM = 8094
+' Const cl_TEXT_EXAMINE_ITEM_ANIMAL_WEIGHT_MORE_THAN_ONE = 8096
+' Const cl_TEXT_EXAMINE_ITEM_ITEM_IS_ENSLAVED_BEING_RACE_MORE_THAN_ONE = 8097
+Const cl_TEXT_EXAMINE_ITEM_MODULE_IMPORTANCE = 8098
+
+
+'******** consts for Examine_Building
+Const cl_TEXT_BUILDING_ENTRY_TEXT1 = 8900                   ' date, actor, #id, name, condition
+Const cl_TEXT_BUILDING_ENTRY_TEXT2 = 8901
+Const cl_TEXT_BUILDINGS_ENTRY_FEE1 = 8902                   ' entry fee
+Const cl_TEXT_BUILDINGS_ENTRY_FEE2 = 8903
+Const cl_TEXT_BUILDINGS_USAGE1 = 8904                       ' #public (1=yes,2=no), usage
+Const cl_TEXT_BUILDING_GENERAL_INFORMATIONS1 = 8905         ' appearance
+Const cl_TEXT_BUILDING_GENERAL_INFORMATIONS2 = 8906
+'******** consts for Examine_Habitation
+Const cl_TEXT_HABITATION_START_TEXT1 = 8910                 ' date, actor, #id, name
+Const cl_TEXT_HABITATION_START_TEXT2 = 8911
+Const cl_TEXT_HABITATION_NOT_INSIDE1 = 8912
+Const cl_TEXT_HABITATION_NOT_INSIDE2 = 8913
+Const cl_TEXT_HABITATION_DONT_SPEAK_LANGUAGES1 = 8914
+Const cl_TEXT_HABITATION_DONT_SPEAK_LANGUAGES2 = 8915
+Const cl_TEXT_HABITATION_GENERAL_STUFF1 = 8916              ' #id, name, size, #size-gender, #market (1=yes,2=no)
+Const cl_TEXT_HABITATION_GENERAL_STUFF2 = 8917
+Const cl_TEXT_EXTREME_SITUATIONS1 = 8920                      ' extreme situation
+Const cl_TEXT_EXTREME_SITUATIONS2 = 8921
+Const cl_TEXT_HABITATION_FOUND_GOBS_HERE1 = 8922      ' name of type
+Const cl_TEXT_HABITATION_FOUND_GOBS_HERE2 = 8923
+Const cl_TEXT_BUILDING_FOUND_GOBS_HERE1 = 8924        ' name of type
+Const cl_TEXT_BUILDING_FOUND_GOBS_HERE2 = 8925
+'******* consts for Market_Prices
+Const cl_TEXT_MARKET_PRICES_ENTRY_TEXT1 = 8926                ' date, actor
+Const cl_TEXT_MARKET_PRICES_ENTRY_TEXT2 = 8927
+Const cl_TEXT_NO_MARKETS_FOUND1 = 8928
+Const cl_TEXT_NO_MARKETS_FOUND2 = 8929
+Const cl_TEXT_NOT_IN_HABITATTION1 = 8930
+Const cl_TEXT_NOT_IN_HABITATTION2 = 8931
+Const cl_TEXT_FOUND_THOSE_ITEMS1 = 8932
+Const cl_TEXT_FOUND_THOSE_ITEMS2 = 8933
+Const cl_TEXT_FOUND_NO_ITEMS1 = 8934
+Const cl_TEXT_FOUND_NO_ITEMS2 = 8935
+
+'*****************************************************************************
+' name: <Examine_Item>
+'
+' in: <l_report_id>  the description of the item
+'     <l_character>  the character examining the item
+'     <l_item>       the item being examined
+'     <d_days>       the time to examine the item
+'     <b_detailed>   if true then develop all information, else just a short description
+'                    (appearance text, general type)
+'
+' out: an Integer value, the success of the action
+'
+' purpose: a character action by which players can receive obvious information about an item
+'
+' history:  02.04.1999 Björn - created
+'           27.04.1999 Björn - weapon examination
+'           28.04.1999 Björn - armor examination
+'           29.04.1999 Björn - consecration
+'           28.03.2001 Alexis - insert usage of new Ensure_*
+'           04.04.2001 Björn - code optimized, debugged Ensure_*
+'           27.08.2001 Channing - removed old code
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any 1 item
+' execution space:       both inside and outside spirit space
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/ -
+' while enslaved:        YES/ -
+' while inhospitalized:  YES/ -
+' while imprisoned:      YES/ -
+' need material body:    NO
+'
+' understandability:     easy
+' morality:              neutral
+' legality:              legal
+' danger:                not dangerous
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         depends on item (i.g. arcane lore for magical items)
+'
+' description:           character looks at item and tries to find out about the item
+'                        as much as she/he can without using any tools
+'
+'*********************************************************************
+Public Function Examine_Item(l_report_id As Long, l_character As Long, l_item As Long, ByRef d_days As Double, b_detailed As Boolean) As Integer
+On Local Error GoTo Examine_Item_Err
+
+Dim rs_character As DAO.Recordset
+Dim rs_item As DAO.Recordset
+Dim rs_character_x_item As DAO.Recordset
+Dim rs_group_x_item As DAO.Recordset
+Dim rs_character_x_ailment As DAO.Recordset
+Dim gob_location As Game_Object
+Dim pol_owned As Possession_List
+Dim d_examine_time As Double
+Dim d_available_time_in_seconds As Long
+Dim d_examine_armor_skill As Double
+Dim n_usage_size As Single
+Dim n_current_item_price As Single
+Dim l_length As Long
+Dim l_days_to_spoil As Long
+Dim l_upkeep_cost As Long
+Dim l_money_value As Long
+Dim l_worth As Long
+Dim i_total_examine_time As Integer
+Dim i_material_cost As Integer
+Dim i_currency_name_gender As Integer
+Dim i_gender As Integer
+Dim i_gender_item As Integer
+Dim i_item_name As Integer
+Dim i_item_name_german As Integer
+Dim b_character_owns_item As Boolean
+Dim b_enslaved_being_race As Boolean
+Dim b_NON_living As Boolean
+Dim b_singular As Boolean
+Dim b_good As Boolean
+Dim b_unique As Boolean
+Dim b_same_names As Boolean
+Dim b_same_names_german As Boolean
+Dim b_one_ration As Boolean
+Dim s_german_article As String
+Dim s_indefinite_article As String
+Dim txt_good As Text_List
+Dim txt_date As Text_List
+Dim txt_one_or_pronoun As Text_List
+Dim txt_length As Text_List
+Dim txt_importance As Text_List
+Dim txt_not_owned As Text_List
+Dim txt_currency_name As Text_List
+Dim txt_currency_plural_name As Text_List
+Dim txt_character_name As Text_List
+Dim txt_item_name As Text_List
+Dim txt_article As Text_List
+Dim txt_weight As Text_List
+Dim txt_personal_pronoun As Text_List
+Dim txt_degrade As Text_List
+Dim txt_divisible As Text_List
+Dim txt_ship_type_unsuccessful As Text_List
+Dim txt_fragile As Text_List
+Dim txt_character_has_right_size As Text_List
+Dim txt_prayer_focus As Text_List
+Dim txt_spell_energy As Text_List
+Dim txt_travel_speed As Text_List
+Dim txt_food_consumption As Text_List
+Dim txt_time As Text_List
+
+  Set rs_character = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " _
+                                            & l_character, dbOpenSnapshot)
+  d_examine_time = 0
+  
+  txt_date = Date_Text
+  
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_ITEM, l_item), Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE), _
+                                          Cvt_Check_Parameter(), gci_CHARACTER, gci_ITEM, , False, , cn_EXAMINE_ITEM_MINIMUM_ABLENESS) Then
+    Examine_Item = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  txt_character_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_character), gcs_GERMAN)
+  txt_personal_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+  
+  Set rs_item = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item=" & l_item, dbOpenSnapshot)
+  
+  i_item_name = Check_Item_Name(l_item, gcs_ENGLISH)
+  i_gender_item = Get_Gramatical_Gender(Cvt_Gobject(gci_ITEM, l_item), gcs_GERMAN)
+  If rs_item!DB_UNIQUE Then
+    txt_article = Empty_Text_List
+    s_indefinite_article = ""
+  Else
+    txt_article = Cvt_Text_List(Definite_Article(gcs_ENGLISH, i_gender_item, gci_CASE_NOMINATIVE), Definite_Article(gcs_GERMAN, i_gender_item, gci_CASE_NOMINATIVE) & " ")
+    s_indefinite_article = Indefinite_Article(gcs_GERMAN, i_gender_item, gci_CASE_NOMINATIVE) & " "
+  End If
+  txt_item_name = Cvt_Text_List(Nz(rs_item!ds_item_name, ""), Nz(rs_item!ds_item_name_german, ""))
+  s_german_article = Definite_Article(gcs_GERMAN, i_gender_item, gci_CASE_NOMINATIVE)
+    
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_START), _
+    Array(txt_date.text, txt_character_name.text, txt_article.text, txt_item_name.text, Possessive_Pronoun(gcs_ENGLISH, rs_character!fi_sex, gci_CASE_ACCUSATIVE)), _
+    Array(txt_date.text_german, txt_character_name.text_german, s_indefinite_article, s_german_article, txt_item_name.text_german)), False
+  
+  ' character or group must own the item
+  gob_location = Location_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  b_character_owns_item = True
+  pol_owned = Get_Possession_List(Cvt_Gobject(gci_CHARACTER, l_character))
+  If Item_Amount_In_POL(l_item, pol_owned) <= 0 Then
+    If gob_location.type = gci_GROUP Then
+      b_character_owns_item = False
+      pol_owned = Get_Possession_List(gob_location)
+      If Item_Amount_In_POL(l_item, pol_owned) <= 0 Then
+        Examine_Item = gci_EXE_USER_ERROR
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ITEM_NOT_OWNED), _
+          Array(txt_character_name.text), _
+          Array(txt_character_name.text_german, txt_personal_pronoun.text_german))
+        Exit Function
+      End If
+    Else
+      Examine_Item = gci_EXE_USER_ERROR
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ITEM_NOT_OWNED), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german))
+      Exit Function
+    End If
+  End If
+  
+  ' character must be old enough to examine the item
+  If rs_character!dd_age < (QDLookup("dn_maturity_age", "tkey_race", "id_race = " & rs_character!fi_race)) * Random_Variation(cn_EXAMINE_ITEM_MINIMUM_AGE_RANDOM_VARIATION, Personal_Luck(l_character)) Then
+    ' character is too young to examine the item
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CHARACTER_TOO_YOUNG), _
+      Array(txt_character_name.text), _
+      Array(txt_character_name.text_german, txt_personal_pronoun.text_german))
+    Examine_Item = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' character must be intelligent enough to examine the item
+  If rs_character!dn_intelligence < cn_EXAMINE_ITEM_MINIMUM_INTELLIGENCE * _
+    Random_Variation(cn_EXAMINE_ITEM_MINIMUM_INTELLIGENCE_RANDOM_VARIATION, Personal_Luck(l_character)) Then
+    ' character is too stupid to examine the item
+    Examine_Item = gci_EXE_FINISHED_UNSUCCESSFUL
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CHARACTER_TOO_STUPID), _
+      Array(txt_character_name.text), _
+      Array(txt_character_name.text_german))
+    Exit Function
+  End If
+  
+  ' character must not be blind
+  If Has_Ailment(Cvt_Gobject(gci_CHARACTER, l_character), gcl_AILMENT_BLINDNESS) Then
+    ' character is blind
+    Examine_Item = gci_EXE_FINISHED_UNSUCCESSFUL
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CHARACTER_IS_BLIND), _
+      Array(txt_character_name.text, txt_personal_pronoun.text), _
+      Array(txt_character_name.text_german, txt_personal_pronoun.text_german))
+    Exit Function
+  End If
+  
+  ' inside spirit space
+  If Inside_Spirit_Space(l_character) And Not CBool(rs_item!db_magical) Then
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_ANOTHER_SPHERE), False
+    Examine_Item = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+  
+  ' the "real" examination starts here
+  
+  ' one or more
+  d_available_time_in_seconds = d_days * gcn_SECONDS_PER_WORK_DAY
+  
+    ' the appearence text
+  d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_APPEARENCE_TEXT
+  If d_examine_time <= d_available_time_in_seconds Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_START2), _
+      Array(txt_character_name.text), _
+      Array(txt_character_name.text_german))
+    If rs_item!fi_appearance_text <> 0 Then
+      Add_Text_to_Report l_report_id, Get_Text(rs_item!fi_appearance_text)
+    End If
+  Else
+    GoTo Examine_Item_Exceeds_Time
+  End If
+  
+  ' the picture and the name
+  d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_PICTURE
+  If d_examine_time <= d_available_time_in_seconds Then
+    If rs_item!fi_appearance_picture > 0 Then
+      Add_Picture_to_Report l_report_id, rs_item!fi_appearance_picture, Cvt_Text_List(txt_item_name.text, txt_item_name.text_german)
+    End If
+  Else
+    GoTo Examine_Item_Exceeds_Time
+  End If
+  
+  If Not b_detailed Then
+    GoTo Examine_Item_Not_Detailed
+  End If
+  
+  ' NON living thing
+  If Not CBool(rs_item!db_animal) And Not b_enslaved_being_race Then
+    b_NON_living = True
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_NON_LIVING_THING), _
+      Array(txt_personal_pronoun.text), _
+      Array(txt_personal_pronoun.text_german)), False
+  Else
+    b_NON_living = False
+  End If
+  
+  ' animal
+  If rs_item!db_animal Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_ANIMAL
+    If d_examine_time <= d_available_time_in_seconds Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ITEM_ANIMAL), _
+        Array(txt_article.text, txt_item_name.text), _
+        Array(txt_article.text_german, txt_item_name.text_german)), False
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  ' item is an enslaved being raced
+  b_enslaved_being_race = False
+  If rs_item!fi_enslaved_being_race > 0 Then
+    b_enslaved_being_race = True
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_RACE
+    If d_examine_time <= d_available_time_in_seconds Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ITEM_IS_ENSLAVED_BEING_RACE), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+      If rs_character!fi_race = rs_item!fi_enslaved_being_race Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SAME_RACE), _
+          Array(txt_personal_pronoun.text, QDLookup("ds_race_name_plural", "tkey_race", "id_race = " & rs_item!fi_enslaved_being_race)), _
+          Array(txt_personal_pronoun.text_german, QDLookup("ds_race_name_plural_german", "tkey_race", "id_race = " & rs_item!fi_enslaved_being_race))), False
+      Else
+        If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum(Eff_Skill_Level(l_character, gci_SKILL_ADVENTURING), Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE)), QDLookup("dn_recognition_level", "tkey_race", "id_race = " & rs_item!fi_enslaved_being_race)) Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_RACE_RECOGNIZED), _
+            Array(txt_personal_pronoun.text, QDLookup("ds_race_name", "tkey_race", "id_race = " & rs_item!fi_enslaved_being_race)), _
+            Array(txt_personal_pronoun.text_german, QDLookup("ds_race_name_plural_german", "tkey_race", "id_race = " & rs_item!fi_enslaved_being_race))), False
+        Else
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_RACE_NOT_RECOGNIZED), _
+            Array(txt_personal_pronoun.text), _
+            Array(txt_personal_pronoun.text_german)), False
+        End If
+      End If
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  ' main material
+  If rs_item!fi_main_material > 0 Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_MAIN_MATERIAL), _
+      Array(txt_article.text, txt_item_name.text, QDLookup("ds_item_name", "tkey_item", "id_item = " & rs_item!fi_main_material)), _
+      Array(txt_article.text_german, txt_item_name.text_german, QDLookup("ds_item_name_german", "tkey_item", "id_item = " & rs_item!fi_main_material))), False
+  End If
+  
+  ' edible
+  If rs_item!db_edible Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_EDIBLE
+    If d_examine_time <= d_available_time_in_seconds Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_EDIBLE), _
+        Array(txt_personal_pronoun.text, txt_character_name.text), _
+        Array(txt_personal_pronoun.text_german, txt_character_name.text_german)), False
+      If rs_item!db_intoxicant Then
+        d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_INTOXICANT
+        If d_examine_time <= d_available_time_in_seconds Then
+          If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum(Eff_Skill_Level(l_character, gci_SKILL_HEALING_MEDICINE), Eff_Skill_Level(l_character, gci_SKILL_FORAGING)), cd_EXAMINE_ITEM_SKILL_INTOXICANT) Then
+            Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_INTOXICANT), False
+          End If
+        Else
+          GoTo Examine_Item_Exceeds_Time
+        End If
+      End If
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+    
+    ' spoil chance
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_SPOIL_CHANCE
+    If d_examine_time <= d_available_time_in_seconds Then
+      l_days_to_spoil = Round((1 / rs_item!dn_spoil_chance) * Random_Variation(Maximum(0, 1 - Eff_Skill_Level(l_character, gci_SKILL_FORAGING) / cd_EXAMINE_ITEM_SKILL_SPOIL_CHANCE), Personal_Luck(l_character)), -Int(Log10(1 / rs_item!dn_spoil_chance)))
+      If l_days_to_spoil < 2 Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SPOIL_IN_ONE_DAY), _
+          Array(Number_Description(l_days_to_spoil, gcs_ENGLISH)), _
+          Array(Number_Description(l_days_to_spoil, gcs_GERMAN))), False
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SPOIL_IN_MORE_DAYS), _
+          Array(Number_Description(l_days_to_spoil, gcs_ENGLISH)), _
+          Array(Number_Description(l_days_to_spoil, gcs_GERMAN))), False
+      End If
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  ' ship type
+  If rs_item!fi_ship_type > 0 Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_SHIP
+    If d_examine_time <= d_available_time_in_seconds Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ITEM_SHIP), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+      If Eff_Skill_Level(l_character, gci_SKILL_NAVIGATION) > 0 Then
+        d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_SHIP_TYPE
+        If d_examine_time <= d_available_time_in_seconds Then
+          If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(gci_SKILL_NAVIGATION, cd_EXAMINE_ITEM_SKILL_SHIP_TYPE) Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SHIP_RECOGNIZED), _
+              Array(QDLookup("ds_ship_type_name", "tfix_ship_type", "id_ship_type = " & rs_item!fi_ship_type)), _
+              Array(QDLookup("ds_ship_type_name_german", "tfix_ship_type", "id_ship_type = " & rs_item!fi_ship_type))), False
+          Else
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SHIP_NOT_RECOGNIZED), _
+              Array(txt_character_name.text, " though examining for some time"), _
+              Array(txt_character_name.text_german, "trotz längerer Untersuchung ")), False
+          End If
+        Else
+          GoTo Examine_Item_Exceeds_Time
+        End If
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SHIP_NOT_RECOGNIZED), _
+          Array(txt_character_name.text, ""), _
+          Array(txt_character_name.text_german, "")), False
+      End If
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  
+  ' length and weight
+  d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_LENGTH_AND_WEIGHT
+  If d_examine_time <= d_available_time_in_seconds Then
+    txt_length = Describe_Length(rs_item!dn_length)
+    txt_weight = Describe_Weight(rs_item!dn_weight)
+    If l_length > 0 Then
+      If rs_item!db_arms_good Or rs_item!db_food_good Or rs_item!db_manufactured_good Or rs_item!db_raw_material Or rs_item!db_luxury_good Then
+        txt_good = Cvt_Text_List("in average ", "im Durchschnitt ")
+      Else
+        txt_good = Cvt_Text_List("", "")
+      End If
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ITEM_LENGTH_AND_WEIGHT), _
+        Array(txt_article.text, txt_item_name.text, txt_length.text, txt_weight.text, txt_good.text), _
+        Array(txt_article.text_german, txt_item_name.text_german, txt_length.text_german, txt_weight.text_german, txt_good.text_german)), False
+    Else
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ITEM_WEIGHT), _
+        Array(txt_article.text, txt_item_name.text, txt_weight.text, txt_good.text), _
+        Array(txt_article.text_german, txt_item_name.text_german, txt_weight.text_german, txt_good.text_german)), False
+    End If
+  Else
+    GoTo Examine_Item_Exceeds_Time
+  End If
+  
+  ' degradable and divisible
+  If b_NON_living Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_DEGRADABLE_AND_DIVISIBLE
+    If d_examine_time <= d_available_time_in_seconds Then
+      If rs_item!db_degradable Then
+        If b_character_owns_item Then
+          Select Case QDLookup("dn_item_condition", "rs_character_x_item", "fi_character = " & l_character & " AND fi_item = " & l_item)
+            Case Is = cd_ITEM_NOT_DEGRADED
+              txt_degrade.text = "not"
+              txt_degrade.text_german = "überhaupt nicht"
+            Case cd_ITEM_LITTLE_DEGRADED To cd_ITEM_NOT_DEGRADED
+              txt_degrade.text = "little"
+              txt_degrade.text_german = "ein wenig"
+            Case cd_ITEM_QUITE_DEGRADED To cd_ITEM_LITTLE_DEGRADED
+              txt_degrade.text = "quite"
+              txt_degrade.text_german = "ziemlich"
+            Case cd_ITEM_VERY_DEGRADED To cd_ITEM_QUITE_DEGRADED
+              txt_degrade.text = "very"
+              txt_degrade.text_german = "sehr"
+            Case Is < cd_ITEM_VERY_DEGRADED
+              txt_degrade.text = "almost completly"
+              txt_degrade.text_german = "fast völlig"
+          End Select
+        Else
+          Select Case QDLookup("dn_item_condition", "rs_group_x_item", "fi_group = " & gob_location.id & " AND fi_item = " & l_item)
+            Case Is = cd_ITEM_NOT_DEGRADED
+              txt_degrade.text = "not"
+              txt_degrade.text_german = "überhaupt nicht"
+            Case cd_ITEM_LITTLE_DEGRADED To cd_ITEM_NOT_DEGRADED
+              txt_degrade.text = "little"
+              txt_degrade.text_german = "ein wenig"
+            Case cd_ITEM_QUITE_DEGRADED To cd_ITEM_LITTLE_DEGRADED
+              txt_degrade.text = "quite"
+              txt_degrade.text_german = "ziemlich"
+            Case cd_ITEM_VERY_DEGRADED To cd_ITEM_QUITE_DEGRADED
+              txt_degrade.text = "very"
+              txt_degrade.text_german = "sehr"
+            Case Is < cd_ITEM_VERY_DEGRADED
+              txt_degrade.text = "almost completly"
+              txt_degrade.text_german = "fast völlig"
+          End Select
+        End If
+      Else
+        txt_degrade.text = "not"
+        txt_degrade.text_german = "überhaupt nicht"
+      End If
+      If rs_item!db_divisible Then
+        txt_divisible.text = ""
+        txt_divisible.text_german = ""
+      Else
+        txt_divisible.text = "not "
+        txt_divisible.text_german = "nicht "
+      End If
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_DEGRADABLE_AND_DIVISIBLE), _
+        Array(txt_degrade.text, txt_divisible.text), _
+        Array(txt_degrade.text_german, txt_divisible.text_german)), False
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  ' item is a weapon
+  If rs_item!fi_weapon_type > 0 Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_WEAPON
+    If d_examine_time <= d_available_time_in_seconds Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ITEM_WEAPON), _
+        Array(txt_article.text, txt_item_name.text, QDLookup("ds_weapon_type_name", "tfix_weapon_type", "id_weapon_type = " & rs_item!fi_weapon_type)), _
+        Array(txt_article.text_german, txt_item_name.text_german, QDLookup("ds_weapon_type_name_german", "tfix_weapon_type", "id_weapon_type = " & rs_item!fi_weapon_type))), False
+    End If
+    If rs_item!dn_break_chance > cn_EXAMINE_ITEM_EXTREMLY_FRAGILE Then
+    ' randomize constant
+      d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_EXTREMLY_FRAGILE
+      If d_examine_time <= d_available_time_in_seconds Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_EXTREMLY_FRAGILE)
+      Else
+        GoTo Examine_Item_Exceeds_Time
+      End If
+    Else
+      If Eff_Skill_Level(l_character, gci_SKILL_SMITHING) > 0 Then
+        d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_BREAK_CHANCE
+        If d_examine_time <= d_available_time_in_seconds Then
+          If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(gci_SKILL_SMITHING, cd_EXAMINE_ITEM_SKILL_BREAK_CHANCE) Then
+            Select Case rs_item!dn_break_chance
+              Case Is >= cd_ITEM_VERY_FRAGILE
+                txt_fragile.text = "very fragile"
+                txt_fragile.text_german = "sehr"
+              Case cd_ITEM_VERY_FRAGILE To cd_ITEM_QUITE_FRAGILE
+                txt_fragile.text = "quite fragile"
+                txt_fragile.text_german = "ziemlich"
+              Case cd_ITEM_QUITE_FRAGILE To cd_ITEM_LITTLE_FRAGILE
+                txt_fragile.text = "a little fragile"
+                txt_fragile.text_german = "ein wenig"
+              Case Is < cd_ITEM_LITTLE_FRAGILE
+                txt_fragile.text = "quite sturdy"
+                txt_fragile.text_german = "nicht"
+            End Select
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SKILL_SMITHING_SUCCESSFUL), _
+              Array(txt_fragile.text), _
+              Array(txt_fragile.text_german)), False
+          Else
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SKILL_SMITHING_UNSUCCSESSFUL), _
+              Array(txt_character_name.text), _
+              Array(txt_character_name.text_german)), False
+          End If
+        Else
+          GoTo Examine_Item_Exceeds_Time
+        End If
+      End If
+    End If
+  End If
+  
+  ' non magical special attack
+  If Not CBool(rs_item!db_magical) And rs_item!fi_special_attack > 0 Then
+    If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum(Eff_Skill_Level(l_character, gci_SKILL_ADVENTURING), Eff_Skill_Level(l_character, gci_SKILL_ASSASSINATION)), cd_EXAMINE_ITEM_SKILL_SPECIAL_ATTACK_NON_MAGICAL) Then
+      d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_NON_MAGICAL_SPECIAL_ATTACK
+      If d_examine_time <= d_available_time_in_seconds Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_NON_MAGICAL_SPECIAL_ATTACK), _
+          Array(txt_character_name.text, QDLookup("ds_special_attack_name", "tfix_special_attack", "id_special_attack = " & rs_item!fi_special_atack)), _
+          Array(txt_character_name.text_german, QDLookup("ds_special_attack_name_german", "tfix_special_attack", "id_special_attack = " & rs_item!fi_special_atack))), False
+      Else
+        GoTo Examine_Item_Exceeds_Time
+      End If
+    End If
+  End If
+  
+  ' item can be worn
+  If rs_item!db_equip Then
+    If rs_item!fi_body_zone > 0 Then
+      d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_EQUIP_AND_BODY_ZONE
+      If d_examine_time <= d_available_time_in_seconds Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_EQUIP_AND_BODY_ZONE), _
+          Array(QDLookup("ds_body_zone_name", "tfix_body_zone", "id_body_zone = " & rs_item!fi_body_zone)), _
+          Array(QDLookup("ds_body_zone_name_german", "tfix_body_zone", "id_body_zone = " & rs_item!fi_body_zone))), False
+        d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_ARMOR
+        If d_examine_time <= d_available_time_in_seconds Then
+          If rs_item!fi_armor_protection_type = 0 Then
+            If Not rs_item!weapon_type > 0 Then
+              Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_ARMOR)
+            End If
+          Else
+            If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum((rs_character!dn_intelligence * cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_INTELLIGENCE_TO_SMITHING), Eff_Skill_Level(l_character, gci_SKILL_ADVENTURING) * cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_ADVENTURING_TO_SMITHING, Eff_Skill_Level(l_character, gci_SKILL_PERSONAL_COMBAT) * cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_PERSONAL_COMBAT_TO_SMITHING, Eff_Skill_Level(l_character, gci_SKILL_SMITHING)), cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_SMITHING) Then
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_KIND_OF_ARMOR_AND_HINDRANCE), _
+                Array(QDLookup("ds_armor_type_name", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_protection_type), _
+                      QDLookup("ds_armor_type_name", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_hindrance_type)), _
+                Array(QDLookup("ds_armor_type_name_german", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_protection_type), _
+                      QDLookup("ds_armor_type_name_german", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_hindrance_type))), False
+            Else
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_KIND_OF_ARMOR_ONLY), _
+                Array(QDLookup("ds_armor_type_name", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_protection_type), txt_character_name.text), _
+                Array(QDLookup("ds_armor_type_name_german", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_protection_type), txt_character_name.text_german)), False
+            End If
+          End If
+          If rs_item!db_check_size Then
+            d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_CHECK_AND_USAGE_SIZE
+            If d_examine_time <= d_available_time_in_seconds Then
+              n_usage_size = Int(((rs_item!dn_usage_size * 60) / 10)) * 10
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_USAGE_SIZE), _
+                Array(n_usage_size), _
+                Array(n_usage_size)), False
+              If Could_Wear_Item(l_character, l_item) Then
+                Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CHARACTER_HAS_RIGHT_SIZE), _
+                  Array(txt_character_name.text, txt_personal_pronoun.text, txt_personal_pronoun.text, txt_character_has_right_size.text), _
+                  Array(txt_character_name.text_german, Personal_Pronoun(gcs_GERMAN, rs_item!fi_name_gender_german, gci_CASE_ACCUSATIVE, True), txt_personal_pronoun.text_german, txt_character_has_right_size.text_german)), False
+              Else
+                Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CHARACTER_HAS_NOT_RIGHT_SIZE), _
+                  Array(txt_character_name.text, txt_personal_pronoun.text, txt_personal_pronoun.text, txt_character_has_right_size.text), _
+                  Array(txt_character_name.text_german, Personal_Pronoun(gcs_GERMAN, rs_item!fi_name_gender_german, gci_CASE_ACCUSATIVE, True), txt_personal_pronoun.text_german, txt_character_has_right_size.text_german)), False
+              End If
+            Else
+              GoTo Examine_Item_Exceeds_Time
+            End If
+          End If
+        Else
+          GoTo Examine_Item_Exceeds_Time
+        End If
+      Else
+        GoTo Examine_Item_Exceeds_Time
+      End If
+    Else
+      d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_EQUIP_AND_BODY_ZONE
+      If d_examine_time <= d_available_time_in_seconds Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_EQUIP_AND_NO_BODY_ZONE), _
+          Array(txt_personal_pronoun.text), _
+          Array(txt_personal_pronoun.text_german)), False
+        d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_ARMOR
+        If d_examine_time <= d_available_time_in_seconds Then
+          If rs_item!fi_armor_protection_type = 0 Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_NO_ARMOR), _
+              Array(txt_personal_pronoun.text), _
+              Array(txt_personal_pronoun.text_german)), False
+          Else
+            If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum((rs_character!dn_intellingence * cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_INTELLIGENCE_TO_SMITHING), Eff_Skill_Level(l_character, gci_SKILL_ADVENTURING) * cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_ADVENTURING_TO_SMITHING, Eff_Skill_Level(l_character, gci_SKILL_PERSONAL_COMBAT) * cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_PERSONAL_COMBAT_TO_SMITHING, Eff_Skill_Level(l_character, gci_SKILL_SMITHING)), cd_EXAMINE_ITEM_SKILL_KIND_OF_ARMOR_SMITHING) Then
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_KIND_OF_ARMOR_AND_HINDRANCE), _
+                Array(QDLookup("ds_armor_type_name", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_protecton_type), _
+                      QDLookup("ds_armor_type_name", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_hindrance_type)), _
+                Array(QDLookup("ds_armor_type_name_german", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_protection_type), _
+                      QDLookup("ds_armor_type_name_german", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_hindrance_type))), False
+            Else
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_KIND_OF_ARMOR_ONLY), _
+                Array(QDLookup("ds_armor_type_name", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_protecton_type), txt_character_name.text), _
+                Array(QDLookup("ds_armor_type_name_german", "tfix_armor_type", "id_armor_type = " & rs_item!fi_armor_protecton_type), txt_character_name.text_german)), False
+            End If
+          End If
+          If rs_item!db_check_size Then
+            d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_CHECK_AND_USAGE_SIZE
+            If d_examine_time <= d_available_time_in_seconds Then
+              n_usage_size = Int(((rs_item!dn_usage_size * 60) / 10)) * 10
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_USAGE_SIZE), _
+                Array(n_usage_size), _
+                Array(n_usage_size)), False
+              If Could_Wear_Item(l_character, l_item) Then
+                Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CHARACTER_HAS_RIGHT_SIZE), _
+                  Array(txt_character_name.text), _
+                  Array(txt_character_name.text_german, txt_article.text_german, txt_item_name.text_german, txt_personal_pronoun.text_german)), False
+              Else
+                Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CHARACTER_HAS_NOT_RIGHT_SIZE), _
+                  Array(txt_character_name.text), _
+                  Array(txt_character_name.text_german, txt_article.text_german, txt_item_name.text_german, txt_personal_pronoun.text_german)), False
+              End If
+            Else
+              GoTo Examine_Item_Exceeds_Time
+            End If
+          End If
+        Else
+          GoTo Examine_Item_Exceeds_Time
+        End If
+      Else
+        GoTo Examine_Item_Exceeds_Time
+      End If
+    End If
+  End If
+  
+  ' consecration
+  If rs_item!fi_consecration > 0 Then
+    ' same faith
+    If rs_character!fi_faith = rs_item!fi_consecration Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_RELIGIOUS_ITEM), _
+        Array(txt_character_name.text, txt_personal_pronoun.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german))
+      d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_CONSECRATE_SAME_FAITH
+      If d_examine_time <= d_available_time_in_seconds Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SAME_FAITH), _
+          Array(txt_character_name.text, QDLookup("ds_faith_name", "tkey_faith", "id_faith = " & rs_character!fi_faith)), _
+          Array(txt_character_name.text_german, QDLookup("ds_faith_name_german", "tkey_faith", "id_faith = " & rs_character!fi_faith))), False
+        If rs_item!db_prayer_focus Then
+          d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_PRAYER_FOCUS
+          If d_examine_time <= d_available_time_in_seconds Then
+            Select Case rs_item!dd_spell_energy
+              Case Is < cn_PRAYER_FOCUS_POOR
+                txt_prayer_focus.text = "very weak"
+                txt_prayer_focus.text_german = "sehr schwacher"
+              Case cn_PRAYER_FOCUS_POOR To cn_PRAYER_FOCUS_MIDDLE
+                txt_prayer_focus.text = "weak"
+                txt_prayer_focus.text_german = "schwacher"
+              Case cn_PRAYER_FOCUS_MIDDLE To cn_PRAYER_FOCUS_STRONG
+                txt_prayer_focus.text = "quite a strong"
+                txt_prayer_focus.text_german = "recht starker"
+              Case cn_PRAYER_FOCUS_STRONG To cn_PRAYER_FOCUS_VERY_STRONG
+                txt_prayer_focus.text = "very strong"
+                txt_prayer_focus.text_german = "sehr starker"
+              Case Is > cn_PRAYER_FOCUS_VERY_STRONG
+                txt_prayer_focus.text = "unbelievably strong"
+                txt_prayer_focus.text_german = "unglaublich starker"
+            End Select
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_PRAYER_FOCUS_AND_POWER), _
+              Array(txt_prayer_focus.text), _
+              Array(txt_prayer_focus.text_german)), False
+          Else
+            GoTo Examine_Item_Exceeds_Time
+          End If
+        Else
+          d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_PRAYER_FOCUS
+            If d_examine_time <= d_available_time_in_seconds Then
+              Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_PRAYER_FOCUS), False
+            Else
+              GoTo Examine_Item_Exceeds_Time
+            End If
+        End If
+      Else
+        GoTo Examine_Item_Exceeds_Time
+      End If
+    ' other faith
+    Else
+      If Eff_Skill_Level(l_character, gci_SKILL_PRAYING) > 0 Then
+        d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_CONSECRATE_OTHER_FAITH
+        If d_examine_time <= d_available_time_in_seconds Then
+          If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_PRAYING), cd_EXAMINE_ITEM_SKILL_CONSECRATION_BY_PRAYING) Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_RELIGIOUS_ITEM), _
+              Array(txt_character_name.text, txt_personal_pronoun.text), _
+              Array(txt_character_name.text_german, txt_personal_pronoun.text_german))
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_OTHER_FAITH_SUCCESSFUL), _
+              Array(QDLookup("ds_faith_name", "tkey_faith", "id_faith = " & rs_item!fi_consecration)), _
+              Array(QDLookup("ds_faith_name_german", "tkey_faith", "id_faith = " & rs_item!fi_consecration))), False
+            If rs_item!db_prayer_focus Then
+              d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_PRAYER_FOCUS
+              If d_examine_time <= d_available_time_in_seconds Then
+                If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum(Eff_Skill_Level(l_character, gci_SKILL_PRAYING), Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE)), Hiddeness_of_Item_Magic(l_item)) Then
+                  Select Case rs_item!dd_spell_energy
+                    Case Is < cn_PRAYER_FOCUS_POOR
+                      txt_prayer_focus.text = "almost never"
+                      txt_prayer_focus.text_german = "fast nicht"
+                    Case cn_PRAYER_FOCUS_POOR To cn_PRAYER_FOCUS_MIDDLE
+                      txt_prayer_focus.text = "little"
+                      txt_prayer_focus.text_german = "ein wenig"
+                    Case cn_PRAYER_FOCUS_MIDDLE To cn_PRAYER_FOCUS_STRONG
+                      txt_prayer_focus.text = "quite a lot"
+                      txt_prayer_focus.text_german = "recht stark"
+                    Case cn_PRAYER_FOCUS_STRONG To cn_PRAYER_FOCUS_VERY_STRONG
+                      txt_prayer_focus.text = "very intensivly"
+                      txt_prayer_focus.text_german = "sehr stark"
+                    Case Is > cn_PRAYER_FOCUS_VERY_STRONG
+                      txt_prayer_focus.text = "unbelievable intensivly"
+                      txt_prayer_focus.text_german = "unglaublich stark"
+                  End Select
+                  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_PRAYER_FOCUS_AND_POWER), _
+                    Array(txt_prayer_focus.text), _
+                    Array(txt_prayer_focus.text_german)), False
+                Else
+                  d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_PRAYER_FOCUS
+                  If d_examine_time <= d_available_time_in_seconds Then
+                    If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum(Eff_Skill_Level(l_character, gci_SKILL_PRAYING), Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE)), Hiddeness_of_Item_Magic(l_item)) Then
+                      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_PRAYER_FOCUS_AND_POWER_UNSUCCESSFUL), _
+                        Array(txt_character_name.text, txt_personal_pronoun.text), _
+                        Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+                     Else
+                       Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_PRAYER_FOCUS_UNSUCCESSFUL), _
+                         Array(txt_character_name.text), _
+                         Array(txt_character_name.text_german)), False
+                     End If
+                   Else
+                     GoTo Examine_Item_Exceeds_Time
+                   End If
+                End If
+              Else
+                GoTo Examine_Item_Exceeds_Time
+              End If
+            Else
+              d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_PRAYER_FOCUS
+              If d_examine_time <= d_available_time_in_seconds Then
+                If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum(Eff_Skill_Level(l_character, gci_SKILL_PRAYING), Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE)), Hiddeness_of_Item_Magic(l_item)) Then
+                  Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_PRAYER_FOCUS), False
+                Else
+                  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_PRAYER_FOCUS_UNSUCCESSFUL), _
+                    Array(txt_character_name.text), _
+                    Array(txt_character_name.text_german)), False
+                End If
+              Else
+                GoTo Examine_Item_Exceeds_Time
+              End If
+            End If
+          End If
+        Else
+          GoTo Examine_Item_Exceeds_Time
+        End If
+      End If
+    End If
+  End If
+  
+  ' magical
+  If Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE) > 0 Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_MAGICAL
+    If d_examine_time <= d_available_time_in_seconds Then
+      If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE), Hiddeness_of_Item_Magic(l_item)) Then
+        If rs_item!db_magical Then
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_ITEM_MAGICAL), False
+          d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_SPELL_FLAVOR
+          ' spell flavor
+          If d_examine_time <= d_available_time_in_seconds Then
+            If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE), cd_EXAMINE_ITEM_SKILL_SPELL_FLAVOR) Then
+              If rs_item!fi_spell_flavor > 0 Then
+                Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SPELL_FLAVOR), _
+                  Array(QDLookup("ds_spell_flavor_name", "tfix_spell_flavor", "id_spell_flavor = " & rs_item!fi_spell_flavor)), _
+                  Array(QDLookup("ds_spell_flavor_name_german", "tfix_spell_flavor", "id_spell_flavor = " & rs_item!fi_spell_flavor))), False
+              Else
+                Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_SPELL_FLAVOR), False
+              End If
+            Else
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SPELL_FLAVOR_UNSUCCESSFUL), _
+                Array(txt_character_name.text), _
+                Array(txt_character_name.text_german)), False
+            End If
+          Else
+            GoTo Examine_Item_Exceeds_Time
+          End If
+          ' special attack
+          If rs_item!fi_weapon_type > 0 Then
+            d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_MAGICAL_SPECIAL_ATTACK
+            If d_examine_time <= d_available_time_in_seconds Then
+              If rs_item!fi_special_attack > 0 Then
+                If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE), cd_EXAMINE_ITEM_SKILL_SPECIAL_ATTACK_AND_PROJECTION_TYPE) Then
+                  Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_MAGICAL_SPECIAL_ATTACK), False
+                Else
+                  Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_MAGICAL_SPECIAL_ATTACK_UNSUCCESSFUL), False
+                End If
+              Else
+                Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_MAGICAL_SPECIAL_ATTACK), False
+              End If
+            Else
+              GoTo Examine_Item_Exceeds_Time
+            End If
+          End If
+          ' continuous effect
+          d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_continuous_EFFECT
+          If d_examine_time <= d_available_time_in_seconds Then
+            If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE), Hiddeness_of_Item_Magic(l_item)) Then
+              If rs_item!fi_continuous_effect > 0 Then
+                Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_CONTINUOUS_EFFECT), False
+              Else
+                Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_CONTINUOUS_EFFECT), False
+              End If
+            Else
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CONTINUOUS_EFFECT_UNSUCCESSFUL), _
+                Array(txt_character_name.text), _
+                Array(txt_character_name.text_german)), False
+            End If
+          Else
+            GoTo Examine_Item_Exceeds_Time
+          End If
+          ' activated effect
+          d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_ACTICATED_EFFECT_EXISTS
+          If d_examine_time <= d_available_time_in_seconds Then
+            If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE), cd_EXAMINE_ITEM_SKILL_ACTIVATED_EFFECT_EXISTS) Then
+              If rs_item!fi_activated_effect > 0 Then
+                Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_ACTIVATED_EFFECT_EXISTS), False
+                d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_ACTIVATION_SKILL
+                If d_examine_time <= d_available_time_in_seconds Then
+                  If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE), cd_EXAMINE_ITEM_SKILL_ACTIVATION_SKILL) Then
+                    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ACTIVATION_SKILL), _
+                      Array(QDLookup("ds_skill_name", "tfix_skill", "id_skill = " & rs_item!fi_activation_skill)), _
+                      Array(QDLookup("ds_skill_name_german", "tfix_skill", "id_skill = " & rs_item!fi_activation_skill))), False
+                  Else
+                    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ACTIVATION_SKILL_UNSUCCESSFUL), _
+                      Array(txt_character_name.text), _
+                      Array(txt_character_name.text_german)), False
+                  End If
+                Else
+                  GoTo Examine_Item_Exceeds_Time
+                End If
+              Else
+                Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_ACTIVATED_EFFECT), False
+              End If
+            Else
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ACTIVATED_EFFECT_UNSUCCESSFUL), _
+                Array(txt_character_name.text), _
+                Array(txt_character_name.text_german)), False
+            End If
+          Else
+            GoTo Examine_Item_Exceeds_Time
+          End If
+          ' spell energy
+          d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_SPELL_ENERGY
+          If d_examine_time <= d_available_time_in_seconds Then
+            If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_ARCANE_LORE), Hiddeness_of_Item_Magic(l_item)) Then
+              Select Case (Int(Log10(rs_item!dd_spell_energy)))
+                Case Is < cn_SPELL_ENERGY_COMMON
+                  txt_spell_energy.text = "a common amount of"
+                  txt_spell_energy.text_german = "gewöhnlich"
+                Case cn_SPELL_ENERGY_COMMON To cn_SPELL_ENERGY_UNCOMMON
+                  txt_spell_energy.text = "an uncommon amount of"
+                  txt_spell_energy.text_german = "ungewöhnliche"
+                Case cn_SPELL_ENERGY_UNCOMMON To cn_SPELL_ENERGY_RARE
+                  txt_spell_energy.text = "a rare amount of"
+                  txt_spell_energy.text_german = "seltene"
+                Case cn_SPELL_ENERGY_RARE To cn_SPELL_ENERGY_LEGENDARY
+                  txt_spell_energy.text = "a really legendary amount of"
+                  txt_spell_energy.text_german = "wirklich legendäre"
+                Case Is > cn_SPELL_ENERGY_LEGENDARY
+                  txt_spell_energy.text = "a really divine amount of"
+                  txt_spell_energy.text_german = "wirklich göttliche"
+              End Select
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SPELL_ENERGY), _
+                Array(txt_spell_energy.text), _
+                Array(txt_spell_energy.text_german)), False
+            Else
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SPELL_ENERGY_UNSUCCESSFUL), _
+                Array(txt_character_name.text, txt_personal_pronoun.text), _
+                Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+            End If
+          Else
+            GoTo Examine_Item_Exceeds_Time
+          End If
+        ' not magical
+        Else
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NOT_MAGICAL), False
+        End If
+      ' magical unsuccessful
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_MAGICAL_UNSUCCESSFUL), _
+          Array(txt_character_name.text, txt_personal_pronoun.text), _
+          Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+      End If
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  Else
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ARCANE_LORE_IS_ZERO), _
+      Array(txt_character_name.text), _
+      Array(txt_character_name.text_german)), False
+  End If
+  
+  'hereiam
+  ' travel mode and speed
+  If rs_item!fi_travel_mode > 0 Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_TRAVEL_MODE
+    If d_examine_time <= d_available_time_in_seconds Then
+      txt_travel_speed = Levels_as_Text(rs_item!di_travel_speed, Cvt_Text_List("slower", "langsamer"), Cvt_Text_List("with the same", "gleich schnell"), Cvt_Text_List("faster", "schneller"), Cvt_Text_List("a lot", "viel"), Cvt_Text_List("a lot", "viel"), cn_TRAVEL_SPEED_SLOWER, cn_TRAVEL_SPEED_FASTER, 5)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_TRAVEL_SPEED_ONE), _
+        Array(txt_article.text, txt_item_name.text, txt_travel_speed.text), _
+        Array(txt_article.text_german, txt_item_name.text_german, txt_travel_speed.text_german)), False
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_TRAVEL_MODE_ONE), _
+        Array(QDLookup("ds_travel_mode_name", "tfix_travel_mode", "id_travel_mode = " & rs_item!fi_travel_mode)), _
+        Array(QDLookup("ds_travel_mode_name_german", "tfix_travel_mode", "id_travel_mode = " & rs_item!fi_travel_mode))), False
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  ' rider amount
+  If rs_item!dl_rider_amount > 0 Then
+    If rs_item!dl_rider_amount = 1 Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_ONE_RIDER), _
+        Array(txt_article.text, txt_item_name.text), _
+        Array(txt_article.text_german, txt_item_name.text_german)), False
+    Else
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_RIDER_AMOUNT), _
+        Array(txt_article.text, txt_item_name.text, Number_Description(rs_item!dl_rider_amount, gcs_ENGLISH, "", "")), _
+        Array(txt_article.text_german, txt_item_name.text_german, Number_Description(rs_item!dl_rider_amount, gcs_GERMAN, "", ""))), False
+    End If
+  Else
+    If rs_item!di_travel_speed > 0 Then
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_RIDERS), False
+    End If
+  End If
+  
+  ' control needed
+  If rs_item!dn_control_needed > 0 Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_CONTROL_NEEDED
+    If d_examine_time <= d_available_time_in_seconds Then
+      If Int(rs_item!dn_control_needed) > 1 Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CONTROL_NEEDED_MORE_THAN_ONE), _
+          Array(txt_article.text, txt_item_name.text, Int(rs_item!dn_control_needed)), _
+          Array(txt_article.text_german, txt_item_name.text_german, Int(rs_item!dn_control_needed))), False
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CONTROL_NEEDED_ONE_PERSON), _
+          Array(txt_article.text, txt_item_name.text), _
+          Array(txt_article.text_german, txt_item_name.text_german)), False
+      End If
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  ' carrying capacity
+  txt_weight = Describe_Weight(rs_item!dn_carrying_capacity)
+  If rs_item!dn_carrying_capacity > 0 Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_CARRYING_CAPACITY
+    If d_examine_time <= d_available_time_in_seconds Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_CARRYING_CAPACITY), _
+        Array(txt_article.text, txt_item_name.text, txt_weight.text), _
+        Array(txt_article.text_german, txt_item_name.text_german, txt_weight.text_german)), False
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  If rs_item!dn_carrying_capacity = 0 And rs_item!di_travel_speed > 0 Then
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_CARRYING_CAPACITY), False
+  End If
+  ' food consumption
+  b_one_ration = False
+  If rs_item!dn_food_consumption > 0 Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_FOOD_CONSUMPTION
+    If d_examine_time <= d_available_time_in_seconds Then
+      Select Case rs_item!dn_food_consumption
+        Case Is < cn_FOOD_CONSUMPTION_SPLIT
+          txt_food_consumption.text = "only a fraction as much as"
+          txt_food_consumption.text_german = "nur einen Bruchteil"
+        Case cn_FOOD_CONSUMPTION_SPLIT To cn_FOOD_CONSUMPTION_HALF
+          txt_food_consumption.text = "roughly half as much as"
+          txt_food_consumption.text_german = "ungefähr halbsoviel"
+        Case cn_FOOD_CONSUMPTION_HALF To cn_FOOD_CONSUMPTION_ONE
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_FOOD_CONSUMPTION_ONE_RATION)
+          b_one_ration = True
+        Case cn_FOOD_CONSUMPTION_ONE To cn_FOOD_CONSUMPTION_TWO
+          txt_food_consumption.text = "roughly twice as much as"
+          txt_food_consumption.text_german = "ungefähr das Doppelte"
+        Case Is > cn_FOOD_CONSUMPTION_TWO
+          txt_food_consumption.text = "a lot more than"
+          txt_food_consumption.text_german = "ein Vielfaches"
+      End Select
+      If Not b_one_ration Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_FOOD_CONSUMPTION), _
+          Array(txt_food_consumption.text), _
+          Array(txt_food_consumption.text_german)), False
+      End If
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  ' upkeep cost
+  If rs_item!dn_upkeep_cost > 0 Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_UPKEEP_COST
+    If d_examine_time <= d_available_time_in_seconds Then
+      l_upkeep_cost = Int(Random_Variation(cn_EXAMINE_ITEM_UPKEEP_COST_VARIATION, Personal_Luck(l_character)))
+      If l_upkeep_cost < 1 Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_LITTLE_UPKEEP), _
+          Array(Money_Name(gcs_ENGLISH, False)), _
+          Array(Indefinite_Article(gcs_GERMAN, Money_Gender_German, gci_CASE_DATIVE, Money_Name(gcs_GERMAN, False)), Money_Name(gcs_GERMAN, False))), False
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_UPKEEP_COST), _
+          Array(Number_Description(l_upkeep_cost, gcs_ENGLISH, "", "one"), Money_Name(gcs_ENGLISH, True)), _
+          Array(Number_Description(l_upkeep_cost, gcs_GERMAN, "", "einem"), Money_Name(gcs_GERMAN, True))), False
+      End If
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  ' money
+  If rs_item!db_money Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_MONEY
+    If d_examine_time <= d_available_time_in_seconds Then
+      If rs_item!id_item = gcl_ITEM_SHILLING Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_SHILLING), _
+          Array(txt_article.text, Money_Name(gcs_ENGLISH, True)), _
+          Array(txt_article.text_german, Money_Name(gcs_GERMAN, True), Definite_Article(gcs_GERMAN, Money_Gender_German, gci_CASE_ACCUSATIVE))), False
+      Else
+        If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum(rs_character!dn_intelligence, Eff_Skill_Level(l_character, gci_SKILL_ADVENTURING)), cd_EXAMINE_ITEM_SKILL_MONEY_VALUE) Then
+          l_money_value = Int(Random_Variation(cn_EXAMINE_ITEM_MONEY_VALUE_SKILL_TEST_SUCCEEDED_VARIATION, Personal_Luck(l_character)) * rs_item!dn_money_value * 100)
+        Else
+          l_money_value = Int(Random_Variation(cn_EXAMINE_ITEM_MONEY_VALUE_SKILL_TEST_FAILED_VARIATION, Personal_Luck(l_character)) * rs_item!dn_money_value * 100)
+        End If
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_MONEY_VALUE), _
+          Array(Number_Description(l_money_value, gcs_ENGLISH, "less than one", "one"), IIf(l_money_value < 2, Money_Name(gcs_ENGLISH, False), Money_Name(gcs_ENGLISH, True))), _
+          Array(Number_Description(l_money_value, gcs_GERMAN, "weniger als einen", "einen"), IIf(l_money_value < 2, Money_Name(gcs_GERMAN, False), Money_Name(gcs_GERMAN, True)))), False
+      End If
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  ' goods
+  b_good = False
+  If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Maximum(Eff_Skill_Level(l_character, gci_SKILL_TRADING), rs_character!dn_intelligence * cd_EXAMINE_ITEM_INTELLIGENCE_TO_TRADING), cd_EXAMINE_ITEM_SKILL_GOODS) Then
+    If rs_item!db_arms_good Then
+      b_good = True
+      txt_good.text = "weapons"
+      txt_good.text_german = "Waffen"
+    End If
+    If rs_item!db_food_good Then
+      If b_good Then
+        txt_good.text = txt_good.text & " and as food"
+        txt_good.text_german = txt_good.text_german & " und als Nahrungsmittel"
+      Else
+        b_good = True
+        txt_good.text = "food"
+        txt_good.text_german = "Nahrungsmittel"
+      End If
+    End If
+    If rs_item!db_manufactured_good Then
+      If b_good Then
+        txt_good.text = txt_good.text & " and as manufactured good"
+        txt_good.text_german = txt_good.text_german & " und als handwerkliches Erzeugnis"
+      Else
+        b_good = True
+        txt_good.text = "manufactured good"
+        txt_good.text_german = "handwerkliches Erzeugnis"
+      End If
+    End If
+    If rs_item!db_raw_material Then
+      If b_good Then
+        txt_good.text = txt_good.text & " and as raw material"
+        txt_good.text_german = txt_good.text_german & " und als seltenes Material"
+      Else
+        b_good = True
+        txt_good.text = "raw material"
+        txt_good.text_german = "seltenes Material"
+      End If
+    End If
+    If rs_item!db_luxury_good Then
+      If b_good Then
+        txt_good.text = txt_good.text & " and as luxury good"
+        txt_good.text_german = txt_good.text_german & " und als Luxusgüter"
+      Else
+        txt_good.text = "luxury good"
+        txt_good.text_german = "Luxusgüter"
+      End If
+    End If
+  End If
+  If b_good Then
+    d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_GOOD
+    If d_examine_time <= d_available_time_in_seconds Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_GOODS_SAME_FORM), _
+        Array(txt_article.text, txt_item_name.text, txt_good.text), _
+        Array(txt_article.text_german, txt_item_name.text_german, txt_good.text_german)), False
+    Else
+      GoTo Examine_Item_Exceeds_Time
+    End If
+  End If
+  
+  ' the price
+  d_examine_time = d_examine_time + cd_EXAMINE_ITEM_TIME_PRICE
+  If d_examine_time <= d_available_time_in_seconds Then
+    If rs_item!dn_price > 0 Then
+      If Not rs_item!db_money Then
+        n_current_item_price = Item_Current_Price(l_item, Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_character), gci_HABITATION, gci_AREA))
+        If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_TRADING), cd_EXAMINE_ITEM_SKILL_PRICE) Then
+          l_worth = Int(n_current_item_price * Random_Variation(cn_EXAMINE_ITEM_RANDOM_VARIATION_PRICE_TRADING_SUCCESSFUL, Personal_Luck(l_character)))
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_PRICE), _
+            Array(Number_Description(l_worth, gcs_ENGLISH, "less than one", "one"), IIf(l_worth < 2, Money_Name(gcs_ENGLISH, False), Money_Name(gcs_ENGLISH, True))), _
+            Array(Number_Description(l_worth, gcs_GERMAN, "weniger als einen", "ungefähr einen"), IIf(l_worth < 2, Money_Name(gcs_GERMAN, False), Money_Name(gcs_GERMAN, True)))), False
+        Else
+          l_worth = Int(n_current_item_price * Random_Variation(cn_EXAMINE_ITEM_RANDOM_VARIATION_PRICE_TRADING_SUCCESSFUL, Personal_Luck(l_character)))
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_PRICE), _
+            Array(Number_Description(l_worth, gcs_ENGLISH, "less than one", "approximately one"), IIf(l_worth < 2, Money_Name(gcs_ENGLISH, False), Money_Name(gcs_ENGLISH, True))), _
+            Array(Number_Description(l_worth, gcs_GERMAN, "weniger als einen", "ungefähr einen"), IIf(l_worth < 2, Money_Name(gcs_GERMAN, False), Money_Name(gcs_GERMAN, True)))), False
+        End If
+      Else
+        If Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_TRADING), cd_EXAMINE_ITEM_SKILL_PRICE) Then
+          i_material_cost = Int(100 * rs_item!dn_price * Random_Variation(cn_EXAMINE_ITEM_RANDOM_VARIATION_PRICE_TRADING_SUCCESSFUL, Personal_Luck(l_character)))
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_PRICE_OF_MONEY), _
+            Array(Number_Description(i_material_cost, gcs_ENGLISH, "less than one", "approximately one"), IIf(l_worth < 2, Money_Name(gcs_ENGLISH, False), Money_Name(gcs_ENGLISH, True))), _
+            Array(Number_Description(i_material_cost, gcs_GERMAN, "keinen", "einen"), IIf(l_worth < 2, Money_Name(gcs_GERMAN, False), Money_Name(gcs_GERMAN, True)))), False
+        Else
+          i_material_cost = Int(100 * rs_item!dn_price * Random_Variation(cn_EXAMINE_ITEM_RANDOM_VARIATION_PRICE_TRADING_UNSUCCESSFUL, Personal_Luck(l_character)))
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_PRICE_OF_MONEY), _
+            Array(Number_Description(i_material_cost, gcs_ENGLISH, "less than no", "approximately one"), IIf(l_worth < 2, Money_Name(gcs_ENGLISH, False), Money_Name(gcs_ENGLISH, True))), _
+            Array(Number_Description(i_material_cost, gcs_GERMAN, "weniger als einen", "ungefähr einen"), IIf(l_worth < 2, Money_Name(gcs_GERMAN, False), Money_Name(gcs_GERMAN, True)))), False
+        End If
+      End If
+    Else
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_EXAMINE_ITEM_NO_PRICE), False
+    End If
+  Else
+    GoTo Examine_Item_Exceeds_Time
+  End If
+  
+  ' module importance
+  If rs_item!fi_module_importance > 0 Then
+    Select Case rs_item!fi_module_importance
+      Case Is = 1
+        txt_importance.text = ""
+        txt_importance.text_german = ""
+      Case Is = 2
+        txt_importance.text = "quite "
+        txt_importance.text_german = "ziemlich "
+      Case Is = 3
+        txt_importance.text = "very "
+        txt_importance.text_german = "sehr "
+    End Select
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_MODULE_IMPORTANCE), _
+      Array(txt_character_name.text, txt_importance.text), _
+      Array(txt_character_name.text_german, txt_personal_pronoun.text_german, txt_importance.text_german)), False
+  End If
+  ' the total time
+  i_total_examine_time = Int(d_examine_time / gcn_SECONDS_PER_MINUTE)
+  txt_time = Minutes_To_Time_Description(CDbl(i_total_examine_time))
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_TOTAL_TIME), _
+    Array(txt_time.text), _
+    Array(txt_time.text_german)), True
+  d_days = d_days - d_examine_time / gcn_SECONDS_PER_WORK_DAY
+  Examine_Item = gci_EXE_FINISHED_SUCCESSFUL
+  Exit Function
+  
+  
+Examine_Item_Not_Detailed:
+  Examine_Item = gci_EXE_FINISHED_SUCCESSFUL
+  d_days = d_days - d_examine_time / gcn_SECONDS_PER_WORK_DAY
+  Exit Function
+
+  
+Examine_Item_Exceeds_Time:
+  
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_TIME_EXCEEDED), _
+    Array(txt_character_name.text), _
+    Array(txt_character_name.text_german)), False
+  txt_time = Minutes_To_Time_Description(d_examine_time)
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXAMINE_ITEM_TOTAL_TIME), _
+    Array(txt_time.text), _
+    Array(txt_time.text_german)), False
+  Examine_Item = gci_EXE_FINISHED_HALF_SUCCESSFUL
+  d_days = d_days - d_examine_time / gcn_SECONDS_PER_WORK_DAY
+  Exit Function
+
+Examine_Item_Exit:
+  d_days = d_days - d_examine_time / gcn_SECONDS_PER_WORK_DAY
+  Exit Function
+
+Examine_Item_Err:
+  Simulation_Warning Error, "msim_character_actions_examine: Examine_Item", , , err.Number
+  Resume Examine_Item_Exit
+End Function
+
+
+Public Function Describe_Weight(d_weight As Double) As Text_List
+Dim l_weight As Long
+Dim s_weight As String
+Dim s_weight_german As String
+
+  Select Case d_weight
+    Case Is = 0
+      s_weight = "no " + gcs_WEIGHT_G
+      s_weight_german = "kein " + gcs_WEIGHT_G
+    Case Is <= 2
+      l_weight = Int(d_weight * gcn_GRAMS_PER_KILO)
+      If l_weight = 1 Then
+        Describe_Weight.text = "one " + gcs_WEIGHT_G
+        Describe_Weight.text_german = "ein " + gcs_WEIGHT_G_GERMAN
+      ElseIf l_weight = 0 Then
+        Describe_Weight.text = "less than one " + gcs_WEIGHT_G
+        Describe_Weight.text_german = "weniger als ein " + gcs_WEIGHT_G_GERMAN
+      Else
+        s_weight = gcs_WEIGHT_G_PLURAL
+        s_weight_german = gcs_WEIGHT_G_GERMAN_PLURAL
+        Describe_Weight = Cvt_Text_List(Number_Description(l_weight, gcs_ENGLISH, "", "") & " " & s_weight, Number_Description(l_weight, gcs_GERMAN, "", "") & " " & s_weight_german)
+      End If
+    Case Is <= 100
+      l_weight = Int(d_weight)
+      s_weight = gcs_WEIGHT_KG_PLURAL
+      s_weight_german = gcs_WEIGHT_KG_GERMAN_PLURAL
+      Describe_Weight = Cvt_Text_List(Number_Description(l_weight, gcs_ENGLISH, "", "") & " " & s_weight, Number_Description(l_weight, gcs_GERMAN, "", "") & " " & s_weight_german)
+    Case Is <= 2000
+      l_weight = Int(d_weight / gcn_KILOS_PER_50KILO)
+      s_weight = gcs_WEIGHT_50KG_PLURAL
+      s_weight_german = gcs_WEIGHT_50KG_GERMAN_PLURAL
+      Describe_Weight = Cvt_Text_List(Number_Description(l_weight, gcs_ENGLISH, "", "") & " " & s_weight, Number_Description(l_weight, gcs_GERMAN, "", "") & " " & s_weight_german)
+    Case Is > 2000
+      l_weight = Int(d_weight / gcn_KILOS_PER_TON)
+      s_weight = gcs_WEIGHT_T_PLURAL
+      s_weight_german = gcs_WEIGHT_T_GERMAN_PLURAL
+      Describe_Weight = Cvt_Text_List(Number_Description(l_weight, gcs_ENGLISH, "", "") & " " & s_weight, Number_Description(l_weight, gcs_GERMAN, "", "") & " " & s_weight_german)
+  End Select
+  
+End Function
+'*****************************************************************************
+' name: <Examine_Building>
+'
+' in: <l_report>      the report
+'     <gob_main>      either a character or a group
+'     <d_days>        amount of time used (no use for more than one day)
+'
+'     the following are optional:
+'     <l_building>    the target building
+'
+' out: a Integer value, set to one of the gci_EXE_* consts
+'
+' purpose: describes the building and gives a rough view on it's purpose
+'
+' history:  23.08.2000 Alexis - created
+'           18.12.2000 Alexis - debugged returned values
+'           14.01.2001 Alexis - made l_building optional
+'           28.03.2001 Alexis - inserted new Ensure_* routine
+'           11.10.2001 Nan - inserted Add_GOB_Description_To_Report()
+'
+'*****************************************************************************
+Public Function Examine_Building(l_report As Long, gob_acting As Game_Object, d_days As Double, Optional ByVal l_building As Long = 0) As Integer
+On Local Error GoTo Examine_Building_Err
+
+Dim d_hiddeness As Double
+Dim d_entry_fee As Double
+Dim d_exactness As Double
+Dim rs As DAO.Recordset
+
+Dim txt_name As Text_List
+Dim txt_condition As Text_List
+Dim txt_appearance As Text_List
+Dim gob_acting_location As Game_Object
+
+  gob_acting_location = Physical_Location_Of(gob_acting)
+  If l_building = 0 And gob_acting_location.type = gci_BUILDING Then l_building = gob_building_location.id
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_acting, Cvt_Gobject(IIf(l_building > 0, gci_BUILDING, gci_NO_GAME_OBJECT), l_building), gob_acting_location, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE, gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE, gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE, gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE, , , gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE), _
+                                          Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP), gci_BUILDING, Array(gci_ESTATE, gci_HABITATION, gci_AREA, gci_BUILDING), True, , cn_EXAMINE_BUILDING_MINIMUM_ABLENESS) Then
+    Examine_Building = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  Examine_Building = gci_EXE_FINISHED_SUCCESSFUL
+
+  ' reduce time needed
+  d_days = d_days - cd_TIME_USED_TO_EXAMINE_BUILDING '## TO DO: proper calculation and random-variation here
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_building.id_building, tkey_building.ds_building_name, tkey_building.ds_building_name_german, tkey_building.fi_appearance_picture, tkey_building.fi_appearance_text, tfix_building_type.fi_default_appearance_text, tfix_building_type.fi_default_appearance_picture, " & _
+                                "tfix_building_type.db_public, tkey_building.dn_entry_fee, tkey_building.db_inhabitated, tkey_building.db_working, tkey_building.dn_condition, " & _
+                                "tfix_building_type.db_workshop, tfix_building_type.db_mine, tfix_building_type.db_mill, tfix_building_type.db_bank, tfix_building_type.db_hospitalization, tfix_building_type.db_entertainment, tfix_building_type.db_lodging, tfix_building_type.db_serve_intoxicants, tfix_building_type.db_serve_food, tfix_building_type.db_knowledge_gain, tfix_building_type.db_religious_practice, tfix_building_type.db_spell_effect_on_demand, tfix_building_type.db_miracle_on_demand " & _
+                                "FROM tfix_building_type INNER JOIN tkey_building ON tfix_building_type.id_building_type = tkey_building.fi_building_type " & _
+                                "WHERE (((tkey_building.id_building)=" & l_building & "));", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Building #" & l_building & " not found", "msim_character_actions_examine: Examine_Building", , , err.Number
+  Else
+    ' add picture
+    'If rs!fi_appearance_picture > 0 Then
+    '  Add_Picture_to_Report l_report, rs!fi_appearance_picture, Cvt_Text_List(rs!ds_building_name, rs!ds_building_name_german)
+    'ElseIf rs!fi_default_appearance_picture > 0 Then
+    '  Add_Picture_to_Report l_report, rs!fi_default_appearance_picture, Cvt_Text_List(rs!ds_building_name, rs!ds_building_name_german)
+    'End If
+    ' create first text about ID, name, condition and appearance
+    Select Case rs!dn_condition
+      Case Is > 0.8: txt_condition = Empty_Text_List
+      Case Is > 0.4: txt_condition = Cvt_Text_List("somewhat damaged ", "in Mitleidenschaft gezogene ")
+      Case Is > 0: txt_condition = Cvt_Text_List("nearly destroyed ", "stark beschädgte ")
+      Case Else: txt_condition = Cvt_Text_List("destroyed", "zerstörte")
+    End Select
+    txt_name = Name_Of(gob_acting)
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_BUILDING_ENTRY_TEXT1, cl_TEXT_BUILDING_ENTRY_TEXT2)), _
+                                            Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text, rs!id_building, rs!ds_building_name, txt_condition.text), _
+                                            Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german, rs!id_building, rs!ds_building_name_german, txt_condition.text_german))
+    
+    'Newly placed.
+    Add_GOB_Description_to_Report_RS l_report, rs, Cvt_Gobject(gci_BUILDING, l_building), gob_acting, , , , , , , , , , , True
+    
+    'If rs!fi_appearance_text > 0 Then
+    '  txt_appearance = Get_Text(rs!fi_appearance_text)
+    '  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_BUILDING_GENERAL_INFORMATIONS1, cl_TEXT_BUILDING_GENERAL_INFORMATIONS2)), txt_appearance.text, txt_appearance.text_german)
+    'ElseIf rs!fi_default_appearance_text > 0 Then
+    '  txt_appearance = Get_Text(rs!fi_default_appearance_text)
+    '  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_BUILDING_GENERAL_INFORMATIONS1, cl_TEXT_BUILDING_GENERAL_INFORMATIONS2)), txt_appearance.text, txt_appearance.text_german)
+    'Else
+    '  Simulation_Warning "Building #" & l_building & " and it's building type have no appearance texts", "msim_character_actions_examine: Examine_Building", , , err.number
+    'End If
+       
+    ' create text about function and public (write text to txt_appearance)
+    If rs!db_religious_practice Then
+      txt_appearance = Cvt_Text_List("religious practice", "wird eine Religion ausgeübt")
+    ElseIf rs!db_knowledge_gain Then
+      txt_appearance = Cvt_Text_List("gaining knowledge", "kann man sich Wissen aneignen")
+    ElseIf rs!db_hospitalization Then
+      txt_appearance = Cvt_Text_List("hospitalization", "werden Kranke und Verwundete gepflegt")
+    ElseIf CBool(rs!db_lodging) And CBool(rs!db_serve_food) Then
+      txt_appearance = Cvt_Text_List("food and shelter", "bekommt man Unterkunft und Verpflegung")
+    ElseIf CBool(rs!db_lodging) Then
+      txt_appearance = Cvt_Text_List("shelter", "bekommt man Unterkunft")
+    ElseIf CBool(rs!db_serve_food) Then
+      txt_appearance = Cvt_Text_List("serving meals", "bekommt man Verpflegung")
+    ElseIf rs!db_bank Then
+      txt_appearance = Cvt_Text_List("financial work", "kann man sich um das Finanzielle kümmern")
+    ElseIf CBool(rs!db_workshop) Or CBool(rs!db_mine) Or CBool(rs!db_mill) Then
+      txt_appearance = Cvt_Text_List("dull and heavy work", "wird schwer gearbeitet")
+    ElseIf CBool(rs!db_entertainment) Or CBool(rs!db_serve_intoxicants) Then
+      txt_appearance = Cvt_Text_List("entertainment", "kann man sich sicher amüsieren")
+    Else
+      txt_appearance = Cvt_Text_List("nothing special", "scheint es nichts besonderes zu geben")
+    End If
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_BUILDINGS_USAGE1), _
+                                            Array(IIf(rs!db_public, 1, 2), txt_appearance.text), _
+                                            Array(IIf(rs!db_public, 1, 2), txt_appearance.text_german))
+    ' create text about price
+    If Nz(rs!dn_entry_fee, 0) > 0 Then
+      If gob_acting.type = gci_CHARACTER Then
+        d_exactness = cd_DEFAULT_REPORT_ACCURACY + Character_Report_Exactness_Bonus(gob_acting.id)
+      Else
+        d_exactness = cd_DEFAULT_REPORT_ACCURACY
+      End If
+      d_entry_fee = Report_Round(rs!dn_entry_fee, d_exactness)
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_BUILDINGS_ENTRY_FEE1, cl_TEXT_BUILDINGS_ENTRY_FEE2)), _
+                                                           Number_Description(d_entry_fee, gcs_GERMAN), Number_Description(d_entry_fee, gcs_GERMAN))
+    End If
+  End If
+  rs.Close
+
+  ' check if actor inside building, then print also characters
+  If gob_acting_location.type = gci_BUILDING And gob_acting_location.id = l_building Then
+    ' characters in building
+    Dim l_language As Long
+    Dim txt_chars As Text_List
+    Dim b_chars As Boolean
+    
+    txt_chars = Concat_Texts(Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HABITATION_FOUND_GOBS_HERE1, cl_TEXT_HABITATION_FOUND_GOBS_HERE2)), "characters", "Personen"), Cvt_Text_List(CR, CR))
+    b_chars = False
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_character.id_character FROM tkey_character " & _
+                                  "WHERE ((tkey_character.fi_soul_in_building)=" & l_building & ") " & _
+                                  "ORDER BY tkey_character.id_character", dbOpenSnapshot)
+    Do Until rs.EOF
+      b_chars = True
+      txt_chars = Concat_Texts(txt_chars, Description_Of(Cvt_Gobject(gci_CHARACTER, rs!id_character), Cvt_Gobject(gci_BUILDING, l_building)))
+      txt_chars = Concat_Texts(txt_chars, Cvt_Text_List(CR, CR))
+      rs.MoveNext
+    Loop
+    rs.Close
+    If b_chars Then Add_Text_to_Report l_report, txt_chars
+  End If
+
+Examine_Building_Exit:
+  Exit Function
+
+Examine_Building_Err:
+  Simulation_Warning Error, "msim_character_actions_examine: Examine_Building", , , err.Number
+  Resume Examine_Building_Exit
+End Function
+'*****************************************************************************
+' name: <Examine_Habitation>
+'
+' in: <l_report>      the report
+'     <gob_main>      either a character or a group
+'     <d_days>        amount of time used (no use for more than one day)
+'
+'     the following are optional:
+'     <l_habitation>  the target habitation
+'
+' out: a Integer value, set to one of the gci_EXE_* consts
+'
+' purpose: describes the habitation and gives a rough view of the contents
+'
+' history:  23.08.2000 Alexis - created
+'           18.12.2000 Alexis - debugged returned values
+'           14.01.2001 Alexis - made l_habitation optional
+'           28.03.2001 Alexis - inserted new Ensure_* routine
+'           04.04.2001 Alexis - inserted usage of the sighting table
+'           23.04.2001 Alexis - corrected call of Ensure_*
+'           21.08.2001 Alexis - changed position of entry-text in report
+'           09.10.2001 Alexis - debugged report output
+'           12.10.2001 Alexis - pictures are shown
+'           14.04.2002 Alexis - inserted Add_GOB_Description_to_Report
+'           24.04.2003 Channing - removed incognito and imprisoned characters from list, always show names of characters, added question mark to [Public?]
+'
+'*****************************************************************************
+Public Function Examine_Habitation(l_report As Long, gob_main As Game_Object, d_days As Double, Optional l_habitation As Long = 0) As Integer
+On Local Error GoTo Examine_Habitation_Err
+
+  Dim rs As DAO.Recordset
+  Dim txt_main As Text_List
+  Dim txt_habitation As Text_List
+  Dim b_speaks_local_language As Boolean
+  Dim gob_location As Game_Object
+  Dim gob_actor_location As Game_Object
+  
+  ' set default parameter, if needed
+  gob_location = Empty_Game_Object
+  If l_habitation = 0 Then
+    gob_location = Location_Of_Until(gob_main, gci_HABITATION)
+    If gob_location.type = gci_HABITATION Then l_habitation = gob_location.id
+  Else
+    gob_location = Cvt_Gobject(gci_HABITATION, l_habitation)
+  End If
+  
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_main, Cvt_Gobject(IIf(l_habitation > 0, gci_HABITATION, gci_NO_GAME_OBJECT), l_habitation), gob_location, d_days, _
+                                          Most_Restrictive_Check_Parameter(), _
+                                          Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP), gci_HABITATION, gci_HABITATION) Then
+    Examine_Habitation = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  Examine_Habitation = gci_EXE_FINISHED_SUCCESSFUL
+  
+  ' print entry text
+  txt_main = Name_Of(gob_main)
+  txt_habitation = Name_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HABITATION_START_TEXT1, cl_TEXT_HABITATION_START_TEXT2)), _
+                                  Array(Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH), txt_main.text, l_habitation, txt_habitation.text), _
+                                  Array(Datenumber_to_Fancystring(Current_Date, gcs_GERMAN), txt_main.text_german, l_habitation, txt_habitation.text_german))
+  
+  ' information about the habitation
+  Set rs = Sim_DB.OpenRecordset("SELECT ds_habitation_name, fi_entry_text, fi_appearance_picture, cf_inhabitants, " & _
+                                "fi_government_type, fi_local_judge_type, dd_infrastructure, " & _
+                                "db_watch_for_known_criminals, db_watch_for_diseased, db_watch_for_monsters, db_watch_for_potential_criminals, db_watch_for_heavily_armed, db_watch_for_heathens, db_watch_for_foreigners, db_watch_for_certain_race, fi_unwanted_race, db_check_exports, db_check_imports, db_ban_wearing_weapons, db_ban_begging, db_ban_slavery, db_ban_intoxicants, db_ban_magic " & _
+                                "FROM tkey_habitation WHERE (((id_habitation)=" & l_habitation & "));", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "No data for habitation #" & l_habitation, "msim_character_actions_examine: Examine_Habitation", , , err.Number
+    rs.Close
+    Exit Function
+  End If
+  
+  ' check whether gob is in the habitation
+  If (Not Is_Same_GObject(Location_Of_Until(gob_main, gci_HABITATION), Cvt_Gobject(gci_HABITATION, l_habitation), False)) Then
+    Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_HABITATION_NOT_INSIDE1, cl_TEXT_HABITATION_NOT_INSIDE2))
+    Examine_Habitation = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  b_speaks_local_language = (cd_MINIMUM_UNDERSTANDEMENT_LEVEL_NEEDED <= Understand_Others_Level(gob_main, Cvt_Gobject(gci_HABITATION, l_habitation)))
+
+  If Not b_speaks_local_language Then
+    Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_HABITATION_DONT_SPEAK_LANGUAGES1, cl_TEXT_HABITATION_DONT_SPEAK_LANGUAGES2))
+  End If
+
+  ' entry text
+  If Nz(rs!fi_entry_text, 0) > 0 Then
+    Add_Text_to_Report l_report, Get_Text(rs!fi_entry_text)
+  End If
+  
+  Add_GOB_Description_to_Report l_report, Cvt_Gobject(gci_HABITATION, l_habitation), gob_main
+  
+  Dim txt_size As Text_List
+  Dim txt_wealth As Text_List
+  Dim i_size_name_gender As Integer
+  Dim b_market As Boolean
+
+  ' collect some data about this habitation
+    ' wealth
+    txt_wealth = Habitation_Describe_Wealth(l_habitation)
+    ' size
+    If (Not IsNull(QDLookup("fi_capital_habitation", "tkey_region", "fi_capital_habitation=" & l_habitation))) Or _
+       (Nz(rs!fi_government_type, 0) = gci_GOVERNMENT_TYPE_CAPITAL) Then
+      txt_size = Cvt_Text_List("capital", "Hauptstadt"): i_size_name_gender = gci_GENDER_FEMALE
+    Else
+      txt_size = Habitation_Size_Description(Cvt_Gobject(gci_HABITATION, l_habitation), i_size_name_gender)
+    End If
+    txt_size = Concat_Texts(Concat_Texts(txt_wealth, Cvt_Text_List(" ", "en ")), txt_size)
+    ' get market
+    b_market = Not IsNull(QDLookup("fi_habitation", "tkey_market", "fi_habitation=" & l_habitation))
+  
+  ' general texts about habitation
+  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HABITATION_GENERAL_STUFF1, cl_TEXT_HABITATION_GENERAL_STUFF2)), _
+                                Array(Report_GOB_Name(Cvt_Gobject(gci_HABITATION, l_habitation), gcs_ENGLISH), txt_size.text, i_size_name_gender, IIf(b_market, 1, 2)), _
+                                Array(Report_GOB_Name(Cvt_Gobject(gci_HABITATION, l_habitation), gcs_GERMAN), txt_size.text_german, i_size_name_gender, IIf(b_market, 1, 2)))
+  
+  ' collect some more data
+  Dim l_number_of_laws As Long
+  Dim l_harshness_of_law As Long
+  Dim b_siege As Boolean
+  Dim b_anarchy As Boolean
+  Dim txt_extreme As Text_List
+    
+  txt_extreme = Empty_Text_List
+    
+  ' under siege?
+  b_siege = Under_Siege(Cvt_Gobject(gci_HABITATION, l_habitation))
+  If b_siege Then
+    txt_extreme = Cvt_Text_List("this town is under siege", "Belagerungszustand herrscht")
+  Else
+    ' anarchy?
+    b_anarchy = (Nz(rs!fi_government_type, 0) = gci_GOVERNMENT_TYPE_ANARCHY)
+    If b_anarchy Then
+      txt_extreme = Cvt_Text_List("no government rules this habitation", "keine Regierung für Ruhe sorgt")
+    Else
+      ' 0 to 14 laws
+      If b_speaks_local_language Then
+        l_number_of_laws = Abs(rs!db_watch_for_known_criminals + rs!db_watch_for_diseased + rs!db_watch_for_monsters + rs!db_watch_for_potential_criminals + rs!db_watch_for_heavily_armed + rs!db_watch_for_heathens + rs!db_watch_for_foreigners + rs!db_watch_for_certain_race + rs!db_check_exports + rs!db_check_imports + rs!db_ban_wearing_weapons + rs!db_ban_begging + rs!db_ban_slavery + rs!db_ban_intoxicants + rs!db_ban_magic)
+      Else
+        ' make everything depending on how they treat foreigners
+        l_number_of_laws = (4 + Abs(rs!db_watch_for_foreigners) * 6) * Random_Variation(cd_VARIATION_OF_LAW_IF_GUESSED_BY_FOREIGNER, Rnd)
+      End If
+      ' multiplied : 0 to 42
+      l_harshness_of_law = rs!fi_local_judge_type * l_number_of_laws
+      If l_harshness_of_law > 20 Then
+        txt_extreme = Cvt_Text_List("this town is no fun for criminals", "ein harter Umgang mit Verbrechern gepflegt wird")
+      ' infrastructure (rs!dd_infrastructure)
+      ElseIf Nz(rs!dd_infrastructure, 0) < cd_MINIMUM_INFRASTRUCTURE_FOR_REGULAR_WORK Then
+        txt_extreme = Cvt_Text_List("working here is rather difficult", "der Alltag recht mühsam ist")
+      End If
+    End If
+  End If
+    
+  If Not Is_Empty_Text_List(txt_extreme) Then
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_EXTREME_SITUATIONS1, cl_TEXT_EXTREME_SITUATIONS2)), _
+                                     Array(txt_extreme.text), Array(txt_extreme.text_german))
+  End If
+    
+  rs.Close
+  
+  gob_actor_location = Location_Of_Until(gob_main, gci_HABITATION)
+  
+  ' characters in habitation
+  Dim l_language As Long
+  Dim txt_chars As Text_List
+  Dim txt_groups As Text_List
+  Dim txt_buildings As Text_List
+  Dim b_chars As Boolean
+  Dim b_groups As Boolean
+  Dim b_buildings As Boolean
+  Dim b_print_characters As Boolean
+  Dim i As Integer
+  
+  b_print_characters = (gob_actor_location.type = gci_HABITATION) And (gob_actor_location.id = l_habitation)
+  txt_chars = Concat_Texts(Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HABITATION_FOUND_GOBS_HERE1, cl_TEXT_HABITATION_FOUND_GOBS_HERE2)), "characters", "Personen"), Cvt_Text_List(CR, CR))
+  txt_groups = Concat_Texts(Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HABITATION_FOUND_GOBS_HERE1, cl_TEXT_HABITATION_FOUND_GOBS_HERE2)), "groups", "Gruppen"), Cvt_Text_List(CR, CR))
+  txt_buildings = Concat_Texts(Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HABITATION_FOUND_GOBS_HERE1, cl_TEXT_HABITATION_FOUND_GOBS_HERE2)), "buildings", "Gebäude"), Cvt_Text_List(CR, CR))
+  b_chars = False
+  b_groups = False
+  b_buildings = False
+  If b_print_characters Then
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_character.id_character FROM tkey_character  " & _
+                                  "WHERE tkey_character.fi_soul_in_habitation=" & l_habitation & _
+                                  " AND tkey_character.db_traveling_incognito = False " & _
+                                  " AND tkey_character.db_imprisoned = False " & _
+                                  "ORDER BY tkey_character.id_character", dbOpenSnapshot) 'do not reveal characters going incognito or who are imprisoned
+    Do Until rs.EOF
+      b_chars = True
+      txt_chars = Concat_Texts(txt_chars, Description_Of_Long(Cvt_Gobject(gci_CHARACTER, rs!id_character), gob_main, gci_CASE_ACCUSATIVE, True, , , , , , , True))
+      txt_chars = Concat_Texts(txt_chars, Cvt_Text_List(vbCrLf, vbCrLf))
+      rs.MoveNext
+    Loop
+    rs.Close
+  End If
+    
+  For i = 0 To 1
+    ' groups in habitation
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_group.id_group as [" & IIf(i = 0, "ID", "Nr") & "], tkey_group.ds_group_name" & IIf(i = 0, "", gcs_GERMAN_POSTFIX) & " AS Name " & _
+                                  "FROM tkey_group WHERE (((tkey_group.fi_habitation)=" & l_habitation & ") AND ((tkey_group.dn_applying_stealth)=0));", dbOpenSnapshot)
+    If Not rs.EOF Then
+      b_groups = True
+      If i = 0 Then
+        txt_groups.text = txt_groups.text & Generate_Text_Table(rs, gcs_ENGLISH)
+      Else
+        txt_groups.text_german = txt_groups.text_german & Generate_Text_Table(rs, gcs_GERMAN)
+      End If
+    End If
+    rs.Close
+    
+    ' buildings in habitation
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_building.id_building as [" & IIf(i = 0, "ID", "Nr") & "], " & _
+                                  "tkey_building.ds_building_name" & IIf(i = 0, "", gcs_GERMAN_POSTFIX) & " AS Name, " & _
+                                  "tfix_building_type.ds_type_name" & IIf(i = 0, "", gcs_GERMAN_POSTFIX) & " AS " & IIf(i = 0, "Type", "Typ") & ", " & _
+                                  "IIf(tfix_building_type.db_public,'" & IIf(i = 0, "Yes", "Ja") & "','" & IIf(i = 0, "No", "Nein") & "') as " & IIf(i = 0, "[Public?]", "[Öffentlich?]") & " " & _
+                                  "FROM tfix_building_type INNER JOIN tkey_building ON tfix_building_type.id_building_type = tkey_building.fi_building_type " & _
+                                  "WHERE (((tkey_building.fi_habitation)=" & l_habitation & ") AND ((tfix_building_type.id_building_type)>0));", dbOpenSnapshot)
+    If Not rs.EOF Then
+      b_buildings = True
+      If i = 0 Then
+        txt_buildings.text = txt_buildings.text & Generate_Text_Table(rs, gcs_ENGLISH)
+      Else
+        txt_buildings.text_german = txt_buildings.text_german & Generate_Text_Table(rs, gcs_GERMAN)
+      End If
+    End If
+    rs.Close
+  Next
+  
+  ' makes the reports look better
+  If b_chars Or b_groups Or b_buildings Then Change_Report_Font l_report
+  
+  If b_chars Then Add_Text_to_Report l_report, Concat_Texts(Cvt_Text_List(vbCrLf, vbCrLf), txt_chars), True
+  If b_groups Then Add_Text_to_Report l_report, txt_groups, True
+  If b_buildings Then Add_Text_to_Report l_report, txt_buildings, True
+
+  ' save that this habitation has been sighting in this report
+  Add_GOB_Sighted_To_Sightings l_report, Cvt_Gobject(gci_HABITATION, l_habitation), Name_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+
+Examine_Habitation_Exit:
+  Exit Function
+
+Examine_Habitation_Err:
+  Simulation_Warning Error, "msim_character_actions_examine: Examine_Habitation", , , err.Number
+  Resume Examine_Habitation_Exit
+End Function
+'*****************************************************************************
+' name: <Market_Prices>
+'
+' in: <l_report>        put text in here
+'     <gob_main>        a character or group
+'     <d_days>          some time
+'
+' out: a Integer value, returning gci_EXE_*
+'
+' purpose: used to walk around the habitation and print some informations about the markets
+'
+' history:  02.02.2001 Alexis - created
+'           13.02.2001 Alexis - now does also return correct value
+'           22.04.2001 Alexis - inserted usage of new Ensure_*
+'           21.08.2001 Alexis - subtract used time
+'
+'*****************************************************************************
+Public Function Market_Prices(l_report As Long, gob_main As Game_Object, d_days As Double) As Integer
+On Local Error GoTo Market_Prices_Err
+
+Dim txt_name As Text_List
+Dim txt_market_prices As Text_List
+Dim txt_habitation As Text_List
+Dim gob_habitation As Game_Object
+Dim d_report_exactness_bonus As Double
+Dim d_trading_skill As Double
+Dim d_display_percentage As Double
+
+  gob_habitation = Location_Of_Until(gob_main, gci_HABITATION)
+  
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_main, Empty_Game_Object, gob_habitation, d_days, _
+                                    Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , , , gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), _
+                                    Array(gci_CHARACTER, gci_GROUP), , , False) Then
+    Market_Prices = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  Market_Prices = gci_EXE_FINISHED_UNSUCCESSFUL
+  
+  ' print leading sentence
+  txt_name = Name_Of(gob_main)
+  txt_habitation = Report_GOB_Name_TXT(gob_habitation)
+  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_MARKET_PRICES_ENTRY_TEXT1, cl_TEXT_MARKET_PRICES_ENTRY_TEXT2)), _
+                                                      Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text, txt_habitation.text), _
+                                                      Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german, txt_habitation.text_german))
+  
+  d_trading_skill = Eff_Skill_Level_GOB(gob_main, gci_SKILL_TRADING, True)
+  If gob_main.type = gci_CHARACTER Then
+    d_report_exactness_bonus = Character_Report_Exactness_Bonus(gob_main.id) + d_trading_skill * cn_MARKET_PRICES_EXACTNESS_BONUS_PER_TRADING_SKILL
+  Else
+    d_report_exactness_bonus = d_trading_skill * cn_MARKET_PRICES_EXACTNESS_BONUS_PER_TRADING_SKILL
+  End If
+  
+  If gob_habitation.type <> gci_HABITATION Then
+    Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_NOT_IN_HABITATTION1, cl_TEXT_NOT_IN_HABITATTION2))
+    Market_Prices = gci_EXE_FINISHED_UNSUCCESSFUL
+    d_days = d_days - cn_MINIMUM_TIME_NEEDED_TO_CHECK_MARKET_PRICES
+  Else
+    d_days = d_days - cn_TIME_NEEDED_TO_CHECK_MARKET_PRICES * Random_Variation(cn_VARIATION_OF_TIME_NEEDED_TO_CHECK_MARKET_PRICES, Rnd)
+    d_display_percentage = Value_In_Bounds(cd_DISPLAY_PERCENT_OF_WARES * Random_Variation(cd_VARIATION_OF_DISPLAYED_AMOUNT, Rnd) * Sqr(Person_Count(gob_main)) * Maximum(cn_MARKET_PRICES_MIN_FACTOR_DISPLAY_PERC_SKILL, d_trading_skill), 0, 1)
+    ' look for markets
+    txt_market_prices = Habitation_Print_Market_Prices(gob_habitation.id, d_display_percentage, 1 + (cd_VARIATION_MODIFIER_FOR_PRICES - 1) / Maximum(1, d_trading_skill ^ 2), d_report_exactness_bonus, l_report)
+    If Not Is_Empty_Text_List(txt_market_prices) Then
+      Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_FOUND_THOSE_ITEMS1, cl_TEXT_FOUND_THOSE_ITEMS2))
+      Add_Text_to_Report l_report, txt_market_prices
+      If d_display_percentage < 1 Then
+        Market_Prices = gci_EXE_FINISHED_HALF_SUCCESSFUL
+      Else
+        Market_Prices = gci_EXE_FINISHED_SUCCESSFUL
+      End If
+    Else
+      Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_FOUND_NO_ITEMS1, cl_TEXT_FOUND_NO_ITEMS2))
+      Market_Prices = gci_EXE_FINISHED_UNSUCCESSFUL
+    End If
+  End If
+    
+Market_Prices_Exit:
+  Exit Function
+
+Market_Prices_Err:
+  Simulation_Warning Error, "msim_character_actions_examine: Market_Prices", , , err.Number
+  Resume Market_Prices_Exit
+
+End Function

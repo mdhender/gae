@@ -1,0 +1,21 @@
+Attribute VB_Name = "Report_rpt_player_order_to_be_executed"
+Attribute VB_Base = "0{3125E030-5D0E-4CDF-BBB9-7D36A84D6C3A}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Report_NoData(Cancel As Integer)
+
+Dim ctl As Control
+
+  For Each ctl In Me.Detail.Controls
+    ctl.Visible = False
+  Next
+  Me!lin_border.Visible = False
+  Me!lbl_no_orders.Visible = True
+  
+End Sub

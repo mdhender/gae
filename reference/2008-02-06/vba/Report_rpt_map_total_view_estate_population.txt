@@ -1,0 +1,72 @@
+Attribute VB_Name = "Report_rpt_map_total_view_estate_population"
+Attribute VB_Base = "0{2A645711-DAE6-4994-8A7A-7DF8557B5469}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rs As DAO.Recordset
+Dim l_color As Long
+Dim d_area_size As Double
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tfix_terrain_type.fi_terrain_type_category, tkey_area.fi_map, tkey_area.id_x_coord, " & _
+    "tkey_area.id_y_coord, qsum_estate_pop_group_size_total.inhabitant_sum FROM (tfix_terrain_type " & _
+    "INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type) " & _
+    "LEFT JOIN qsum_estate_pop_group_size_total ON (tkey_area.id_x_coord = qsum_estate_pop_group_size_total.fi_x_coord) " & _
+    "AND (tkey_area.id_y_coord = qsum_estate_pop_group_size_total.fi_y_coord) AND (tkey_area.fi_map " & _
+    "= qsum_estate_pop_group_size_total.fi_map) WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND ((tkey_area.id_x_coord)>0) " & _
+    "AND ((tkey_area.id_y_coord)>0));", dbOpenSnapshot)
+      
+      
+  d_area_size = Area_Size(Cvt_Gobject(Current_Map(), gci_AREA, 1, 1))
+  
+  'set scale to twips.
+  Me.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  
+  'draw map area by area
+  While Not rs.EOF
+    If rs!fi_terrain_type_category = gci_LAND_TERRAIN Then
+      Select Case Null_to_Zero(rs!inhabitant_sum) / d_area_size
+      Case 0
+        l_color = RGB(0, 128, 0)
+      Case 0 To 5
+        l_color = RGB(128, 255, 128)
+      Case 5 To 10
+        l_color = RGB(255, 255, 128)
+      Case 10 To 15
+        l_color = RGB(255, 255, 0)
+      Case 15 To 20
+        l_color = RGB(255, 128, 64)
+      Case 20 To 25
+        l_color = RGB(255, 128, 0)
+      Case 30 To 35
+        l_color = RGB(255, 128, 128)
+      Case Else 'above 30
+        l_color = RGB(255, 0, 0)
+      End Select
+    Else
+      If Null_to_Zero(rs!inhabitant_sum) > 0 Then
+        l_color = RGB(0, 0, 128)
+      Else
+        l_color = RGB(0, 255, 255)
+      End If
+    End If
+    Me.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH))-Step(gci_TOTAL_MAP_DOT_WIDTH, gci_TOTAL_MAP_DOT_WIDTH), l_color, BF
+    rs.MoveNext
+  Wend
+  
+  rs.Close
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid Me, False, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid Me, False
+  End If
+  
+End Sub

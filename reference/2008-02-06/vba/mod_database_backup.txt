@@ -1,0 +1,970 @@
+Attribute VB_Name = "mod_database_backup"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_database_backup
+'
+' PURPOSE:
+'
+' HISTORY: 09.09.1998 Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          20.01.2002 Channing - english name spelling corrections
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global Const gcs_SQL_SERVER_BACKUP_EXTENSION = "BAK" 'file name extension for SQL-Server Backups
+
+Const ci_LIMIT_BACKUPS As Integer = 10
+Const cs_LOCALE As String = dbLangGeneral
+Const cl_FORM_IDENTIFIER As Long = -32768
+Const cl_MACRO_IDENTIFIER  As Long = -32766
+Const cl_REPORT_IDENTIFIER  As Long = -32764
+Const cl_MODULE_IDENTIFIER  As Long = -32761
+Const cl_LINKED_TABLE_IDENTIFIER  As Long = 6
+Const cl_QUERY_IDENTIFIER  As Long = 5
+Const cl_TABLE_IDENTIFIER  As Long = 1
+Const cs_LAST_BACKUP_TABLE_NAME As String = "tdta_last_db_backup"
+
+Dim s_default_file As String 'used in Transfer_Object, needed to use in SQL-call
+
+Const cs_BACKUP_PATH_DESCRIPTION = "database backup"
+
+'for compressing backups of game day directories
+Const cs_DAY_KEYWORD = "Day"
+Const ci_DEFAULT_NUMBER_GAME_BACKUP_DIRS_TO_KEEP = 10
+
+'-- used by Shell_and_Wait() --
+Private Type STARTUPINFO
+   cb As Long
+   lpReserved As String
+   lpDesktop As String
+   lpTitle As String
+   dwX As Long
+   dwY As Long
+   dwXSize As Long
+   dwYSize As Long
+   dwXCountChars As Long
+   dwYCountChars As Long
+   dwFillAttribute As Long
+   dwFlags As Long
+   wShowWindow As Integer
+   cpReserved2 As Integer
+   lpReserved2 As Long
+   hStdInput As Long
+   hStdOutput As Long
+   hStdError As Long
+End Type
+
+Private Type PROCESS_INFORMATION
+   hProcess As Long
+   hThread As Long
+   dwProcessId As Long
+   dwThreadId As Long
+End Type
+
+Private Type SECURITY_ATTRIBUTES
+    nLength As Long
+    lpSecurityDescriptor As Long
+    bInheritHandle As Long
+End Type
+
+Private Const INFINITE = -1&
+Private Const NORMAL_PRIORITY_CLASS = &H20&
+Private Const CREATE_NO_WINDOW = &H8000000
+
+Private Const STARTF_USESHOWWINDOW = &H1
+
+Private Const SW_HIDE = 0
+Private Const SW_NORMAL = 1
+Private Const SW_MAXIMIZE = 3
+Private Const SW_MINIMIZE = 6
+
+Private Declare Function WaitForSingleObject Lib "kernel32" _
+   (ByVal hHandle As Long, ByVal dwMilliseconds As Long) As Long
+
+Private Declare Function CreateProcess Lib "kernel32" Alias "CreateProcessA" _
+                 (ByVal lpApplicationName As String, ByVal lpCommandLine As String, _
+                 lpProcessAttributes As SECURITY_ATTRIBUTES, lpThreadAttributes As _
+                 SECURITY_ATTRIBUTES, ByVal bInheritHandles As Long, ByVal _
+                 dwCreationFlags As Long, lpEnvironment As Long, ByVal lpCurrentDriectory _
+                 As String, lpStartupInfo As STARTUPINFO, lpProcessInformation _
+                 As PROCESS_INFORMATION) As Long
+
+Private Declare Function CloseHandle Lib "kernel32" (ByVal hObject As Long) As Long
+
+' ***** Types and consts for Update_DB & Subs
+
+Const ci_TABLE_COPY_MODE_DONT = 0
+Const ci_TABLE_COPY_MODE_COMPLETE = 1
+Const ci_TABLE_COPY_MODE_PARTIAL = 2
+
+Private Type Changed_Table
+  s_name As String
+  v_ids() As Variant
+  l_indexes As Long
+  l_changes As Long
+End Type
+
+'*****************************************************************************
+' name: <Backup_Current_DB>
+'
+' in: --
+'
+' the following are optional:
+'     <s_backup_path>   the directory to which to store the database file
+'     <b_interactive>   if TRUE, there will be user prompts and message boxes
+'     <b_keep_name>     if FALSE a new unique file name will be generated
+'
+' out: --
+'
+' purpose: creates a copy of the current database by copying each db-object
+'
+' history:  09.09.1998 Channing - created (imported from newsgroup)
+'
+'*****************************************************************************
+Public Function Backup_Current_DB(Optional ByVal s_backup_path As String = "", Optional b_interactive As Boolean = True, Optional b_keep_name As Boolean = False) As Boolean
+On Local Error GoTo Backup_Current_DB_Err
+
+Dim db As Database
+Dim i_backup_number As Integer
+Dim s_sql As String
+Dim re As Relation
+Dim re_new As Relation
+Dim fi As Field
+Dim pr As Property
+Dim td As TableDef
+Dim l_type As Long
+Dim s_LDB_file As String
+Dim v_sys_cmd As Variant
+Dim s_message As String
+Dim s_file_pathname As String
+
+  Backup_Current_DB = False
+  i_backup_number = 0 'start value
+
+  ' get the first available valid backup name
+  Do
+    s_file_pathname = Left(CurrentDb().name, Len(CurrentDb().name) - 4)
+    If s_backup_path <> "" Then
+      Correct_Backslash s_backup_path, True
+      s_file_pathname = s_backup_path & Extract_File_Name(s_file_pathname)
+    End If
+    If Not b_keep_name Or i_backup_number > 0 Then
+      s_file_pathname = s_file_pathname & " BackUp" & Format(i_backup_number, " 000") & ".mdb"
+    Else
+      s_file_pathname = s_file_pathname & ".mdb"
+    End If
+
+    If Dir(s_file_pathname) = "" Then
+      Exit Do
+    ElseIf i_backup_number > ci_LIMIT_BACKUPS Then
+      s_message = "Number of Backups would exceed specified limit of " & ci_LIMIT_BACKUPS & "." & vbCrLf & "Delete or move previous backups and try again."
+      If b_interactive Then
+        Warning s_message, "mod_database_backup: Backup_Current_DB"
+      Else
+        Simulation_Warning s_message, "mod_database_backup: Backup_Current_DB"
+      End If
+      Exit Function
+    End If
+    i_backup_number = i_backup_number + 1
+  Loop
+  Display_on_Status_Bar "Backing Up To " & s_file_pathname
+  s_default_file = s_file_pathname 'needed for Transfer_Object
+  ' create and set a reference to the backup database
+  Set db = DBEngine().Workspaces(0).CreateDatabase(s_file_pathname, cs_LOCALE)
+  ' copy objects from this database to the backup
+  ' note that the query s_sql calls the function Transfer_Object
+  ' for each appropriate object
+  ' and records the status of the copying in a table called LastBackup
+  ' (the function does the copying)
+  s_sql = _
+  "SELECT Date() AS [Date], MSysObjects.Name, Str_Object(Type) AS [Object Type], " & _
+  "Transfer_Object(Name,Type) AS [Backup Status] " & _
+  "INTO " & cs_LAST_BACKUP_TABLE_NAME & " " & _
+  "FROM MSysObjects " & _
+  "WHERE (((MSysObjects.Name) Not Like '~*' " & _
+  "AND (MSysObjects.Name) Not Like 'MSys*') " & _
+  "AND ((MSysObjects.Name) <> '" & cs_LAST_BACKUP_TABLE_NAME & "') " & _
+  "AND ((MSysObjects.Type) In (-32768,-32766,-32764,-32761,6,5,1))) " & _
+  "ORDER BY MSysObjects.Type;"
+  DoCmd.SetWarnings (False)
+  DoCmd.RunSQL s_sql
+  DoCmd.SetWarnings (True)
+  ' update the relations
+  ' be sure to check the inherited property
+  ' (if we try to copy an inherited relation we'll end up doing it twice
+  ' and generating an error)
+  For Each re In CurrentDb().Relations
+    If Not re.Attributes And dbRelationInherited Then
+      Set re_new = CurrentDb().CreateRelation(re.name, re.Table, re.ForeignTable, re.Attributes)
+      For Each fi In re.Fields()
+          re_new.Fields.Append re_new.CreateField(fi.name)
+          re_new.Fields(fi.name).ForeignName = fi.ForeignName
+      Next fi
+      db.Relations.Append re_new
+    End If
+  Next re
+  'call the setProperty sub to set the properties of the backup
+  ' to those of this database
+  On Error Resume Next
+  For Each pr In CurrentDb().Properties
+    Call SetProperty(db, pr.name, pr.type, pr.Value)
+  Next pr
+  Call SetProperty(CurrentDb(), "BackupDate", dbDate, Date)
+  Call SetProperty(CurrentDb(), "BackupFullPath", dbText, s_file_pathname)
+  ' copy custom toolbars if any
+  For Each td In CurrentDb().TableDefs
+    If td.name = "MSysCmdbars" Then
+      DoCmd.TransferDatabase acExport, "Microsoft Access", s_file_pathname, acTable, _
+      "MSysCmdbars", "MSysCmdbars"
+    End If
+  Next td
+  On Local Error GoTo 0
+  db.Close
+  Set db = Nothing
+  s_LDB_file = Left(s_file_pathname, Len(s_file_pathname) - 3) & "ldb"
+  If Dir(s_LDB_file) <> "" Then
+    Kill s_LDB_file
+  End If
+  v_sys_cmd = SysCmd(acSysCmdClearStatus)
+  If b_interactive Then MsgBox "Finished Creating Backup", vbInformation, gcs_PROGRAMNAME
+  Backup_Current_DB = True
+  
+Backup_Current_DB_Exit:
+  Exit Function
+
+Backup_Current_DB_Err:
+  Warning Error, "mod_database_backup: Backup_Current_DB"
+  Resume Backup_Current_DB_Exit
+
+End Function
+
+Public Sub SetProperty(db As Database, s_name As String, i_type As Integer, v_value As Variant)
+On Local Error GoTo SPOErr
+
+Dim pr_new As Property
+
+  db.Properties(s_name).Value = v_value
+  
+  Exit Sub
+    
+SPOErr:
+  ' Error 3270 means that the property was not found.
+  If DBEngine.Errors(0).Number = 3270 Then
+      Set pr_new = db.CreateProperty(s_name, i_type, v_value)
+      db.Properties.Append pr_new
+  End If
+  Resume Next
+  
+End Sub
+
+'*****************************************************************************
+' name: <Transfer_Object>
+'
+' in: <s_name>
+'     <l_type>
+'
+'     the following are optional:
+'     <s_file_pathname>
+'
+' out: a String value,
+'
+' purpose: used internally by Backup_Current_DB, must be public so it can
+'          be used inside a SQL-statement
+'
+' history:  15.11.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Transfer_Object(s_name As String, l_type As Long, Optional ByVal s_file_pathname As String = "") As String
+On Local Error GoTo Transfer_Object_Err
+On Local Error GoTo FTOErr
+
+Dim l_transfer_type As Long
+
+  Select Case l_type
+  Case cl_FORM_IDENTIFIER
+    l_transfer_type = acForm
+  Case cl_MACRO_IDENTIFIER
+    l_transfer_type = acMacro
+  Case cl_REPORT_IDENTIFIER
+    l_transfer_type = acReport
+  Case cl_MODULE_IDENTIFIER
+    l_transfer_type = acModule
+  Case cl_LINKED_TABLE_IDENTIFIER, cl_TABLE_IDENTIFIER
+    l_transfer_type = acTable
+  Case cl_QUERY_IDENTIFIER
+    l_transfer_type = acQuery
+  End Select
+  If s_file_pathname = "" Then s_file_pathname = s_default_file
+  DoCmd.TransferDatabase acExport, "Microsoft Access", s_file_pathname, l_transfer_type, s_name, s_name
+  Transfer_Object = "Successful"
+  
+  Exit Function
+  
+FTOErr:
+  Transfer_Object = err.description
+    
+Transfer_Object_Exit:
+  Exit Function
+
+Transfer_Object_Err:
+  Warning Error, "mod_database_backup: Transfer_Object"
+  Resume Transfer_Object_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Str_Object>
+'
+' in: <l_type>
+'
+' out: a String value, the type as string
+'
+' purpose: used internally by Backup_Current_DB, must be public so it can
+'          be used inside a SQL-statement
+'
+' history:  15.11.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Str_Object(l_type As Long) As String
+On Local Error GoTo Str_Object_Err
+
+  Select Case l_type
+  Case cl_FORM_IDENTIFIER
+    Str_Object = "Form"
+  Case cl_MACRO_IDENTIFIER
+    Str_Object = "Macro"
+  Case cl_REPORT_IDENTIFIER
+    Str_Object = "Report"
+  Case cl_MODULE_IDENTIFIER
+    Str_Object = "Module"
+  Case cl_LINKED_TABLE_IDENTIFIER
+    Str_Object = "Linked Table"
+  Case cl_QUERY_IDENTIFIER
+    Str_Object = "Query"
+  Case cl_TABLE_IDENTIFIER
+    Str_Object = "Table"
+  Case Else
+    Str_Object = "Unknown"
+  End Select
+  
+Str_Object_Exit:
+  Exit Function
+
+Str_Object_Err:
+  Warning Error, "mod_database_backup: Str_Object"
+  Resume Str_Object_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Save_Modules_To_Files>
+'
+' in: <s_file_pathname>         the pathname to save the files to
+'
+'     the following are optional:
+'     <b_only_changed_recently>    if TRUE only the ones which have been modified recently will be saved
+'     <i_days_into_past_as_recent> the number of days into the past that will count as "recent"
+'
+' out: --
+'
+' purpose: used for saving code as text files to the server (see macro)
+'
+' history:  15.11.2000 Channing - created
+'           18.01.2001 Channing - inserted Application.Echo lines
+'           18.03.2003 Alexis   - uses doc.LastUpdated now instead
+'           18.03.2003 Channing - removed s_today string
+'           04.04.2003 Channing - changed "today" into "recently" and added parameter for number of days
+'
+'*****************************************************************************
+Public Function Save_Modules_To_Files(s_file_pathname As String, Optional b_only_changed_recently As Boolean = False, Optional i_days_into_past_as_recent As Integer = 2)
+On Local Error GoTo Save_Modules_To_Files_Err
+
+  Dim doc As Document
+  Dim l As Long
+  Dim md As module
+  Dim b_save As Boolean
+  
+  Application.Echo False, "Exporting Modules to: " & s_file_pathname
+  
+  If Right(s_file_pathname, 1) <> "\" Then s_file_pathname = s_file_pathname & "\"
+  
+  For Each doc In Sim_DB.Containers!Modules.Documents
+    If Not doc.name Like "mcls_*" Then
+      DoCmd.OpenModule doc.name
+      If b_only_changed_recently Then
+        b_save = False
+        If (Now - doc.LastUpdated <= i_days_into_past_as_recent) Then b_save = True
+      Else
+        b_save = True
+      End If
+      If b_save Then DoCmd.OutputTo acOutputModule, doc.name, acFormatTXT, s_file_pathname & Trim(doc.name) & ".txt"
+      DoCmd.Close acModule, doc.name, acSavePrompt
+    End If
+  Next
+  
+  Application.Echo True, "Finished Exporting Modules."
+  
+Save_Modules_To_Files_Exit:
+  Exit Function
+
+Save_Modules_To_Files_Err:
+  Warning Error, "mod_database_backup: Save_Modules_To_Files"
+  Resume Save_Modules_To_Files_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <User_Module_Backup>
+'
+' in: --
+'
+'     the following are optional:
+'     <b_only_changed_recently>    set to TRUE to save only modules that were changed recently
+'     <s_default_path>             the directory to which the text files are saved
+'     <b_enumerate_dirs>           if TRUE then create a new directory for each save, even if from same day, otherwise only 1 backup per day
+'     <i_days_into_past_as_recent> the number of days into the past that will count as recent
+'
+' out: --
+'
+' purpose: used to save all or some modules as text files to a directory. Directory name contains
+'          date and number to avoid overwriting existing files. Thus many backups per day are
+'          possible
+'
+' history:  ??.??.2000 Alexis - created
+'           11.06.2001 Channing - moved to mod_database_backup
+'           04.04.2003 Channing - changed "today" into "recently" and added parameter for number of days
+'
+'*****************************************************************************
+Public Function User_Module_Backup(Optional b_only_changed_recently As Boolean = False, Optional s_default_path As String = "P:\Mysproj\Program & Game mechanics\Code", Optional b_enumerate_dirs As Boolean = True, Optional i_days_into_past_as_recent As Integer = 2)
+On Local Error GoTo User_Module_Backup_Err
+
+Dim s_raw As String, s As String
+Dim i As Integer
+  
+  If Right$(s_default_path, 1) <> "\" Then s_default_path = s_default_path + "\"
+  
+  s_raw = s_default_path + "Modules" & Format(Now, "_yyyy_mm_dd_")
+  s = s_raw
+  
+  On Local Error GoTo Continue
+  
+  For i = 0 To 99
+    s = s_raw & Format(i, "00")
+    ChDir s
+    If (i = 0) And (Not b_enumerate_dirs) Then Exit Function
+  Next
+  
+Continue:
+  On Error Resume Next
+  MkDir s
+  Save_Modules_To_Files s, b_only_changed_recently, i_days_into_past_as_recent
+
+User_Module_Backup_Exit:
+  Exit Function
+
+User_Module_Backup_Err:
+  Warning Error, "mod_temp: User_Module_Backup"
+  Resume User_Module_Backup_Exit
+End Function
+
+'*****************************************************************************
+' name: <Save_Current_Module>
+'
+' in: --
+'
+'     the following are optional:
+'     <s_path>
+'
+' out: --
+'
+' purpose: save current module to text file from command bar to avoid saving bug
+'
+' history:  04.03.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Save_Current_Module(Optional s_path As String = "C:\Temp")
+On Local Error GoTo Save_Current_Module_Err
+
+Dim mdl As module
+Dim s_file_pathname As String
+
+  
+  Set mdl = Application.Modules(Application.CurrentObjectName)
+  s_file_pathname = s_path
+  Correct_Backslash s_file_pathname, True
+  s_file_pathname = s_file_pathname & Trim(mdl.name) & ".txt"
+  DoCmd.OutputTo acOutputModule, mdl.name, acFormatTXT, s_file_pathname
+
+  RunCommand acCmdSave
+  
+Save_Current_Module_Exit:
+  Set mdl = Nothing
+  Exit Function
+
+Save_Current_Module_Err:
+  If err.Number <> 2467 And err.Number <> 7961 Then
+    Warning Error, "mod_database_backup: Save_Current_Module"
+  Else
+    MsgBox "There is no module currently selected. Save failed.", vbExclamation
+  End If
+  Resume Save_Current_Module_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Backup_All_DBs>
+'
+' in: <s_backup_path> the directory where the backup files shall be stored
+'
+' the following are optional:
+'     <b_copy_simulation_front> whether to also copy the simulation front-end, Myr_Exe.mdb or not
+'     <b_copy_setup_front>      whether to also copy the Myr_Setup_front.mdb or not
+'
+' out: a Boolean value, TRUE if successfully executed
+'
+' purpose: backup all databases files before doing a simulation run
+'
+' history:  15.11.2000 Channing - created
+'           06.02.2002 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Backup_All_DBs(ByVal s_backup_path As String, Optional b_copy_simulation_front As Boolean = False, Optional b_copy_setup_front = False) As Boolean
+On Local Error GoTo Backup_All_DBs_Err
+
+Dim s_name As String
+
+  Backup_All_DBs = True 'default value
+    
+  'make sure there is a backslash
+  Correct_Backslash s_backup_path, True
+  
+  'backup the front-end database (the executable)
+  If b_copy_simulation_front Then
+    Display_on_Status_Bar "Copying " & Extract_File_Name(CurrentDb.name) & " to " & s_backup_path
+    If Not Backup_Current_DB(s_backup_path, False, True) Then
+      Backup_All_DBs = False
+      Exit Function
+    End If
+  End If
+  
+  If b_copy_setup_front Then
+    Display_on_Status_Bar "Copying " & gcs_SETUP_FRONTEND_DATABASE & " to " & s_backup_path
+    Backup_All_DBs = (Backup_All_DBs And _
+                      File_XCopy_and_Wait(Directory_Application_Central(True) & gcs_SETUP_FRONTEND_DATABASE, s_backup_path, , cs_BACKUP_PATH_DESCRIPTION))
+  End If
+
+  'backup the data-holding database
+  s_name = QDLookup("ds_database_name", "tfix_database_parameters", , "")
+  Display_on_Status_Bar "Copying " & s_name & " to " & s_backup_path
+  Backup_All_DBs = (Backup_All_DBs And _
+                    Backup_SQL_Server_DB(s_name, s_backup_path))
+
+  'backup the company database
+  Display_on_Status_Bar "Copying " & gcs_COMPANY_DATABASE & " to " & s_backup_path
+  Backup_All_DBs = (Backup_All_DBs And _
+                    File_XCopy_and_Wait(Directory_Application_Central(True) & gcs_COMPANY_DATABASE, s_backup_path, , cs_BACKUP_PATH_DESCRIPTION))
+  
+  'backup the mail database front-end
+  s_name = Extract_File_Name(Mail_DB.name)
+  Display_on_Status_Bar "Copying " & s_name & " to " & s_backup_path
+  Backup_All_DBs = (Backup_All_DBs And _
+                   File_XCopy_and_Wait(Mail_DB.name, s_backup_path, , cs_BACKUP_PATH_DESCRIPTION))
+  
+  'backup the setup database front-end
+  Display_on_Status_Bar "Copying " & gcs_SETUP_FRONT_DATABASE & " to " & s_backup_path
+  Backup_All_DBs = (Backup_All_DBs And _
+                    File_XCopy_and_Wait(Directory_Application_Central(True) & gcs_SETUP_FRONT_DATABASE, s_backup_path, , cs_BACKUP_PATH_DESCRIPTION))
+ 
+  'backup the (real) mail database
+  s_name = Left(s_name, Len(s_name) - gci_EXTENSION_LENGTH - 1)
+  Display_on_Status_Bar "Copying " & s_name & " to " & s_backup_path
+  Backup_All_DBs = (Backup_All_DBs And _
+                   Backup_SQL_Server_DB(s_name, s_backup_path))
+  
+  SysCmd acSysCmdClearStatus 'clear status bar
+  
+Backup_All_DBs_Exit:
+  Exit Function
+
+Backup_All_DBs_Err:
+  Backup_All_DBs = False
+  Simulation_Warning Error, "mod_database_backup: Backup_All_DBs"
+  Resume Backup_All_DBs_Exit
+
+End Function
+   
+Public Function File_XCopy_and_Wait(s_file_pathname As String, s_destination_directory As String, Optional b_check As Boolean = True, Optional s_path_description As String = "") As Boolean
+
+Dim s_command_line As String
+Dim s_new_path As String
+            
+  Correct_Backslash s_destination_directory, True
+  If b_check Then Check_and_Correct_Directory s_destination_directory, s_path_description
+  s_command_line = "XCOPY """ & s_file_pathname & """ """ & s_destination_directory & """" & " /Y"
+  Shell_and_Wait s_command_line
+  
+  'check if file exists
+  If b_check Then
+    s_new_path = s_destination_directory & Extract_File_Name(s_file_pathname)
+    If Dir(s_new_path) = "" Then
+      File_XCopy_and_Wait = False
+      Exit Function
+    End If
+  End If
+
+  File_XCopy_and_Wait = True
+    
+End Function
+
+Public Sub Shell_and_Wait(s_command_line As String, Optional b_hide As Boolean = True)
+
+Dim prinfo As PROCESS_INFORMATION
+Dim info As STARTUPINFO
+
+'not needed, but used
+Dim sec1 As SECURITY_ATTRIBUTES
+Dim sec2 As SECURITY_ATTRIBUTES
+
+  sec1.nLength = Len(sec1)
+  sec2.nLength = Len(sec2)
+  
+  info.cb = Len(info)
+  If b_hide Then
+    info.dwFlags = STARTF_USESHOWWINDOW
+    info.wShowWindow = SW_MINIMIZE
+  Else
+    info.wShowWindow = SW_NORMAL
+  End If
+  
+  CreateProcess vbNullString, s_command_line, sec1, sec2, False, NORMAL_PRIORITY_CLASS, 0&, vbNullString, info, prinfo
+  WaitForSingleObject prinfo.hProcess, INFINITE
+  CloseHandle prinfo.hProcess
+
+End Sub
+
+'*****************************************************************************
+' name: <Backup_SQL_Server_DB>
+'
+' in: <s_database_name>           the name of the database (equals the ODBC data connection name)
+'     <s_path>                    the directory where the backup files are to be stored
+'
+' the following are optional:
+'     <b_delete_backup_history>   unnecessary?
+'     <s_backup_file_name>        use this file-name, otherwise one is generated
+'
+' out: a Boolean value, True if the backup was successfully completed
+'
+' purpose: make backups of SQL-Server databases
+'          Note: after a while all older devices needs
+'
+' history:  16.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Backup_SQL_Server_DB(s_database_name As String, ByVal s_path As String, Optional b_delete_backup_history As Boolean = False, Optional s_backup_file_name As String = "") As Boolean
+On Local Error GoTo Backup_SQL_Server_DB_Err
+
+Dim db_SQL_server As Database
+Dim s_pathname As String
+
+  If Nz(s_path, "") = "" Then Exit Function
+  Set db_SQL_server = OpenDatabase(s_database_name, dbDriverComplete, True, "ODBC;DATABASE=" & s_database_name & ";UID=sa;PWD=;DSN=" & s_database_name)
+  Check_and_Correct_Directory s_path, "SQL-Server backup directory", True
+  Correct_Backslash s_path, True
+  If s_backup_file_name <> "" Then
+    s_pathname = s_path & s_backup_file_name
+  Else
+    s_pathname = s_path & s_database_name & "." & gcs_SQL_SERVER_BACKUP_EXTENSION
+  End If
+  If Dir(s_pathname) <> "" Then
+    Kill s_pathname 'delete existing backup file
+  End If
+  db_SQL_server.Execute "BACKUP DATABASE " & s_database_name & " TO DISK = '" & s_pathname & "'", dbSQLPassThrough
+  db_SQL_server.Execute "BACKUP LOG " & s_database_name & " WITH TRUNCATE_ONLY", dbSQLPassThrough 'remove log entries
+  If b_delete_backup_history Then
+    db_SQL_server.Execute "USE msdb EXEC sp_delete_backuphistory '" & Format(Now, "mm\/dd") & "/" & (Year(Now) - 1) & "'", dbSQLPassThrough  'remove backup history older than 1 year
+  End If
+  db_SQL_server.Close
+  Set db_SQL_server = Nothing
+  Backup_SQL_Server_DB = True
+  
+  'remove this code eventually
+  's_device_name = s_database_name & "_game" & Format(Current_Game(), "000") & "_day" & Format(Current_Date(), "00000")
+  'db_SQL_server.Execute "USE master EXEC sp_addumpdevice 'disk', '" & s_device_name & "', '" & s_pathname & "'", dbSQLPassThrough
+    
+Backup_SQL_Server_DB_Exit:
+  Exit Function
+
+Backup_SQL_Server_DB_Err:
+  Simulation_Warning Error, "mod_database_backup: Backup_SQL_Server_DB"
+  Resume Next
+
+End Function
+
+' used in this special case (Update_DB): there is more than one DB
+Private Function QDLookup_(db As Database, s_field As String, s_table As String, Optional v_criteria, Optional v_null_replacement = Null) As Variant
+On Local Error GoTo QDLookup_Err
+  Dim rs As DAO.Recordset
+  
+  QDLookup_ = v_null_replacement
+  If IsMissing(v_criteria) Then
+    Set rs = db.OpenRecordset("SELECT " & s_field & " FROM " & s_table, dbOpenSnapshot)
+  Else
+    Set rs = db.OpenRecordset("SELECT " & s_field & " FROM " & s_table & " WHERE " & v_criteria, dbOpenSnapshot)
+  End If
+  If Not rs.EOF Then QDLookup_ = Nz(rs(s_field), v_null_replacement)
+  rs.Close
+
+QDLookup_Exit:
+  Exit Function
+
+QDLookup_Err:
+  Simulation_Warning Error & " While looking up: " & s_table & "." & s_field & " where " & v_criteria, "mod_database_functionality: QDLookup"
+  Resume QDLookup_Exit
+End Function
+
+'*****************************************************************************
+' name: <Output_Order_Structure>
+'
+' in: <s_order_db_pathname>
+'
+' the following are optional:
+'     <b_ODBC>           set to True for ODBC databases, default is False
+'
+' out: a Boolean value, True if no error occurred
+'
+' purpose: export order parameters for players
+'
+' history:  02.08.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Output_Order_Structure(ByRef s_order_db_pathname As String, Optional b_ODBC As Boolean = False) As Boolean
+On Local Error GoTo Output_Order_Structure_Err
+
+Const cs_TEMP_DB_NAME = "temp_compact.mdb"
+Dim db_orders As DAO.Database
+Dim tdf As TableDef
+Dim fd_dialog As mcls_file_dialog
+Dim rs_target As DAO.Recordset
+Dim rs_source As DAO.Recordset
+
+  'get file name if missing
+  If s_order_db_pathname = "" Then
+    Set fd_dialog = New mcls_file_dialog
+    With fd_dialog
+        .DialogMode = cdlgOpen
+        .Extension = "MDB"
+        .Path = Current_DBPath(False, True)
+        '.hwndOwner = Me.Hwnd
+        .Mask = "Microsoft Access (*.mdb)|*.mdb|All Files (*.*)|*.*"
+        .title = "Select Access Database to Export to"
+        s_order_db_pathname = .Filename
+    End With
+    Set fd_dialog = Nothing
+    If s_order_db_pathname = "" Then Exit Function
+  End If
+  
+  'empty all tables
+  If b_ODBC Then
+    Set db_orders = OpenDatabase(s_order_db_pathname, dbDriverComplete, False, "ODBC;DATABASE=" & LCase(s_order_db_pathname) & ";SERVER=" & gcs_WEBSERVER_NAME & ";PORT=;OPTION=0;STMT=;")
+  Else
+    Set db_orders = OpenDatabase(s_order_db_pathname, True)
+  End If
+  For Each tdf In db_orders.TableDefs 'empty database
+    If Not tdf.name Like "MSys*" And tdf.name Like "*_order*" Then
+      db_orders.Execute "DELETE * FROM " & tdf.name & ";"
+    End If
+  Next
+  db_orders.Close
+  
+  'compact
+  If Not b_ODBC Then
+    DBEngine.CompactDatabase s_order_db_pathname, cs_TEMP_DB_NAME
+    Kill s_order_db_pathname
+    Name cs_TEMP_DB_NAME As s_order_db_pathname
+  End If
+  
+  'copy order tables
+  If b_ODBC Then
+    Set db_orders = OpenDatabase(s_order_db_pathname, dbDriverComplete, False, "ODBC;DATABASE=" & LCase(s_order_db_pathname) & ";SERVER=" & gcs_WEBSERVER_NAME & ";PORT=;OPTION=0;STMT=;")
+  Else
+    Set db_orders = OpenDatabase(s_order_db_pathname, True)
+  End If
+  For Each tdf In db_orders.TableDefs 'empty database
+    If Not tdf.name Like "MSys*" And tdf.name Like "*_order*" Then
+      Set rs_target = db_orders.OpenRecordset("SELECT * FROM " & tdf.name, dbOpenDynaset)
+      Set rs_source = Sim_DB.OpenRecordset("SELECT * FROM " & tdf.name, dbOpenDynaset)
+      Copy_All_Records rs_target, rs_source
+      rs_target.Close
+      rs_source.Close
+    End If
+  Next
+  'Parse_Order_Additional_Parameters db_orders 'not used anymore because [trel_order_x_order_parameter] should be complete already
+  Output_Order_Structure = True
+  
+Output_Order_Structure_Exit:
+  Exit Function
+
+Output_Order_Structure_Err:
+  Warning Error, "mod_database_backup: Output_Order_Structure"
+  Resume Output_Order_Structure_Exit
+
+End Function
+
+Private Sub Copy_All_Records(rs_target As DAO.Recordset, rs_source As DAO.Recordset)
+
+  Do While Not rs_source.EOF
+    rs_target.AddNew
+    Copy_Fields rs_target, rs_source
+    rs_target.Update
+    rs_source.MoveNext
+  Loop
+  
+End Sub
+
+'*****************************************************************************
+' name: <Parse_Order_Additional_Parameters>
+'
+' in: <db_target>
+'
+' out: --
+'
+' purpose: fill the table 'trel_order_x_order_parameter'
+'          which can be used for documentation or player GUI
+'          preferably DO NOT USE anymore because trel_order_x_order_parameter
+'          should receive data directly when creating a new order
+'
+' history:  10.05.2002 Channing - created
+'
+'*****************************************************************************
+Public Sub Parse_Order_Additional_Parameters(db_target As DAO.Database)
+On Local Error GoTo Parse_Order_Additional_Parameters_Err
+
+Dim rs_order As DAO.Recordset
+Dim rs_order_additional_parameter As DAO.Recordset
+Dim b_optional As Boolean
+Dim i_sequence As Integer
+Dim s_additional_parameters As String
+Dim s_parameter As String
+Dim i_ptr As Integer
+
+  Set rs_order = Sim_DB.OpenRecordset("SELECT * FROM tfix_order", dbOpenSnapshot)
+  Set rs_order_additional_parameter = db_target.OpenRecordset("SELECT * FROM trel_order_x_order_parameter", dbOpenDynaset)
+  Do While Not rs_order.EOF
+    b_optional = False
+    i_sequence = 0
+    s_additional_parameters = Nz(rs_order!ds_additional_parameters, "")
+    For i_ptr = 1 To Len(s_additional_parameters)
+      Select Case Mid(s_additional_parameters, i_ptr, 1)
+      Case "[" 'all following parameters are optional
+        b_optional = True
+      Case "<" 'add a new parameter
+        i_sequence = i_sequence + 1
+        s_parameter = Mid(s_additional_parameters, i_ptr + 1, InStr(i_ptr, s_additional_parameters, ">") - i_ptr - 1)
+        If s_parameter <> "" Then
+          If IsNull(QDLookup("id_order_additional_parameter", "tfix_order_additional_parameter", "id_order_additional_parameter='" & s_parameter & "'")) Then
+            Warning "Could not find additional parameter '" & s_parameter & "'", "mod_database_backup: Parse_Order_Additional_Parameters"
+          Else
+            rs_order_additional_parameter.AddNew
+            rs_order_additional_parameter!fi_order_code = rs_order!id_order_code
+            rs_order_additional_parameter!fi_order_additional_parameter = s_parameter
+            rs_order_additional_parameter!di_sequence = i_sequence
+            rs_order_additional_parameter!db_optional = b_optional
+            rs_order_additional_parameter.Update
+          End If
+        End If
+      End Select
+    Next
+    rs_order.MoveNext
+  Loop
+  rs_order.Close
+  rs_order_additional_parameter.Close
+  
+Parse_Order_Additional_Parameters_Exit:
+  Exit Sub
+
+Parse_Order_Additional_Parameters_Err:
+  Warning Error, "mod_database_backup: Parse_Order_Additional_Parameters"
+  Resume Parse_Order_Additional_Parameters_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Compress_Old_Game_Backup_Directories>
+'
+' in: <i_game>
+'
+'     the following are optional:
+'     <b_delete_compressed_directories>
+'     <i_number_game_backup_dirs_to_keep>
+'
+' out: --
+'
+' purpose:
+'
+' history:  19.11.2004 Channing - created
+'
+'*****************************************************************************
+Public Function Compress_Old_Game_Backup_Directories(i_game As Integer, Optional b_delete_compressed_directories As Boolean = True, Optional i_number_game_backup_dirs_to_keep As Integer = ci_DEFAULT_NUMBER_GAME_BACKUP_DIRS_TO_KEEP)
+On Local Error GoTo Compress_Old_Game_Backup_Directories_Err
+
+Dim rs As DAO.Recordset
+Dim s_directory_root As String
+Dim s_directory As String
+Dim obj_polar_zip As New PolarZIP
+Dim l_zip_error As Long
+  
+  'load all directories below game backup directory into temporary table
+  Sim_DB.Execute "DELETE * FROM ttmp_move_file"
+  s_directory_root = Directory_DB_Backup_Root(i_game)
+  s_directory = Dir(s_directory_root & "*.*", vbDirectory)
+  Do While s_directory <> ""
+    Sim_DB.Execute "INSERT INTO ttmp_move_file (ds_move_file_name) VALUES ('" & s_directory & "')"
+    s_directory = Dir()
+  Loop
+  
+  Sim_DB.Execute "DELETE * FROM ttmp_move_file WHERE NOT (ds_move_file_name like '" & cs_DAY_KEYWORD & "#*') OR ds_move_file_name LIKE '*.*'" 'remove everything that is not a standard backup directory
+  Sim_DB.Execute "DELETE * FROM ttmp_move_file WHERE ds_move_file_name IN (SELECT TOP " & i_number_game_backup_dirs_to_keep & " ds_move_file_name FROM ttmp_move_file ORDER BY Val(Mid(ds_move_file_name," & (Len(cs_DAY_KEYWORD) + 1) & ")) DESC)" 'remove the latest 10 backup directories
+  
+  'go through remaining records and ZIP and delete (optional) those directories
+  '...
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM ttmp_move_file ORDER BY ds_move_file_name")
+  Do While Not rs.EOF
+    obj_polar_zip.Action = polZip_ADD
+    obj_polar_zip.IncludeFileMask = "*.*" 'zipping all files in directory
+    obj_polar_zip.SourceDirectory = s_directory_root & rs!ds_move_file_name
+    obj_polar_zip.ZipFileName = s_directory_root & rs!ds_move_file_name & ".zip"
+    obj_polar_zip.StorePaths = True
+    obj_polar_zip.RecurseSubDirectories = True
+    obj_polar_zip.UsePassword = False
+    obj_polar_zip.IncludeDirectoryEntries = True
+    l_zip_error = obj_polar_zip.Add() 'do zipping
+    If l_zip_error <> 0 Then
+      Simulation_Warning "Error during compression of " & s_directory_root & rs!ds_move_file_name & ": " & obj_polar_zip.GetZipErrorDescription(l_zip_error), "mod_database_backup: Compress_Old_Game_Backup_Directories"
+      rs.Delete
+    ElseIf l_zip_error = 0 And b_delete_compressed_directories Then
+      Delete_Directory_Tree s_directory_root & rs!ds_move_file_name
+    End If
+    rs.MoveNext
+  Loop
+  
+  rs.Requery
+  If rs.RecordCount > 0 Then
+    Simulation_Remark "Compressed " & rs.RecordCount & " game backup directory(s).", "mod_database_backup: Compress_Old_Game_Backup_Directories"
+  End If
+  Set rs = Nothing
+  Compress_Old_Game_Backup_Directories = True
+  
+Compress_Old_Game_Backup_Directories_Exit:
+  Sim_DB.Execute "DELETE * FROM ttmp_move_file"
+  Set obj_polar_zip = Nothing
+  Exit Function
+
+Compress_Old_Game_Backup_Directories_Err:
+  Warning Error, "mod_database_backup: Compress_Old_Game_Backup_Directories"
+  Resume Compress_Old_Game_Backup_Directories_Exit
+  Resume
+End Function
+
+

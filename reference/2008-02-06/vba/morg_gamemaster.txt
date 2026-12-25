@@ -1,0 +1,181 @@
+Attribute VB_Name = "morg_gamemaster"
+'------------------------------------------------------------------------
+'
+' MODULE: morg_gamemaster
+'
+' PURPOSE:
+'
+' HISTORY: 29.08.1998 Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cn_GAMEMASTER_BILL_PER_MINUTE = 0.25 'a gamemaster is billed at ~0.25$ per minute
+Const cl_TEXT_SPECIAL_ACTION_INSTRUCTIONS = 525
+Const cl_TEXT_SPECIAL_ACTION_BILL_REMARK = 526
+
+'*****************************************************************************
+' name: <New_Gamemaster_Task>
+'
+' in: <s_task_description> describes to the gamemaster what he has to do
+'     <i_creation_origin>  tracks the responsibility for the creation of this task (see global constants)
+'
+'     the following are optional:
+'     <i_game>        the game for which this task is to be done
+'     <l_module_date> the module date at which this task occurred
+'
+' out: --
+'
+' purpose: the gamemaster may have to hand-moderate actions or events that are too complex or too rare to be programmed
+'
+' history:  15.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Sub New_Gamemaster_Task(s_task_description As String, i_creation_origin As Integer, Optional i_game As Integer = 0, Optional l_module_date As Long = 0)
+On Local Error GoTo New_Gamemaster_Task_Err
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("tdta_gamemaster_task", dbOpenDynaset, dbSeeChanges)
+  rs.AddNew
+  rs!dm_task_text = s_task_description
+  rs!fi_creation_origin = i_creation_origin
+  If l_module_date = 0 Then
+    rs!dl_module_day = Current_Date
+  Else
+    rs!dl_module_day = l_module_date
+  End If
+  If i_game = 0 Then
+    rs!fi_game = Current_Game
+  Else
+    rs!fi_game = i_game
+  End If
+  rs.Update
+  rs.Close
+  
+New_Gamemaster_Task_Exit:
+  Set rs = Nothing
+  Exit Sub
+
+New_Gamemaster_Task_Err:
+  Simulation_Warning Error, "msim_main: New_Gamemaster_Task", , , err.Number
+  Resume New_Gamemaster_Task_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Special_Action>
+'
+' in: <l_report_id>   the report's id
+'     <gob_acting>    the acting game object, a character
+'     <s_description> description of what the player wants to do
+'     <d_days>        the time to execute the special action
+'
+' out: a Integer value, order success constant
+'
+' purpose: execute some action in the game world which cannot be handled via a player order
+'          needs a gamemaster to do the database changes and write a report
+'
+' history: 28.03.2003 Channing - created
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             no target
+' execution space:       -
+' execution location:    -
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/ -
+' while enslaved:        NO/ -
+' while inhospitalized:  NO/ -
+' while imprisoned:      NO/ -
+' need material body:    NO
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              unknown
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           do any kind of action for which there exists no player order yet
+'                        the gamemaster does the database changes by hand and writes a report
+'
+'*********************************************************************
+Public Function Special_Action(l_report_id As Long, gob_acting As Game_Object, s_description As String, ByRef d_days As Double) As Integer
+On Local Error GoTo Special_Action_Err
+
+Dim rs_gm_task As DAO.Recordset
+Dim rs_position As DAO.Recordset
+Dim l_gm_task As Long
+Dim l_account As Long
+Dim l_position As Long
+Dim s_language As String
+Dim s_player_name As String
+
+  l_position = Game_Position_Of(gob_acting)
+  Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE id_position=" & l_position, dbOpenSnapshot)
+  l_account = rs_position!fi_Spielteilnehmer
+  s_language = Player_Position_Language(rs_position)
+  l_gm_task = QDLookup("id_gamemaster_task", "tdta_gamemaster_task", "fi_ingame_report=" & l_report_id, 0)
+  ' 1) check if there exists a gamemaster task for this order,
+  If l_gm_task = 0 Then
+    '    if not, then ensure-correct-param, create task & insert s_description (plus account#, position#, position language, time left)
+    If Not Ensure_Correct_Action_Parameters(l_report_id, gob_acting, Empty_Game_Object, Empty_Game_Object, d_days, _
+                                            Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                                            Cvt_Check_Parameter(), Array(gci_CHARACTER), , , False, , , , , , , , "<#1> was doing something special", "<#1> etwas besonderes tun wollte") Then
+      Special_Action = gci_EXE_USER_ERROR
+      Exit Function
+    Else
+      Set rs_gm_task = Sim_DB.OpenRecordset("tdta_gamemaster_task", dbOpenDynaset, dbSeeChanges)
+      rs_gm_task.AddNew
+      rs_gm_task!fi_creation_origin = gci_CREATION_ORIGIN_PLAYER
+      rs_gm_task!fi_game = Current_Game()
+      rs_gm_task!fi_ingame_report = l_report_id
+      rs_gm_task!fi_special_action_execution_status = gci_EXE_PENDING_FIRST_TRY
+      rs_gm_task!dl_module_day = Current_Date()
+      rs_gm_task!dt_time_stamp = Now
+      rs_gm_task!db_task_completed = False
+      s_player_name = Trim(DLookup("[ds_Vorname]&' '&[ds_Nachname]", "tkey_Adressen", "id_Adress_Nr=" & QDLookup("fi_Adresse", "tkey_Spielteilnehmer", "id_Spielteilnehmer=" & l_account))) & " " & Report_ID_Format(l_account, s_language)
+      rs_gm_task!dm_task_text = Fill_Template_Text(cl_TEXT_SPECIAL_ACTION_INSTRUCTIONS, s_language, s_player_name, Report_GOB_Name(Cvt_Gobject(gci_POSITION, 1), s_language), _
+          Report_ID_Format(l_report_id, s_language, , False), IIf(s_language = gcs_ENGLISH, UCase(s_language), UCase(Translate_from_English_into_German(s_language))), _
+          Report_GOB_Name(gob_acting, s_language, True), Format_Number(d_days, s_language, "0.00"), _
+          Datenumber_to_String(Current_Date(), s_language), s_description)
+      rs_gm_task.Update
+      rs_gm_task.Close
+      Special_Action = gci_EXE_BEGUN_BUT_NOT_FINISHED
+      Exit Function
+    End If
+  End If
+  
+  ' 2) check if the gamemaster task is completed,
+  Set rs_gm_task = Sim_DB.OpenRecordset("SELECT * FROM tdta_gamemaster_task WHERE id_gamemaster_task=" & l_gm_task, dbOpenSnapshot)
+  If CBool(rs_gm_task!db_task_completed) And Current_Date() >= rs_gm_task!dl_module_day Then
+    '    if so, create report & reduce d_days & calculate Special_Action billing cost using cn_GAMEMASTER_BILL_PER_MINUTE (bill separately) & return successfully/unsuccessfully executed
+    If Nz(rs_gm_task!dn_minutes_spent, 0) > 0 Then
+      Bill_Position rs_position, gci_KONTOBEWEGUNGSTYP_COST_FOR_GAMEMASTER_ACTION, CCur(Round(rs_gm_task!dn_minutes_spent) * cn_GAMEMASTER_BILL_PER_MINUTE), Fill_Template_Text(cl_TEXT_SPECIAL_ACTION_BILL_REMARK, s_language, l_report_id)
+    End If
+    d_days = Minimum(d_days, 0)
+    Special_Action = rs_gm_task!fi_special_action_execution_status
+  Else
+    '    if not, then return status pending
+    Special_Action = gci_EXE_BEGUN_BUT_NOT_FINISHED
+  End If
+  rs_gm_task.Close
+  
+Special_Action_Exit:
+  Exit Function
+
+Special_Action_Err:
+  Simulation_Warning Error, "morg_gamemaster: Special_Action", , , err.Number
+  Resume Special_Action_Exit
+
+End Function

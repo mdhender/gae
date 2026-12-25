@@ -1,0 +1,20 @@
+Attribute VB_Name = "Form_fsub_story_skill_needed"
+Attribute VB_Base = "0{FA9448BC-0731-4118-9C35-AA32444CF19E}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_edit_skill_Click()
+  DoCmd.OpenForm "fdlg_skill", , , "id_skill=" & Me!cbo_fi_skill, A_EDIT, A_DIALOG
+  Me!cbo_fi_skill.Requery
+  Me.Parent!lst_fi_skill.Requery
+End Sub
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_fi_skill.Requery
+End Sub
+

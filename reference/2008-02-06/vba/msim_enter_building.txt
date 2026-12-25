@@ -1,0 +1,521 @@
+Attribute VB_Name = "msim_enter_building"
+Option Compare Database
+Option Explicit
+
+Const cd_ENTER_BUIDLING_MINIMUM_ABLENESS = 0.01
+Const cd_ENTER_BUILDING_MINIMUM_AGE = 0
+Const cd_ENTER_BUILDING_TIME_TO_ENTER = 5 / gcn_MINUTES_PER_DAY
+Const cd_ENTER_BUILDING_TIME_VARIATION = 0.2
+
+Global Const gci_EXIT_BUILDING_EXIT_ANY_BUILDING = 0
+Const cd_EXIT_BUILDING_TIME_TO_EXIT = 10 / gcn_MINUTES_PER_DAY
+Const cd_EXIT_BUILDING_TIME_VARIATION = 0.2
+
+Const cl_TEXT_ENTER_BUILDING_START = 8700 ' checked
+Const cl_TEXT_ENTER_BUILDING_BUILDING_DOES_NOT_EXIST = 8701 ' checked
+Const cl_TEXT_ENTER_BUILDING_GOB_ALREADY_INSIDE_GIVEN_BUILDING = 8702 ' checked
+Const cl_TEXT_ENTER_BUILDING_GOB_IN_OTHER_BUILDING = 8703 ' checked
+Const cl_TEXT_ENTER_BUILDING_BUILDING_NOT_IN_HAB = 8704 ' checked
+Const cl_TEXT_ENTER_BUILDING_WRONG_AREAS = 8705 ' checked
+Const cl_TEXT_ENTER_BUILDING_NO_TIME_LEFT = 8706 ' checked
+Const cl_TEXT_ENTER_BUILDING_SAME_GAME_POSITION_BUILDING_IS_ENTERED = 8707 ' checked
+Const cl_TEXT_ENTER_BUILDING_INN_ENTERED = 8708 ' checked
+Const cl_TEXT_ENTER_BUILDING_DIFFERENT_GAME_POSITION = 8709 ' checked
+Const cl_TEXT_ENTER_BUILDING_GOB_LOCATION_IS_GROUP = 8710 ' checked
+Const cl_TEXT_ENTER_BUILDING_LEAVE_VISITED_BUILDING = 8734
+
+Const cl_TEXT_EXIT_BUILDING_START_ANY_BUILDING = 8721 ' checked
+Const cl_TEXT_EXIT_BUILDING_START_SPECIAL_BUILDING = 8722 ' checked
+Const cl_TEXT_EXIT_BUILDING_BUILDING_DOES_NOT_EXIST = 8723 ' checked
+Const cl_TEXT_EXIT_BUILDING_BUILDING_LEFT = 8724 ' checked
+Const cl_TEXT_EXIT_BUILDING_WRONG_BUILDING_ID = 8725 ' checked
+Const cl_TEXT_EXIT_BUILDING_INSIDE_GROUP = 8726 ' checked
+Const cl_TEXT_EXIT_BUILDING_INSIDE_GROUP_WRONG_BUILDING = 8727 ' checked
+Const cl_TEXT_EXIT_BUILDING_INSIDE_GROUP_NO_BUILDING = 8728 'checked
+Const cl_TEXT_EXIT_BUILDING_OUTSIDE_BUILDING = 8729 ' checked
+Const cl_TEXT_EXIT_BUILDING_NO_TIME_LEFT = 8730  '
+
+'*****************************************************************************
+' name: <Enter_Building>
+'
+' in: <l_report_id> the report id
+'     <gob_entering> the entering gob, a group or a character
+'     <l_building> the building to be entered
+'     <d_days> the time to execute this action
+'
+'     the following are optional:
+'     <b_urgent_order> not needed anymore
+'
+' out: a Integer value, the success of this action
+'
+' purpose: to let groups or characters enter a public building or a building
+'          of the same game position
+'
+' history:  27.02.2001 Björn - created
+'           28.03.2001 Alexis - makes use of new Ensure_*
+'           14.04.2002 Alexis - inserted Add_GOB_Description_to_Report
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, groups
+' target(s):             any one building
+' execution space:       anywhere
+' execution location:    habitation or area where building is located
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/ -
+' while enslaved:        NO/ -
+' while inhospitalized:  NO/ -
+' while imprisoned:      NO/ -
+' need material body:    NO
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           game object is relocated inside the building if it is public or
+'                        is it belongs to the same game position
+'
+'***************************************************************
+Public Function Enter_Building(l_report_id As Long, gob_entering As Game_Object, l_building As Long, d_days As Double, Optional b_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Enter_Building_Err
+
+Dim txt_action As Text_List
+Dim txt_failure As Text_List
+Dim txt_entering_name As Text_List
+Dim txt_building_name As Text_List
+Dim txt_entering_name_article As Text_List
+Dim txt_pronoun_accusative As Text_List
+Dim txt_pronoun_nominative As Text_List
+Dim txt_wrong_location As Text_List
+Dim txt_wrong_location2 As Text_List
+Dim txt_date As Text_List
+Dim gob_building As Game_Object
+Dim gob_building_location As Game_Object
+Dim gob_entering_location As Game_Object
+Dim gob_estate As Game_Object
+Dim d_time As Double
+Dim i_building_type As Integer
+Dim i_gender As Integer
+Dim b_public As Boolean
+Dim b_is_same_game_position As Boolean
+Dim b_is_same_alliance As Boolean
+Dim b_special_site As Boolean
+
+  gob_building = Cvt_Gobject(gci_BUILDING, l_building)
+  gob_entering_location = Location_Of(gob_entering)
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_entering, gob_building, gob_entering_location, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE_FOR_ALL, gci_CHECK_MUST_BE_FALSE_FOR_ALL, gci_CHECK_MUST_BE_FALSE_FOR_ALL, gci_CHECK_MUST_BE_FALSE_FOR_ALL, gci_CHECK_MUST_BE_FALSE_FOR_ALL, gci_CHECK_MUST_BE_FALSE), _
+                                          Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP), gci_BUILDING, Array(gci_AREA, gci_HABITATION, gci_ESTATE), False, , , , , , , , "a building was to be entered", "versucht wurde, ein Gebäude zu betreten") Then
+    Enter_Building = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' texts
+  If gob_entering.type = gci_GROUP Then
+    txt_entering_name = Group_Name(gob_entering.id)
+    txt_entering_name_article = Cvt_Text_List("the " & txt_entering_name.text, "die " & txt_entering_name.text_german)
+    txt_pronoun_accusative = Cvt_Text_List("it", "man")
+    txt_pronoun_nominative = Cvt_Text_List("it", "man")
+  Else
+    txt_entering_name = Name_Of(gob_entering)
+    txt_entering_name_article = txt_entering_name
+    i_gender = Get_Gramatical_Gender(gob_entering, gcs_GERMAN)
+    txt_pronoun_accusative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))
+    txt_pronoun_nominative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+  End If
+  
+  ' date
+  txt_date = Date_Text
+  
+  If Not GOB_Exists(gob_building) Then
+    ' building does not exist
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_BUILDING_DOES_NOT_EXIST), _
+      Array(txt_date.text, txt_entering_name_article.text, l_building), _
+      Array(txt_date.text_german, txt_entering_name_article.text_german, l_building))
+    Enter_Building = gci_EXE_USER_ERROR
+    GoTo Enter_Building_Exit
+  Else
+    ' building name
+    txt_building_name = Name_Of(gob_building)
+  End If
+  
+  ' data is correct
+  i_building_type = QDLookup("fi_building_type", "tkey_building", "id_building = " & l_building)
+  b_public = QDLookup("db_public", "tfix_building_type", "id_building_type = " & i_building_type)
+  b_special_site = QDLookup("db_special_site", "tfix_building_type", "id_building_type = " & i_building_type)
+
+  ' starting text
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_START), _
+    Array(txt_date.text, txt_entering_name_article.text, txt_building_name.text, IIf(b_special_site, 1, 2)), _
+    Array(txt_date.text_german, txt_entering_name_article.text_german, txt_building_name.text_german, IIf(b_special_site, 1, 2))), False
+  
+  ' move to building
+  gob_building_location = Location_Of(gob_building)
+  Enter_Building = gci_EXE_USER_ERROR
+  Select Case gob_entering_location.type
+  Case gci_BUILDING
+    If gob_entering_location.id = l_building Then
+      ' gob_entering is already in given building
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_GOB_ALREADY_INSIDE_GIVEN_BUILDING), _
+        Array(txt_pronoun_nominative.text), _
+        Array(txt_pronoun_nominative.text_german)), False
+    Else
+      ' gob_entering in other building
+      txt_wrong_location = Name_Of(gob_entering_location)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_GOB_IN_OTHER_BUILDING), _
+        Array(txt_pronoun_nominative.text, txt_wrong_location.text), _
+        Array(txt_pronoun_nominative.text_german, txt_wrong_location.text_german)), False
+    End If
+    Enter_Building = gci_EXE_USER_ERROR
+    GoTo Enter_Building_Exit
+    
+  Case gci_GROUP
+    ' gob is inside a group or a subgroup
+    txt_wrong_location = Group_Name(gob_entering_location.id)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_GOB_LOCATION_IS_GROUP), _
+      Array(txt_pronoun_nominative.text, txt_wrong_location.text), _
+      Array(txt_pronoun_nominative.text_german, txt_wrong_location.text_german))
+    Enter_Building = gci_EXE_USER_ERROR
+    GoTo Enter_Building_Exit
+    
+  Case gci_HABITATION
+    ' gob_entering is inside a habitation
+    If Not Is_Same_GObject(gob_building_location, gob_entering_location) Then
+      ' building is not in habitation
+      txt_wrong_location = Name_Of(gob_entering_location)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_BUILDING_NOT_IN_HAB), _
+        Array(txt_wrong_location.text), _
+        Array(txt_wrong_location.text_german))
+      Enter_Building = gci_EXE_USER_ERROR
+      GoTo Enter_Building_Exit
+    Else
+      ' find the building
+      Enter_Building = Find_Main(l_report_id, gob_entering, gob_building, d_days, , , , , False, False)
+      If Enter_Building <> gci_EXE_FINISHED_SUCCESSFUL Then
+        GoTo Enter_Building_Exit
+      End If
+    End If
+    
+  Case gci_AREA
+    ' gob_entering is inside an area
+    If gob_building_location.type = gci_ESTATE Then
+      gob_estate = gob_building_location
+      gob_building_location = Location_Of(gob_estate)
+      If Is_Same_Area(gob_building_location, gob_entering_location) Then
+        If Not Is_Same_Subarea_Location(Subarea_Location_In(gob_entering), Subarea_Location_In(gob_estate)) Then
+          ' find the building
+          Enter_Building = Find_Main(l_report_id, gob_entering, gob_building, d_days, , , , , False, False)
+          If Enter_Building <> gci_EXE_FINISHED_SUCCESSFUL Then
+            GoTo Enter_Building_Exit
+          End If
+        End If
+      Else
+        ' different locations
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_WRONG_AREAS), _
+          Array(txt_entering_name_article.text), _
+          Array(txt_entering_name_article.text_german))
+        Enter_Building = gci_EXE_USER_ERROR
+        GoTo Enter_Building_Exit
+      End If
+      
+    Else 'for all other buildings not in an estate but directly in the area
+      If Is_Same_Area(gob_building_location, gob_entering_location) Then
+        If Not Is_Same_Subarea_Location(Subarea_Location_In(gob_entering), Subarea_Location_In(gob_building)) Then
+          ' find the building
+          Enter_Building = Find_Main(l_report_id, gob_entering, gob_building, d_days, , , , , False, False)
+          If Enter_Building <> gci_EXE_FINISHED_SUCCESSFUL Then
+            GoTo Enter_Building_Exit
+          End If
+        End If
+      Else
+        ' different locations
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_WRONG_AREAS), _
+          Array(txt_entering_name_article.text), _
+          Array(txt_entering_name_article.text_german))
+        Enter_Building = gci_EXE_USER_ERROR
+        GoTo Enter_Building_Exit
+      End If
+    End If
+    
+  Case Else
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_WRONG_AREAS), _
+      Array(txt_entering_name_article.text), _
+      Array(txt_entering_name_article.text_german))
+    Enter_Building = gci_EXE_USER_ERROR
+    GoTo Enter_Building_Exit
+    
+  End Select
+  
+  ' check time
+  d_time = cd_ENTER_BUILDING_TIME_TO_ENTER * Random_Variation(cd_ENTER_BUILDING_TIME_VARIATION, Rnd)
+  If d_days < d_time Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_NO_TIME_LEFT), _
+      Array(txt_pronoun_nominative.text), _
+      Array(txt_pronoun_nominative.text_german))
+    Enter_Building = gci_EXE_BEGUN_BUT_NOT_FINISHED
+    GoTo Enter_Building_Exit
+  Else
+    d_days = d_days - d_time
+  End If
+    
+  b_is_same_game_position = Is_Same_Game_Position(gob_entering, gob_building)
+  If Not b_is_same_game_position Then
+    b_is_same_alliance = Belongs_to_Same_Alliance_GOB(gob_entering, gob_building, gcl_ALLIANCE_TYPE_MILITARY)
+  End If
+  If b_is_same_game_position Or b_is_same_alliance Then
+    ' building is of same game position or alliance as gob_entering
+    Add_GOB_Description_to_Report l_report_id, gob_building, gob_entering
+    GoSub Relocate_Into_Building
+  ElseIf Is_Public_Building(l_building) Then
+    ' building is public
+    If Is_Lodging_Building(l_building) Then
+      ' building is a an inn
+      Add_GOB_Description_to_Report l_report_id, gob_building, gob_entering
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_INN_ENTERED), _
+        Array(txt_pronoun_nominative.text), _
+        Array(txt_pronoun_nominative.text_german))
+      GoSub Relocate_Into_Building
+    Else
+      ' building is a public, non inn building, thus visit_building is called
+      Enter_Building = Visit_Building(l_report_id, gob_entering, l_building, d_days, b_urgent_order, , , False)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_LEAVE_VISITED_BUILDING), _
+        IIf(b_special_site, 1, 2), _
+        IIf(b_special_site, 1, 2))
+    End If
+  Else
+  ' game position is of different game position and not public building
+    Add_GOB_Description_to_Report l_report_id, gob_building, gob_entering
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_DIFFERENT_GAME_POSITION), _
+      Array(txt_pronoun_nominative.text), _
+      Array(txt_pronoun_nominative.text_german, txt_entering_name_article.text_german))
+    Enter_Building = gci_EXE_USER_ERROR
+  End If
+        
+Enter_Building_Exit:
+  Exit Function
+
+Relocate_Into_Building:
+    If Relocate_GObject_with_Text(gob_entering, gob_building, txt_failure) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ENTER_BUILDING_SAME_GAME_POSITION_BUILDING_IS_ENTERED), _
+        Array(txt_pronoun_nominative.text), _
+        Array(txt_pronoun_nominative.text_german))
+      Enter_Building = gci_EXE_FINISHED_SUCCESSFUL
+    Else
+      Add_Text_to_Report l_report_id, txt_failure
+      ' simulation warning
+      Enter_Building = gci_EXE_USER_ERROR
+    End If
+  Return
+  
+Enter_Building_Err:
+  Simulation_Warning Error, "msim_enter_building: Enter_Building", , , err.Number
+  Resume Enter_Building_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Exit_Building>
+'
+' in: <l_report_id> the report id
+'     <gob_leaving> the leaving game object, a character or group
+'     <d_days> the time to execute this action
+'
+'     the following are optional:
+'     <l_building> the building to be left
+'     <b_urgent_order> not needed anymore
+'
+' out: a Integer value, the success of this action
+'
+' purpose: to leave buildings
+'
+' history:  27.02.2001 Björn - created
+'           28.03.2001 Alexis - makes use of new Ensure_*
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, groups
+' target(s):             (any one building)
+' execution space:       anywhere
+' execution location:    habitation or area where building is located
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/ -
+' while enslaved:        NO/ -
+' while inhospitalized:  NO/ -
+' while imprisoned:      NO/ -
+' need material body:    NO
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           game object is relocated outside the building
+'
+'***************************************************************
+Public Function Exit_Building(l_report_id As Long, gob_leaving As Game_Object, d_days As Double, Optional l_building As Long = gci_EXIT_BUILDING_EXIT_ANY_BUILDING, Optional b_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Exit_Building_Err
+Dim txt_action As Text_List
+Dim txt_leaving_name_dative As Text_List
+Dim txt_leaving_name As Text_List
+Dim txt_pronoun_accusative As Text_List
+Dim txt_pronoun_nominative As Text_List
+Dim txt_building_name As Text_List
+Dim txt_failure As Text_List
+Dim txt_possesive_pronoun As Text_List
+Dim txt_date As Text_List
+Dim txt_group As Text_List
+Dim i_gender As Integer
+Dim gob_leaving_location As Game_Object
+Dim gob_building_location As Game_Object
+Dim d_time As Double
+    
+  ' check if given data is correct
+  'If Not Ensure_Correct_GOB(l_report_id, gob_leaving, txt_action, Array(gci_CHARACTER, gci_GROUP), gci_MAY_NOT_BE_TRAVELLING, gci_MAY_NOT_ALL_BE_DEAD, cd_ENTER_BUIDLING_MINIMUM_ABLENESS, gci_AILMENTS_IRRELEVANT, , , cd_ENTER_BUILDING_MINIMUM_AGE, gci_MAY_NOT_ALL_BE_IMPRISONED, gci_MAY_NOT_ALL_BE_ENSLAVED, gci_MAY_ALL_BE_HOSPITALIZED) Then
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_leaving, Empty_Game_Object, Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                                          Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP)) Then
+    ' gob_leaving is incorrect
+    Exit_Building = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' texts
+  If gob_leaving.type = gci_GROUP Then
+    txt_leaving_name_dative = Group_Name(gob_leaving.id)
+    txt_leaving_name_dative = Cvt_Text_List("the " & txt_leaving_name_dative.text, "der " & txt_leaving_name_dative.text_german)
+    txt_leaving_name = Cvt_Text_List(txt_leaving_name_dative.text, "die " & txt_leaving_name_dative.text_german)
+    txt_leaving_name.text_german = "die " & txt_leaving_name_dative.text_german
+    txt_pronoun_accusative = Cvt_Text_List("it", "sie")
+    txt_pronoun_nominative = Cvt_Text_List("everyone", "man")
+    txt_possesive_pronoun = Cvt_Text_List("its", "ihre")
+  Else
+    txt_leaving_name = Name_Of(gob_leaving)
+    txt_leaving_name_dative = txt_leaving_name
+    i_gender = Get_Gramatical_Gender(gob_leaving, gcs_GERMAN)
+    txt_pronoun_accusative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))
+    txt_pronoun_nominative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+    txt_possesive_pronoun = Cvt_Text_List(Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))
+  End If
+    
+  ' texts
+  txt_action = Cvt_Text_List("leaving of a building", "das Verlassen eines Gebäudes")
+  txt_date = Date_Text
+  
+  ' starting texts
+  If l_building = gci_EXIT_BUILDING_EXIT_ANY_BUILDING Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_START_ANY_BUILDING), _
+      Array(txt_date.text, txt_leaving_name.text, txt_pronoun_nominative.text), _
+      Array(txt_date.text_german, txt_leaving_name.text_german, txt_pronoun_nominative.text_german)), False
+  Else
+    If GOB_Exists(Cvt_Gobject(gci_BUILDING, l_building)) Then
+      ' texts
+      txt_building_name = Name_Of(Cvt_Gobject(gci_BUILDING, l_building))
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_START_SPECIAL_BUILDING), _
+        Array(txt_date.text, txt_leaving_name.text, txt_building_name.text), _
+        Array(txt_date.text_german, txt_leaving_name.text_german, txt_building_name.text_german)), False
+    Else
+      ' building does not exist
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_BUILDING_DOES_NOT_EXIST), _
+        Array(txt_date.text, txt_leaving_name.text, l_building), _
+        Array(txt_date.text_german, txt_leaving_name.text_german, l_building, txt_pronoun_nominative.text_german)), False
+      Exit_Building = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+  
+  ' data check
+  gob_leaving_location = gob_leaving
+  gob_leaving_location = Location_Of(gob_leaving_location)
+  
+  Select Case gob_leaving_location.type
+    Case gci_BUILDING
+      If gob_leaving_location.id = l_building Or l_building = gci_EXIT_BUILDING_EXIT_ANY_BUILDING Then
+        ' check time
+        d_time = cd_EXIT_BUILDING_TIME_TO_EXIT * Random_Variation(cd_EXIT_BUILDING_TIME_VARIATION, Rnd)
+        If d_days < d_time Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_NO_TIME_LEFT), _
+            Array(txt_pronoun_nominative.text), _
+            Array(txt_pronoun_nominative.text_german)), False
+          Exit_Building = gci_EXE_BEGUN_BUT_NOT_FINISHED
+          Exit Function
+        Else
+          d_days = d_days - d_time
+        End If
+        ' leave building
+        If Not Relocate_GObject_with_Text(gob_leaving, Location_Of(gob_leaving_location), txt_failure) Then
+          Add_Text_to_Report l_report_id, txt_failure
+          Exit_Building = gci_EXE_SYSTEM_ERROR
+          Exit Function
+        Else
+          ' building left
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_BUILDING_LEFT), _
+            Array(txt_pronoun_nominative.text, txt_possesive_pronoun.text), _
+            Array(txt_pronoun_nominative.text_german, txt_possesive_pronoun.text_german)), False
+          Exit_Building = gci_EXE_FINISHED_SUCCESSFUL
+          Exit Function
+        End If
+      Else
+        ' wrong building
+        txt_building_name = Name_Of(gob_leaving_location)
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_WRONG_BUILDING_ID), _
+          Array(txt_pronoun_nominative.text, txt_building_name.text), _
+          Array(txt_pronoun_nominative.text_german, txt_building_name.text_german)), False
+        Exit_Building = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+    Case gci_GROUP
+      txt_group = Group_Name(gob_leaving_location.id)
+      gob_leaving_location = Location_Of(gob_leaving_location)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_INSIDE_GROUP), _
+        Array(txt_pronoun_nominative.text, txt_group.text), _
+        Array(txt_pronoun_nominative.text_german, txt_group.text_german)), False
+      If gob_leaving_location.type = gci_BUILDING Then
+        If Not (gob_leaving_location.id = l_building Or l_building = gci_EXIT_BUILDING_EXIT_ANY_BUILDING) Then
+          txt_building_name = Name_Of(gob_leaving_location)
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_INSIDE_GROUP_WRONG_BUILDING), _
+            Array(txt_pronoun_nominative.text, txt_building_name.text), _
+            Array(txt_pronoun_nominative.text_german, txt_building_name.text_german)), False
+        End If
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_INSIDE_GROUP_NO_BUILDING), _
+          Array(txt_pronoun_nominative.text), _
+          Array(txt_pronoun_nominative.text_german)), False
+      End If
+      Exit_Building = gci_EXE_USER_ERROR
+      Exit Function
+    Case Else
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXIT_BUILDING_OUTSIDE_BUILDING), _
+        Array(txt_pronoun_nominative.text), _
+        Array(txt_pronoun_nominative.text_german)), False
+      Exit_Building = gci_EXE_USER_ERROR
+      Exit Function
+  End Select
+  
+Exit_Building_Exit:
+  Exit Function
+
+Exit_Building_Err:
+  Simulation_Warning Error, "msim_enter_building: Exit_Building", , , err.Number
+  Resume Exit_Building_Exit
+
+End Function
+
+
+

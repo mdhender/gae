@@ -1,0 +1,301 @@
+Attribute VB_Name = "Form_fdlg_spell_effect"
+Attribute VB_Base = "0{F0339198-E172-4306-A62B-A7A1ECEB911E}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const ci_ARITHMETIC_OPERATION_SET = 3 'spell effect operation of "set"
+Const cs_SPECIAL_CROSS_INDEX_CASTER = "caster id"
+Const cs_SPECIAL_CROSS_INDEX_ALL_RECORDS = "all records"
+
+Dim b_energy_sum_incorrect As Boolean
+
+Private Sub cbo_fi_effect_arithmetic_operation_AfterUpdate()
+
+  If Me!cbo_fi_effect_arithmetic_operation = 0 Then
+    Me!chk_db_information_spell.Value = True
+  End If
+  
+End Sub
+
+Private Sub chk_all_cross_table_records_AfterUpdate()
+
+  If CBool(Me!chk_all_cross_table_records) Then
+    Me!txt_dl_cross_table_index = gcl_SPELL_EFFECT_TARGET_ALL_CROSS_RECORDS
+    Me.txt_special_cross_table = cs_SPECIAL_CROSS_INDEX_ALL_RECORDS
+    Me!chk_caster_id_cross_table_record.Value = False
+  Else
+    Me!txt_special_cross_table = ""
+    Me!txt_dl_cross_table_index = 0
+  End If
+  
+End Sub
+
+Private Sub chk_caster_id_cross_table_record_AfterUpdate()
+
+  If CBool(Me!chk_caster_id_cross_table_record) Then
+    Me!txt_dl_cross_table_index = gcl_SPELL_EFFECT_TARGET_CASTER
+    Me!txt_special_cross_table = cs_SPECIAL_CROSS_INDEX_CASTER
+    Me!chk_all_cross_table_records.Value = False
+  Else
+    Me!txt_special_cross_table = ""
+    Me!txt_dl_cross_table_index = 0
+  End If
+
+End Sub
+
+Private Sub chk_db_fixed_effect_AfterUpdate()
+
+  If Not Me!chk_db_fixed_effect.Value Then
+    Me!txt_dd_fixed_effect_numeric = 0
+    Me!txt_dd_fixed_effect_numeric2 = 0
+    Me!txt_ds_fixed_effect_string = ""
+  End If
+  
+End Sub
+
+Private Sub chk_db_information_spell_AfterUpdate()
+
+  If CBool(Me!chk_db_information_spell) Then
+    Me!cbo_fi_effect_arithmetic_operation = 0
+  End If
+  
+End Sub
+
+Private Sub chk_delete_record_AfterUpdate()
+
+  If CBool(Me!chk_delete_record) Then
+    Me!chk_db_fixed_effect = True
+    Me!cbo_fi_effect_arithmetic_operation = ci_ARITHMETIC_OPERATION_SET
+    Me!txt_ds_fixed_effect_string = gcs_SPELL_EFFECT_DELETE_CROSS_RECORD 'key word indicating deletion of record
+    Me!chk_random_effect = False
+  Else
+    If Me!txt_ds_fixed_effect_string = gcs_SPELL_EFFECT_DELETE_CROSS_RECORD Then 'key word indicating deletion of record
+      Me!txt_ds_fixed_effect_string = ""
+    End If
+  End If
+  
+End Sub
+
+Private Sub chk_random_effect_AfterUpdate()
+
+  If CBool(Me!chk_random_effect) Then
+    Me!chk_db_fixed_effect = True
+    Me!txt_ds_fixed_effect_string = gcs_SPELL_EFFECT_RANDOM_NUMBER 'key word indicating deletion of record
+    Me!chk_delete_record = False
+    MsgBox "Enter any arithmetical/programatic formula around the" & vbCRLF & _
+        "random key word like: Int(<random>*5)+3" & vbCRLF & _
+        "(this generates a random, whole number between 3 and 7)." & vbCRLF & vbCRLF & _
+        "The random variable is a random number between 0 and 1." & vbCRLF & vbCRLF & _
+        "Use only the english decimal point '.' for fractional numbers!", , gcs_PROGRAMNAME
+  Else
+    If Me!txt_ds_fixed_effect_string = gcs_SPELL_EFFECT_RANDOM_NUMBER Then 'key word indicating deletion of record
+      Me!txt_ds_fixed_effect_string = ""
+    End If
+  End If
+  
+End Sub
+
+Private Sub cmd_add_Click()
+  
+Dim l_new_id As Long
+
+  If Me.FilterOn Then 'if a filter is being applied then automatically generate a new record id
+    DoCmd.GoToRecord acDataForm, "fdlg_spell_effect", acLast
+    l_new_id = Me!txt_id_spell_effect + 1
+    DoCmd.GoToRecord acDataForm, "fdlg_spell_effect", acNewRec
+    Me!txt_id_spell_effect = l_new_id
+  Else
+    Rec_AddNew 'use standard method to add new records
+  End If
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+  Apply_Filter "id_spell_effect", 99, Me!txt_id_spell_effect, -2
+End Sub
+
+Private Sub cmd_days_Click()
+
+Dim v_days As Variant
+
+  v_days = InputBox("Enter number of days to set effect duration to:", gcs_PROGRAMNAME, Nz(Me!txt_dd_effect_duration, 0) / gcn_SECONDS_PER_DAY)
+  If Nz(v_days, "") <> "" Then
+    Me!txt_dd_effect_duration = CDbl(v_days) * gcn_SECONDS_PER_DAY
+  End If
+
+End Sub
+
+Private Sub cmd_del_lookup_Click()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_spell_lookup
+  If IsNull(ctl.Value) Then
+    MsgBox "Please select a spell lookup record to delete.", vbOKOnly, gcs_PROGRAMNAME
+  Else
+    Sim_DB.Execute "DELETE * FROM trel_spell_effect_lookup WHERE fi_spell_effect_type=" & ctl.Value & " AND fi_main_flavor=" & Me!txt_dummy_main_flavor & " AND fi_secondary_flavor=" & Me!txt_dummy_secondary_flavor
+    Listbox_Requery ctl
+  End If
+
+End Sub
+
+Private Sub cmd_del_subeffect_Click()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_spell_effect_collection
+  If IsNull(ctl.Value) Then
+    MsgBox "Please select a spell collection record to delete.", vbOKOnly, gcs_PROGRAMNAME
+  Else
+    Sim_DB.Execute "DELETE * FROM trel_spell_effect_collection WHERE fi_sub_spell_effect=" & ctl.Value & " AND fi_master_spell_effect=" & Me!txt_id_spell_effect
+    Listbox_Requery ctl
+  End If
+
+End Sub
+
+Private Sub cmd_del_subtarget_Click()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_subtargets
+  If IsNull(ctl.Value) Then
+    MsgBox "Please select a subtarget to delete.", vbOKOnly, gcs_PROGRAMNAME
+  Else
+    Sim_DB.Execute "DELETE * FROM trel_spell_effect_x_spell_subtarget WHERE fi_spell_effect=" & Me!txt_id_spell_effect & " AND fi_spell_subtarget=" & ctl.Value
+    Listbox_Requery ctl
+  End If
+  
+End Sub
+
+Private Sub cmd_distribute_portions_Click()
+
+Dim d_portion As Double 'the portion for each spell effect
+
+  d_portion = 1 / (1 + Me!lst_spell_effect_collection.ListCount - 1)
+  DSave "dn_fixed_energy_portion", "trel_spell_effect_collection", d_portion, "fi_master_spell_effect=" & Me!txt_id_spell_effect
+  Me!lst_spell_effect_collection.Requery
+  Me!sub_spell_collection.Requery
+  
+End Sub
+
+Private Sub cmd_edit_Click()
+
+  DoCmd.OpenForm "fdlg_spell_subtarget", , , "id_spell_subtarget=" & Me!lst_subtargets
+  
+End Sub
+
+Private Sub cmd_edit_subeffect_Click()
+
+Dim l_spell_effect As Long
+
+  l_spell_effect = Me!lst_spell_effect_collection
+  DoCmd.ShowAllRecords
+  DoCmd.GoToControl "txt_id_spell_effect"
+  DoCmd.FindRecord l_spell_effect
+  DoCmd.GoToControl "txt_ds_spell_effect_name"
+  
+End Sub
+
+Private Sub cmd_new_lookup_Click()
+
+  Sim_DB.Execute "INSERT INTO trel_spell_effect_lookup ( fi_spell_effect_type, fi_main_flavor, fi_secondary_flavor, fi_spell_effect ) SELECT 0 AS Expr1, 0 AS Expr2, 0 AS Expr3, " & Me!txt_id_spell_effect & " AS Expr4;", dbFailOnError
+  Listbox_Requery Me!lst_spell_lookup, , 0
+
+End Sub
+
+Private Sub cmd_new_subeffect_Click()
+
+  Sim_DB.Execute "INSERT INTO trel_spell_effect_collection ( fi_master_spell_effect, fi_sub_spell_effect ) SELECT " & Me!txt_id_spell_effect & " AS Expr1, 0 AS Expr2;", dbFailOnError
+  Listbox_Requery Me!lst_spell_effect_collection, , 0
+
+End Sub
+
+Private Sub cmd_new_subtarget_Click()
+
+  Sim_DB.Execute "INSERT INTO trel_spell_effect_x_spell_subtarget ( fi_spell_effect, fi_spell_subtarget ) SELECT " & Me!txt_id_spell_effect & " AS Expr1, 0 AS Expr2;", dbFailOnError
+  Listbox_Requery Me!lst_subtargets, , 0
+
+End Sub
+
+Private Sub cmd_permanent_Click()
+
+  Me!txt_dd_effect_duration = gcd_SPELL_EFFECT_DURATION_PERMANENT
+
+End Sub
+
+Private Sub cmd_unapply_filter_Click()
+  DoCmd.ShowAllRecords
+End Sub
+
+Private Sub Form_Current()
+
+  Listbox_Requery Me!lst_subtargets
+  Listbox_Requery Me!lst_spell_lookup
+  Listbox_Requery Me!lst_spell_effect_collection
+  
+  If Nz(Me!txt_ds_fixed_effect_string, "") = gcs_SPELL_EFFECT_DELETE_CROSS_RECORD Then
+    Me!chk_delete_record.Value = True
+    If Not (Me!chk_db_fixed_effect And Me!cbo_fi_effect_arithmetic_operation = ci_ARITHMETIC_OPERATION_SET) Then
+      Me!chk_db_fixed_effect.Value = True
+      Me!cbo_fi_effect_arithmetic_operation = ci_ARITHMETIC_OPERATION_SET
+    End If
+  Else
+    Me!chk_delete_record.Value = False
+  End If
+  
+  If InStr(Nz(Me!txt_ds_fixed_effect_string, ""), gcs_SPELL_EFFECT_RANDOM_NUMBER) > 0 Then
+    Me!chk_random_effect.Value = True
+    If Me!chk_db_fixed_effect.Value = False Then Me!chk_db_fixed_effect.Value = True
+  Else
+    Me!chk_random_effect.Value = False
+  End If
+  
+  Me!txt_special_cross_table = ""
+  If Me!txt_dl_cross_table_index = gcl_SPELL_EFFECT_TARGET_ALL_CROSS_RECORDS Then
+    Me!chk_all_cross_table_records.Value = True
+    Me!txt_special_cross_table = cs_SPECIAL_CROSS_INDEX_ALL_RECORDS
+  Else
+    Me!chk_all_cross_table_records.Value = False
+  End If
+  If Me!txt_dl_cross_table_index = gcl_SPELL_EFFECT_TARGET_CASTER Then
+    Me!txt_special_cross_table = cs_SPECIAL_CROSS_INDEX_CASTER
+    Me!chk_caster_id_cross_table_record.Value = True
+  Else
+    Me!chk_caster_id_cross_table_record.Value = False
+  End If
+  
+End Sub
+
+Private Sub lst_spell_effect_collection_DblClick(Cancel As Integer)
+  cmd_edit_subeffect_Click
+End Sub
+
+Private Sub lst_subtargets_DblClick(Cancel As Integer)
+  cmd_edit_Click
+End Sub
+
+Private Sub sub_spell_collection_Exit(Cancel As Integer)
+
+Dim i As Integer
+Dim d_sum As Double
+
+  'check if sum of energy portions is less than 1
+  d_sum = 0
+  For i = 1 To Me.lst_spell_effect_collection.ListCount - 1
+    d_sum = d_sum + Me!lst_spell_effect_collection.Column(3, i)
+  Next
+  If d_sum >= 1 Then
+    MsgBox "The sum of energy portions for other spell effects equals " & Format(d_sum, "percent") & "." & vbCRLF & _
+      "You need to lower this to a value *less* than 100%, so that the remaining amount " & vbCRLF & _
+      "can be used by the current spell effect.", , gcs_PROGRAMNAME
+    b_energy_sum_incorrect = True
+  Else
+    b_energy_sum_incorrect = False
+  End If
+  
+End Sub

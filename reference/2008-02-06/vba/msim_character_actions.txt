@@ -1,0 +1,2592 @@
+Attribute VB_Name = "msim_character_actions"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_character_actions
+'
+' PURPOSE: contains the routines for the character actions
+'
+' HISTORY: 15.09.1997 Andre - created
+'          11.02.2000 Channing - replaced "Dim db as Database" with "Dim db as DAO.Database"
+'          17.09.2000 Björn - changed forage and odd_jobs using constants and standard functions
+'          10.11.2000 Alexis - created Equip
+'          12.11.2000 Alexis - continued Equip
+'          03.02.2001 Björn - debugged Odd_Jobs
+'          08.06.2001 Channing - debugged Odd_Jobs, renamed contants with "_1_1_1" and the like
+'          11.08.2001 Alexis - added some texts
+'          20.07.2003 Channing - added Craft_Item
+'
+'------------------------------------------------------------------------
+
+Option Compare Database
+Option Explicit
+
+Const cd_ODD_JOBS_MAX_BONUS_FOR_HABITATION_SIZE = 3
+Const cd_ODD_JOBS_BONUS_FOR_KARMIC_SIGN_WEALTH = 1 '100% income bonus for having karmic sign of wealth
+Const cd_ODD_JOBS_NOBLE_FACTOR = 1.2
+Const cd_ODD_JOBS_MINIMUM_TIME = 0.5
+Const cd_ODD_JOBS_MINIMUM_AGE = 5
+Const cd_ODD_JOBS_MINIMUM_ABLENESS = 0.1
+Const cd_ODD_JOBS_UNWANTED_RACE_GETS_NO_JOB_PROBABLY = 0.6
+Const cd_ODD_JOBS_UNWANTED_RACE_GETS_WARRANT_PROBABILITY = 0.2
+Const cd_ODD_JOBS_UNWANTED_FAITH_GETS_NO_JOB_PROBABLY = 0.15
+Const cd_ODD_JOBS_UNWANTED_FAITH_GETS_WARRANT_PROBABILITY = 0.05
+Const cd_ODD_JOBS_BAN_MAGIC_WARRANT_PROBABILITY = 0.1
+Const cd_ODD_JOBS_BAN_MAGIC_GETS_NO_JOB_PROBABLY = 0.3
+Const cd_ODD_JOBS_BAN_WEAPONS_WARRANT_PROBABILITY = 0.1
+Const cd_ODD_JOBS_BAN_WEAPONS_GETS_NO_JOB_PROBABLY = 0.3
+Const cd_ODD_JOBS_HARBOR_OPEN_MERCHANT_BONUS = 1.4
+Const cd_ODD_JOBS_HARBOR_OPEN_BONUS = 1.2
+Const cd_ODD_JOBS_BONUS_INCOME_NO_UNWANTED_RACE = 1.2
+Const cd_ODD_JOBS_BONUS_DIVISOR = 10000
+Const cd_ODD_JOBS_SPELLCASTING_FORBIDDEN_INCOME_FACTOR = 0.8
+Const cd_ODD_JOBS_WEARING_WEAPON_INCOME_FACTOR = 0.8
+Const cd_ODD_JOBS_WARRIOR_JOB_IN_BESIEGED_TOWN = 1.2
+Const cd_ODD_JOBS_MERCHANT_IN_BESIEGED_TOWN = 0.8
+Const cd_ODD_JOBS_MINIMUM_INHABITANTS_RANDOM_VARIATION = 0.2
+Const cd_ODD_JOBS_ANARCHY_BONUS_FOR_FIGHTERS = 1.2
+Const cd_ODD_JOBS_ANARCHY_MALUS_FOR_NON_FIGHTERS = 0.8
+Const cd_ODD_JOBS_KNOWN_CRIMINAL_MALUS = 0.8
+Const cd_ODD_JOBS_CRIMINAL_JOB_MORALITY = -0.5
+Const cd_ODD_JOBS_HIGH_MORALITY_JOB = 0.5
+Const cd_ODD_JOBS_USUAL_MORALITY_JOB = 0
+Const cd_ODD_JOBS_MONSTER_STEALTH_TEST_FACTOR = 2
+Const cd_ODD_JOBS_LAZY_REPORT = 1.35
+Const cd_ODD_JOBS_LAZYNESS_VARIATION = 0.2
+Const cd_ODD_JOBS_HIGHLY_CRIMINAL_CHALLENGE = 4
+Const cd_ODD_JOBS_NO_CRIMINAL_CHALLENGE = 1.5
+Const cd_ODD_JOBS_BRIBERY_RESULT_NEEDED_TO_AVOID_CAPTURING = 0.5
+Const cd_ODD_JOBS_BOUNTY_FOR_HIGHLY_ILLEGAL_JOBS = 25
+Const cd_ODD_JOBS_BOUNTY_FOR_ILLEGAL_JOBS = 10
+Const cd_ODD_JOBS_MINIMUM_WATCH_VALUE = 0.1
+Const cd_ODD_JOBS_ARROGANCE_NO_CHANGE_TO_REJECT_JOB = 1.2
+Const cd_ODD_JOBS_DISLIKE_FACTOR = 0.1
+Const cd_ODD_JOBS_DISLIKE_MINUEND = 2
+Const cd_ODD_JOBS_RANDOM_VARIATION_ACTUAL_INCOME = 1 / 3
+Const cd_ODD_JOBS_ARROGANCE_VARIATION = 0.25
+Const cd_ODD_JOBS_MORAL = 0
+Const ci_ODD_JOBS_DISLIKE_EXPONENT = 2
+Const ci_ODD_JOBS_MULTIPLE_SKILL_TESTS = 10
+Const ci_ODD_JOBS_CRIMINAL_JOB_DESASTER = -5
+Const ci_ODD_JOBS_JOB_UNSUCCESSFUL = 2
+Const cl_ODD_JOBS_MINIMUM_TOWN_INHABITANTS = 100
+Const cd_ODD_JOBS_MINIMUM_SUPPLY_LEVEL = 1
+Const cd_ODD_JOBS_NO_COMMA = 10
+Const cd_ODD_JOBS_SUPPLY_LEVEL_ARMS_PART = 0.15
+Const cd_ODD_JOBS_SUPPLY_LEVEL_FOOD_PART = 0.4
+Const cd_ODD_JOBS_SUPPLY_LEVEL_MANUFACTURED_GOODS_PART = 0.15
+Const cd_ODD_JOBS_SUPPLY_LEVEL_RAW_MATIRIALS_PART = 0.15
+Const cd_ODD_JOBS_SUPPLY_LEVEL_LUXURY_GOODS_PART = 0.15
+
+Const cl_ODD_JOBS_SPY_1_1_TEXTS = 2
+Const cl_ODD_JOBS_HERALD_1_TEXTS = 2
+Const cl_ODD_JOBS_HERALD_1_1_TEXTS = 2
+Const cl_ODD_JOBS_HERALD_1_1_2_TEXTS = 2
+Const cl_ODD_JOBS_HERALD_1_2_1_TEXTS = 2
+Const cl_ODD_JOBS_NOBLE_1_TEXTS = 2
+
+Const cn_FORAGE_FOOD_PER_FOOD_BASE = 0.5   'amount of food per food base
+Const cn_FORAGE_AVG_HARVEST_WEATHER = 0.5 'the value that indicates an average harvest weather
+Const cd_FORAGE_TIMBER_BONUS = 0.5                   'bonus to timber_value for factor in forage-formula
+Const cd_FORAGE_TIMBER_EXPONENT = 0.75               'exponent applied to timber value with result being used as factor
+Const cd_FORAGE_GROWTH_FACTOR_WINTER_EXPONENT = 2    'exponent applied to growth factor during winter
+Const cd_FORAGE_STANDARD_UNDERWATER_FERTILITY = 1
+Const cd_FORAGE_MAX_HABITATION_SPACE_IN_AREA = 0.8
+Const cd_FORAGE_MAX_HABITATION_SPACE_IN_AREA_RND_VAR = 0.1
+Const cd_FORAGE_FERTILITY_GOOD = 0.8
+Const cd_FORAGE_FERTILITY_BAD = 0.2
+Const cd_FORAGE_MIN_FERTILITY = 0.00001    'minimum remaing fertility after foraging
+Const ci_FORAGE_FOOD_PER_FERTILITY = 5000  'fertility decreases for 1/ci_FORAGE_FOOD_PER_FERTILITY per hunted food
+Const cd_FORAGE_SUM_OF_ESTATES_BIG_ENOUGH_TO_COLLECT_FROM_FIELDS = 0.2
+Const cd_FORAGE_SUM_OF_ESTATES_BIG_ENOUGH_TO_COLLECT_FROM_FIELDS_RND_VAR = 0.2
+Const cd_FORAGE_SUM_OF_ESTATES_FOOD_BASE_MINIMUM = 100 'food base need to be at least 100 for foraging
+Const cd_FORAGE_SUM_OF_ESTATES_FOOD_BASE_MINIMUM_RND_VAR = 0.5
+Const cd_FORAGE_MAX_GROUP_SIZE_TO_FORAGE = 100
+Const cd_FORAGE_MAX_GROUP_SIZE_TO_FORAGE_RND_VAR = 0.1
+Const cd_FORAGE_MINIMUM_AGE = 10
+Const cd_FORAGE_MINIMUM_ABLENESS = 0.1
+Const cd_FORAGE_SKILL_NEEDED_FOR_HUNTING = 0.8
+Const cd_FORAGE_MAX_FOOD_BASE_PERCENTAGE_TO_GET = 0.4 'maximum of 40% of estate's food base can be foraged with one order
+Const cd_FORAGE_MIN_FORAGE_SKILL = 0.8 'minimal assumed skill for collecting food from the fields
+Const ci_FORAGE_BEGINNER_COLLECTS_THIS_AMOUNT_PER_DAY = 3
+Const cd_FORAGE_RANDOM_VARIATION_ACTUAL_FOOD_FROM_HUNTING = 3
+Const cd_FORAGE_RANDOM_VARIATION_ACTUAL_FOOD_FROM_ESTATES = 0.25
+Const cd_FORAGE_HUNTING_IN_WILDERNESS = 1.5 'factor to hunting in the wild (as opposed to civilized lands)
+Const cd_FORAGE_HUNTING_LEGAL = 0.75 'factor to hunting in in civilized lands and being restricted only to legal game
+Const cd_FORAGE_HUNTING_MIN_SKILL_REDUCING_DANGER = 0.5 'lowest skill level used to divide danger level with
+Const cd_FORAGE_CHANCE_FOR_WARRANT = 0.05
+Const cd_FORAGE_REPORT_ROUND_DIGITS = 3 'number of digits shown in report
+Const ci_FORAGE_DIGITS_FOOD_AMOUNT = 2 'number of post-decimal digits for the amount of food
+Const cd_FORAGE_SKILL_GOOD = 2
+Const cd_FORAGE_SKILL_BAD = 1
+Const cd_FORAGE_GROWTH_FACTOR_WRONG_SEASON = 0.6 'level of growth indicating that it is the wrong season (in the report)
+Const cd_FORAGE_CASE_FINISHED_SUCCESSFUL = 1
+Const cd_FORAGE_EXE_SUCCESSFUL_VARIATION = 0.1
+Const cd_FORAGE_CASE_FINISHED_UNSUCCESSFUL = 0.2
+Const cd_FORAGE_EXE_UNSUCCESSFUL_VARIATION = 0.25
+Const cd_FORAGE_LOYALTY_CHECK_DAYS_TO_WEALTH_GAIN_MODIFIER = 0.75
+Const cd_FORAGE_LOYALTY_CHECK_PRESTIGE_GAIN = 0
+Const cd_FORAGE_LOYALTY_CHECK_MIN_PERSONS_HUNTING = 5 'minimum number of persons needed for hunting in the wilderness with reduced danger
+Const cd_FORAGE_LOYALTY_CHECK_MIN_PERSONS_WILDERNESS_RND_VAR = 0.5
+Const cd_FORAGE_LOYALTY_CHECK_HUNTING_REDUCE_VALUES_PROB = 0.1 'probability of having possibility of morality/loyality reduction in a loyalty check while hunting
+Const cd_FORAGE_LOYALTY_CHECK_FORAGING_REDUCE_VALUES_PROB = 0.333 'probability of having possibility of morality/loyality reduction in a loyalty check while hunting
+Const cn_FORAGE_SMALL_AMOUNT_THRESHOLD = 2 'check this limit for certain texts that would not allow small amounts of food
+
+Const ci_CRAFT_ITEM_FAILURE_ADVANCEMENT_MISSING = 1
+Const ci_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_MIN = 2 'time below minimum time
+Const ci_CRAFT_ITEM_FAILURE_SKILL_CHECK_FAILED = 3
+Const ci_CRAFT_ITEM_FAILURE_SKILL_MISSING = 4
+Const ci_CRAFT_ITEM_FAILURE_MATERIALS_MISSING = 5
+Const ci_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_FOR_1 = 6 'not enough time in general
+Const cn_CRAFT_ITEM_MIN_NON_DIVISIBLE_AMT = 0.5 'required amount produced for non-divisible items
+Const cd_CRAFT_ITEM_MINIMUM_ABLENESS = 0.05
+Const cd_CRAFT_ITEM_AMOUNT_DIGITS = 4
+Const cn_CRAFT_ITEM_SKILL_DIFF_ATTEMPT_THRESHOLD = 1 'only attempt crafting if skill is no lower than this below required skill level
+
+Const cn_PERSONAL_PRODUCTIVITY_RACE_MIN_INTELLGENCE = 2 / 3 * gci_MEDIUM_ATTRIBUTE 'the minimum racial standard intelligence needed to craft items
+Const cn_PERSONAL_PRODUCTIVITY_RACE_MIN_AGILITY = 2 / 3 * gci_MEDIUM_ATTRIBUTE 'the minimum racial standard agility needed to craft items
+
+Const cn_KNOWS_MOVE_TARGET_MAX_HIDDENESS_ORIGIN_KNOWLEDGE = 1 'if hiddeness is no greater than this then people originating from same region know it
+Const cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_FLEET = 500 'in km
+Const cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_FLYERS = 500 'in km
+Const cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_LAND = 200 'in km
+Const cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_HABITATION_FACTOR = 2
+Const cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_RND_VAR = 0.1
+
+'------------------- text ids
+Const cl_TEXT_EQUIP_START_TEXT1 = 1300              ' name, date, #1=travel 2=combat, #gender
+Const cl_TEXT_EQUIP_START_TEXT2 = 1301
+Const cl_TEXT_EQUIP_CHANGE_TO_THIS_ITEMS = 1302    ' #gender, list of items
+Const cl_TEXT_EQUIP_KEEL_ALL_ITEMS = 1303          ' #gender, list of items
+Const cl_TEXT_EQUIP_CHANGE_TO_THIS_AND_KEEP_OTHERS_ITEMS = 1304    ' #gender, list of changed items, list of keeped items
+
+'Const cl_TEXT_FORAGE_WARNING_SPIRIT_SPACE = 800 'not used any more
+'Const cl_TEXT_FORAGE_WARNING_TOWN = 804 'not used any more
+'Const cl_TEXT_FORAGE_WARNING_BUILDING = 805 'not used any more
+'Const cl_TEXT_FORAGE_WARNING_COMBAT = 806 'not used any more
+Const cl_TEXT_FORAGE_GROUP_TOO_BIG = 807
+Const cl_TEXT_FORAGE_COLLECT_FOOD1 = 808
+Const cl_TEXT_FORAGE_COLLECT_FOOD2 = 809
+Const cl_TEXT_FORAGE_GRASSLAND1 = 810 'o
+Const cl_TEXT_FORAGE_GRASSLAND2 = 811 'o
+Const cl_TEXT_FORAGE_FOREST1 = 812 'o
+Const cl_TEXT_FORAGE_FOREST2 = 813 'o
+Const cl_TEXT_FORAGE_FOREST3 = 814 'o
+Const cl_TEXT_FORAGE_HILLS = 815 'o
+Const cl_TEXT_FORAGE_MOUNTAIN = 816 'o
+Const cl_TEXT_FORAGE_MARSH = 817
+Const cl_TEXT_FORAGE_WASTELAND = 818
+Const cl_TEXT_FORAGE_DESERT = 819
+Const cl_TEXT_FORAGE_JUNGLE = 820
+Const cl_TEXT_FORAGE_ICE_WASTE = 821
+Const cl_TEXT_FORAGE_UNSUCCESSFUL = 822
+Const cl_TEXT_FORAGE_UNDERWATER = 823
+Const cl_TEXT_FORAGE_WATER = 824
+Const cl_TEXT_FORAGE_OTHER_TERRAIN = 825
+Const cl_TEXT_FORAGE_HALF_SUCCESSFUL1 = 827
+Const cl_TEXT_FORAGE_HALF_SUCCESSFUL2 = 828
+Const cl_TEXT_FORAGE_TOO_BIG_TOWNS = 829
+Const cl_TEXT_FORAGE_WRONG_SEASON = 831
+Const cl_TEXT_FORAGE_NO_FOOD_COLLECTED1 = 832
+Const cl_TEXT_FORAGE_NO_FOOD_COLLECTED2 = 826
+
+Const cl_TEXT_FORAGE_NOT_COLLECTING_FOOD_FROM_FIELDS1 = 896
+Const cl_TEXT_FORAGE_NOT_COLLECTING_FOOD_FROM_FIELDS2 = 897
+Const cl_TEXT_FORAGE_FIELDS_NOT_LARGE_ENOUGH_TO_COLLECT_FOOD_FROM1 = 898
+Const cl_TEXT_FORAGE_FIELDS_NOT_LARGE_ENOUGH_TO_COLLECT_FOOD_FROM2 = 899
+
+Const cl_TEXT_ODD_JOBS_WHITE_MAGE_TEXT1 = 850
+Const cl_TEXT_ODD_JOBS_WHITE_MAGE_TEXT_STORY = 851
+Const cl_TEXT_ODD_JOBS_WHITE_MAGE_TEXT2 = 852
+Const cl_TEXT_ODD_JOBS_WARRIOR_MONK_TEXT1 = 853
+Const cl_TEXT_ODD_JOBS_WARRIOR_MONK_STORY = 854
+Const cl_TEXT_ODD_JOBS_WARRIOR_MONK2 = 855
+Const cl_TEXT_ODD_JOBS_WARRIOR_MONK3 = 856
+Const cl_TEXT_ODD_JOBS_WARRIOR_TEXT1 = 857
+Const cl_TEXT_ODD_JOBS_WARRIOR_TEXT2 = 858
+Const cl_TEXT_ODD_JOBS_TRICKSER_TEXT1 = 859
+Const cl_TEXT_ODD_JOBS_THIEF_TEXT1 = 860
+Const cl_TEXT_ODD_JOBS_SPY_TEXT1 = 9416 ' old: 861
+Const cl_TEXT_ODD_JOBS_SPY_TEXT1_1 = 9417
+Const cl_TEXT_ODD_JOBS_SPY_TEXT1_1_1 = 9418
+Const cl_TEXT_ODD_JOBS_SPY_TEXT1_1_2 = 9419
+Const cl_TEXT_ODD_JOBS_SORCERER_TEXT1 = 862
+Const cl_TEXT_ODD_JOBS_SHIP_CAPTAIN_TEXT1 = 863
+Const cl_TEXT_ODD_JOBS_SHAMAN_TEXT1 = 864
+Const cl_TEXT_ODD_JOBS_SEER_TEXT1 = 865
+Const cl_TEXT_ODD_JOBS_SCHOLASTIC_MAGE_TEXT1 = 866
+Const cl_TEXT_ODD_JOBS_SCHOLAR_TEXT1 = 867
+Const cl_TEXT_ODD_JOBS_PRIEST_TEXT1 = 868
+Const cl_TEXT_ODD_JOBS_NOBLE_TEXT1 = 9420 'old: 869
+Const cl_TEXT_ODD_JOBS_NOBLE_TEXT1_1 = 9421
+Const cl_TEXT_ODD_JOBS_NOBLE_TEXT1_2 = 9422 ' still to do
+Const cl_TEXT_ODD_JOBS_NECROMANCER_TEXT1 = 870
+Const cl_TEXT_ODD_JOBS_MYSTIC_TEXT1 = 871
+Const cl_TEXT_ODD_JOBS_MERCHANT_TEXT1 = 9412 'old: 872
+Const cl_TEXT_ODD_JOBS_MERCHANT_TEXT1_1 = 9413
+Const cl_TEXT_ODD_JOBS_MERCHANT_TEXT1_1_1 = 9414
+Const cl_TEXT_ODD_JOBS_MEDIC_TEXT1 = 873
+Const cl_TEXT_ODD_JOBS_MAGISTRATE_TEXT1 = 874
+Const cl_TEXT_ODD_JOBS_MAGESMITH_TEXT1 = 875
+Const cl_TEXT_ODD_JOBS_ILLUSIONIST_TEXT1 = 876
+Const cl_TEXT_ODD_JOBS_HUNTER_TEXT1 = 877
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1 = 9400 'old: 878
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1_1 = 9401
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1_1_1 = 9402
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1_1_2 = 9403
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1_1_2_1 = 9404
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1_1_2_2 = 9405
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1_2 = 9406
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1_2_1 = 9407
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1_2_1_1 = 9408
+Const cl_TEXT_ODD_JOBS_HERALD_TEXT1_2_1_2 = 9409
+Const cl_TEXT_ODD_JOBS_EVIL_PRIEST_TEXT1 = 879
+Const cl_TEXT_ODD_JOBS_ENGINEER_TEXT1 = 880
+Const cl_TEXT_ODD_JOBS_DRUID_TEXT1 = 9415 'old: 881
+Const cl_TEXT_ODD_JOBS_CONJURER_TEXT1 = 882
+Const cl_TEXT_ODD_JOBS_CAPTAIN_TEXT1 = 883
+Const cl_TEXT_ODD_JOBS_BARD_TEXT1 = 9410 ' old: 884
+Const cl_TEXT_ODD_JOBS_BARD_TEXT1_1 = 9411
+Const cl_TEXT_ODD_JOBS_BANDIT_TEXT1 = 885
+Const cl_TEXT_ODD_JOBS_ASTROLOGER_TEXT1 = 886
+Const cl_TEXT_ODD_JOBS_ASSASSIN_TEXT1 = 887
+Const cl_TEXT_ODD_JOBS_ALCHEMIST_TEXT1 = 888
+Const cl_TEXT_ODD_JOBS_SUCCESSFUL_BRIBERY = 889
+Const cl_TEXT_ODD_JOBS_CRIMINAL_DESASTER_JOB = 890
+Const cl_TEXT_ODD_JOBS_CRIMINAL_JOB_UNSUCCESSFUL = 891
+Const cl_TEXT_ODD_JOBS_WARRANT_REPORT = 892
+Const cl_TEXT_ODD_JOBS_SUCCESS = 893
+Const cl_TEXT_ODD_JOBS_SUCCESS_ALT1 = 894
+Const cl_TEXT_ODD_JOBS_SUCCESS_ALT2 = 895
+
+Const cl_TEXT_ODD_JOBS_SPELLCASTING_FORBIDDEN = 953
+Const cl_TEXT_ODD_JOBS_CHARACTER_NOT_IN_HABITATION = 954
+'Const cl_TEXT_ODD_JOBS_CHARACTER_DOES_NOT_EXIST = 955  'not used any more
+Const cl_TEXT_ODD_JOBS_CHARACTER_IN_GROUP = 956
+Const cl_TEXT_ODD_JOBS_CHARACTER_IN_BUILDING = 957
+Const cl_TEXT_ODD_JOBS_BAN_MAGIC_NO_JOB = 958
+Const cl_TEXT_ODD_JOBS_BAN_WEAPONS_NO_JOB = 959
+Const cl_TEXT_ODD_JOBS_BAN_WEAPONS_INCOME = 960
+Const cl_TEXT_ODD_JOBS_KNOWN_CRIMINALS_MALUS = 961
+Const cl_TEXT_ODD_JOBS_ELSE_TEXT = 962
+Const cl_TEXT_ODD_JOBS_START_TEXT = 963
+Const cl_TEXT_ODD_JOBS_WARNING_SPIRIT_SPACE = 964
+Const cl_TEXT_ODD_JOBS_ARROGANCE = 965
+Const cl_TEXT_ODD_JOBS_LAZY = 966
+Const cl_TEXT_ODD_JOBS_DISLIKE = 967
+Const cl_TEXT_ODD_JOBS_UNWANTED_RACE_GETS_NO_JOB = 968
+Const cl_TEXT_ODD_JOBS_UNWANTED_RELIGION_NO_JOB = 969
+Const cl_TEXT_ODD_JOBS_MONSTER = 970
+Const cl_TEXT_ODD_JOBS_NOT_ENOUGH_TIME = 971
+Const cl_TEXT_ODD_JOBS_LAZYNESS = 972
+Const cl_TEXT_ODD_JOBS_CHARACTER_IN_DUNGEON = 973
+Const cl_TEXT_ODD_JOBS_START_TEXT_ALT1 = 974
+Const cl_TEXT_ODD_JOBS_START_TEXT_ALT2 = 975
+Const cl_TEXT_ODD_JOBS_START_TEXT_ALT3 = 976
+Const cl_TEXT_ODD_JOBS_HABTITATION_TOO_SMALL = 977
+Const cl_TEXT_ODD_JOBS_ARROGANCE_ALT1 = 978
+Const cl_TEXT_ODD_JOBS_UNWANTED_RACE = 979
+Const cl_TEXT_ODD_JOBS_UNWANTED_RELIGION = 980
+Const cl_TEXT_ODD_JOBS_BAN_MAGIC_STANDARD_JOB = 981
+Const cl_TEXT_ODD_JOBS_NO_WARRIOR_JOB = 982
+Const cl_TEXT_ODD_JOBS_TAKEN_TO_PRISON = 983
+Const cl_TEXT_ODD_JOBS_HABITATION_REPORT_BUILDING = 984
+Const cl_TEXT_ODD_JOBS_HABITATION_REPORT_NO_BUILDING = 985
+Const cl_TEXT_ODD_JOBS_WITCH_TEXT1 = 8251
+Const cl_TEXT_ODD_JOBS_WITCH_TEXT2 = 8252
+Const cl_TEXT_ODD_JOBS_WITCH_TEXT_RECIPT = 8253
+Const cl_TEXT_ODD_JOBS_WITCH_TEXT3 = 8254
+
+Const cl_TEXT_CRAFT_ITEM_INTRO = 1316
+Const cl_TEXT_CRAFT_ITEM_CANNOT_CRAFT = 1317
+Const cl_TEXT_CRAFT_ITEM_FAILURE_ADVANCEMENT_MISSING = 1318
+Const cl_TEXT_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_MIN = 1319 'time below minimum time
+Const cl_TEXT_CRAFT_ITEM_FAILURE_SKILL_CHECK_FAILED = 1320
+Const cl_TEXT_CRAFT_ITEM_FAILURE_SKILL_MISSING = 1321
+Const cl_TEXT_CRAFT_ITEM_FAILURE_MATERIALS_MISSING = 1322
+Const cl_TEXT_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_FOR_1 = 1323 'not enough time in general
+Const cl_TEXT_CRAFT_ITEM_FULL_SUCCESS = 1324
+Const cl_TEXT_CRAFT_ITEM_HALF_SUCCESS = 1325
+Const cl_TEXT_CRAFT_ITEM_FAILURE = 1326
+Const cl_TEXT_CRAFT_ITEM_FAILURE_LIST_CONDITIONS = 1327
+Const cl_TEXT_CRAFT_ITEM_CRITICAL_FAILURE = 1328
+
+Const cl_TEXT_KNOWS_MOVE_TARGET_NOT_ON_SAME_MAP = 912
+Const cl_TEXT_KNOWS_MOVE_DOESNT_KNOW = 913
+'*****************************************************************************
+' name: <Forage>
+'
+' in: <l_report_id> the report's id
+'     <gob_forager> the foraging game object, may be a character or a small group
+'     <d_days>      the time to execute the foraging
+'
+'     optional:
+'     <b_called_from_other_character_action> set to True when not called as a standalone character action (e.g. from suppy routines)
+'     <d_no_report_if_small_amount_of_food>  if set to a positive value, and less than this amount of
+'                                            food was collected, no report is created
+'     <b_only_legal_game>                    if set to True and foraging in a populated area (and not foraging fields) then
+'                                            only whatever legal game there is will be foraged
+'
+' out: a Integer value, order execution status
+'
+' purpose:
+'
+' history: 27.08.1997 Andre  - created, first tries :-)
+'          31.08.1997 Andre  - many things done... still some things left
+'          07.09.1997 Andre  - corrected prefixes, language, variable-names
+'          08.09.1997 Andre  - added some constants, completed some things
+'          09.09.1997 Andre  - worked on the output (Warnings, Report...)
+'          11.09.1997 Andre  - changed many things to SQL
+'          18.09.1997 Andre  - forager can now be a group (--> soldiers forage)
+'          03.09.2000 Björn  - changed to standard
+'          03.04.2001 Alexis - included usage of new Ensure_*
+'          19.05.2001 Alexis - added parameter b_called_from_other_character_action
+'          31.07.2001 Alexis - d_days are now reduced to zero before quitting
+'          10.08.2001 Alexis - extended syntax
+'          20.06.2002 Alexis - added d_no_report_if_small_amount_of_food
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, groups (smaller groups)
+' target(s):             no target
+' execution space:       outside spirit space
+' execution location:    area or estate
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/ -
+' while enslaved:        NO/ -
+' while inhospitalized:  NO/ -
+' while imprisoned:      NO/ -
+' need material body:    YES
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              legal (slighlty illegal in estates)
+' danger:                no danger
+' material gain:         some food
+' fame gain:             none
+' skill(s) used:         foraging, navigation if on sea
+'
+' description:           try to find and get some food
+'
+'*********************************************************************
+Public Function Forage(l_report_id As Long, gob_forager As Game_Object, d_days As Double, Optional b_urgent As Boolean = False, Optional ByVal b_forage_fields As Boolean = False, Optional b_called_from_other_character_action As Boolean = False, Optional d_no_report_if_small_amount_of_food As Double = -1, Optional b_only_legal_game As Boolean = True) As Integer
+On Local Error GoTo Forage_Err
+
+Dim rs As DAO.Recordset
+Dim rs_area As DAO.Recordset
+Dim rs_soldiers As DAO.Recordset
+
+Dim txt_temp As Text_List
+Dim txt_fertility As Text_List
+Dim txt_skill As Text_List
+Dim txt_days As Text_List
+Dim txt_amount As Text_List
+Dim txt_luck As Text_List
+Dim txt_name As Text_List
+Dim txt_personal_pronoun As Text_List
+Dim txt_personal_pronoun2 As Text_List 'using plural for groups
+Dim txt_terrain_name As Text_List
+Dim txt_date As Text_List
+Dim txt_report As Text_List
+Dim txt As Text_List
+
+Dim gob_location As Game_Object
+
+Dim gol_breathe_underwater As Game_Object_List
+Dim gol_not_breathe_underwater As Game_Object_List
+Dim gol_forager As Game_Object_List
+Dim gol_temp As Game_Object_List
+
+Dim d_sum_of_habitations As Double
+Dim d_sum_of_estates As Double
+Dim d_sum_food_bases As Double
+Dim d_food As Double 'resulting amount of food collected
+Dim d_fertility As Double
+Dim d_growth_factor As Double
+Dim d_game_availability As Double
+Dim d_encumbrance As Double
+Dim d_hindrance As Double
+Dim d_ableness As Double
+Dim d_actual_food_collected As Double
+Dim d_skill As Double
+Dim d_danger As Double
+Dim d As Double
+Dim l_size As Long 'size of foraging group
+Dim l_size_temp As Long
+Dim l As Long
+Dim b_water_terrain As Boolean
+Dim b_underwater As Boolean
+Dim b_wilderness As Boolean
+Dim b_do_report As Boolean
+Dim b_success As Boolean
+Dim i_gender As Integer
+Dim i_skill_type As Integer
+Dim i_legality As Integer
+
+  d_food = 0
+  b_do_report = (d_no_report_if_small_amount_of_food < 0)
+  gob_location = Location_Of_Until(gob_forager, gci_HABITATION, gci_AREA, gci_BUILDING, gci_DUNGEON)
+  
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_forager, Empty_Game_Object, gob_location, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                          Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP), , gci_AREA, False, , cd_FORAGE_MINIMUM_ABLENESS, cd_FORAGE_MINIMUM_AGE, , , , , "<#1> was foraging", "<#1> nach Nahrung suchen sollte") Then
+    Forage = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If (gob_location.type = gci_AREA) And ((gob_location.id2 = 0) Or (gob_location.id3 = 0)) Then
+    Simulation_Warning "Game object " & Print_GOB(gob_forager) & " is at location " & Print_GOB(gob_location), "msim_character_actions: Forage", , , err.Number
+    Forage = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  End If
+  
+  ' get name & size of forager
+  If gob_forager.type = gci_GROUP Then
+    l_size = Group_Size(gob_forager.id)
+    txt_name = Group_Name(gob_forager.id)
+    txt_personal_pronoun = Cvt_Text_List("the group", "man")
+    txt_personal_pronoun2 = Cvt_Text_List("they", "sie")
+  Else
+    l_size = 1
+    txt_name = Name_Of(gob_forager)
+    i_gender = Get_Gramatical_Gender(gob_forager, gcs_GERMAN)
+    txt_personal_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+    txt_personal_pronoun2 = txt_personal_pronoun
+  End If
+  If b_called_from_other_character_action Then txt_name = txt_personal_pronoun
+      
+  Set rs_area = Sim_DB.OpenRecordset("SELECT tkey_area.fi_terrain_type, tkey_area.fi_region, tkey_area.dn_fertility, tkey_area.dn_harvest_weather, tkey_area.fi_climate_zone, tkey_area.dd_timber, tfix_terrain_type.dn_hide_factor " & _
+                "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+                "WHERE (((tkey_area.fi_map)=" & gob_location.id & ") AND ((tkey_area.id_x_coord)=" & gob_location.id2 & ") AND ((tkey_area.id_y_coord)=" & gob_location.id3 & "));", dbOpenDynaset, dbSeeChanges)
+  
+  b_water_terrain = Is_Water_Terrain(rs_area!fi_terrain_type)
+  If b_water_terrain Then
+    If gob_forager.type = gci_GROUP Then
+      Can_Breathe_Group gob_forager.id, gol_breathe_underwater, gol_not_breathe_underwater
+      If gol_breathe_underwater.non_empty Then
+        b_underwater = True
+      Else
+        b_underwater = False
+      End If
+      d_fertility = Maximum(cd_FORAGE_STANDARD_UNDERWATER_FERTILITY * (GObject_List_Person_Count(gol_breathe_underwater) / l_size) + rs_area!dn_fertility * (GObject_List_Person_Count(gol_not_breathe_underwater) / l_size), rs_area!dn_fertility)
+    Else
+      If Can_Breathe_Underwater(gob_forager) Then
+        b_underwater = True
+        d_fertility = Maximum(cd_FORAGE_STANDARD_UNDERWATER_FERTILITY, rs_area!dn_fertility)
+      Else
+        b_underwater = False
+        d_fertility = rs_area!dn_fertility
+      End If
+    End If
+    d_growth_factor = Sqr(QDLookup("dn_growth_factor", "trel_climate_zone_x_season", "fi_season=" & Get_Season(Current_Date) & " And fi_climate_zone=" & rs_area!fi_climate_zone)) 'less strong growth factor
+  Else
+    d_fertility = rs_area!dn_fertility
+    d_growth_factor = QDLookup("dn_growth_factor", "trel_climate_zone_x_season", "fi_season=" & Get_Season(Current_Date) & " And fi_climate_zone=" & rs_area!fi_climate_zone)
+  End If
+  If d_growth_factor < 1 Then d_growth_factor = d_growth_factor ^ cd_FORAGE_GROWTH_FACTOR_WINTER_EXPONENT 'make sure food is hard to find in winters
+  
+  d_sum_of_estates = Round(Estate_Space_Of_Area(gob_location), 6)
+  d_sum_of_habitations = Round(Habitation_Space_Of_Area(gob_location), 6)
+  If Round(d_sum_of_estates + d_sum_of_habitations, 4) > 1 Then
+    Simulation_Warning "Sum of area of estates and habitations in area " & Print_GOB(gob_location) & " exceeds 100% (" & Format(d_sum_of_estates + d_sum_of_habitations, "percent") & "); using normalized value for the Forage routine", "msim_character_actions: Forage"
+    d_sum_of_estates = d_sum_of_estates / (d_sum_of_estates + d_sum_of_habitations)
+    d_sum_of_habitations = d_sum_of_habitations / (d_sum_of_estates + d_sum_of_habitations)
+  End If
+  
+  If b_called_from_other_character_action Then
+    txt_date = Cvt_Text_List("the same day", "gleichen Tag")
+  Else
+    txt_date = Date_Text
+  End If
+  
+  If d_sum_of_habitations > cd_FORAGE_MAX_HABITATION_SPACE_IN_AREA * Random_Variation(cd_FORAGE_MAX_HABITATION_SPACE_IN_AREA_RND_VAR, Random_Roll) Then
+    ' no foraging if towns are too big/too many
+    If b_do_report Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_TOO_BIG_TOWNS), Array(txt_name.text), Array(txt_name.text_german))
+    End If
+    Forage = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If gob_forager.type = gci_GROUP Then
+    If l_size > cd_FORAGE_MAX_GROUP_SIZE_TO_FORAGE * Random_Variation(cd_FORAGE_MAX_GROUP_SIZE_TO_FORAGE_RND_VAR, Rnd) Then
+      If b_do_report Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_GROUP_TOO_BIG), _
+            Array(txt_name.text, txt_date.text), _
+            Array(txt_name.text_german, txt_date.text_german))
+      End If
+      Forage = gci_EXE_USER_ERROR
+      Exit Function
+    Else
+      d_ableness = Current_Ableness_Group(gob_forager.id, gci_CALCULATE_AVERAGE)
+    End If
+  Else
+    d_encumbrance = Current_Encumbrance_Factor(gob_forager.id, Situation_Of(gob_forager), , Equipment_for_Travel(gob_forager.id))
+    d_hindrance = Current_Hindrance_Factor(gob_forager.id, Equipment_for_Travel(gob_forager.id), False)
+    d_ableness = Current_Ableness(gob_forager.id, False, False, , , , False)
+  End If
+      
+  '-- check whether to collect food from the fields or not --
+  gol_forager = Cvt_GObject_to_Person_List(gob_forager)
+  If b_forage_fields Then
+    d_sum_food_bases = Nz(DSum("dd_food_base", "tkey_estate", "fi_map = " & gob_location.id & " And fi_x_coord = " & gob_location.id2 & " And fi_y_coord = " & gob_location.id3), 0)
+    If d_sum_of_estates > cd_FORAGE_SUM_OF_ESTATES_BIG_ENOUGH_TO_COLLECT_FROM_FIELDS * Random_Variation(cd_FORAGE_SUM_OF_ESTATES_BIG_ENOUGH_TO_COLLECT_FROM_FIELDS_RND_VAR, Rnd) And _
+      d_sum_food_bases > cd_FORAGE_SUM_OF_ESTATES_FOOD_BASE_MINIMUM * Random_Variation(cd_FORAGE_SUM_OF_ESTATES_FOOD_BASE_MINIMUM_RND_VAR, Random_Roll) Then
+      ' if given possibility to forage fields, do loyalty check
+      gol_temp = Empty_GOL
+      For l = LBound(gol_forager.member) To UBound(gol_forager.member)
+        Select Case gol_forager.member(l).type
+        Case gci_CHARACTER
+          If Loyalty_Check(gol_forager.member(l).id, gci_DANGER_LEVEL_NONE, gcd_MORAL_NEUTRAL, gci_LEGALITY_ILLEGAL, cd_FORAGE_LOYALTY_CHECK_DAYS_TO_WEALTH_GAIN_MODIFIER, cd_FORAGE_LOYALTY_CHECK_PRESTIGE_GAIN, b_urgent, _
+              Cvt_Text_List("to forage food from other people's fields", "Nahrung von fremder Feldern zu sammeln"), txt_temp, , _
+              IIf(Rnd < cd_FORAGE_LOYALTY_CHECK_FORAGING_REDUCE_VALUES_PROB, True, False), , IIf(Rnd < cd_FORAGE_LOYALTY_CHECK_FORAGING_REDUCE_VALUES_PROB, True, False)) Then
+            gol_temp = Combine_GObject_List(gol_temp, Cvt_GObject_List(gol_forager.member(l)))
+          Else
+            txt_report = Concat_Texts(txt_report, txt_temp)
+          End If
+        Case Else
+          gol_temp = Combine_GObject_List(gol_temp, Cvt_GObject_List(gol_forager.member(l)))
+        End Select
+      Next
+      l_size_temp = GObject_List_Person_Count(gol_temp)
+      If l_size_temp >= l_size / 2 Then 'do only if majority wants to
+        gol_forager = gol_temp
+        l_size = l_size_temp
+      Else
+        txt_report = Concat_Texts(txt_report, Get_Text(Random_Select(Rnd, cl_TEXT_FORAGE_NOT_COLLECTING_FOOD_FROM_FIELDS1, cl_TEXT_FORAGE_NOT_COLLECTING_FOOD_FROM_FIELDS2)))
+        b_forage_fields = False
+      End If
+    Else
+      ' print text if there aren't enough fields
+      txt_report = Concat_Texts(txt_report, Get_Text(Random_Select(Rnd, cl_TEXT_FORAGE_FIELDS_NOT_LARGE_ENOUGH_TO_COLLECT_FOOD_FROM1, cl_TEXT_FORAGE_FIELDS_NOT_LARGE_ENOUGH_TO_COLLECT_FOOD_FROM2)))
+      b_forage_fields = False
+    End If
+  End If
+  
+  '---- actually collect food from the fields ----
+  If b_forage_fields Then
+    
+    ' check if a warrant is created
+    If gob_forager.type = gci_GROUP Then
+      If Random_Roll * Attribute_Effect_Factor(Eff_Skill_Level_GOL(gol_forager, gci_SKILL_STEALTH)) * QDLookup("dn_applying_stealth", "tkey_group", "[id_group]=" & gob_forager.id) > (1 - cd_FORAGE_CHANCE_FOR_WARRANT) ^ l_size Then
+        Forage_Create_Warrant gob_forager, gob_location 'a warrant is created
+      End If
+    Else 'character case
+      If Personal_Luck(gob_forager.id, , False) * Attribute_Effect_Factor(Eff_Skill_Level(gob_forager.id, gci_SKILL_STEALTH, False, False, d_ableness, d_encumbrance, d_hindrance)) * QDLookup("dn_applying_stealth", "tkey_character", "[id_character]=" & gob_forager.id) < cd_FORAGE_CHANCE_FOR_WARRANT Then
+        Forage_Create_Warrant gob_forager, gob_location 'a warrant is created
+      End If
+    End If
+    
+    If gob_forager.type = gci_CHARACTER Then
+      d_skill = Eff_Skill_Level(gob_forager.id, gci_SKILL_FORAGING, False, False, d_ableness, d_encumbrance, d_hindrance)
+    Else 'group as forager
+      d_skill = Eff_Skill_Level_GOL(gol_forager, gci_SKILL_FORAGING)
+    End If
+    d_skill = Maximum(d_ableness * cd_FORAGE_MIN_FORAGE_SKILL, d_skill)
+    d_food = d_fertility * rs_area!dn_harvest_weather / cn_FORAGE_AVG_HARVEST_WEATHER * d_growth_factor * d_skill * _
+              d_days * ci_FORAGE_BEGINNER_COLLECTS_THIS_AMOUNT_PER_DAY * l_size _
+              * Random_Variation(cd_FORAGE_RANDOM_VARIATION_ACTUAL_FOOD_FROM_ESTATES, Rnd)
+    
+    '-- take collected food from estate's food_base ---
+    d_food = Minimum(d_food, cn_FORAGE_FOOD_PER_FOOD_BASE * cd_FORAGE_MAX_FOOD_BASE_PERCENTAGE_TO_GET * d_sum_food_bases)
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_estate.* FROM tkey_estate WHERE fi_map = " & gob_location.id & " And fi_x_coord = " & gob_location.id2 & " And fi_y_coord = " & gob_location.id3, dbOpenDynaset, dbSeeChanges)
+    d_actual_food_collected = 0
+    If Not rs.EOF Then
+      Do
+        Random_Recordmove rs, Rnd
+        d = Minimum(Random_Roll * rs!dd_food_base, (d_food - d_actual_food_collected) / cn_FORAGE_FOOD_PER_FOOD_BASE)
+        rs.Edit
+        rs!dd_food_base = rs!dd_food_base - d
+        rs.Update
+        d_actual_food_collected = d_actual_food_collected + d * cn_FORAGE_FOOD_PER_FOOD_BASE
+      Loop Until d_actual_food_collected >= d_food
+    Else
+      Simulation_Warning "No estates found. Could not collect any food.", "msim_character_actions: Forage"
+    End If
+    d_food = Round(d_actual_food_collected, ci_FORAGE_DIGITS_FOOD_AMOUNT)
+    b_do_report = (d_no_report_if_small_amount_of_food < 0) Or (d_food >= d_no_report_if_small_amount_of_food)
+    
+    '-- create report --
+    Select Case d_fertility * rs_area!dn_harvest_weather / cn_FORAGE_AVG_HARVEST_WEATHER
+    Case Is > cd_FORAGE_FERTILITY_GOOD
+      If d_growth_factor <= cd_FORAGE_GROWTH_FACTOR_WRONG_SEASON Then
+        txt_fertility = Cvt_Text_List("would be in full blossom, during the right season.", "würden in voller Blüte stehen, zur rechten Jahreszeit.")
+      Else
+        txt_fertility = Cvt_Text_List("were in full blossom.", "standen in voller Blüte.")
+      End If
+    Case Is < cd_FORAGE_FERTILITY_BAD
+      If d_growth_factor <= cd_FORAGE_GROWTH_FACTOR_WRONG_SEASON Then
+        txt_fertility = Cvt_Text_List("were badly tilled and barren.", "waren jedoch schlecht bestellt und leer.")
+      Else
+        txt_fertility = Cvt_Text_List("were badly tilled.", "waren jedoch schlecht bestellt.")
+      End If
+    Case Else
+      If d_growth_factor <= cd_FORAGE_GROWTH_FACTOR_WRONG_SEASON Then
+        txt_fertility = Cvt_Text_List("were well kept but mostly harvested already.", "waren gut bestellt aber zur Zeit schon größtenteils abgeerntet.")
+      Else
+        txt_fertility = Cvt_Text_List("were well kept.", "waren gut bestellt.")
+      End If
+    End Select
+    
+    Select Case d_skill
+    Case Is > cd_FORAGE_SKILL_GOOD
+      txt_skill = Cvt_Text_List("skillfully", "Fachmännisch")
+    Case Is < cd_FORAGE_SKILL_BAD
+      txt_skill = Cvt_Text_List("clumsily", "Ziemlich ungeschickt")
+    Case Else
+      txt_skill = Cvt_Text_List("laboriously", "Mit etwas Mühe")
+    End Select
+    
+    txt_days = Minutes_To_Time_Description(d_days * gcn_MINUTES_PER_DAY, gci_CASE_DATIVE)
+    txt_amount = Forage_Food_Amount_Report_Text(d_food)
+    txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FORAGE_COLLECT_FOOD1, cl_TEXT_FORAGE_COLLECT_FOOD2)), _
+      Array(txt_name.text, txt_fertility.text, txt_skill.text, txt_days.text, txt_amount.text, txt_date.text, txt_personal_pronoun.text), _
+      Array(txt_name.text_german, txt_fertility.text_german, txt_skill.text_german, txt_days.text_german, txt_amount.text_german, txt_date.text_german, txt_personal_pronoun.text_german)))
+
+    GoSub Forage_Success
+    
+  '---- actually do hunting/fishing ----
+  Else
+    
+    If b_water_terrain Then
+      i_skill_type = gci_SKILL_NAVIGATION
+      d_game_availability = 1 'neutralize factor
+    Else
+      i_skill_type = gci_SKILL_FORAGING
+      d_game_availability = (rs_area!dd_timber + cd_FORAGE_TIMBER_BONUS) ^ cd_FORAGE_TIMBER_EXPONENT 'also called "timber" factor in documentation - note that the sqr()-function has been moved outside of the maximum()-function now (24.11.2003- Channing) and exponent is now 0.25
+      b_wilderness = QDLookup("db_wilderness", "tkey_region", "id_region=" & rs_area!fi_region)
+      If b_wilderness Then
+        d_game_availability = d_game_availability * cd_FORAGE_HUNTING_IN_WILDERNESS
+      ElseIf b_only_legal_game Then
+        d_game_availability = d_game_availability * cd_FORAGE_HUNTING_LEGAL
+      End If
+    End If
+    
+    If gob_forager.type = gci_CHARACTER Then
+      d_skill = Eff_Skill_Level(gob_forager.id, i_skill_type, False, False, d_ableness, d_encumbrance, d_hindrance)
+    Else
+      d_skill = Eff_Skill_Level_GOL(Cvt_GObject_to_Person_List(gob_forager), i_skill_type)
+    End If
+    
+    If Not b_water_terrain Then
+      If b_wilderness Then
+        txt = Cvt_Text_List("to hunting in the wilderness", "in der Wildnis jagen zu gehen")
+        If l_size = 1 And Rnd < 0.5 Then
+          txt = Concat_Texts(txt, Cvt_Text_List(", especially alone", ", besonders alleine"))
+        End If
+        If l_size <= cd_FORAGE_LOYALTY_CHECK_MIN_PERSONS_HUNTING * Random_Variation(cd_FORAGE_LOYALTY_CHECK_MIN_PERSONS_WILDERNESS_RND_VAR, Random_Roll) Then
+          d_danger = gci_DANGER_LEVEL_SOMEWHAT / Maximum(d_skill, cd_FORAGE_HUNTING_MIN_SKILL_REDUCING_DANGER)
+        Else
+          d_danger = gci_DANGER_LEVEL_SLIGHT / Maximum(d_skill, cd_FORAGE_HUNTING_MIN_SKILL_REDUCING_DANGER)
+        End If
+        i_legality = gci_LEGALITY_LEGAL
+      Else
+        If l_size <= cd_FORAGE_LOYALTY_CHECK_MIN_PERSONS_HUNTING * Random_Variation(cd_FORAGE_LOYALTY_CHECK_MIN_PERSONS_WILDERNESS_RND_VAR, Random_Roll) Then
+          d_danger = gci_DANGER_LEVEL_SLIGHT / Maximum(d_skill, cd_FORAGE_HUNTING_MIN_SKILL_REDUCING_DANGER)
+        Else
+          d_danger = gci_DANGER_LEVEL_NONE
+        End If
+        If d_sum_of_estates > cd_FORAGE_SUM_OF_ESTATES_BIG_ENOUGH_TO_COLLECT_FROM_FIELDS Then
+          txt = Cvt_Text_List("to go hunting in the local ruler's hunting grounds", "in des örtlichen Herrscher's Jagdrevieren jagen zu gehen")
+          If b_only_legal_game Then
+            i_legality = gci_LEGALITY_LEGAL
+          Else
+            i_legality = gci_LEGALITY_ILLEGAL
+          End If
+        Else
+          txt = Cvt_Text_List("to go hunting here", "hier zu jagen")
+          i_legality = gci_LEGALITY_LEGAL
+        End If
+      End If
+      gol_temp = Empty_GOL
+      For l = LBound(gol_forager.member) To UBound(gol_forager.member)
+        Select Case gol_forager.member(l).type
+        Case gci_CHARACTER
+          If Loyalty_Check(gol_forager.member(l).id, d_danger, gcd_MORAL_NEUTRAL, i_legality, cd_FORAGE_LOYALTY_CHECK_DAYS_TO_WEALTH_GAIN_MODIFIER, cd_FORAGE_LOYALTY_CHECK_PRESTIGE_GAIN, b_urgent, txt, txt_temp, , _
+              IIf(Rnd < cd_FORAGE_LOYALTY_CHECK_HUNTING_REDUCE_VALUES_PROB, True, False), , IIf(Rnd < cd_FORAGE_LOYALTY_CHECK_HUNTING_REDUCE_VALUES_PROB, True, False)) Then
+            gol_temp = Combine_GObject_List(gol_temp, Cvt_GObject_List(gol_forager.member(l)))
+          Else
+            txt_report = Concat_Texts(txt_report, txt_temp)
+          End If
+        Case Else
+          gol_temp = Combine_GObject_List(gol_temp, Cvt_GObject_List(gol_forager.member(l)))
+        End Select
+      Next
+      l_size_temp = GObject_List_Person_Count(gol_temp)
+      If l_size_temp >= l_size / 2 Then 'do only if majority wants to
+        gol_forager = gol_temp
+        l_size = l_size_temp
+      Else
+        d_food = 0
+        Forage = gci_EXE_FINISHED_UNSUCCESSFUL
+        GoTo Forage_Done
+      End If
+    End If
+    
+    If gob_forager.type = gci_CHARACTER Then
+      b_success = (Personal_Luck(gob_forager.id) < Unopposed_Skill_Test_Prob(d_skill, cd_FORAGE_SKILL_NEEDED_FOR_HUNTING))
+    Else
+      b_success = (Random_Roll < Unopposed_Skill_Test_Prob(d_skill, cd_FORAGE_SKILL_NEEDED_FOR_HUNTING))
+    End If
+                
+    If b_success Then
+      d_food = d_fertility * d_growth_factor * d_game_availability * d_skill * d_days * _
+                      ci_FORAGE_BEGINNER_COLLECTS_THIS_AMOUNT_PER_DAY * l_size
+      If gob_forager.type = gci_CHARACTER Then 'hunting alone is more luck dependent
+        d = Personal_Luck(gob_forager.id, , False)
+      Else
+        d = Bell_Rnd(0.5, 2)
+      End If
+      d_food = Round(d_food * Random_Variation(cd_FORAGE_RANDOM_VARIATION_ACTUAL_FOOD_FROM_HUNTING, d), ci_FORAGE_DIGITS_FOOD_AMOUNT)
+    Else
+      d_food = 0
+    End If
+    b_do_report = (d_no_report_if_small_amount_of_food < 0) Or (d_food >= d_no_report_if_small_amount_of_food)
+    
+    txt_terrain_name = Cvt_Text_List(QDLookup("ds_terrain_type_name", "tfix_terrain_type", "id_terrain_type = " & rs_area!fi_terrain_type), QDLookup("ds_terrain_type_name_german", "tfix_terrain_type", "id_terrain_type = " & rs_area!fi_terrain_type))
+    If d_food <= 0 Then 'totally inept
+      txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FORAGE_NO_FOOD_COLLECTED1, cl_TEXT_FORAGE_NO_FOOD_COLLECTED2)), _
+        Array(txt_name.text, txt_terrain_name.text, txt_personal_pronoun2.text), _
+        Array(txt_name.text_german, txt_terrain_name.text_german, txt_personal_pronoun2.text_german, l_size)))
+      Forage = gci_EXE_FINISHED_UNSUCCESSFUL
+      GoTo Forage_Done
+    End If
+    
+    'reduce fertility by foraged amount
+    rs_area.Edit
+    rs_area!dn_fertility = rs_area!dn_fertility - d_food / ci_FORAGE_FOOD_PER_FERTILITY 'reduce fertility for 1/ci_FORAGE_FOOD_PER_FERTILITY per collected food
+    rs_area.Update
+
+    'give experience points
+    If gob_forager.type = gci_CHARACTER Then
+      Get_Skill_Experience_by_Doing gob_forager.id, 1 / (d_fertility * d_growth_factor * d_game_availability), i_skill_type, 1, False
+    Else
+      Get_Skill_Experience_by_Doing_Group gob_forager.id, 1 / (d_fertility * d_growth_factor * d_game_availability), i_skill_type, 1, False
+    End If
+      
+    'create report
+    txt_days = Minutes_To_Time_Description(d_days * gcn_MINUTES_PER_DAY, gci_CASE_ACCUSATIVE)
+    txt_amount = Forage_Food_Amount_Report_Text(d_food)
+        
+    GoSub Forage_Success
+    
+    Select Case Forage
+    Case gci_EXE_FINISHED_SUCCESSFUL
+      txt_report = Concat_Texts(txt_report, Forage_Success_Report_Text(rs_area!fi_terrain_type, b_underwater, txt_name, txt_personal_pronoun, txt_amount, txt_date, txt_days, (d_food < cn_FORAGE_SMALL_AMOUNT_THRESHOLD)))
+    Case gci_EXE_FINISHED_HALF_SUCCESSFUL
+      txt_report = Concat_Texts(txt_report, Forage_Success_Report_Text(rs_area!fi_terrain_type, b_underwater, txt_name, txt_personal_pronoun, txt_amount, txt_date, txt_days, (d_food < cn_FORAGE_SMALL_AMOUNT_THRESHOLD)))
+      txt_report = Cvt_Text_List(Replace_Str(txt_report.text, "successful", "almost succesful"), Replace_Str(txt_report.text_german, "erfolgreich", "nahezu erfolgreich"))
+      txt_report = Concat_Texts(txt_report, Get_Text(Random_Select(Rnd, cl_TEXT_FORAGE_HALF_SUCCESSFUL1, cl_TEXT_FORAGE_HALF_SUCCESSFUL2)))
+      If Rnd < 0.5 And d_growth_factor <= cd_FORAGE_GROWTH_FACTOR_WRONG_SEASON Then
+        txt_report = Concat_Texts(txt_report, Get_Text(cl_TEXT_FORAGE_WRONG_SEASON))
+      End If
+    Case cd_FORAGE_CASE_FINISHED_UNSUCCESSFUL
+      txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_UNSUCCESSFUL), _
+        Array(txt_name.text, txt_days.text, txt_date.text), _
+        Array(txt_name.text_german, txt_days.text_german, txt_date.text_german)))
+    End Select
+    
+    '# TO DO: random encounter while hunting?#
+    '# TO DO: nobles' hunting party is fun? #
+    
+  End If
+    
+Forage_Done:
+  If d_food > 0 Then Give_Possession_List_To_GOB Cvt_Possession_List(gcl_ITEM_FOOD, d_food, 1), gob_forager
+  If b_do_report Then Add_Text_to_Report l_report_id, txt_report
+  If d_days > 0 Then d_days = 0 'always use up all the time (except when user error)
+  
+Forage_Exit:
+  Exit Function
+
+Forage_Success:
+  Select Case (d_food / (d_days * l_size))
+  Case Is <= cd_FORAGE_CASE_FINISHED_UNSUCCESSFUL * Random_Variation(cd_FORAGE_EXE_UNSUCCESSFUL_VARIATION, Rnd)
+    Forage = gci_EXE_FINISHED_UNSUCCESSFUL
+  Case Is > cd_FORAGE_CASE_FINISHED_SUCCESSFUL * Random_Variation(cd_FORAGE_EXE_SUCCESSFUL_VARIATION, Rnd)
+    Forage = gci_EXE_FINISHED_SUCCESSFUL
+  Case Else
+    Forage = gci_EXE_FINISHED_HALF_SUCCESSFUL
+  End Select
+  Return
+  
+Forage_Err:
+  Simulation_Warning Error, "msim_character_actions: Forage", , , err.Number
+  Resume Forage_Exit
+
+End Function
+        
+Private Sub Forage_Create_Warrant(gob_forager As Game_Object, gob_location As Game_Object)
+
+Dim gob_region As Game_Object
+Dim gob_ruler As Game_Object
+Dim l_warrant_report As Long
+
+  gob_region = Region_Of(gob_location)
+  gob_ruler = Owner_Of(gob_region, False)
+  If Is_Proper_Game_Object(gob_ruler, False) Then
+    If Is_Player_Character(gob_ruler.id) Then
+      l_warrant_report = Create_Report(gci_REPORT_TYPE_ESTATE_EVENTS)
+      Link_Report gob_ruler, l_warrant_report
+    Else
+      l_warrant_report = 0
+    End If
+    Create_Warrant l_warrant_report, gcd_CREATE_WARRANT_STANDARD_TIME, gob_ruler.id, gob_forager, gob_region.id, gcl_OFFENSES_MINOR_FORAGING, gcl_OFFENSES_MAJOR_FORAGING, Cvt_Text_List("illegal foraging", "illegales Nahrungssammeln"), gcn_BOUNTY_FORAGING, False, gcd_CREATE_WARRANT_STANDARD_BOUNTY_RV
+  End If
+
+End Sub
+
+Private Function Forage_Food_Amount_Report_Text(d_food As Double) As Text_List
+
+Dim d_food_report As Double
+
+  Select Case Round(Frac(d_food) * 10)
+  Case 0
+    Forage_Food_Amount_Report_Text = Empty_Text_List
+  Case 1
+    Forage_Food_Amount_Report_Text = Cvt_Text_List("approximately ", "ungefähr ")
+  Case 2 To 4
+    Forage_Food_Amount_Report_Text = Cvt_Text_List("little more than ", "etwas mehr als ")
+  Case 5 To 8
+    Forage_Food_Amount_Report_Text = Cvt_Text_List("nearly ", "fast ")
+  Case 9
+    Forage_Food_Amount_Report_Text = Cvt_Text_List("approximately ", "ungefähr ")
+  End Select
+  d_food_report = Round(Report_Round(d_food, cd_FORAGE_REPORT_ROUND_DIGITS))
+  Select Case d_food_report
+  Case Is <= 0
+    Forage_Food_Amount_Report_Text = Cvt_Text_List("not even one day", "nicht mal einen Tag")
+  Case Is = 1
+    Forage_Food_Amount_Report_Text = Cvt_Text_List(Forage_Food_Amount_Report_Text.text & "one day", Forage_Food_Amount_Report_Text.text_german & "einen Tag")
+  Case Else
+    Forage_Food_Amount_Report_Text = Cvt_Text_List(Forage_Food_Amount_Report_Text.text & Number_Description(d_food_report, gcs_ENGLISH) & " days", Forage_Food_Amount_Report_Text.text_german & Number_Description(d_food_report, gcs_GERMAN, , "einen") & " Tage")
+  End Select
+
+End Function
+
+Private Function Forage_Success_Report_Text(i_terrain_type As Integer, b_underwater As Boolean, txt_name As Text_List, txt_personal_pronoun As Text_List, txt_amount As Text_List, txt_date As Text_List, txt_days As Text_List, b_small_amount As Boolean) As Text_List
+
+Dim l_text As Long
+
+  Select Case i_terrain_type
+  Case gci_TERRAIN_TYPE_GRASSLAND
+    If b_small_amount Then
+      l_text = cl_TEXT_FORAGE_GRASSLAND1
+    Else
+      l_text = Random_Select(Rnd, cl_TEXT_FORAGE_GRASSLAND1, cl_TEXT_FORAGE_GRASSLAND2)
+    End If
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(l_text), _
+     Array(txt_days.text, txt_name.text, txt_amount.text, txt_date.text), _
+     Array(txt_days.text_german, txt_name.text_german, txt_amount.text_german, txt_date.text_german))
+  Case gci_TERRAIN_TYPE_FOREST, gci_TERRAIN_TYPE_DENSE_FOREST, gci_TERRAIN_TYPE_FOREST_HILLS, gci_TERRAIN_TYPE_MAGIC_FOREST, gci_TERRAIN_TYPE_HAUNTED_FOREST
+    If b_small_amount Then
+      l_text = Random_Select(Rnd, cl_TEXT_FORAGE_FOREST1, cl_TEXT_FORAGE_FOREST3)
+    Else
+      l_text = Random_Select(Rnd, cl_TEXT_FORAGE_FOREST1, cl_TEXT_FORAGE_FOREST2, cl_TEXT_FORAGE_FOREST3)
+    End If
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(l_text), _
+      Array(txt_name.text, txt_days.text, txt_amount.text, txt_date.text), _
+      Array(txt_name.text_german, txt_days.text_german, txt_amount.text_german, txt_date.text_german))
+  Case gci_TERRAIN_TYPE_HILLS
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_HILLS), _
+      Array(txt_name.text, txt_amount.text, txt_days.text, txt_date.text), _
+      Array(txt_name.text_german, txt_amount.text_german, txt_days.text_german, txt_date.text_german))
+  'mountains / alpine heights
+  Case gci_TERRAIN_TYPE_MOUNTAINS, gci_TERRAIN_TYPE_ALPINE_HEIGHTS
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_MOUNTAIN), _
+      Array(txt_name.text, txt_amount.text, txt_date.text, txt_days.text), _
+      Array(txt_name.text_german, txt_amount.text_german, txt_date.text_german, txt_days.text_german))
+  'marsh
+  Case gci_TERRAIN_TYPE_MARSH, gci_TERRAIN_TYPE_POISONOUS_MARSH
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_MARSH), _
+      Array(txt_name.text, txt_amount.text, txt_date.text, txt_days.text), _
+      Array(txt_name.text_german, txt_amount.text_german, txt_date.text_german, txt_days.text_german))
+  'wasteland
+  Case gci_TERRAIN_TYPE_WASTELAND, gci_TERRAIN_TYPE_GLOOMY_WASTELAND
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_WASTELAND), _
+      Array(txt_name.text, txt_days.text, txt_amount.text, txt_date.text), _
+      Array(txt_name.text_german, txt_days.text_german, txt_amount.text_german, txt_date.text_german))
+  'desert
+  Case gci_TERRAIN_TYPE_DESERT
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_DESERT), _
+      Array(txt_name.text, txt_amount.text, txt_date.text, txt_days.text), _
+      Array(txt_name.text_german, txt_amount.text_german, txt_date.text_german, txt_days.text_german))
+  'jungle
+  Case gci_TERRAIN_TYPE_JUNGLE
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_JUNGLE), _
+      Array(txt_name.text, txt_days.text, txt_date.text, txt_amount.text), _
+      Array(txt_name.text_german, txt_days.text_german, txt_date.text_german, txt_amount.text_german))
+  'ice waste
+  Case gci_TERRAIN_TYPE_ICE_WASTE
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_ICE_WASTE), _
+      Array(txt_name.text, txt_days.text, txt_amount.text, txt_date.text), _
+      Array(txt_name.text_german, txt_days.text_german, txt_amount.text_german, txt_date.text_german))
+  'water
+  Case gci_TERRAIN_TYPE_SEA, gci_TERRAIN_TYPE_SEA_WITH_E_CURRENT, gci_TERRAIN_TYPE_SEA_WITH_N_CURRENT, gci_TERRAIN_TYPE_SEA_WITH_NE_CURRENT, gci_TERRAIN_TYPE_SEA_WITH_NW_CURRENT, gci_TERRAIN_TYPE_SEA_WITH_S_CURRENT, gci_TERRAIN_TYPE_SEA_WITH_SE_CURRENT, gci_TERRAIN_TYPE_SEA_WITH_SW_CURRENT, gci_TERRAIN_TYPE_SEA_WITH_W_CURRENT
+    If b_underwater Then
+      Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_UNDERWATER), _
+        Array(txt_name.text, txt_personal_pronoun.text, txt_amount.text, txt_date.text, txt_days.text), _
+        Array(txt_name.text_german, txt_personal_pronoun.text_german, txt_amount.text_german, txt_date.text_german, txt_days.text_german))
+    Else
+      Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_WATER), _
+        Array(txt_name.text, txt_amount.text, txt_days.text, txt_date.text), _
+        Array(txt_name.text_german, txt_amount.text_german, txt_days.text_german, txt_date.text_german))
+    End If
+  Case Else
+    Forage_Success_Report_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_FORAGE_OTHER_TERRAIN), _
+      Array(txt_name.text, txt_amount.text, txt_days.text, txt_date.text), _
+      Array(txt_name.text_german, txt_amount.text_german, txt_days.text_german, txt_date.text_german))
+  End Select
+
+End Function
+
+Private Function Estate_Space_Of_Area(gob_area As Game_Object) As Double
+  Estate_Space_Of_Area = Null_to_Zero(DSum("dn_size", "tkey_estate", "(fi_map = " & gob_area.id & ") AND (tkey_estate.fi_x_coord = " & gob_area.id2 & ") AND (tkey_estate.fi_y_coord = " & gob_area.id3 & ")"))
+End Function
+
+Private Function Habitation_Space_Of_Area(gob_area As Game_Object)
+  Habitation_Space_Of_Area = Null_to_Zero(DSum("dn_size", "tkey_habitation", "(fi_map = " & gob_area.id & ") AND (fi_x_coord = " & gob_area.id2 & ") AND (fi_y_coord = " & gob_area.id3 & ")"))
+End Function
+
+'*********************************************************************
+' name: <Odd_Jobs>
+'
+' in: <l_report>         the id of the report that will be generated
+'
+' out: returns the execution status/level of success of the action
+'
+' purpose: The character tries to earn money by doing some odd jobs inside a habitation. The money earned
+'         depends on the characters's class level and on the habitation's situation.
+'
+' history:  16.01.1998  Channing - created
+'           28.03.2001  Alexis - inserted new Ensure_* routine
+'           09.06.2001  Channing - lots of debugging, english texts
+'           23.07.2001  Alexis - started debugging
+'           28.07.2001  Alexis - end debugging
+'           06.10.2001  Alexis - added parameter called_from-day_end
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             ---
+' execution space:       outside spirit space
+' execution location:    habitation
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO
+' while enslaved:        NO
+' while inhospitalized:  NO
+' while imprisoned:      NO
+' need material body:    YES
+'
+' understandability:     easy
+' morality:              dependent on character's class
+' legality:              dependent on character's class
+' danger:                dependent on character's class
+' material gain:         YES
+' fame gain:             none
+' skill(s) used:
+'
+' description:
+' The character tries to earn money by doing some odd jobs inside a habitation. The money earned
+' depends on the characters's class level and on the habtitation's situation.
+'
+'*********************************************************************
+Public Function Odd_Jobs(l_report_id As Long, l_character As Long, d_days As Double, Optional b_do_illegal_job As Boolean = False, Optional b_urgent_order As Boolean = False, Optional b_called_from_day_end As Boolean = False) As Integer
+On Local Error GoTo Odd_Jobs_Err
+
+Dim rs_habitation As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim rs_market As DAO.Recordset
+Dim txt_character_name As Text_List
+Dim txt_habitation_name As Text_List
+Dim txt_personal_pronoun As Text_List
+Dim txt_personal_pronoun_dative As Text_List
+Dim txt_personal_pronoun_accusative As Text_List
+Dim txt_target As Text_List
+Dim txt_temp As Text_List
+Dim txt_date As Text_List
+Dim txt_reason As Text_List
+Dim gob_location As Game_Object
+Dim gob_guard As Game_Object
+Dim gob_prison As Game_Object
+Dim b_exempted As Boolean
+Dim b_unwanted_faith As Boolean
+Dim b_criminal_job As Boolean
+Dim b_warrior_job As Boolean
+Dim b_minor_deed As Boolean
+Dim i_class As Integer
+Dim i_legality As Integer
+Dim i_profession As Integer
+Dim i_gender As Integer
+Dim i_danger_level As Integer
+Dim l As Long
+Dim l_date As Long
+Dim n_luck_level As Single
+Dim d_class_bonus As Double
+Dim d_lazyness_effect As Double
+Dim d_arrogance_effect As Double
+Dim d_ableness As Double
+Dim d_habitation_size As Double
+Dim d_supply_level As Double
+Dim d_bonus_income As Double
+Dim d_dislike As Double
+Dim d_criminal_challenge As Double
+Dim d_income As Double
+Dim d_morality As Double
+Dim d_stealth_skill As Double
+Dim d_warrant_probability As Double
+Dim d_warrant_bounty As Double
+Dim d_rnd As Double
+Dim v_faith_list As Variant
+
+  gob_location = Cvt_Gobject(gci_CHARACTER, l_character)
+  If b_called_from_day_end Then
+    gob_location = Location_Of_Until(gob_location, gci_HABITATION, gci_DUNGEON)
+  Else
+    gob_location = Location_Of_Until(gob_location, gci_HABITATION, gci_AREA, gci_GROUP, gci_BUILDING, gci_DUNGEON)
+  End If
+  
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Empty_Game_Object, gob_location, d_days, _
+                                          Most_Restrictive_Check_Parameter(), Cvt_Check_Parameter(), _
+                                          gci_CHARACTER, , Array(gci_HABITATION), , , cd_ODD_JOBS_MINIMUM_ABLENESS, cd_ODD_JOBS_MINIMUM_AGE, , , , , "<#1> had to work", "<#1> Gelegenheitsarbeiten machen sollte") Then
+    Odd_Jobs = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  'get character's name, personal pronouns and date
+  txt_character_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_character), gcs_GERMAN)
+  txt_personal_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+  txt_personal_pronoun_dative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE))
+  txt_personal_pronoun_accusative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))
+  l_date = Current_Date
+  txt_date = Cvt_Text_List(Datenumber_to_Fancystring(l_date, gcs_ENGLISH), Datenumber_to_Fancystring(l_date, gcs_GERMAN))
+  
+  ' start text
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_ODD_JOBS_START_TEXT, cl_TEXT_ODD_JOBS_START_TEXT_ALT1, cl_TEXT_ODD_JOBS_START_TEXT_ALT2, cl_TEXT_ODD_JOBS_START_TEXT_ALT3)), _
+    Array(txt_character_name.text, txt_date.text, txt_personal_pronoun.text), _
+    Array(txt_character_name.text_german, txt_date.text_german, txt_personal_pronoun.text_german)), False
+
+  d_stealth_skill = Eff_Skill_Level(l_character, gci_SKILL_STEALTH)
+  txt_habitation_name = Name_Of(gob_location)
+     
+  'get character data
+  Set rs_character = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_character, dbOpenSnapshot)
+  'get habitation data
+  Set rs_habitation = Sim_DB.OpenRecordset("SELECT * FROM tkey_habitation WHERE id_habitation = " & gob_location.id, dbOpenDynaset, dbSeeChanges)
+  
+  'if less than ca. 100 Einwohner, no odd JOBS possible
+  If rs_habitation!cf_inhabitants < cl_ODD_JOBS_MINIMUM_TOWN_INHABITANTS * cd_ODD_JOBS_MINIMUM_INHABITANTS_RANDOM_VARIATION Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HABTITATION_TOO_SMALL), _
+      Array(txt_habitation_name.text), _
+      Array(txt_habitation_name.text_german)), False
+    Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+
+  d_ableness = Current_Ableness(l_character, False, False, , , , False)
+  n_luck_level = Luck_level(l_character)
+  d_lazyness_effect = Attribute_Effect_Factor(Character_Trait_Value(l_character, gci_TRAIT_LAZY))
+  d_arrogance_effect = Attribute_Effect_Factor(Character_Trait_Value(l_character, gci_TRAIT_ARROGANT))
+  i_profession = QDLookup("fi_profession_category", "tfix_character_class", "id_character_class = " & rs_character!fi_character_class)
+  b_criminal_job = Value_In_Set(rs_character!fi_character_class, gci_CLASS_ASSASSIN, gci_CLASS_BANDIT, gci_CLASS_EVIL_PRIEST, gci_CLASS_NECROMANCER, gci_CLASS_SPY, gci_CLASS_THIEF, gci_CLASS_WITCH) Or (i_profession = gci_PROFESSION_CATEGORY_CRIMINAL)
+  b_warrior_job = Value_In_Set(rs_character!fi_character_class, gci_CLASS_CAPTAIN, gci_CLASS_WARRIOR, gci_CLASS_WARRIOR_MONK) Or i_profession = gci_PROFESSION_CATEGORY_FIGHTER
+     
+  d_habitation_size = Minimum(Sqr(rs_habitation!cf_inhabitants / cd_ODD_JOBS_BONUS_DIVISOR), cd_ODD_JOBS_MAX_BONUS_FOR_HABITATION_SIZE)
+  
+  If Is_Monster(Cvt_Gobject(gci_CHARACTER, l_character)) Then
+    ' monsters get no job
+    If Not Personal_Luck(l_character, n_luck_level) < Opposed_Skill_Test_Prob(d_stealth_skill, rs_habitation!cf_watch_value * cd_ODD_JOBS_MONSTER_STEALTH_TEST_FACTOR) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_MONSTER), _
+        Array(txt_personal_pronoun_dative.text), _
+        Array(txt_personal_pronoun_dative.text_german)), False
+      Odd_Jobs = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+  
+  If (d_days / d_lazyness_effect) <= cd_ODD_JOBS_MINIMUM_TIME Then
+    ' not enough time to do an odd job
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_NOT_ENOUGH_TIME), _
+      Array(txt_personal_pronoun.text, txt_personal_pronoun_dative.text), _
+      Array(txt_personal_pronoun.text_german, txt_personal_pronoun_dative.text_german)), False
+    Odd_Jobs = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  Set rs_market = Sim_DB.OpenRecordset("SELECT tkey_market.* FROM tkey_market WHERE [fi_habitation]=" & gob_location.id)
+  If rs_market.EOF Then
+    d_supply_level = cd_ODD_JOBS_MINIMUM_SUPPLY_LEVEL
+  Else
+    d_supply_level = Maximum(cd_ODD_JOBS_MINIMUM_SUPPLY_LEVEL, Sqr(rs_market!dn_arms * cd_ODD_JOBS_SUPPLY_LEVEL_ARMS_PART + rs_market!dn_food * cd_ODD_JOBS_SUPPLY_LEVEL_FOOD_PART + rs_market!dn_manufactured_goods * cd_ODD_JOBS_SUPPLY_LEVEL_MANUFACTURED_GOODS_PART + rs_market!dn_raw_materials * cd_ODD_JOBS_SUPPLY_LEVEL_RAW_MATIRIALS_PART + rs_market!dn_luxury_goods * cd_ODD_JOBS_SUPPLY_LEVEL_LUXURY_GOODS_PART))
+  End If
+  
+  If rs_character!fi_character_class = gci_CLASS_MERCHANT And d_supply_level > 1 Then
+    d_supply_level = d_supply_level * d_supply_level
+  End If
+     
+  'check whether character is too arrogant to take a job
+  If rs_character!fi_character_class = gci_CLASS_NOBLE Then
+    d_arrogance_effect = d_arrogance_effect * cd_ODD_JOBS_NOBLE_FACTOR
+  End If
+  
+  If Personal_Luck(l_character, n_luck_level) < d_arrogance_effect - (cd_ODD_JOBS_ARROGANCE_NO_CHANGE_TO_REJECT_JOB * Random_Variation(cd_ODD_JOBS_ARROGANCE_VARIATION, Rnd)) Then
+    ' character is too arrogant to do a job
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_ODD_JOBS_ARROGANCE, cl_TEXT_ODD_JOBS_ARROGANCE_ALT1)), _
+      Array(txt_personal_pronoun.text, txt_character_name.text), _
+      Array(txt_personal_pronoun.text_german, txt_character_name.text_german)), False
+    Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+  
+  If d_lazyness_effect > cd_ODD_JOBS_LAZY_REPORT * Random_Variation(cd_ODD_JOBS_LAZYNESS_VARIATION, Rnd) Then
+    ' character is very lazy
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_LAZYNESS), _
+      Array(txt_personal_pronoun.text), _
+      Array(txt_personal_pronoun.text_german)), False
+  End If
+     
+  d_bonus_income = 1
+  b_exempted = Exempt_From_Habitation_Law(Cvt_Gobject(gci_CHARACTER, l_character), gob_location.id)
+     
+  'check for habitation's dislike against this character
+  d_dislike = Dislike_Level(Cvt_Gobject(gci_HABITATION, gob_location.id), Cvt_Gobject(gci_CHARACTER, l_character)) * cd_ODD_JOBS_DISLIKE_FACTOR
+  If Personal_Luck(l_character, n_luck_level) < ((Maximum(0, (d_dislike - cd_ODD_JOBS_DISLIKE_MINUEND))) ^ ci_ODD_JOBS_DISLIKE_EXPONENT) * cd_ODD_JOBS_DISLIKE_FACTOR Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_DISLIKE), _
+      Array(txt_character_name.text, txt_personal_pronoun_dative.text), _
+      Array(txt_character_name.text_german, txt_personal_pronoun_dative.text_german)), False
+    Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+     
+  If Not (Government_Of_Habitation(gob_location.id) = gci_GOVERNMENT_TYPE_ANARCHY) Then
+    
+    d_warrant_probability = 0
+    b_minor_deed = True
+    d_warrant_bounty = 0
+    If Not (rs_character!fi_race = rs_habitation!fi_unwanted_race Or rs_habitation!db_watch_for_foreigners) Then
+      d_bonus_income = cd_ODD_JOBS_BONUS_INCOME_NO_UNWANTED_RACE
+    Else
+      If Not b_exempted Then
+        ' there is no modification like in enter_habitation, cause guards are not watching out for races especially
+        If Personal_Luck(l_character, n_luck_level) < Opposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_STEALTH), rs_habitation!cf_watch_value) Then
+          d_bonus_income = cd_ODD_JOBS_BONUS_INCOME_NO_UNWANTED_RACE
+        Else
+          ' warrant probability
+          d_warrant_probability = cd_ODD_JOBS_UNWANTED_RACE_GETS_WARRANT_PROBABILITY
+          b_minor_deed = gcb_WARRANT_UNWANTED_RACE_IN_HAB_IS_MINOR_DEED
+          d_warrant_bounty = gcd_WARRANT_UNWANTED_RACE_IN_HAB_STANDARD_BOUNTY
+        End If
+        txt_temp = Name_Of(Cvt_Gobject(gci_RACE, Get_Race(Cvt_Gobject(gci_CHARACTER, l_character))))
+        If Personal_Luck(l_character, n_luck_level) < cd_ODD_JOBS_UNWANTED_RACE_GETS_NO_JOB_PROBABLY Then
+          ' character gets to job because of his race
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_UNWANTED_RACE_GETS_NO_JOB), _
+            Array(txt_character_name.text, txt_temp.text, txt_personal_pronoun_dative.text), _
+            Array(txt_character_name.text_german, txt_temp.text_german, txt_personal_pronoun_dative.text_german)), False
+          Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+          Exit Function
+        Else
+          If Not b_do_illegal_job Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_UNWANTED_RACE), _
+              Array(txt_temp.text, txt_character_name.text, txt_personal_pronoun.text), _
+              Array(txt_temp.text_german, txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+            Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+            Exit Function
+          End If
+          b_criminal_job = True
+          txt_reason = Cvt_Text_List("as " & Indefinite_Article(gcs_ENGLISH, gci_GENDER_FEMALE, gci_CASE_ACCUSATIVE, txt_temp.text) & " " & txt_temp.text, "als " & txt_temp.text_german)
+        End If
+      End If
+    End If
+    
+    If rs_habitation!db_watch_for_heathens Then
+      b_unwanted_faith = True
+      Create_Faith_List_Of_Hab gob_location.id, v_faith_list
+      For l = LBound(v_faith_list) To UBound(v_faith_list)
+        If v_faith_list(l) = rs_character!fi_faith Then
+          b_unwanted_faith = False
+          Exit For
+        End If
+      Next l
+      
+      If b_unwanted_faith Then
+        ' there is no modification like in enter_habitation, cause there are guards are not watching out for races especially
+        If Not b_exempted Then
+          If Personal_Luck(l_character, n_luck_level) < Opposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_STEALTH), rs_habitation!cf_watch_value) Then
+            'character's faith is unwanted in habitation, maybe a warrant is created
+            d_warrant_probability = Maximum(cd_ODD_JOBS_UNWANTED_FAITH_GETS_WARRANT_PROBABILITY, d_warrant_probability)
+            b_minor_deed = (gcb_WARRANT_UNWANTED_FAITH_IN_HAB_IS_MINOR_DEED And b_minor_deed)
+            d_warrant_bounty = gcd_WARRANT_UNWANTED_RACE_IN_HAB_STANDARD_BOUNTY
+          End If
+          If Personal_Luck(l_character, n_luck_level) < cd_ODD_JOBS_UNWANTED_FAITH_GETS_NO_JOB_PROBABLY Then
+            ' character gets no job because of his/her religion
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_UNWANTED_RELIGION_NO_JOB), _
+              Array(Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_GENITIVE), txt_character_name.text, txt_personal_pronoun_dative.text), _
+              Array(Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_GENITIVE, , gci_GENDER_FEMALE), txt_character_name.text_german, txt_personal_pronoun_dative.text_german)), False
+            Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+            Exit Function
+          Else
+            If Not b_do_illegal_job Then
+              txt_temp = Name_Of(Cvt_Gobject(gci_FAITH, rs_character!fi_faith))
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_UNWANTED_RELIGION), _
+                Array(txt_temp.text, txt_character_name.text, txt_personal_pronoun.text), _
+                Array(txt_temp.text_german, txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+              Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+              Exit Function
+            Else
+              b_criminal_job = True
+            End If
+          End If
+        End If
+      End If
+    End If
+    
+    
+    'check whether spellcasting is forbidden
+    If CBool(rs_habitation!db_ban_magic) And Value_In_Set(rs_character!fi_character_class, gci_CLASS_CONJURER, gci_CLASS_DRUID, gci_CLASS_ILLUSIONIST, gci_CLASS_NECROMANCER, gci_CLASS_SCHOLASTIC_MAGE, gci_CLASS_SEER, gci_CLASS_SHAMAN, gci_CLASS_SORCEROR, gci_CLASS_WHITE_MAGE, gci_CLASS_WITCH, gci_CLASS_ASTROLOGER) Or i_profession = gci_PROFESSION_CATEGORY_ARCANIST_SCHOLAR Then
+      d_bonus_income = d_bonus_income * cd_ODD_JOBS_SPELLCASTING_FORBIDDEN_INCOME_FACTOR
+      If Not b_exempted Then
+        d_warrant_probability = cd_ODD_JOBS_BAN_MAGIC_WARRANT_PROBABILITY
+        b_minor_deed = gcb_WARRANT_UNWANTED_FAITH_IN_HAB_IS_MINOR_DEED And b_minor_deed
+        d_warrant_bounty = gcd_WARRANT_UNWANTED_RACE_IN_HAB_STANDARD_BOUNTY
+        If Not b_do_illegal_job Then
+          ' character has to do standard job
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_BAN_MAGIC_STANDARD_JOB), _
+            Array(txt_habitation_name.text, txt_character_name.text), _
+            Array(txt_habitation_name.text_german, txt_character_name.text_german)), False
+        Else
+          If Personal_Luck(l_character, n_luck_level) < cd_ODD_JOBS_BAN_MAGIC_GETS_NO_JOB_PROBABLY Then
+            ' character get no spellcasting job
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_BAN_MAGIC_NO_JOB), _
+              Array(txt_character_name.text, txt_personal_pronoun.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE)), _
+              Array(txt_character_name.text_german, txt_personal_pronoun.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE, False, gci_GENDER_FEMALE))), False
+          Else
+            Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ODD_JOBS_SPELLCASTING_FORBIDDEN), False
+            b_criminal_job = True
+          End If
+        End If
+      End If
+    End If
+    
+    'check whether wearing weapons is forbidden
+    If CBool(rs_habitation!db_ban_wearing_weapons) And b_warrior_job Then
+      If Not b_exempted Then
+        d_bonus_income = d_bonus_income * cd_ODD_JOBS_WEARING_WEAPON_INCOME_FACTOR
+        d_warrant_probability = cd_ODD_JOBS_BAN_WEAPONS_WARRANT_PROBABILITY
+        b_minor_deed = gcb_WARRANT_UNWANTED_FAITH_IN_HAB_IS_MINOR_DEED And b_minor_deed
+        d_warrant_bounty = gcd_WARRANT_UNWANTED_RACE_IN_HAB_STANDARD_BOUNTY
+        If Not b_do_illegal_job Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_NO_WARRIOR_JOB), _
+            Array(txt_character_name.text, txt_personal_pronoun_dative.text, txt_personal_pronoun.text), _
+            Array(txt_character_name.text_german, txt_personal_pronoun_dative.text_german, txt_personal_pronoun.text_german)), False
+        Else
+          If Personal_Luck(l_character, n_luck_level) < cd_ODD_JOBS_BAN_WEAPONS_GETS_NO_JOB_PROBABLY Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_BAN_WEAPONS_INCOME), _
+              Array(txt_character_name.text), _
+              Array(txt_character_name.text_german)), False
+          End If
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_BAN_WEAPONS_NO_JOB), _
+            Array(txt_character_name.text), _
+            Array(txt_character_name.text_german)), False
+          b_criminal_job = True
+        End If
+      End If
+    End If
+  Else
+    'anarchy gives better chances for warrior-like characters
+    If b_warrior_job Then
+      d_bonus_income = d_bonus_income * cd_ODD_JOBS_BONUS_INCOME_NO_UNWANTED_RACE * cd_ODD_JOBS_ANARCHY_BONUS_FOR_FIGHTERS
+    Else
+      d_bonus_income = d_bonus_income * cd_ODD_JOBS_BONUS_INCOME_NO_UNWANTED_RACE * cd_ODD_JOBS_ANARCHY_MALUS_FOR_NON_FIGHTERS
+    End If
+    b_criminal_job = False
+  End If
+  
+  'check for harbor
+  If rs_habitation!db_harbor_open Then
+    If rs_character!fi_character_class = gci_CLASS_MERCHANT Then
+      d_bonus_income = d_bonus_income * cd_ODD_JOBS_HARBOR_OPEN_MERCHANT_BONUS
+    Else
+      d_bonus_income = d_bonus_income * cd_ODD_JOBS_HARBOR_OPEN_BONUS
+    End If
+  End If
+     
+  'check for siege
+  If Under_Siege(gob_location) Then
+    If b_warrior_job Then
+      d_bonus_income = d_bonus_income * cd_ODD_JOBS_WARRIOR_JOB_IN_BESIEGED_TOWN
+    End If
+    If rs_character!fi_character_class = gci_CLASS_MERCHANT Then
+      d_bonus_income = d_bonus_income * cd_ODD_JOBS_MERCHANT_IN_BESIEGED_TOWN
+    End If
+  End If
+  
+  'get job for criminals
+  If b_criminal_job Then
+       
+    d_criminal_challenge = (1 / Attribute_Effect_Factor(Character_Trait_Value(l_character, gci_TRAIT_RECKLESS))) * _
+                           (1 / Attribute_Effect_Factor(Character_Trait_Value(l_character, gci_TRAIT_GREEDY)))
+    d_criminal_challenge = d_criminal_challenge * rs_character!dn_class_level * d_ableness
+    
+    Select Case d_criminal_challenge
+      Case Is > cd_ODD_JOBS_HIGHLY_CRIMINAL_CHALLENGE
+        i_danger_level = gci_DANGER_LEVEL_SOMEWHAT
+        i_legality = gci_LEGALITY_HIGHLY_ILLEGAL
+      Case Is < cd_ODD_JOBS_NO_CRIMINAL_CHALLENGE
+        i_danger_level = gci_DANGER_LEVEL_NONE
+        i_legality = gci_LEGALITY_LEGAL
+      Case Else
+        i_danger_level = gci_DANGER_LEVEL_SLIGHT
+        i_legality = gci_LEGALITY_ILLEGAL
+    End Select
+    
+    d_class_bonus = QDLookup("dn_odd_job_income_base", "tfix_character_class", "id_character_class = " & rs_character!fi_character_class)
+    d_bonus_income = d_bonus_income * d_criminal_challenge / Maximum(rs_habitation!cf_watch_value, cd_ODD_JOBS_MINIMUM_WATCH_VALUE)
+    d_income = d_days * rs_character!dn_class_level * d_class_bonus * d_habitation_size * d_supply_level * d_bonus_income + gcn_SUBSISTENCE_INCOME
+    
+    'Kamic Signs
+    d_income = d_income * (1 + cd_ODD_JOBS_BONUS_FOR_KARMIC_SIGN_WEALTH * Karmic_Indicator(l_character, gci_KARMIC_SIGN_WEALTH))
+    If Warrant_Exists(l_character, Region_Of(gob_location).id) Then
+      d_bonus_income = d_bonus_income * cd_ODD_JOBS_KNOWN_CRIMINAL_MALUS
+    End If
+       
+    ' loyalty check
+    If Not Loyalty_Check(l_character, CDbl(i_danger_level), cd_ODD_JOBS_MORAL, i_legality, d_income, 0, b_urgent_order, Cvt_Text_List("to do odd jobs", "Gelegenheitsarbeiten zu machen"), txt_temp) Then
+      Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+      Add_Text_to_Report l_report_id, txt_temp, False
+      Exit Function
+    End If
+    
+    'now try to do the job...
+    Select Case Multiple_Successes(Unopposed_Skill_Test_Prob(rs_character!dn_class_level * d_ableness, d_criminal_challenge), ci_ODD_JOBS_MULTIPLE_SKILL_TESTS, n_luck_level)
+      Case Is < ci_ODD_JOBS_CRIMINAL_JOB_DESASTER
+        ' check was a desaster
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_CRIMINAL_DESASTER_JOB), _
+          Array(txt_character_name.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE), txt_personal_pronoun.text, txt_personal_pronoun_dative.text, txt_personal_pronoun_accusative.text), _
+          Array(txt_character_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE), txt_personal_pronoun.text_german, txt_personal_pronoun_dative.text_german, txt_personal_pronoun_accusative.text_german)), False
+        gob_guard = Random_Select_From_GOL(Guardians_Of(Cvt_Gobject(gci_HABITATION, gob_location.id)))
+        If Bribery_Attempt(l_character, gob_guard, IIf((d_criminal_challenge > cd_ODD_JOBS_HIGHLY_CRIMINAL_CHALLENGE), gci_BRIBE_TO_OVERLOOK_HIGHLY_ILLEGAL_DEED, gci_BRIBE_TO_OVERLOOK_ILLEGAL_DEED), gcd_USE_AS_MUCH_MONEY_AS_NEEDED, txt_temp, txt_target, , d_dislike) < cd_ODD_JOBS_BRIBERY_RESULT_NEEDED_TO_AVOID_CAPTURING Then
+          ' bribery result unsuccessful
+          gob_prison = Get_Item_Location_In_Habitation(gob_location.id, gob_guard)
+          Call Captured_Character(gob_guard, Cvt_Gobject(gci_CHARACTER, l_character), gob_prison)
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_TAKEN_TO_PRISON), _
+            Array(txt_personal_pronoun.text, txt_character_name.text), _
+            Array(txt_personal_pronoun.text_german, txt_character_name.text_german)), False
+          l = Create_Report(gci_REPORT_TYPE_HABITATION_EVENTS)
+          txt_temp = Name_Of(gob_guard)
+          If gob_guard.type = gci_BUILDING Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HABITATION_REPORT_BUILDING), _
+              Array(txt_character_name.text, txt_personal_pronoun.text, txt_habitation_name.text, IIf(b_minor_deed, "minor", "major"), txt_temp.text), _
+              Array(txt_character_name.text_german, txt_personal_pronoun.text_german, txt_habitation_name.text_german, IIf(b_minor_deed, "leichtes", "schweres"), txt_temp.text_german)), False
+          Else
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HABITATION_REPORT_NO_BUILDING), _
+              Array(txt_character_name.text, txt_personal_pronoun.text, txt_habitation_name.text, IIf(b_minor_deed, "minor", "major"), txt_temp.text), _
+              Array(txt_character_name.text_german, txt_personal_pronoun.text_german, txt_habitation_name.text_german, IIf(b_minor_deed, "leichtes", "schweres"), txt_temp.text_german)), False
+          End If
+          Link_Report Owner_Of(gob_location), l
+          Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+          Exit Function
+        Else
+          ' briberey result successful
+          Add_Text_to_Report l_report_id, txt_temp, False
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SUCCESSFUL_BRIBERY), _
+            Array(txt_character_name.text), _
+            Array(txt_character_name.text_german)), False
+          l = Create_Report(gci_REPORT_TYPE_HABITATION_EVENTS)
+          Add_Text_to_Report l, txt_target, False
+          Link_Report gob_guard, l
+          Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+          Exit Function
+        End If
+      Case Is < ci_ODD_JOBS_JOB_UNSUCCESSFUL
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_CRIMINAL_JOB_UNSUCCESSFUL), _
+          Array(txt_character_name.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE, True, gci_GENDER_FEMALE), txt_personal_pronoun.text, txt_personal_pronoun_dative.text, txt_personal_pronoun_accusative.text), _
+          Array(txt_character_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE, True, gci_GENDER_FEMALE, False), txt_personal_pronoun.text_german, txt_personal_pronoun_dative.text_german, txt_personal_pronoun_accusative.text_german)), False
+        If Personal_Luck(l_character, n_luck_level) < Eff_Skill_Level(l_character, gci_SKILL_STEALTH) Then
+          Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+          Exit Function
+        Else
+          l = Create_Report(gci_REPORT_TYPE_HABITATION_EVENTS)
+          'Create_Warrant Cvt_GObject(gci_CHARACTER, l_character), IIf((d_criminal_challenge > cd_ODD_JOBS_HIGHLY_CRIMINAL_CHALLENGE), False, True), IIf((d_criminal_challenge > cd_ODD_JOBS_HIGHLY_CRIMINAL_CHALLENGE), cd_ODD_JOBS_BOUNTY_FOR_HIGHLY_ILLEGAL_JOBS, cd_ODD_JOBS_BOUNTY_FOR_ILLEGAL_JOBS)
+          Add_Text_to_Report l, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WARRANT_REPORT), _
+            Array(txt_habitation_name.text, txt_character_name.text, txt_personal_pronoun.text), _
+            Array(txt_habitation_name.text_german, txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+          Odd_Jobs = gci_EXE_FINISHED_UNSUCCESSFUL
+          Exit Function
+        End If
+    End Select
+  Else
+    'calculate income
+    d_class_bonus = QDLookup("dn_odd_job_income_base", "tfix_character_class", "id_character_class = " & rs_character!fi_character_class, 0)
+    d_income = d_days * rs_character!dn_class_level * d_class_bonus * d_habitation_size * d_supply_level * d_bonus_income + gcn_SUBSISTENCE_INCOME
+    ' charisma effect
+    d_income = d_income * Attribute_Effect_Factor(rs_character!dn_charisma)
+    'Kamic Signs
+    d_income = d_income * (1 + cd_ODD_JOBS_BONUS_FOR_KARMIC_SIGN_WEALTH * Karmic_Indicator(l_character, gci_KARMIC_SIGN_WEALTH))
+  End If
+  
+  d_income = d_income * Random_Variation(cd_ODD_JOBS_RANDOM_VARIATION_ACTUAL_INCOME, Rnd)
+  'add money to character's items
+  Give_Money_To Cvt_Gobject(gci_CHARACTER, l_character), d_income
+      
+  Select Case rs_character!fi_character_class
+    Case gci_CLASS_ALCHEMIST
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_ALCHEMIST_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_ASSASSIN
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_ASSASSIN_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_ASTROLOGER
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_ASTROLOGER_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_BANDIT
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_BANDIT_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_BARD
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_BARD_TEXT1), _
+        Array(txt_character_name.text, txt_personal_pronoun_accusative.text, txt_personal_pronoun_dative.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun_accusative.text_german, txt_personal_pronoun_dative.text_german)), False
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_BARD_TEXT1_1), _
+        Array(), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german, Random_Select(Rnd, "Schlagbald", "Vlotter", "Balgerssohn"), txt_personal_pronoun_dative.text_german))
+    Case gci_CLASS_CAPTAIN
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_CAPTAIN_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_CONJURER
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_CONJURER_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_DRUID
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_DRUID_TEXT1), _
+        Array(txt_character_name.text, txt_personal_pronoun.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+    Case gci_CLASS_ENGINEER
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_ENGINEER_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+    Case gci_CLASS_EVIL_PRIEST
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_EVIL_PRIEST_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_HERALD
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german, Random_Select(Rnd, "ein Adeliger", "ein reicher Kaufmann"), Random_Select(Rnd, "anläßlich eines örtlichen Feiertages", "zur Geburt seines Sohnes", "zur Silberhochzeit"), txt_personal_pronoun.text_german))
+      Select Case Rnd
+        Case Is < 1 / cl_ODD_JOBS_HERALD_1_TEXTS
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1_1), _
+            Array(), _
+            Array(txt_character_name.text_german, txt_personal_pronoun.text_german))
+          Select Case Rnd
+            Case Is < 1 / cl_ODD_JOBS_HERALD_1_1_TEXTS
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1_1_1), _
+                Array(), _
+                Array(txt_character_name.text_german, txt_personal_pronoun.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_MALE), IIf(i_gender = gci_GENDER_MALE, "eine Kurtisane", "einen kräftigen Kerl"), IIf(i_gender = gci_GENDER_MALE, "sie", "er"), txt_personal_pronoun_dative.text_german))
+            Case Else
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1_1_2), _
+                Array(), _
+                Array(txt_character_name.text_german, txt_personal_pronoun_dative.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE, False, gci_GENDER_MALE), txt_personal_pronoun.text_german))
+              Select Case Rnd
+                Case Is < 1 / cl_ODD_JOBS_HERALD_1_1_2_TEXTS
+                  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1_1_2_1), _
+                    Array(), _
+                    Array(txt_character_name.text_german, Definite_Article(gcs_GERMAN, i_gender, gci_CASE_DATIVE), txt_personal_pronoun.text_german))
+                Case Else
+                  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1_1_2_2), _
+                    Array(), _
+                    Array(txt_character_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE), Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE, False, gci_GENDER_NEUTER), txt_personal_pronoun.text_german))
+              End Select
+          End Select
+        Case Else
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1_2), _
+            Array(), _
+            Array(txt_character_name.text_german, txt_personal_pronoun.text_german, Random_Select(Rnd, "Münhau", "von Hinterwalde", "von und zu Barthausen")))
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1_2_1), _
+            Array(), _
+            Array(txt_character_name.text_german, Random_Select(Rnd, "Feingeist", "Etepetete", "von und zu Sauerbrink")))
+          Select Case Rnd
+            Case Is < 1 / cl_ODD_JOBS_HERALD_1_2_1_TEXTS
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1_2_1_1), _
+                Array(), _
+                Array(txt_character_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, True, gci_GENDER_MALE)))
+            Case Else
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HERALD_TEXT1_2_1_2), _
+                Array(), _
+                Array(txt_character_name.text_german, txt_personal_pronoun_dative.text_german))
+          End Select
+      End Select
+    Case gci_CLASS_HUNTER
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_HUNTER_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german, Random_Select(Rnd, "ein Adeliger", "ein reicher Kaufmann"), Random_Select(Rnd, "anläßlich eines örtlichen Feiertages", "zur Geburt seines Sohnes", "zur Silberhochzeit"), txt_personal_pronoun.text_german, IIf(i_gender = gci_GENDER_MALE, "eine Kurtisane", "einen kräftigen Kerl"), IIf(i_gender = gci_GENDER_MALE, "sie", "er"), txt_personal_pronoun_dative.text_german)), False
+    Case gci_CLASS_ILLUSIONIST
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_ILLUSIONIST_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_MAGESMITH
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_MAGESMITH_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_MAGISTRATE
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_MAGISTRATE_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_MEDIC
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_MEDIC_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_MERCHANT
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_MERCHANT_TEXT1), _
+        Array(txt_character_name.text, txt_personal_pronoun.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+     Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_MERCHANT_TEXT1_1), _
+        Array(txt_character_name.text, "A stranger", txt_personal_pronoun.text_german), _
+        Array(txt_character_name.text_german, IIf(i_gender = gci_GENDER_MALE, "Ein Außenstehender", "Eine Außenstehende"), txt_personal_pronoun.text_german)), False
+     Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_MERCHANT_TEXT1_1_1), _
+        Array(txt_character_name.text, Definite_Article(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+        Array(txt_character_name.text_german, Definite_Article(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))), False
+    Case gci_CLASS_MYSTIC
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_MYSTIC_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_NECROMANCER
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_NECROMANCER_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_NOBLE
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_NOBLE_TEXT1), _
+        Array(txt_character_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE)), _
+        Array(txt_character_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))), False
+      Select Case Rnd
+        Case Is < 1 / cl_ODD_JOBS_NOBLE_1_TEXTS
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_NOBLE_TEXT1_1), _
+            Array(txt_character_name.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_NEUTER), txt_personal_pronoun.text), _
+            Array(txt_character_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_NEUTER), txt_personal_pronoun.text_german))
+        Case Else
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_NOBLE_TEXT1_2), _
+            Array(txt_character_name.text, txt_personal_pronoun.text), _
+            Array(txt_character_name.text_german, txt_personal_pronoun.text_german))
+      End Select
+    Case gci_CLASS_NOT_A_CLASS, gci_CLASS_CLASSLESS
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_ELSE_TEXT), _
+        Array(txt_character_name.text, txt_personal_pronoun.text, Number_Description(d_income, gcs_ENGLISH, "zero", "one")), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german, Number_Description(d_income, gcs_GERMAN, "keinen", "einen"))), False
+    Case gci_CLASS_PRIEST
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_PRIEST_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_SCHOLAR
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SCHOLAR_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_SCHOLASTIC_MAGE
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SCHOLASTIC_MAGE_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_SEER
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SEER_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_SHAMAN
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SHAMAN_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+    Case gci_CLASS_SHIP_CAPTAIN
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SHIP_CAPTAIN_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_SORCEROR
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SORCERER_TEXT1), _
+        Array(txt_character_name.text, txt_personal_pronoun.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+    Case gci_CLASS_SPY
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SPY_TEXT1), _
+        Array(txt_character_name.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_MALE), txt_personal_pronoun.text), _
+        Array(txt_character_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_MALE), txt_personal_pronoun.text_german)), False
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SPY_TEXT1_1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german))
+      If i_gender = gci_GENDER_MALE Then
+        Select Case Rnd
+          Case Is < 1 / cl_ODD_JOBS_SPY_1_1_TEXTS
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SPY_TEXT1_1_1), _
+              Array(txt_character_name.text, txt_personal_pronoun.text, txt_personal_pronoun_dative.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE, , gci_GENDER_MALE)), _
+              Array(txt_character_name.text_german, txt_personal_pronoun.text_german, txt_personal_pronoun_dative.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE, , gci_GENDER_MALE)))
+          Case Else
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SPY_TEXT1_1_2), _
+              Array(txt_character_name.text, txt_personal_pronoun.text, txt_personal_pronoun_dative.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE, , gci_GENDER_MALE)), _
+              Array(txt_character_name.text_german, txt_personal_pronoun.text_german, txt_personal_pronoun_dative.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE, , gci_GENDER_MALE)))
+        End Select
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_SPY_TEXT1_1_1), _
+          Array(txt_character_name.text, txt_personal_pronoun_dative.text, txt_personal_pronoun_accusative.text, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE, , gci_GENDER_MALE), txt_personal_pronoun.text), _
+          Array(txt_character_name.text_german, txt_personal_pronoun_dative.text_german, txt_personal_pronoun_accusative.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE, , gci_GENDER_MALE), txt_personal_pronoun.text_german))
+      End If
+    Case gci_CLASS_THIEF
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_THIEF_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_TRICKSTER
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_TRICKSER_TEXT1), _
+        Array(txt_character_name.text), _
+        Array(txt_character_name.text_german)), False
+    Case gci_CLASS_WARRIOR
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WARRIOR_TEXT1), _
+        Array(txt_character_name.text, txt_personal_pronoun.text, txt_personal_pronoun_accusative.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german, txt_personal_pronoun_accusative.text_german)), False
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WARRIOR_TEXT2), _
+        Array(txt_character_name.text, txt_personal_pronoun.text_german), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+    Case gci_CLASS_WARRIOR_MONK
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WARRIOR_MONK_TEXT1), _
+        Array(txt_character_name.text, txt_personal_pronoun.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ODD_JOBS_WARRIOR_MONK_STORY), False
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WARRIOR_MONK2), _
+        Array(txt_character_name.text, txt_personal_pronoun.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WARRIOR_MONK3), _
+        Array(txt_character_name.text, txt_personal_pronoun.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_GENITIVE, , gci_GENDER_MALE)), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_GENITIVE, , gci_GENDER_MALE))), False
+    Case gci_CLASS_WHITE_MAGE
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WHITE_MAGE_TEXT1), _
+        Array(txt_character_name.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE)), _
+        Array(txt_character_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE))), False
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ODD_JOBS_WHITE_MAGE_TEXT_STORY), False
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WHITE_MAGE_TEXT2), _
+        Array(txt_character_name.text, txt_personal_pronoun.text, txt_personal_pronoun_dative.text), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german, txt_personal_pronoun_dative.text_german)), False
+    Case gci_CLASS_WITCH
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WITCH_TEXT1), _
+        Array(txt_character_name.text, txt_personal_pronoun.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE)), _
+        Array(txt_character_name.text_german, txt_personal_pronoun.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE))), False
+      d_rnd = Rnd
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WITCH_TEXT2), _
+        Array(Random_Select(d_rnd, "Helen", "Mary", "Betty"), txt_character_name.text, txt_personal_pronoun.text), _
+        Array(Random_Select(d_rnd, "Helena", "Maria", "Sissi"), txt_character_name.text_german, txt_personal_pronoun.text_german)), False
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ODD_JOBS_WITCH_TEXT_RECIPT), False
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ODD_JOBS_WITCH_TEXT3), _
+        Array(txt_character_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE)), _
+        Array(txt_character_name.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_MALE))), False
+  End Select
+  
+  If d_income > cd_ODD_JOBS_NO_COMMA Then
+    d_income = Round(d_income)
+  Else
+    d_income = Round(d_income, 1)
+  End If
+  
+  txt_temp = Minutes_To_Time_Description(d_days * gcn_MINUTES_PER_DAY, gci_CASE_NOMINATIVE)
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_ODD_JOBS_SUCCESS, cl_TEXT_ODD_JOBS_SUCCESS_ALT1, cl_TEXT_ODD_JOBS_SUCCESS_ALT2)), _
+    Array(txt_character_name.text, Number_Description(d_income, gcs_ENGLISH), txt_temp.text), _
+    Array(txt_character_name.text_german, Number_Description(d_income, gcs_GERMAN, , "einen"), txt_temp.text_german)), False
+  d_days = 0
+  
+  Odd_Jobs = gci_EXE_FINISHED_SUCCESSFUL
+      
+Odd_Jobs_Exit:
+  Exit Function
+  
+Odd_Jobs_Err:
+  Simulation_Warning Error, "msim_character: Odd_Jobs", , , err.Number
+  Resume Odd_Jobs_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Equip>
+'
+' in: <l_report>                the report
+'     <l_character>             the acting character
+'     <b_combat_equipment>      decides between combat and travel equipment
+'     <d_days>                  amount of time
+'     <l_items()>  the items of the equipment. In this order:
+'                     - clinch weapon
+'                     - melee weapon
+'                     - secondary melee weapon
+'                     - ranged weapon
+'                     - mount
+'                     - one or more other items, esp. pieces of armor
+'                  if this list is empty (only one entry, which is 0), then switch only equipment and don't
+'                  overwrite old values
+'
+' out: a Integer value, returns success of operation
+'
+' purpose: used to determine what items are carried if using a special equipment.
+'          It is not mandatory to actually own those items.
+'
+' history:  10.11.2000 Alexis - created
+'           12.11.2000 Alexis - continued
+'           18.06.2002 Alexis - debugged case where neither nl_list contains items
+'
+'*****************************************************************************
+Public Function Equip(l_report As Long, l_character As Long, b_combat_equipment As Boolean, d_days As Double, l_items() As Long) As Integer
+On Local Error GoTo Equip_Err
+
+  Dim s_equipment As String
+  Dim l_equipment As Long
+  Dim rs As DAO.Recordset
+  Dim i As Integer
+  Dim i2 As Integer
+  Dim txt_name As Text_List
+  Dim nl_changes As Name_List
+  Dim nl_keeps As Name_List
+  Dim i_sex As Integer
+  
+  ' get equipment id
+  If b_combat_equipment Then s_equipment = "fi_combat_equipment" Else s_equipment = "fi_travel_equipment"
+  Set rs = Sim_DB.OpenRecordset("SELECT " & s_equipment & " FROM tkey_character WHERE id_character=" & l_character, dbOpenDynaset, dbSeeChanges)
+  If rs.EOF Then
+    Equip = gci_EXE_USER_ERROR    ' character does not exist
+    Exit Function
+  ElseIf Nz(rs(s_equipment), 0) = 0 Then
+    l_equipment = DMax("id_equipment", "tdta_equipment") + 1  ' new equipment
+    rs.Edit
+    rs(s_equipment) = l_equipment
+    rs.Update
+  Else
+    l_equipment = rs(s_equipment)
+  End If
+  rs.Close
+  
+  i_sex = QDLookup("fi_sex", "tkey_character", "id_character=" & l_character, gci_GENDER_NO_SEX)
+  
+  ' add text
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_EQUIP_START_TEXT1, cl_TEXT_EQUIP_START_TEXT2)), _
+                                      Array(txt_name.text, Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), IIf(b_combat_equipment, 2, 1), i_sex), _
+                                      Array(txt_name.text_german, Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), IIf(b_combat_equipment, 2, 1), i_sex))
+  
+  ' if given an empty item list just switch equipment and don't overwrite item list with empty items
+  If (UBound(l_items) = LBound(l_items)) And (l_items(LBound(l_items)) = 0) Then _
+    GoTo Dont_Overwrite_Values_Just_Switch
+  
+  nl_changes = Empty_Name_List
+  nl_keeps = Empty_Name_List
+  
+  Dim l_temp(0 To 4) As Long
+    
+  ' correct table length
+  For i = 0 To 4
+    If (i >= LBound(l_items)) And (i <= UBound(l_items)) Then
+      l_temp(i) = l_items(i)
+    Else
+      l_temp(i) = 0
+    End If
+  Next
+  
+  ' first save all of the standard weapons
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_equipment WHERE id_equipment=" & l_equipment, dbOpenDynaset, dbSeeChanges)
+  If rs.EOF Then rs.AddNew Else rs.Edit
+    For i = 0 To 4
+      ' check if item exists
+      If DCount("id_item", "tkey_item", "id_item=" & l_temp(i)) > 0 Then
+        Select Case i
+          Case 0  ' fi_clinch_weapon
+            rs!fi_clinch_weapon = Equip_Change_Single_Item(rs!fi_clinch_weapon, l_temp(i), nl_changes, nl_keeps, Cvt_Text_List("clinch weapon", "Handgemengewaffe"))
+          Case 1  ' fi_melee_weapon
+            rs!fi_melee_weapon = Equip_Change_Single_Item(rs!fi_melee_weapon, l_temp(i), nl_changes, nl_keeps, Cvt_Text_List("melee weapon", "Nahkampfwaffe"))
+          Case 2  ' fi_secondary_melee_weapon
+            rs!fi_secondary_melee_weapon = Equip_Change_Single_Item(rs!fi_secondary_melee_weapon, l_temp(i), nl_changes, nl_keeps, Cvt_Text_List("secondary melee weapon", "zweite Nahkampfwaffe"))
+          Case 3  ' fi_ranged_weapon
+            rs!fi_ranged_weapon = Equip_Change_Single_Item(rs!fi_ranged_weapon, l_temp(i), nl_changes, nl_keeps, Cvt_Text_List("ranged weapon", "Fernkampfwaffe"))
+          Case 4  ' fi_mount
+            rs!fi_mount = Equip_Change_Single_Item(rs!fi_mount, l_temp(i), nl_changes, nl_keeps, Cvt_Text_List("mount", "Reittier"))
+        End Select
+      Else
+        Simulation_Warning "Item #" & l_temp(i) & " does not exist", "msim_character_actions: Equip", , , err.Number
+      End If
+    Next
+  rs.Update
+  rs.Close
+
+  Dim v_body_zone As Variant
+
+  ' then do the other items
+  Sim_DB.Execute "DELETE * FROM trel_equipment_x_item_worn WHERE fi_equipment=" & l_equipment
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_equipment_x_item_worn WHERE fi_equipment=" & l_equipment, dbOpenDynaset, dbSeeChanges)
+    For i = 5 To UBound(l_items)
+      ' check if item exists
+      v_body_zone = QDLookup("fi_body_zone", "tkey_item", "id_item=" & l_items(i))
+      If Not IsNull(v_body_zone) Then
+        ' add to list
+        If Not rs.EOF Then rs.FindFirst "fi_item =" & l_items(i)
+        If rs.EOF Or rs.NoMatch Then
+          rs.AddNew
+          rs!fi_item = l_items(i)
+          rs!fi_body_zone = CLng(v_body_zone)
+          rs!dl_amount = 1
+          rs!fi_equipment = l_equipment
+        Else
+          rs.Edit
+          rs!dl_amount = rs!dl_amount + 1
+        End If
+        rs.Update
+        rs.Requery
+      Else
+        Simulation_Warning "Item #" & l_items(i) & " does not exist", "msim_character_actions: Equip", , , err.Number
+      End If
+Do_Next:
+    Next
+  rs.Close
+
+    If nl_changes.non_empty Or nl_keeps.non_empty Then
+      If Not nl_changes.non_empty Then
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_EQUIP_KEEL_ALL_ITEMS)), _
+                           Array(i_sex, Name_List_Output(nl_keeps, gcs_ENGLISH)), Array(i_sex, Name_List_Output(nl_keeps, gcs_GERMAN)))
+      ElseIf Not nl_keeps.non_empty Then
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_EQUIP_CHANGE_TO_THIS_ITEMS)), _
+                           Array(i_sex, Name_List_Output(nl_changes, gcs_ENGLISH)), Array(i_sex, Name_List_Output(nl_changes, gcs_GERMAN)))
+      Else
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_EQUIP_CHANGE_TO_THIS_AND_KEEP_OTHERS_ITEMS)), _
+                           Array(i_sex, Name_List_Output(nl_changes, gcs_ENGLISH), Name_List_Output(nl_keeps, gcs_ENGLISH)), Array(i_sex, Name_List_Output(nl_changes, gcs_GERMAN), Name_List_Output(nl_keeps, gcs_GERMAN)))
+      End If
+    End If
+
+Dont_Overwrite_Values_Just_Switch:
+  Dim d_seconds As Double
+  
+  d_seconds = d_days * gcn_SECONDS_PER_WORK_DAY
+  If Not Switch_Equipment(l_character, l_equipment, d_seconds, , , , True) Then
+    Equip = gci_EXE_FINISHED_UNSUCCESSFUL
+  Else
+    Equip = gci_EXE_FINISHED_SUCCESSFUL
+  End If
+  d_days = d_seconds / gcn_SECONDS_PER_WORK_DAY
+
+Equip_Exit:
+  Exit Function
+
+Equip_Err:
+  Simulation_Warning Error, "msim_character_actions: Equip", , , err.Number
+  Resume Equip_Exit
+End Function
+'*****************************************************************************
+' name: <Equip_Change_Single_Item>
+'
+' in: <l_former_value>
+'     <l_new_value>
+'     <nl_changes>      add text here
+'
+' purpose: used to create a nice text about the change of this item
+'
+' history:  12.11.2000 Alexis - created
+'
+'*****************************************************************************
+Private Function Equip_Change_Single_Item(ByRef l_former_value As Long, ByRef l_new_value As Long, ByRef nl_changes As Name_List, ByRef nl_keeps As Name_List, txt_descr As Text_List) As Long
+On Local Error GoTo Equip_Change_Single_Item_Err
+
+  Dim txt As Text_List
+  Dim txt_item As Text_List
+
+  Equip_Change_Single_Item = l_new_value
+
+  If (l_new_value = l_former_value) And (l_new_value = 0) Then Exit Function
+  
+  If l_new_value > 0 Then
+    txt_item = Name_of_Item_with_Article(l_new_value, gci_CASE_ACCUSATIVE, False)
+  Else
+    txt_item = Cvt_Text_List("nothing", "nichts")
+  End If
+    
+  txt.text = txt_item.text & " as " & txt_descr.text
+  txt.text_german = txt_item.text_german & " als " & txt_descr.text_german
+  
+  If l_former_value = l_new_value Then
+    Add_Name_To_List nl_keeps, txt
+  Else
+    Add_Name_To_List nl_changes, txt
+  End If
+  
+Equip_Change_Single_Item_Exit:
+  Exit Function
+
+Equip_Change_Single_Item_Err:
+  Simulation_Warning Error, "msim_character_actions: Equip_Change_Single_Item", , , err.Number
+  Resume Equip_Change_Single_Item_Exit
+End Function
+
+'*****************************************************************************
+' name: <Craft_Item>
+'
+' in: <l_report_id>     the report's id
+'     <gob_crafter>     the crafting game object, may be a character or a group
+'     <d_amount_wanted> the amount of items to create (if =-1 then create as many
+'     <l_item>          the item to create
+'                       as possible in the given time)
+'     <d_days>          how many days to spend crafting (RETURNS the number of days left)
+'
+' the following are optional:
+'     <i_variation_wanted> the player may target a specific production variation here
+'
+' out: a Integer value, order execution status
+'
+' purpose: create items using labor and the appropriate materials
+'
+' history: 13.07.2003 Channing  - created
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, groups
+' target(s):             item
+' execution space:       outside spirit space
+' execution location:    -
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/ -
+' while enslaved:        - / -
+' while inhospitalized:  NO/ -
+' while imprisoned:      NO/ -
+' need material body:    YES
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              legal
+' danger:                no danger
+' material gain:         some (depending upon item created)
+' fame gain:             none
+' skill(s) used:         depending upone item
+'
+' description:           create an item by crafting it
+'
+'*********************************************************************
+Public Function Craft_Item(l_report_id As Long, gob_crafter As Game_Object, d_amount_wanted As Double, l_item As Long, ByRef d_days As Double, Optional i_variation_wanted As Integer = 0)
+
+Dim rs_item_production As DAO.Recordset
+Dim pol_possessions As Possession_List
+Dim txt_crafter_name As Text_List
+Dim txt_crafter_pronoun As Text_List
+Dim txt_item_name As Text_List
+Dim txt_item_amount As Text_List
+Dim txt_failure As Text_List
+Dim txt_date As Text_List
+Dim txt As Text_List
+Dim d_amount As Double
+Dim d_amount_from_variation_chosen As Double
+Dim d_skill_level As Double
+Dim d_amount_by_manpower As Double
+Dim d_days_used As Double
+Dim i_variation_chosen As Integer
+Dim i_skill_check_successes As Integer
+Dim i_skill_check_successes_from_variation_chosen As Integer
+Dim i_failure_reason As Integer
+Dim i_gender As Integer
+Dim b_conditions_met As Boolean
+Dim b_item_divisible As Boolean
+
+  ' check on correct given parameters
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_crafter, Cvt_Gobject(gci_ITEM, l_item), Empty_Game_Object, d_days, _
+                                   Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                  Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP), Array(gci_ITEM), , False, , cd_CRAFT_ITEM_MINIMUM_ABLENESS) Then
+    Craft_Item = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  'initialize
+  pol_possessions = Get_Possession_List(gob_crafter)
+  i_variation_chosen = 0
+  d_amount_from_variation_chosen = 0
+  i_skill_check_successes_from_variation_chosen = 0
+  
+  'prepare report text generation
+  If gob_crafter.type = gci_GROUP Then
+    txt_crafter_name = Group_Name(gob_crafter.id)
+    txt_crafter_name = Cvt_Text_List("the " & txt_crafter_name.text, "die " & txt_crafter_name.text_german)
+    txt_crafter_name = Concat_Texts(txt_crafter_name, Report_ID_Format_TXT(gob_crafter.id, , True), " ")
+    i_gender = gci_GENDER_FEMALE
+  Else
+    txt_crafter_name = Report_GOB_Name_TXT(gob_crafter)
+    i_gender = Gender_Of(gob_crafter.id)
+  End If
+  txt_crafter_pronoun.text = Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)
+  txt_crafter_pronoun.text_german = Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)
+  txt_item_name = Report_GOB_Name_TXT(Cvt_Gobject(gci_ITEM, l_item), , , , (d_amount_wanted <> 1))
+  b_item_divisible = CBool(QDLookup("db_divisible", "tkey_item", "id_item=" & l_item, False))
+  txt_item_amount = Amount_Text(d_amount_wanted, b_item_divisible)
+  txt_date = Datenumber_to_Fancystring_TXT(Current_Date() - d_days)
+  Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_CRAFT_ITEM_INTRO), txt_date, txt_crafter_name, txt_item_amount, txt_item_name) 'introductory sentence
+  
+  'get all the production variations
+  Set rs_item_production = Sim_DB.OpenRecordset("SELECT * FROM tkey_item_production WHERE fi_item=" & l_item & IIf(i_variation_wanted > 0, " AND id_variation=" & i_variation_wanted, "") & " ORDER BY id_variation", dbOpenSnapshot)
+  If rs_item_production.EOF Then
+    txt_failure = Get_Text(cl_TEXT_CRAFT_ITEM_CANNOT_CRAFT)
+    Add_Text_to_Report l_report_id, txt_failure
+    Craft_Item = gci_EXE_USER_ERROR
+    rs_item_production.Close
+    Exit Function
+  Else
+    rs_item_production.MoveLast 'so that the RecordCount property is properly set
+    rs_item_production.MoveFirst
+    Do
+      'check if advancement restriction met
+      If rs_item_production!fi_advancement_restriction > 0 Then
+        If Has_Advancement(gob_crafter, rs_item_production!fi_advancement_restriction) Then
+          b_conditions_met = True
+        Else
+          i_failure_reason = ci_CRAFT_ITEM_FAILURE_ADVANCEMENT_MISSING 'crafter does not have proper advancement
+          b_conditions_met = False
+        End If
+      Else
+        b_conditions_met = True
+      End If
+    
+      If b_conditions_met Then
+        'check if enough days available
+        If rs_item_production!dn_minimum_days > 0 Then
+          If d_days >= rs_item_production!dn_minimum_days Then
+            b_conditions_met = True
+          Else
+            i_failure_reason = ci_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_MIN 'more time needed to complete
+            b_conditions_met = False
+          End If
+        End If
+        
+        If b_conditions_met Then
+          'check if skill restriction met
+          i_skill_check_successes = 1 'default
+          If rs_item_production!fi_skill_restriction > 0 And rs_item_production!dn_skill_level_restriction > 0 Then
+            d_skill_level = Eff_Skill_Level_GOB(gob_crafter, rs_item_production!fi_skill_restriction)
+            '# TO DO: when having "slave-items" need reduce skill-level accordingly, expand Eff_Skill_Level_GOB() accordingly
+            If d_skill_level > 0 Then
+              If d_skill_level < rs_item_production!dn_skill_level_restriction - cn_CRAFT_ITEM_SKILL_DIFF_ATTEMPT_THRESHOLD Then
+                i_skill_check_successes = -1 'don't even try if below certain level to avoid risk of losing materials
+              Else
+                i_skill_check_successes = Multiple_Successes(Unopposed_Skill_Test(d_skill_level, rs_item_production!dn_skill_level_restriction), 4)
+              End If
+              If i_skill_check_successes < 1 Then
+                i_failure_reason = ci_CRAFT_ITEM_FAILURE_SKILL_CHECK_FAILED 'skill check failed
+                b_conditions_met = False
+                If i_variation_chosen = 0 Then
+                  i_variation_chosen = rs_item_production!id_variation
+                  d_amount_from_variation_chosen = Amount_Produceable(pol_possessions, l_item, i_variation_chosen)
+                  i_skill_check_successes_from_variation_chosen = i_skill_check_successes
+                End If
+              End If
+            Else
+              i_failure_reason = ci_CRAFT_ITEM_FAILURE_SKILL_MISSING 'need proper skill
+              b_conditions_met = False
+            End If
+          End If
+          
+          If b_conditions_met Then
+            'check out the materials the crafter has and skip production variations accordingly
+            If i_variation_chosen = 0 Then
+              d_amount_from_variation_chosen = Amount_Produceable(pol_possessions, l_item, i_variation_chosen)
+              If d_amount_from_variation_chosen > 0 Then
+                i_variation_chosen = rs_item_production!id_variation
+                i_skill_check_successes_from_variation_chosen = i_skill_check_successes
+              Else
+                i_failure_reason = ci_CRAFT_ITEM_FAILURE_MATERIALS_MISSING 'not enough materials
+                b_conditions_met = False
+              End If
+            Else
+              d_amount = Amount_Produceable(pol_possessions, l_item, rs_item_production!id_variation)
+              If (d_amount > 0 And d_amount > d_amount_from_variation_chosen * i_skill_check_successes) Or (d_amount = gcd_INFINITE And i_skill_check_successes >= 1) Then 'use successes as factor to amount that can be produced (this will possibly result in negative values)
+                i_variation_chosen = rs_item_production!id_variation
+                d_amount_from_variation_chosen = d_amount
+                i_skill_check_successes_from_variation_chosen = i_skill_check_successes
+              ElseIf d_amount <= 0 Then
+                i_failure_reason = ci_CRAFT_ITEM_FAILURE_MATERIALS_MISSING 'not enough materials
+                b_conditions_met = False
+              End If
+            End If
+          End If
+        End If
+      End If
+      If Not b_conditions_met And i_failure_reason > 0 Then
+        If rs_item_production.RecordCount > 1 Then
+          txt_failure = Concat_Texts(txt_failure, Cvt_Text_List(vbCrLf, vbCrLf))
+        End If
+        
+        'give out message if materials, days, skills or advancements are lacking
+        Craft_Item_Add_Failure_Text i_failure_reason, rs_item_production, txt_failure
+  
+        'describe exactly what is needed
+        txt = txt_item_name
+        If rs_item_production.RecordCount > 1 Then
+          txt.text = txt.text & " (variation #" & rs_item_production!id_variation & ")"
+          txt.text_german = txt.text_german & " (Variante Nr. " & rs_item_production!id_variation & ")"
+        End If
+        txt_failure = Concat_Texts(txt_failure, Fill_Template_TXT_7(Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE_LIST_CONDITIONS), txt, _
+          Name_Of_Replace(Cvt_Gobject(gci_ADVANCEMENT, rs_item_production!fi_advancement_restriction), Cvt_Text_List("none", "keins")), _
+          Name_Of_Replace(Cvt_Gobject(gci_SKILL, rs_item_production!fi_skill_restriction), Cvt_Text_List("none", "keins")), _
+          Cvt_Number_to_Text_List(rs_item_production!dn_skill_level_restriction, "-", "-"), _
+          Cvt_Number_to_Text_List(rs_item_production!dn_workdays), _
+          Cvt_Number_to_Text_List(rs_item_production!dn_minimum_days, "-", "-"), _
+          Materials_Needed_Text_List(l_item, rs_item_production!id_variation)), , vbCrLf)
+        i_failure_reason = 0
+      End If
+      rs_item_production.MoveNext
+    Loop Until rs_item_production.EOF
+  End If
+  
+  If i_variation_chosen > 0 Then
+    'find the chosen record
+    rs_item_production.MoveFirst
+    Do While rs_item_production!id_variation <> i_variation_chosen
+      rs_item_production.MoveNext
+    Loop
+    
+    'amount is minimum of what is available by materials, days, and targeted amount
+    If i_skill_check_successes_from_variation_chosen >= 1 Then
+      d_amount_by_manpower = Save_Division(Personal_Productivity(gob_crafter) * i_skill_check_successes_from_variation_chosen, rs_item_production!dn_workdays, d_amount_from_variation_chosen)
+      If d_amount_wanted <= 0 Then
+        d_amount = Minimum(d_amount_from_variation_chosen, d_days * d_amount_by_manpower)
+      Else
+        d_amount = Minimum(d_amount_wanted, d_amount_from_variation_chosen, d_days * d_amount_by_manpower)
+      End If
+      If d_amount < cn_CRAFT_ITEM_MIN_NON_DIVISIBLE_AMT And Not b_item_divisible Then
+        d_amount = 0
+        i_failure_reason = ci_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_FOR_1
+        Craft_Item_Add_Failure_Text i_failure_reason, rs_item_production, txt_failure
+        i_skill_check_successes_from_variation_chosen = -1 'do not remove materials
+      ElseIf Not b_item_divisible Then
+        d_amount = Random_Round(d_amount, Rnd)
+        If d_amount = 0 Then
+          i_failure_reason = ci_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_FOR_1
+          txt_failure = Concat_Texts(txt_failure, Fill_Template_TXT_1(Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_FOR_1), Fancy_Time_String(rs_item_production!dn_workdays, gci_CASE_ACCUSATIVE)), , vbCrLf)
+          i_skill_check_successes_from_variation_chosen = -2 'remove materials
+        End If
+      End If
+      'reduce d_days
+      If d_amount < d_days * d_amount_by_manpower Then
+        d_days_used = d_days
+        d_days = d_amount / (d_days * d_amount_by_manpower)
+        d_days_used = d_days_used - d_days
+      Else
+        d_days_used = d_days
+        d_days = 0
+      End If
+    Else
+      d_days_used = d_days
+      d_amount = 0
+      d_days = 0
+    End If
+    
+    'full success if all wanted was produced (or anything was produced with amount set to "maximumly")
+    If d_amount >= d_amount_wanted Or (d_amount > 0 And d_amount_wanted = gcd_INFINITE) Then
+      'reduce materials and add good to possession of crafter
+      Remove_Materials gob_crafter, l_item, i_variation_chosen, d_amount
+      Give_Item_To gob_crafter, l_item, d_amount
+      If gob_crafter.type = gci_GROUP Then
+        txt = Cvt_Text_List(2, 2) 'use plural
+      Else
+        txt = Cvt_Text_List(1, 1) 'use singular
+      End If
+      Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_CRAFT_ITEM_FULL_SUCCESS), txt_crafter_pronoun, txt_item_amount, txt_item_name, txt), True
+      Craft_Item = gci_EXE_FINISHED_SUCCESSFUL
+    
+    'half success if less than wanted amount was produced (but still >0)
+    ElseIf d_amount > 0 And d_amount < d_amount_wanted Then
+      'reduce materials and add good to possession of crafter
+      Remove_Materials gob_crafter, l_item, i_variation_chosen, d_amount
+      Give_Item_To gob_crafter, l_item, d_amount
+      If d_amount = d_amount_from_variation_chosen Then
+        txt = Cvt_Text_List(2, 2) 'materials were limiting factor
+      Else
+        txt = Cvt_Text_List(1, 1) 'time was limiting factor
+      End If
+      txt_item_name = Report_GOB_Name_TXT(Cvt_Gobject(gci_ITEM, l_item), , , , (d_amount <> 1))
+      txt_item_amount = Amount_Text(d_amount, b_item_divisible)
+      Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_CRAFT_ITEM_HALF_SUCCESS), txt_crafter_name, txt_item_amount, txt_item_name, txt), True
+      Craft_Item = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    
+    Else
+      ' a critical failure destroys the materials without producing the items, a normal failure just fails
+      Add_Text_to_Report l_report_id, txt_failure, True
+      If i_skill_check_successes_from_variation_chosen <= -2 Then
+        Remove_Materials gob_crafter, l_item, i_variation_chosen, d_amount
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_CRAFT_ITEM_CRITICAL_FAILURE)
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_TXT_1(Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE), txt_crafter_name)
+      End If
+      'give skill check failure as reason why failed
+      Craft_Item = gci_EXE_FINISHED_UNSUCCESSFUL
+      
+    End If
+  Else 'no variation was chosen
+    'give reason why failed and list all conditions
+    If Not Is_Empty_Text_List(txt_failure) Then Add_Text_to_Report l_report_id, txt_failure, True
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_1(Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE), txt_crafter_name)
+    Craft_Item = gci_EXE_USER_ERROR
+  End If
+
+  If i_skill_check_successes_from_variation_chosen <> 0 Then
+    'give experience for skill checks
+    If Not (rs_item_production.EOF Or rs_item_production.BOF) Then
+      If rs_item_production!fi_skill_restriction > 0 And rs_item_production!dn_skill_level_restriction > 0 And d_days_used > 0 Then
+        If gob_crafter.type = gci_CHARACTER Then
+          Get_Skill_Experience_by_Doing gob_crafter.id, rs_item_production!dn_skill_level_restriction, rs_item_production!fi_skill_restriction, _
+            IIf(i_skill_check_successes_from_variation_chosen < 0, Abs(i_skill_check_successes_from_variation_chosen) + 1, 1), , , d_days_used
+        Else
+          Get_Skill_Experience_by_Doing_Group gob_crafter.id, rs_item_production!dn_skill_level_restriction, rs_item_production!fi_skill_restriction, _
+            IIf(i_skill_check_successes_from_variation_chosen < 0, Abs(i_skill_check_successes_from_variation_chosen) + 1, 1), , , d_days_used
+        End If
+      End If
+    End If
+  End If
+  Set rs_item_production = Nothing
+  
+End Function
+
+Private Sub Craft_Item_Add_Failure_Text(i_failure_reason As Integer, rs_item_production As DAO.Recordset, ByRef txt_failure As Text_List)
+
+  Select Case i_failure_reason
+  Case ci_CRAFT_ITEM_FAILURE_ADVANCEMENT_MISSING
+    txt_failure = Concat_Texts(txt_failure, Fill_Template_TXT_1(Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE_ADVANCEMENT_MISSING), Name_Of(Cvt_Gobject(gci_ADVANCEMENT, rs_item_production!fi_advancement_restriction))), , vbCrLf)
+  Case ci_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_MIN
+    txt_failure = Concat_Texts(txt_failure, Fill_Template_TXT_1(Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_MIN), Fancy_Time_String(rs_item_production!dn_minimum_days, gci_CASE_ACCUSATIVE)), , vbCrLf)
+  Case ci_CRAFT_ITEM_FAILURE_SKILL_CHECK_FAILED
+    txt_failure = Concat_Texts(txt_failure, Fill_Template_TXT_1(Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE_SKILL_CHECK_FAILED), Name_Of(Cvt_Gobject(gci_SKILL, rs_item_production!fi_skill_restriction))), , vbCrLf)
+  Case ci_CRAFT_ITEM_FAILURE_SKILL_MISSING
+    txt_failure = Concat_Texts(txt_failure, Fill_Template_TXT_1(Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE_SKILL_MISSING), Name_Of(Cvt_Gobject(gci_SKILL, rs_item_production!fi_skill_restriction))), , vbCrLf)
+  Case ci_CRAFT_ITEM_FAILURE_MATERIALS_MISSING
+    txt_failure = Concat_Texts(txt_failure, Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE_MATERIALS_MISSING), , vbCrLf)
+  Case ci_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_FOR_1
+    txt_failure = Concat_Texts(txt_failure, Fill_Template_TXT_1(Get_Text(cl_TEXT_CRAFT_ITEM_FAILURE_NOT_ENOUGH_TIME_FOR_1), Fancy_Time_String(rs_item_production!dn_workdays, gci_CASE_ACCUSATIVE)), , vbCrLf)
+  End Select
+
+End Sub
+
+Private Function Name_Of_Replace(gob As Game_Object, txt_empty_gob_replacement As Text_List) As Text_List
+
+  If Not Is_Proper_Game_Object(gob, False) Then
+    Name_Of_Replace = txt_empty_gob_replacement
+  Else
+    Name_Of_Replace = Name_Of(gob)
+  End If
+  
+End Function
+
+Private Function Amount_Text(ByVal d_amount As Double, b_item_divisible As Boolean) As Text_List
+  
+  d_amount = Report_Round(d_amount, cd_CRAFT_ITEM_AMOUNT_DIGITS)
+  If b_item_divisible Then
+    If d_amount = 1 Then
+      Amount_Text = Cvt_Text_List(d_amount & " unit of", d_amount & " Einheit")
+    Else
+      Amount_Text = Cvt_Text_List(d_amount & " units of", d_amount & " Einheiten")
+    End If
+  Else
+    Amount_Text = Cvt_Text_List(d_amount, d_amount)
+  End If
+
+End Function
+
+Private Function Amount_Produceable(pol_available As Possession_List, l_item As Long, i_variation As Integer) As Double
+
+Dim rs As DAO.Recordset
+
+  Amount_Produceable = gcd_INFINITE  'set to "infinite" as default
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_material_to_make_item WHERE fi_item=" & l_item & " AND fi_variation=" & i_variation)
+  Do While Not rs.EOF
+    If Amount_Produceable = gcd_INFINITE Then
+      If rs!dn_amount > 0 Then
+        Amount_Produceable = Item_Amount_In_POL(rs!fi_material, pol_available) / Report_Round(rs!dn_amount, gci_SNG_EXACT) 'using Report_Round to avoid numerical error when converting from single to double
+      Else
+        Simulation_Warning "Illegal amount of " & rs!dn_amount & " to produce item #" & l_item & " in variation #" & i_variation & " in table [trel_material_to_make_item]", "msim_character_actions: Amount_Produceable"
+        Exit Function
+      End If
+    Else
+      Amount_Produceable = Minimum(Amount_Produceable, Item_Amount_In_POL(rs!fi_material, pol_available) / rs!dn_amount)
+    End If
+    If Amount_Produceable = 0 Then Exit Do
+    rs.MoveNext
+  Loop
+  Set rs = Nothing
+  
+End Function
+
+Private Sub Remove_Materials(gob As Game_Object, l_item As Long, i_variation As Integer, d_amount_produced As Double)
+
+Dim rs As DAO.Recordset
+Dim d_amount As Double
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_material_to_make_item WHERE fi_item=" & l_item & " AND fi_variation=" & i_variation)
+  Do While Not rs.EOF
+    d_amount = d_amount_produced * rs!dn_amount
+    If Not CBool(QDLookup("db_divisible", "tkey_item", "id_item=" & rs!fi_material, False)) Then
+      d_amount = Random_Round(d_amount, Rnd)
+    End If
+    Get_Item_From gob, rs!fi_material, d_amount
+    rs.MoveNext
+  Loop
+  Set rs = Nothing
+
+End Sub
+
+Private Function Materials_Needed_Text_List(l_item As Long, i_variation As Integer) As Text_List
+
+Dim rs As DAO.Recordset
+Dim b_first_entry_done As Boolean
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_material_to_make_item WHERE fi_item=" & l_item & " AND fi_variation=" & i_variation)
+  If rs.EOF Then
+    Materials_Needed_Text_List = Cvt_Text_List("-", "-")
+  Else
+    Do While Not rs.EOF
+      If b_first_entry_done Then
+        Materials_Needed_Text_List = Concat_Texts(Materials_Needed_Text_List, Cvt_Text_List(", ", ", "))
+      Else
+        b_first_entry_done = True
+      End If
+      Materials_Needed_Text_List = Concat_Texts(Materials_Needed_Text_List, Cvt_Text_List(rs!dn_amount, rs!dn_amount))
+      Materials_Needed_Text_List = Concat_Texts(Materials_Needed_Text_List, Name_Of(Cvt_Gobject(gci_ITEM, rs!fi_material)), , " ")
+      rs.MoveNext
+    Loop
+    Set rs = Nothing
+  End If
+  
+End Function
+
+Public Function Personal_Productivity(gob As Game_Object) As Double
+'gives a factor (i.e. around 1) showing the relative economic
+'productivity of a game object (1 is average economic productivity, i.e. laborers)
+
+Dim rs As DAO.Recordset
+Dim gol As Game_Object_List
+Dim pol As Possession_List
+Dim l As Long
+Dim i_profession_category As Integer
+
+  Personal_Productivity = 0 'default value
+  
+  Select Case gob.type
+  Case gci_CHARACTER
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character=" & gob.id, dbOpenSnapshot)
+    If Not rs.EOF Then
+      Personal_Productivity = Personal_Productivity(Cvt_Gobject(gci_RACE, rs!fi_race))
+      'determine profession category and look up dn_productivity in tfix_profession_category
+      ' and dn_productivity_factor in trel_people_x_profession_category
+      i_profession_category = QDLookup("fi_profession_category", "tfix_character_class", "id_character_class=" & rs!fi_character_class, 0)
+      If i_profession_category > 0 Then
+        Personal_Productivity = Personal_Productivity * QDLookup("dn_productivity", "tfix_profession_category", "id_profession_category=" & i_profession_category, 1)
+        Personal_Productivity = Personal_Productivity * QDLookup("dn_productivity_factor", "trel_people_x_profession_category", "fi_profession_category=" & i_profession_category & " AND fi_people=" & rs!fi_people, 1)
+      Else
+        Simulation_Warning "Character class #" & rs!fi_character_class & " does not have a proper profession category", "msim_character_actions: Personal_Productivity"
+      End If
+      rs.Close
+      'multiply with current-ableness
+      Personal_Productivity = Personal_Productivity * Current_Ableness(gob.id)
+      
+    End If
+    Set rs = Nothing
+    pol = Get_Possession_List(gob)
+    If pol.non_empty Then
+      For l = LBound(pol.slot) To UBound(pol.slot)
+        Personal_Productivity = Personal_Productivity + Personal_Productivity(Cvt_Gobject(gci_ITEM, pol.slot(l).item)) * pol.slot(l).amount * pol.slot(l).condition
+      Next
+    End If
+    
+  Case gci_GROUP
+    gol = Cvt_GObject_to_Person_List(gob)
+    If gol.non_empty Then
+      For l = LBound(gol.member) To UBound(gol.member)
+        Personal_Productivity = Personal_Productivity + Personal_Productivity(gol.member(l))
+      Next
+    End If
+    pol = Get_Possession_List(gob)
+    If pol.non_empty Then
+      For l = LBound(pol.slot) To UBound(pol.slot)
+        Personal_Productivity = Personal_Productivity + Personal_Productivity(Cvt_Gobject(gci_ITEM, pol.slot(l).item)) * pol.slot(l).amount * pol.slot(l).condition
+      Next
+    End If
+    
+  Case gci_SOLDIER_UNIT
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.fi_soldier_type, " & _
+      "tkey_soldier_unit.fi_origin_people, tkey_soldier_type.fi_race FROM " & _
+      "tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type " & _
+      "= tkey_soldier_unit.fi_soldier_type WHERE ((tkey_soldier_unit.id_soldier_unit)=" & gob.id & ");", dbOpenSnapshot)
+    If Not rs.EOF Then
+      Personal_Productivity = Personal_Productivity(Cvt_Gobject(gci_RACE, rs!fi_race))
+      'determine profession category and look up dn_productivity in tfix_profession_category
+      ' and dn_productivity_factor in trel_people_x_profession_category
+      'multiply with current-ableness
+      i_profession_category = Soldier_Type_Profession_Category(rs!fi_soldier_type)
+      If i_profession_category > 0 Then
+        Personal_Productivity = Personal_Productivity * QDLookup("dn_productivity", "tfix_profession_category", "id_profession_category=" & i_profession_category, 1)
+        Personal_Productivity = Personal_Productivity * QDLookup("dn_productivity_factor", "trel_people_x_profession_category", "fi_profession_category=" & i_profession_category & " AND fi_people=" & Nz(rs!fi_origin_people, 0), 1)
+      End If
+      rs.Close
+      'multiply with current-ableness
+      Personal_Productivity = Personal_Productivity * Soldier_Unit_Ableness(gob.id)
+    End If
+    Set rs = Nothing
+    
+  Case gci_ITEM
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item=" & gob.id, dbOpenSnapshot)
+    If Not rs.EOF Then
+      If rs!fi_enslaved_being_race > 0 Then
+        Personal_Productivity = Personal_Productivity(Cvt_Gobject(gci_RACE, rs!fi_enslaved_being_race))
+      End If
+    End If
+    Set rs = Nothing
+    
+  Case gci_RACE
+    Personal_Productivity = QDLookup("dn_manpower_factor", "tkey_race", "dn_intelligence>=" & Str(cn_PERSONAL_PRODUCTIVITY_RACE_MIN_INTELLGENCE) & " AND dn_agility>=" & Str(cn_PERSONAL_PRODUCTIVITY_RACE_MIN_AGILITY) & " AND id_race=" & gob.id, 0)
+    
+  End Select
+  
+End Function
+
+Public Function Construct_Building() As Integer
+
+'# TO DO:
+'use duty: gci_DUTY_TYPE_CONSTRUCT for workers (OR: make continuous multi-day order?)
+'create building with about 1% condition
+'consturction materials must be in possession of constructing group/character
+
+End Function
+
+'*****************************************************************************
+' name: <Knows_How_To_Move_To_Target>
+'
+' in: <l_report_id> for storing any error messages to the player
+'     <gob_moving>  a character or group wishing to travel to the target
+'     <gob_target>  an area or any kind of game object that has a distince location
+'
+' out: a Boolean value, True if moving game object know the coordinates of the target
+'      (or the target is already an area on the same map), False if not
+'
+' purpose: used for the move_to-command to determine if a character or group
+'          knows how to move into the vicinity of a target (i.e. its coordinates);
+'          this is *NOT* a replacement for the Find-command
+'          for groups count the leader and any guides when determining origin & knowledge
+'
+' history:  03.08.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Knows_How_To_Move_To_Target(l_report_id As Long, gob_moving As Game_Object, gob_target As Game_Object) As Boolean
+On Local Error GoTo Knows_How_To_Move_To_Target_Err
+
+Dim rs As DAO.Recordset
+Dim gob_moving_coords As Game_Object
+Dim gob_moving_physical_location As Game_Object
+Dim gob_target_region As Game_Object
+Dim gob_target_coords As Game_Object
+Dim gol_moving_leaders As Game_Object_List
+Dim d_distance_allowed As Double
+Dim n_target_hiddeness As Single
+Dim b_is_present As Boolean
+Dim l As Long
+
+  'preparation
+  Knows_How_To_Move_To_Target = False 'default value
+  gob_moving_coords = Coords_Of(gob_moving)
+  gob_target_coords = Coords_Of(gob_target)
+  
+  'check cases
+  If Value_In_Set(gob_target.type, gci_AREA, gci_BUILDING, gci_CHARACTER, gci_DUNGEON, gci_ESTATE, gci_GROUP, gci_HABITATION, gci_SOLDIER_UNIT, gci_URBAN_POP_GROUP, gci_RURAL_POP_GROUP) Then
+    If Is_Proper_Game_Object(gob_moving_coords, False) And Is_Proper_Game_Object(gob_target_coords, False) And gob_moving_coords.id = gob_target_coords.id Then 'coordinates are proper and belong to the same map
+      'case: target is an area on the same map
+      If gob_target.type = gci_AREA Then
+        If gob_target.id = gob_moving_coords.id Then
+          Knows_How_To_Move_To_Target = True
+        Else
+          Add_Text_to_Report l_report_id, Fill_Template_TXT_2(Get_Text(cl_TEXT_KNOWS_MOVE_TARGET_NOT_ON_SAME_MAP), Report_GOB_Name_TXT(gob_moving), Report_GOB_Name_TXT(Cvt_Gobject(gci_MAP, gob_target.id), True))
+          Knows_How_To_Move_To_Target = False
+        End If
+        Exit Function
+      End If
+      If gob_moving.type = gci_GROUP Then
+        gol_moving_leaders = Cvt_GObject_List(Owner_Of(gob_moving))
+        gol_moving_leaders = Combine_GObject_List(gol_moving_leaders, Cvt_GObject_List_to_Person_List(Doing_Duty_For(gob_moving, gci_DUTY_TYPE_GUIDE)))
+      Else
+        gol_moving_leaders = Cvt_GObject_List(gob_moving)
+      End If
+      n_target_hiddeness = Hiddeness_Of(gob_target) 'for speeding up execution
+      gob_target_region = Region_Of(gob_target)
+      If gob_moving.type = gci_GROUP Then 'for speeding up execution
+        gob_moving_physical_location = Physical_Location_Of(gob_moving)
+      End If
+      For l = LBound(gol_moving_leaders.member) To UBound(gol_moving_leaders.member)
+        If gob_moving.type = gci_GROUP Then
+          b_is_present = Is_Same_GObject(Physical_Location_Of(gol_moving_leaders.member(l)), gob_moving_physical_location)
+        Else
+          b_is_present = True
+        End If
+        If b_is_present Then
+          'case: is of same game position
+          If Belongs_to_Same_Game_Position(gol_moving_leaders.member(l), gob_target) Then
+            Knows_How_To_Move_To_Target = True
+            Exit Function
+          End If
+          'case: or both belong to same informational alliance
+          If Belongs_to_Same_Alliance_GOB(gol_moving_leaders.member(l), gob_target, gcl_ALLIANCE_TYPE_INFORMATION) Then
+            Knows_How_To_Move_To_Target = True
+            Exit Function
+          End If
+          'case: target has only minor hiddeness and belongs to origin region of moving game object
+          If n_target_hiddeness <= cn_KNOWS_MOVE_TARGET_MAX_HIDDENESS_ORIGIN_KNOWLEDGE Then
+            If Is_Same_GObject(Origin_Of(gol_moving_leaders.member(l)), gob_target_region) Then
+              Knows_How_To_Move_To_Target = True
+              Exit Function
+            End If
+          End If
+          'case: moving game object has "hidden place knowledge" of target
+          If gol_moving_leaders.member(l).type = gci_CHARACTER And Value_In_Set(gob_target.type, gci_BUILDING, gci_DUNGEON, gci_HABITATION) Then
+            Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_knows_hidden_place WHERE (fi_" & Gobject_Type_Name(gob_target.type, , , True) & "=" & gob_target.id & ") AND (db_also_knows_coordinates<>False)", dbOpenSnapshot)
+            If Not rs.EOF Then
+              Knows_How_To_Move_To_Target = True
+              rs.Close
+              Set rs = Nothing
+              Exit Function
+            End If
+            rs.Close
+            Set rs = Nothing
+          End If
+        End If
+      Next
+      'case: target has no hiddeness and is no more than ~400km (~1000km for fleets and flyers) squares away (ca. 10% random-variation) (double that for habitations)
+      If n_target_hiddeness <= 0 Then
+        If Is_Fleet(gob_moving) Then
+          d_distance_allowed = cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_FLEET
+        ElseIf Can_All_Fly(Cvt_GObject_to_Person_List(gob_moving)) Then
+          d_distance_allowed = cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_FLYERS
+        Else
+          d_distance_allowed = cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_LAND
+        End If
+        If gob_target.type = gci_HABITATION Then
+          d_distance_allowed = d_distance_allowed * cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_HABITATION_FACTOR
+        End If
+        d_distance_allowed = d_distance_allowed * Random_Variation(cn_KNOWS_MOVE_TARGET_MAX_DISTANCE_RND_VAR, Rnd)
+        If Dist(gob_moving_coords.id2, gob_moving_coords.id3, gob_target_coords.id2, gob_target_coords.id3) * Area_Side_Length(gob_target_coords) <= d_distance_allowed Then
+          Knows_How_To_Move_To_Target = True
+          Exit Function
+        End If
+      End If
+    End If
+  End If
+  'does not know how to move
+  Knows_How_To_Move_To_Target = False
+  If gob_moving.type = gci_GROUP Then
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_1(Get_Text(cl_TEXT_KNOWS_MOVE_DOESNT_KNOW), Report_GOB_Name_TXT(gob_moving))
+  Else
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_1(Get_Text(cl_TEXT_KNOWS_MOVE_DOESNT_KNOW), Concat_Texts(Cvt_Text_List("The ", "Die "), Group_Name(gob_moving.id, , True)))
+  End If
+  
+Knows_How_To_Move_To_Target_Exit:
+  Exit Function
+
+Knows_How_To_Move_To_Target_Err:
+  Simulation_Warning Error, "msim_character_actions: Knows_How_To_Move_To_Target", , , err.Number
+  Resume Knows_How_To_Move_To_Target_Exit
+
+End Function

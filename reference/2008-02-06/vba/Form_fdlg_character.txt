@@ -1,0 +1,2048 @@
+Attribute VB_Name = "Form_fdlg_character"
+Attribute VB_Base = "0{F83C8041-6AE2-45E4-BD8D-E3A12DBC6587}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+'probability of auto generation choosing the exception social class (instead of main one) for a given character class
+Const cd_AUTO_GENERATE_SOCIAL_CLASS_EXCEPTION_PROB = 0.2
+
+'negligible erroneous skill difference (used for e.g. recalculating experience)
+Const cn_NEGLIGIBLE_SKILL_DIFF = 0.00001
+
+'number of decimal in age
+Const ci_AGE_DECIMALS = 3
+
+Dim b_new_character As Boolean
+Dim b_monster_type As Boolean
+Dim b_auto_generate_off As Boolean
+Dim b_is_pasting As Boolean
+Dim l_default_prototype_character As Long
+
+Private Sub cbo_class_AfterUpdate()
+
+  Compute_Name 'calculated presented name
+  
+  If b_new_character And Not b_auto_generate_off Then
+    If Me!cbo_class_level > 0 Then Auto_Generate_Skills True
+    Auto_Generate_Social_Class True
+  End If
+  
+End Sub
+
+Private Sub cbo_class_level_AfterUpdate()
+  
+  If b_new_character And Not b_auto_generate_off Then
+    Auto_Generate_Skills True
+  End If
+
+End Sub
+
+Private Sub cbo_fi_body_map_AfterUpdate()
+  
+  If Me!cbo_fi_body_map > 0 Then
+    Me!cbo_fi_group = 0
+    Me!cbo_fi_building = 0
+    Me!cbo_fi_habitation = 0
+    Me!cbo_fi_dungeon = 0
+    Me!cbo_fi_dungeon_level = 0
+  End If
+
+  If Not Me!chk_separated_soul.Value Then
+    Me!cbo_fi_soul_map = Me!cbo_fi_body_map
+    cbo_fi_soul_map_AfterUpdate
+  End If
+  
+End Sub
+
+Private Sub cbo_fi_dungeon_level_AfterUpdate()
+  
+  If Not Me!chk_separated_soul.Value Then
+    Me!cbo_fi_soul_in_dungeon_level = Me!cbo_fi_dungeon_level
+  End If
+
+End Sub
+
+Private Sub cbo_fi_soul_in_building_AfterUpdate()
+  
+  If Me!cbo_fi_soul_in_building > 0 Then
+    Me!cbo_fi_soul_in_group = 0
+    Me!cbo_fi_soul_in_habitation = 0
+    Me!cbo_fi_soul_in_dungeon = 0
+    Me!cbo_fi_soul_in_dungeon_level = 0
+    Me!cbo_fi_soul_map = 0
+    Me!txt_soul_x_coord = 0
+    Me!txt_soul_y_coord = 0
+  End If
+
+End Sub
+
+Private Sub cbo_fi_soul_in_dungeon_AfterUpdate()
+  
+  Me!cbo_fi_soul_in_dungeon_level.Requery
+  
+  If Me!cbo_fi_soul_in_dungeon > 0 Then
+    Me!cbo_fi_soul_in_group = 0
+    Me!cbo_fi_soul_in_habitation = 0
+    Me!cbo_fi_soul_in_building = 0
+    Me!cbo_fi_soul_map = 0
+    Me!txt_soul_x_coord = 0
+    Me!txt_soul_y_coord = 0
+  End If
+
+End Sub
+
+Private Sub cbo_fi_soul_in_group_AfterUpdate()
+  
+  If Me!cbo_fi_soul_in_group > 0 Then
+    Me!cbo_fi_soul_in_building = 0
+    Me!cbo_fi_soul_in_habitation = 0
+    Me!cbo_fi_soul_in_dungeon = 0
+    Me!cbo_fi_soul_in_dungeon_level = 0
+    Me!cbo_fi_soul_map = 0
+    Me!txt_soul_x_coord = 0
+    Me!txt_soul_y_coord = 0
+  End If
+
+End Sub
+
+Private Sub cbo_fi_soul_in_habitation_AfterUpdate()
+  
+  If Me!cbo_fi_soul_in_habitation > 0 Then
+    Me!cbo_fi_soul_in_building = 0
+    Me!cbo_fi_soul_in_group = 0
+    Me!cbo_fi_soul_in_dungeon = 0
+    Me!cbo_fi_soul_in_dungeon_level = 0
+    Me!cbo_fi_soul_map = 0
+    Me!txt_soul_x_coord = 0
+    Me!txt_soul_y_coord = 0
+  End If
+
+End Sub
+
+Private Sub cbo_fi_group_AfterUpdate()
+  
+  If Me!cbo_fi_group > 0 Then
+    Me!cbo_fi_building = 0
+    Me!cbo_fi_habitation = 0
+    Me!cbo_fi_dungeon = 0
+    Me!cbo_fi_dungeon_level = 0
+    Me!cbo_fi_body_map = 0
+    Me!txt_body_x_coord = 0
+    Me!txt_body_y_coord = 0
+  End If
+
+  If Not Me!chk_separated_soul.Value Then
+    Me!cbo_fi_soul_in_group = Me!cbo_fi_group
+    cbo_fi_soul_in_group_AfterUpdate
+  End If
+  
+End Sub
+
+Private Sub cbo_origin_habitation_AfterUpdate()
+On Local Error GoTo cbo_origin_habitation_AfterUpdate_Err
+
+  If Me!cbo_origin_habitation > 0 Then Me!cbo_origin_region = 0
+  
+  Compute_Name
+    
+cbo_origin_habitation_AfterUpdate_Exit:
+  Exit Sub
+cbo_origin_habitation_AfterUpdate_Err:
+  Warning Error, "Form_fdlg_character: cbo_origin_habitation_AfterUpdate_Err"
+  Resume cbo_origin_habitation_AfterUpdate_Exit
+
+End Sub
+
+Private Sub cbo_origin_region_AfterUpdate()
+On Local Error GoTo cbo_origin_region_AfterUpdate_Err
+
+  If Me!cbo_origin_region > 0 Then Me!cbo_origin_habitation = 0
+  
+  Compute_Name
+    
+cbo_origin_region_AfterUpdate_Exit:
+  Exit Sub
+cbo_origin_region_AfterUpdate_Err:
+  Warning Error, "Form_fdlg_character: cbo_origin_region_AfterUpdate"
+  Resume cbo_origin_region_AfterUpdate_Exit
+  
+End Sub
+
+Private Sub cbo_people_AfterUpdate()
+
+
+Dim rs As DAO.Recordset
+
+  If Null_to_Zero(Me!cbo_people) > 0 And Not b_auto_generate_off Then
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT ds_people_name, fi_dominant_faith, fi_dominant_race FROM tkey_people WHERE id_people=" & Me!cbo_people, dbOpenSnapshot)
+    If Null_to_Zero(Me!cbo_faith) <> rs!fi_dominant_faith And rs!fi_dominant_faith > 0 Then
+      If MsgBox("Use standard faith for this new people?", vbYesNo + vbQuestion + vbDefaultButton1, gcs_PROGRAMNAME) = vbYes Then
+        If rs!fi_dominant_faith <= 0 Then
+          MsgBox rs!ds_people_name & " people have no proper dominant faith.", gcs_PROGRAMNAME
+        Else
+          Me!cbo_faith = rs!fi_dominant_faith
+        End If
+      End If
+    End If
+    
+    If Null_to_Zero(Me!cbo_race) <> rs!fi_dominant_race And rs!fi_dominant_race > 0 Then
+      If MsgBox("Use standard race for this new people?", vbYesNo + vbQuestion + vbDefaultButton1, gcs_PROGRAMNAME) = vbYes Then
+        Me!cbo_race = rs!fi_dominant_race
+        cbo_race_AfterUpdate
+      End If
+    End If
+    
+    rs.Close
+  End If
+
+
+End Sub
+
+Private Sub cbo_race_AfterUpdate()
+On Local Error GoTo Err_cbo_race_AfterUpdate
+  
+  b_monster_type = Null_to_Zero(QDLookup("db_monster_type", "tkey_race", "[id_race]=" & Me!cbo_race))
+  
+  If Not b_auto_generate_off Then
+    If MsgBox("Change attributes to standard for this new race?", vbYesNo + vbQuestion + vbDefaultButton1, gcs_PROGRAMNAME) = vbYes Then
+      cmd_standard_Click
+      cmd_standard_size_Click
+      If b_monster_type Then
+        cmd_greet0_Click
+        cmd_monster_name_Click
+      End If
+    End If
+  End If
+  
+  
+Exit_cbo_race_AfterUpdate:
+    Exit Sub
+Err_cbo_race_AfterUpdate:
+    Warning Error, "Form_fdlg_character: cbo_race_AfterUpdate"
+    Resume Exit_cbo_race_AfterUpdate
+    
+End Sub
+
+Private Sub cbo_fi_soul_map_AfterUpdate()
+  
+  If Me!cbo_fi_soul_map > 0 Then
+    Me!cbo_fi_soul_in_group = 0
+    Me!cbo_fi_soul_in_building = 0
+    Me!cbo_fi_soul_in_habitation = 0
+    Me!cbo_fi_soul_in_dungeon = 0
+    Me!cbo_fi_soul_in_dungeon_level = 0
+  End If
+
+End Sub
+
+Private Sub chk_auto_generate_AfterUpdate()
+
+  If b_is_pasting Then
+    Me!chk_auto_generate.Value = b_auto_generate_off
+  Else
+    If IsNumeric(Me!chk_auto_generate.Value) Then
+       b_auto_generate_off = Not CBool(Me!chk_auto_generate.Value)
+    Else
+      'just toggle because control may not behave properly after pasting
+      b_auto_generate_off = Not b_auto_generate_off
+      Me!chk_auto_generate.Value = b_auto_generate_off
+    End If
+    
+    MsgBox "Auto-generation of data is " & IIf(b_auto_generate_off, "off", "on") & "."
+  End If
+  
+End Sub
+
+Private Sub cmd_add_title_Click()
+On Local Error GoTo Err_cmd_add_title_Click
+
+      
+  Select Case Me!lst_sel_titles_deeds
+  Case 0  'titles
+    DoCmd.OpenForm "fdlg_title", , , , A_ADD, A_DIALOG, "holder: " & Me!txt_id_character
+      
+  Case 1  'standard titles
+    DoCmd.OpenForm "fmnu_character_title", , , , , A_DIALOG, "holder: " & Me!txt_id_character
+  
+  Case 2  'deeds
+    DoCmd.OpenForm "fdlg_deed", , , , A_ADD, A_DIALOG, "holder: " & Me!txt_id_character
+      
+  Case 3  'standard deeds
+    DoCmd.OpenForm "fmnu_character_deed", , , , A_ADD, A_DIALOG, "holder: " & Me!txt_id_character
+      
+  End Select
+  
+  Listbox_Requery Me!lst_titles_deeds
+    
+Exit_cmd_add_title_Click:
+    Exit Sub
+Err_cmd_add_title_Click:
+    Warning Error, "Form_fdlg_character: cmd_add_title_Click"
+    Resume Exit_cmd_add_title_Click
+End Sub
+
+Private Sub cmd_calc_position_Click()
+
+Dim gob_character As Game_Object
+Dim i_map As Integer
+
+  gob_character = Cvt_Gobject(gci_CHARACTER, Me!txt_id_character)
+  i_map = Location_Of_Until(gob_character, gci_AREA).id
+  Me!txt_cf_physical_game = QDLookup("fi_game", "tkey_map", "id_map=" & i_map, 0)
+  Me!txt_cf_ordering_game_position = Game_Position_Of(gob_character, False)
+  Me!txt_cf_ordering_game = QDLookup("fi_game", "tkey_Mystic_Realms_position", "id_position=" & Me!txt_cf_ordering_game_position, 0)
+  
+End Sub
+
+Private Sub cmd_calc_random_weight_Click()
+
+  Me!txt_weight = Character_Random_Weight(Me!cbo_race, Me!dn_size, Me!txt_strength, Me!txt_age, Me!cbo_sex)
+
+End Sub
+
+Private Sub cmd_calc_threat_level_Click()
+  
+  Me!txt_threat_level = Format(Threat_Level(Cvt_Gobject(gci_CHARACTER, Me!txt_id_character)), "0.0")
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_clone_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose: activate character clone creation
+'
+' history:  30.05.1999 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_clone_Click()
+On Local Error GoTo cmd_clone_Click_Err
+
+Dim v_prototype_character As Variant
+Dim l_new_character As Long
+
+  v_prototype_character = InputBox("Enter id of prototype character", gcs_PROGRAMNAME, l_default_prototype_character)
+  If Not IsNull(v_prototype_character) And IsNumeric(v_prototype_character) Then
+    If CLng(v_prototype_character) > 0 Then
+      Rec_Save
+      l_new_character = Me!txt_id_character
+      If Duplicate_Character(CLng(v_prototype_character), l_new_character, True) Then
+        MsgBox "Character clone created.", vbOKOnly, gcs_PROGRAMNAME
+        Me.Requery
+        DoCmd.GoToControl "txt_id_character"
+        DoCmd.FindRecord l_new_character
+      End If
+      l_default_prototype_character = CLng(v_prototype_character)
+    End If
+  End If
+  
+cmd_clone_Click_Exit:
+  Exit Sub
+
+cmd_clone_Click_Err:
+  Warning Error, "Form_fdlg_character: cmd_clone_Click"
+  Resume cmd_clone_Click_Exit
+
+End Sub
+
+Private Sub cmd_copy_Click()
+
+  l_default_prototype_character = Me!txt_id_character
+  Rec_Copy
+  
+End Sub
+
+Private Sub cmd_delete_Click()
+
+Dim rs As DAO.Recordset
+
+  Select Case MsgBox("Delete any (non-prototype) titles that this character holds too?", vbYesNoCancel + vbQuestion)
+  Case vbYes
+    'delete titles
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_title WHERE fi_title_holder=" & Me!txt_id_character, dbOpenDynaset, dbSeeChanges)
+    While Not rs.EOF
+      If Me!fi_title_of_choice = rs!id_title Then
+        Me!fi_title_of_choice = 0
+        Rec_Save
+      End If
+      rs.Delete
+      rs.MoveNext
+    Wend
+    Rec_Save
+    'delete character
+    Rec_Delete False
+  Case vbNo
+    Rec_Delete
+  End Select
+  
+End Sub
+
+Private Sub cmd_edit_title_Click()
+
+  If Nz(Me!lst_titles_deeds, 0) > 0 Then
+    Select Case Me!lst_sel_titles_deeds
+    Case 0, 1 'titles
+      DoCmd.OpenForm "fdlg_title", acNormal, , "[id_title]=" & Me!lst_titles_deeds, acFormEdit, acWindowNormal
+    Case 2, 3 'deeds
+      DoCmd.OpenForm "fdlg_deed", acNormal, , "[id_deed]=" & Me!lst_titles_deeds, acFormEdit, acWindowNormal
+    End Select
+  End If
+
+End Sub
+
+Private Sub cmd_find_pic_Click()
+
+Dim l_picture As Long
+
+  If Me.Dirty Then
+    If MsgBox("The record needs to be saved first." & vbCrLf & _
+      "Continue?", vbYesNo, gcs_PROGRAMNAME) = vbNo Then
+      Exit Sub
+    End If
+    Rec_Save
+  End If
+  l_picture = Character_Standard_Picture(Me!txt_id_character)
+  If l_picture = 0 Then
+    MsgBox "No fitting picture found.", , gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  If Nz(Me!cbo_fi_appearance_picture, 0) > 0 Then
+    If MsgBox("Are you sure you want to replace the current picture" & vbCrLf & _
+      "with picture #" & l_picture & "?", vbYesNo, gcs_PROGRAMNAME) = vbNo Then
+      Exit Sub
+    End If
+  End If
+  Me!cbo_fi_appearance_picture = l_picture
+  
+End Sub
+
+Private Sub cmd_freshness_to_full_Click()
+  Me!txt_dd_current_freshness = 1
+End Sub
+
+Private Sub cmd_give_std_items_Click()
+
+  Give_Standard_Items Me!txt_id_character, True, True
+  Listbox_Requery Me!lst_possession
+  Listbox_Requery Me!lst_items_worn
+  Me!sub_equipment.Requery
+  
+End Sub
+
+Private Sub cmd_greet0_Click()
+
+  Me![cbo_greeting_text] = gci_TEXT_GREETING_ANIMAL
+
+End Sub
+
+Private Sub cmd_greet1_Click()
+
+  Me![cbo_greeting_text] = gci_TEXT_GREETING_FRIENDLY
+
+End Sub
+
+Private Sub cmd_greet2_Click()
+  
+  Me![cbo_greeting_text] = gci_TEXT_GREETING_CRUDE
+
+End Sub
+
+Private Sub cmd_greet3_Click()
+
+  Me![cbo_greeting_text] = gci_TEXT_GREETING_ARROGANT
+
+End Sub
+
+Private Sub cmd_health_to_full_Click()
+  Me!txt_dd_current_health = 1
+End Sub
+
+Private Sub cmd_monster_name_Click()
+    
+    Me!chk_use_first_name.Value = False
+    Me!chk_use_family_name.Value = False
+    Me!chk_use_origin.Value = False
+    Me!chk_use_appellation_in_name.Value = False
+    Me!chk_use_appellation_as_prefix.Value = False
+    Me!chk_use_title.Value = False
+    Me!chk_use_title_as_prefix.Value = False
+
+    Rec_Save
+    Compute_Name
+
+End Sub
+
+Private Sub cmd_paste_Click()
+
+  b_is_pasting = True
+  Rec_Paste
+  b_is_pasting = False
+  
+End Sub
+
+Private Sub cmd_proper_case_appellation_Click()
+  Me!txt_appellation = StrConv(Me!txt_appellation, vbProperCase)
+End Sub
+
+Private Sub cmd_proper_case_family_name_Click()
+  Me!txt_family_name = StrConv(Me!txt_family_name, vbProperCase)
+End Sub
+
+Private Sub cmd_proper_case_first_name_Click()
+  Me!txt_first_name = StrConv(Me!txt_first_name, vbProperCase)
+End Sub
+
+Private Sub cmd_random_name_Click()
+
+  If Null_to_Zero(Me!cbo_people) > 0 Then
+    If Null_to_Zero(Me!cbo_sex) > 0 Then
+      Me!txt_first_name = Character_Random_First_Name(Me!cbo_people, Me!cbo_sex)
+      Call Compute_Name
+    Else
+      MsgBox "Choose a proper sex first.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    End If
+  Else
+    MsgBox "Choose a proper people first.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+  End If
+  
+End Sub
+
+Private Sub cmd_random_origin_Click()
+
+Dim gob_origin As Game_Object
+
+  If Null_to_Zero(Me!txt_id_character) > 0 Then
+    If Null_to_Zero(Me!cbo_people) > 0 Then
+      gob_origin = Character_Random_Origin(Me!txt_id_character, Me!cbo_people)
+      If gob_origin.type = gci_REGION Then
+        Me!cbo_origin_region = gob_origin.id
+        Me!cbo_origin_habitation = 0
+      ElseIf gob_origin.type = gci_HABITATION Then
+        Me!cbo_origin_habitation = gob_origin.id
+        Me!cbo_origin_region = 0
+      End If
+    Else
+      MsgBox "Please choose a proper people first.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    End If
+  End If
+  
+End Sub
+
+Private Sub cmd_refresh_Click()
+  Me.Refresh
+End Sub
+
+Private Sub cmd_standard_size_Click()
+On Local Error GoTo err_cmd_standard_Click
+
+
+Dim rs As DAO.Recordset
+Dim l_race As Long
+Dim i_dominant_sex As Integer
+
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_race WHERE id_race=" & Me!cbo_race, dbOpenDynaset, dbSeeChanges)
+
+    If Not rs.EOF Then
+      l_race = Null_to_Zero(Me!cbo_race)
+      If l_race > 0 Then
+        i_dominant_sex = Null_to_Zero(QDLookup("fi_dominant_sex", "tkey_people", "id_people=" & Me!cbo_people))
+        Me!cbo_size = rs![dn_size] * IIf(i_dominant_sex = Me!cbo_sex Or i_dominant_sex = 0, 1, gcn_GENERATE_CHARACTER_SUPPRESSED_SEX_SIZE_FACTOR) 'set size to racial standard size
+        Me!txt_age = Round(rs![dn_maturity_age] + (rs![dn_life_span] - rs![dn_maturity_age]) / 7, ci_AGE_DECIMALS) 'set age to beginning of middle aged
+        Me![dd_body_age] = rs![dn_maturity_age] * 2 'set body age to same value
+      End If
+    End If
+
+    rs.Close
+
+exit_cmd_standard_Click:
+    Exit Sub
+err_cmd_standard_Click:
+    Warning Error, "Form_fdlg_character: cmd_standard_Click"
+    Resume exit_cmd_standard_Click
+End Sub
+
+Private Sub cmd_sub_title_Click()
+On Local Error GoTo Err_cmd_sub_title_Click
+
+Dim rs As DAO.Recordset
+      
+  Select Case Me!lst_sel_titles_deeds
+  Case 0  'titles
+  
+  Case 1  'standard titles
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_standard_title WHERE fi_character=" & Me!txt_id_character & " AND fi_title=" & Me!lst_titles_deeds, dbOpenDynaset, dbSeeChanges)
+    If Not rs.EOF Then rs.Delete
+    rs.Close
+
+  Case 2  'deeds
+  
+  Case 3  'standard deeds
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_standard_deed WHERE fi_character=" & Me!txt_id_character & " And fi_deed=" & Me!lst_titles_deeds, dbOpenDynaset, dbSeeChanges)
+    If Not rs.EOF Then rs.Delete
+    rs.Close
+
+  End Select
+  
+  Listbox_Requery Me!lst_titles_deeds
+    
+Exit_cmd_sub_title_Click:
+    Exit Sub
+Err_cmd_sub_title_Click:
+    Warning Error, "Form_fdlg_character: cmd_sub_title_Click"
+    Resume Exit_cmd_sub_title_Click
+End Sub
+
+Private Sub cmd_unapply_filter_Click()
+  DoCmd.ShowAllRecords
+End Sub
+
+'*****************************************************************************
+' name: <cmd_variateRandomly_Click>
+'
+' in:
+'
+' out:
+'
+' purpose: variate the age and size of a character randomly by 20%
+'
+' history: 25.09.1996 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_variateRandomly_Click()
+On Local Error GoTo Err_cmd_variateRandomly_Click
+
+  Me![txt_age] = Random_Round(10 ^ ci_AGE_DECIMALS * Me![txt_age] * (1 + Bell_Rnd(0.5, Rnd) * 0.4 - 0.2), Rnd) / 10 ^ ci_AGE_DECIMALS
+  Me![cbo_size] = Random_Round(10 * Me![cbo_size] * (1 + Bell_Rnd(0.5, Rnd) * 0.2 - 0.1), Rnd) / 10
+  
+  Me![dd_body_age] = Me![txt_age] 'set body age to same value
+
+Exit_cmd_variateRandomly_Click:
+    Exit Sub
+Err_cmd_variateRandomly_Click:
+    Warning Error, "Form_fdlg_character: cmd_variateRandomly_Click"
+    Resume Exit_cmd_variateRandomly_Click
+
+End Sub
+
+'*****************************************************************************
+' name: <Compute_Name>
+'
+' purpose: calculate the name to be presented
+'
+' history:  ??.??.1996 Harry - created
+'           25.10.1996 Channing - made comment header and ported function to module [bcsi_global]
+'           22.09.1997 Channing - uses optional parameters now and thus avoids saving record beforehand
+'
+'*****************************************************************************
+Private Function Compute_Name()
+On Local Error GoTo Compute_Name_Err
+Dim s As String
+
+  s = Compute_Presentation_Name(Me!txt_id_character, gcs_ENGLISH, Me!chk_use_appellation_in_name.Value, Me!chk_use_appellation_as_prefix.Value, _
+    Me!chk_use_first_name.Value, Me!chk_use_family_name.Value, Me!chk_use_origin.Value, Me!chk_use_title.Value, Me!chk_use_title_as_prefix.Value, _
+    Me!cbo_origin_habitation, Me!cbo_origin_region, Me!cbo_title_of_choice, Me!cbo_class, Me!cbo_class_level, _
+    Me!txt_first_name, Me!txt_appellation, Me!txt_family_name, Me!cbo_sex)
+  If Null_to_Empty_String(s) <> "" Then Me!txt_name_presented = s
+  
+  s = Compute_Presentation_Name(Me!txt_id_character, gcs_GERMAN, Me!chk_use_appellation_in_name.Value, Me!chk_use_appellation_as_prefix.Value, _
+    Me!chk_use_first_name.Value, Me!chk_use_family_name.Value, Me!chk_use_origin.Value, Me!chk_use_title.Value, Me!chk_use_title_as_prefix.Value, _
+    Me!cbo_origin_habitation, Me!cbo_origin_region, Me!cbo_title_of_choice.Value, Me!cbo_class, Me!cbo_class_level, _
+    Me!txt_first_name, Me!txt_appellation, Me!txt_family_name, Me!cbo_sex)
+  If Null_to_Empty_String(s) <> "" Then Me!txt_name_presented_german = s
+
+Compute_Name_Exit:
+    Exit Function
+Compute_Name_Err:
+    Warning Error, "Form_fdlg_character: Compute_Name"
+    Resume Compute_Name_Exit
+    
+End Function
+
+'*****************************************************************************
+' name: <cmd_add_item_worn_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  28.02.1999 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_add_item_worn_Click()
+On Local Error GoTo cmd_add_item_worn_Click_Err
+   
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_equipment_x_item_worn", dbOpenDynaset, dbSeeChanges)
+  
+  rs.AddNew
+  If Me!lst_sel_equipment = 0 Then
+    If Me!fi_combat_equipment > 0 Then
+      rs!fi_equipment = Me!fi_combat_equipment
+    Else
+      rs.Close
+      Exit Sub
+    End If
+  Else
+    If Me!fi_travel_equipment > 0 Then
+      rs!fi_equipment = Me!fi_travel_equipment
+    Else
+      rs.Close
+      Exit Sub
+    End If
+  End If
+  rs!fi_item = 0
+  rs!fi_body_zone = 0
+  rs!dl_amount = 1
+  
+  rs.Update
+  rs.Close
+  Listbox_Requery Me!lst_items_worn
+
+cmd_add_item_worn_Click_Exit:
+  Exit Sub
+
+cmd_add_item_worn_Click_Err:
+  Warning Error, "Form_fdlg_character: cmd_add_item_worn_Click"
+  Resume cmd_add_item_worn_Click_Exit
+
+End Sub
+
+Private Sub cmd_sub_item_worn_Click()
+    
+  If IsNull(Me!lst_items_worn) Then Exit Sub
+  
+  Sim_DB.Execute "DELETE * FROM trel_equipment_x_item_worn WHERE fi_equipment=" & Me!lst_items_worn.Column(0) & " AND fi_body_zone=" & Me!lst_items_worn.Column(6) & " AND fi_item=" & Me!lst_items_worn
+  Listbox_Requery Me!lst_items_worn, , 0
+
+End Sub
+
+Private Sub cmd_wield_weapons_Click()
+
+  Wield_Weapons Me!txt_id_character, IIf(Me!lst_sel_equipment.Value = 0, Me!fi_combat_equipment, Me!fi_travel_equipment)
+  Ride_Mount Me!txt_id_character
+  Me!sub_equipment.Requery
+  
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  If b_new_character Then
+    Refresh_All_Combo_Boxes "tkey_character"
+  End If
+  
+End Sub
+
+Private Sub Form_Current()
+
+  If Me!lst_a.RowSource = "" Then
+    lst_sel_a_AfterUpdate
+  Else
+    Listbox_Requery Me!lst_a
+  End If
+  If Me!lst_b.RowSource = "" Then
+    lst_sel_b_AfterUpdate
+  Else
+    Listbox_Requery Me!lst_b
+  End If
+  If Me!lst_c.RowSource = "" Then
+    lst_sel_c_AfterUpdate
+  Else
+    Listbox_Requery Me!lst_c
+  End If
+  If Me!lst_bodily.RowSource = "" Then
+    lst_sel_bodily_AfterUpdate
+  Else
+    Listbox_Requery Me!lst_bodily
+  End If
+  If Me!lst_social.RowSource = "" Then
+    lst_sel_social_AfterUpdate
+  Else
+    Listbox_Requery Me!lst_social
+  End If
+  
+  Listbox_Requery Me!lst_titles_deeds
+  Listbox_Requery Me!lst_character_trait
+  Listbox_Requery Me!lst_karmic_signs
+  Listbox_Requery Me!lst_possession
+  Listbox_Requery Me!lst_tactic_inside_group
+  Listbox_Requery Me!lst_items_worn
+  Me!cbo_title_of_choice.Requery
+  
+  If Me!fi_current_equipment = 0 Then
+    Me!grp_current_equipment = 0
+  ElseIf Me!fi_current_equipment = Me!fi_combat_equipment Then
+    Me!grp_current_equipment = 1
+  ElseIf Me!fi_current_equipment = Me!fi_travel_equipment Then
+    Me!grp_current_equipment = 2
+  End If
+  
+  b_new_character = (Null_to_Zero(Me!fi_character_class) = 0) 'if =0 then character is assumed to be new
+  b_monster_type = Null_to_Zero(QDLookup("db_monster_type", "tkey_race", "[id_race]=" & Null_to_Zero(Me!cbo_race)))
+  
+  'recalculate weight of possessions
+  Recalc_Weight
+  
+  Me!txt_threat_level = "??"
+  
+End Sub
+
+'*****************************************************************************
+' name: <Recalc_Weight>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  21.07.2000 Channing - created
+'
+'*****************************************************************************
+Private Function Recalc_Weight()
+On Local Error GoTo Recalc_Weight_Err
+
+Dim rs As DAO.Recordset
+  
+  'sum up weight of characters possessions
+  Set rs = Sim_DB.OpenRecordset("SELECT Sum(([dl_amount]+[dn_fraction])*IIf([dn_carrying_capacity]>0,-[dn_carrying_capacity],[dn_weight])) AS weight_sum FROM trel_character_x_item " & _
+    "INNER JOIN tkey_item ON trel_character_x_item.fi_item = tkey_item.id_item GROUP " & _
+    "BY trel_character_x_item.fi_character HAVING (((trel_character_x_item.fi_character)=" & Null_to_Zero(Me!txt_id_character) & "));", dbOpenSnapshot)
+    
+  If Not rs.EOF Then
+    Me!txt_total_weight = Null_to_Zero(rs!weight_sum)
+  Else
+    Me!txt_total_weight = ""
+  End If
+  rs.Close
+
+Recalc_Weight_Exit:
+  Exit Function
+
+Recalc_Weight_Err:
+  Warning Error, "Form_fdlg_character: Recalc_Weight"
+  Resume Recalc_Weight_Exit
+
+End Function
+
+Private Sub fra_appearance_picture_Click()
+
+  Me!lbl_click_picture.Visible = False
+  Me!fra_appearance_picture.ControlSource = "=DLookup(""do_bmp_picture"", ""tkey_picture"", ""id_picture="" & [cbo_fi_appearance_picture])"
+
+End Sub
+
+Private Sub lbl_click_picture_Click()
+
+  fra_appearance_picture_Click
+  
+End Sub
+
+Private Sub lst_a_KeyUp(KeyCode As Integer, Shift As Integer)
+
+  If KeyCode = vbKeyDelete Then
+    cmd_sub_a_Click
+  End If
+  
+End Sub
+
+Private Sub lst_items_worn_KeyUp(KeyCode As Integer, Shift As Integer)
+  
+  If KeyCode = vbKeyDelete Then
+    cmd_sub_item_worn_Click
+  End If
+
+End Sub
+
+Private Sub lst_possession_KeyUp(KeyCode As Integer, Shift As Integer)
+  
+  If KeyCode = vbKeyDelete Then
+    cmd_sub_possession_Click
+  End If
+
+End Sub
+
+Private Sub lst_sel_titles_deeds_AfterUpdate()
+On Local Error GoTo Err_lst_sel_titles_deeds_AfterUpdate
+
+    Select Case Me!lst_sel_titles_deeds
+    Case 0  'titles
+        Me!lst_titles_deeds.RowSource = "qsel_character_description_titles"
+    Case 1  'standard titles
+        Me!lst_titles_deeds.RowSource = "qsel_character_description_standard_titles"
+    Case 2  'deeds
+        Me!lst_titles_deeds.RowSource = "qsel_character_description_deeds"
+    Case 3  'standard deeds
+        Me!lst_titles_deeds.RowSource = "qsel_character_description_standard_deeds"
+    End Select
+
+Exit_lst_sel_titles_deeds_AfterUpdate:
+    Exit Sub
+Err_lst_sel_titles_deeds_AfterUpdate:
+    Warning Error, "Form_fdlg_character: lst_sel_titles_deeds_AfterUpdate"
+    Resume Exit_lst_sel_titles_deeds_AfterUpdate
+End Sub
+
+Private Sub cmd_add_character_trait_Click()
+On Local Error GoTo err_cmd_add_character_trait_Click
+  
+  Sim_DB.Execute "INSERT INTO trel_character_x_character_trait ( fi_character, fi_character_trait, db_extreme, db_momentarily_forgotten ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4;"
+  Listbox_Requery Me!lst_character_trait, , 0
+    
+exit_cmd_add_character_trait_Click:
+    Exit Sub
+err_cmd_add_character_trait_Click:
+    Warning Error, "Form_fdlg_character: cmd_add_character_trait_Click"
+    Resume exit_cmd_add_character_trait_Click
+End Sub
+
+Private Sub cmd_standard_Click()
+On Local Error GoTo err_cmd_standard_Click
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_race WHERE id_race=" & Null_to_Zero(Me!cbo_race), dbOpenSnapshot)
+  If Not rs.EOF Then
+    Me!txt_consistency = rs![dn_consistency]
+    Me!txt_charisma = rs![dn_charisma]
+    Me!txt_intelligence = rs![dn_intelligence]
+    Me!txt_supernaturalism = rs![dn_supernaturalism]
+    Me!txt_willpower = rs![dn_willpower]
+    Me!txt_morality = rs![dn_morality] * QDLookup("dn_morality_tendency", "tfix_character_class", "id_character_class=" & Me!cbo_class)
+    Me!txt_agility = rs![dn_agility]
+    Me!txt_beauty = rs![dn_beauty]
+    Me!txt_constitution = rs![dn_constitution]
+    Me!txt_life = rs![dn_life]
+    Me!txt_quickness = rs![dn_quickness]
+    Me!txt_strength = rs![dn_strength]
+    Me!txt_perception = rs![dn_perception]
+    Me!txt_weight = rs![dn_weight]
+    Me!txt_loyalty = Basic_Loyalty_Level(rs!dn_consistency, rs!dn_morality)
+  End If
+  rs.Close
+
+  If Character_give_Traits_by_Race(Me!txt_id_character, Me!cbo_race) Then
+    Me!lst_character_trait.Requery
+  End If
+  
+exit_cmd_standard_Click:
+    Exit Sub
+err_cmd_standard_Click:
+    Warning Error, "Form_fdlg_character: cmd_standard_Click"
+    Resume exit_cmd_standard_Click
+End Sub
+
+Private Sub cmd_sub_character_trait_Click()
+On Local Error GoTo Err_cmd_sub_character_trait_Click
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_character_trait WHERE fi_character=" & Me!txt_id_character & " AND fi_character_trait=" & Me!lst_character_trait, dbOpenDynaset, dbSeeChanges)
+
+  If Not rs.EOF Then rs.Delete
+  rs.Close
+  
+  Listbox_Requery Me!lst_character_trait, , 0
+    
+Exit_cmd_sub_character_trait_Click:
+    Exit Sub
+Err_cmd_sub_character_trait_Click:
+    Warning Error, "Form_fdlg_character: cmd_sub_character_trait_Click"
+    Resume Exit_cmd_sub_character_trait_Click
+End Sub
+
+'*****************************************************************************
+' name: <cmd_variate_randomly_attributes_Click>
+'
+' in:
+'
+' out:
+'
+' purpose: variate the attributes of a character randomly by 20%
+'
+' history: 25.09.1996 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_variate_randomly_attributes_Click()
+On Local Error GoTo Err_cmd_variate_randomly_attributes_Click
+
+  Const cn_ATTRIBUTE_VARIATION = 0.2
+  Const cn_DECIMALS = 1
+
+  Randomize
+
+  Me![txt_charisma] = Random_Round(10 ^ cn_DECIMALS * Me![txt_charisma] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10# ^ cn_DECIMALS
+  Me![txt_intelligence] = Random_Round(10 ^ cn_DECIMALS * Me![txt_intelligence] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10# ^ cn_DECIMALS
+  Me![txt_supernaturalism] = Random_Round(10 ^ cn_DECIMALS * Me![txt_supernaturalism] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  Me![txt_consistency] = Random_Round(10 ^ cn_DECIMALS * Me![txt_consistency] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  Me![txt_willpower] = Random_Round(10 ^ cn_DECIMALS * Me![txt_willpower] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  Me![txt_morality] = Random_Round(10 ^ cn_DECIMALS * Me![txt_morality] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  Me![txt_agility] = Random_Round(10 ^ cn_DECIMALS * Me![txt_agility] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  Me![txt_beauty] = Random_Round(10 ^ cn_DECIMALS * Me![txt_beauty] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  Me![txt_constitution] = Random_Round(10 ^ cn_DECIMALS * Me![txt_constitution] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  Me![txt_quickness] = Random_Round(10 ^ cn_DECIMALS * Me![txt_quickness] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  Me![txt_strength] = Random_Round(10 ^ cn_DECIMALS * Me![txt_strength] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  Me![txt_perception] = Random_Round(10 ^ cn_DECIMALS * Me![txt_perception] * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+  
+  '-- additionally consider how high constitution is --
+  Me![txt_life] = Random_Round(10 ^ cn_DECIMALS * Me![txt_life] * Sqr(Attribute_Effect_Factor(Me!txt_constitution)) * (1 + Bell_Rnd(0.5, Rnd) * cn_ATTRIBUTE_VARIATION * 2# - cn_ATTRIBUTE_VARIATION), Rnd) / 10 ^ cn_DECIMALS
+
+  Me!txt_weight = Character_Random_Weight(Me!cbo_race, Me!dn_size, Me!txt_strength, Me!txt_age, Me!cbo_sex)
+  
+Exit_cmd_variate_randomly_attributes_Click:
+    Exit Sub
+Err_cmd_variate_randomly_attributes_Click:
+    Warning Error, "Form_fdlg_character: cmd_variate_randomly_attributes_Click"
+    Resume Exit_cmd_variate_randomly_attributes_Click
+End Sub
+
+Private Sub lst_titles_deeds_DblClick(Cancel As Integer)
+
+  cmd_edit_title_Click
+
+End Sub
+
+Private Sub txt_age_AfterUpdate()
+
+  If Not b_auto_generate_off Then
+    If MsgBox("Set body to same age?", vbQuestion + vbYesNo + vbDefaultButton1, gcs_PROGRAMNAME) = vbYes Then
+      cmd_set_body_age_Click
+    End If
+  End If
+  
+End Sub
+
+Private Sub txt_power_AfterUpdate()
+On Local Error GoTo err_cf_power_AfterUpdate
+
+  Me!txt_authority = Me!cf_prestige + Me!cf_power
+
+exit_cf_power_AfterUpdate:
+    Exit Sub
+err_cf_power_AfterUpdate:
+    Warning Error, "Form_fdlg_character: cf_power_AfterUpdate"
+    Resume exit_cf_power_AfterUpdate
+End Sub
+
+Private Sub txt_prestige_AfterUpdate()
+On Local Error GoTo err_cf_prestige_AfterUpdate
+
+    Me!txt_authority = Me!cf_prestige + Me!cf_power
+
+exit_cf_prestige_AfterUpdate:
+    Exit Sub
+err_cf_prestige_AfterUpdate:
+    Warning Error, "Form_fdlg_character: cf_prestige_AfterUpdate"
+    Resume exit_cf_prestige_AfterUpdate
+End Sub
+
+Private Sub cmd_add_a_Click()
+On Local Error GoTo Err_cmd_add_a_Click
+
+  Select Case Me!lst_sel_a
+  Case 0  'skills
+    Sim_DB.Execute "INSERT INTO trel_character_x_skill ( fi_character, fi_skill, dd_experience_points, dn_effective_skill_level ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4;"
+  Case 1  'knowledge
+    Sim_DB.Execute "INSERT INTO trel_character_x_story ( fi_character, fi_story, fi_secrecy_level, db_momentarily_forgotten ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4;"
+  Case 2  'languages
+    Sim_DB.Execute "INSERT INTO trel_character_x_language ( fi_character, fi_language, db_literate, db_fluent, db_momentarily_forgotten  ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4, 0 AS Expr5;"
+  Case 3  'spells
+    Sim_DB.Execute "INSERT INTO trel_character_x_spell_symbol ( fi_character, fi_spell_symbol, dn_memory_cost, db_momentarily_forgotten ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4;"
+  End Select
+  
+  Listbox_Requery Me!lst_a, , 0
+    
+Exit_cmd_add_a_Click:
+  Exit Sub
+Err_cmd_add_a_Click:
+  Warning Error, "Form_fdlg_character: cmd_add_a_Click"
+  Resume Exit_cmd_add_a_Click
+End Sub
+
+Private Sub cmd_add_b_Click()
+On Local Error GoTo Err_cmd_add_b_Click
+
+  Select Case Me!lst_sel_b
+  Case 0  'special abilities
+    Sim_DB.Execute "INSERT INTO trel_character_x_special_ability ( fi_character, fi_special_ability, db_momentarily_ineffective ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3;"
+    
+  Case 1  'special attacks
+    Sim_DB.Execute "INSERT INTO trel_character_x_special_attack ( fi_character, fi_special_attack, fi_projection_type, db_momentarily_ineffective ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4;"
+    
+  End Select
+  
+  Listbox_Requery Me!lst_b, , 0
+
+Exit_cmd_add_b_Click:
+    Exit Sub
+Err_cmd_add_b_Click:
+    Warning Error, "Form_fdlg_character: cmd_add_b_Click"
+    Resume Exit_cmd_add_b_Click
+End Sub
+
+Private Sub cmd_add_c_Click()
+On Local Error GoTo Err_cmd_add_c_Click
+
+  Select Case Me!lst_sel_c
+  Case 0  'advancement
+    Sim_DB.Execute "INSERT INTO trel_character_x_advancement ( fi_character, fi_advancement, fi_secrecy_level, db_momentarily_forgotten ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4;"
+    
+  Case 1  'group tactic
+    Sim_DB.Execute "INSERT INTO trel_character_x_group_tactic ( fi_character, fi_group_tactic, db_momentarily_forgotten ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3;"
+    
+  Case 2  'rumor
+    Sim_DB.Execute "INSERT INTO trel_character_x_rumor ( fi_character, fi_rumor, fi_secrecy_level ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3;"
+  
+  End Select
+  
+  Listbox_Requery Me!lst_c, , 0
+    
+Exit_cmd_add_c_Click:
+  Exit Sub
+Err_cmd_add_c_Click:
+  Warning Error, "Form_fdlg_character: cmd_add_c_Click"
+  Resume Exit_cmd_add_c_Click
+End Sub
+
+'*****************************************************************************
+' name: <cmd_generateBasicSkills_Click>
+'
+' in:
+'
+' out:
+'
+' purpose: generate a random amount of basic skills according to the class level
+'
+' history: 22.09.1996 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_generateBasicSkills_Click()
+On Local Error GoTo Err_cmd_generateBasicSki_Click
+    
+  Randomize Timer 'so that different sequences of random numbers are generated
+
+  If Character_Basic_Skills_Generation(Me!txt_id_character, Me!cbo_class, Me!cbo_class_level) Then
+    Me!lst_a.Requery
+  End If
+  
+Exit_cmd_generateBasicSki_Click:
+  Exit Sub
+
+Err_cmd_generateBasicSki_Click:
+  Warning Error, "Form_fdlg_character: cmd_generateBasicSki_Click"
+  Resume Exit_cmd_generateBasicSki_Click
+
+End Sub
+
+Private Sub cmd_sub_a_Click()
+On Local Error GoTo Err_cmd_sub_a_Click
+
+  If IsNull(Me!lst_a) Then Exit Sub
+  
+  Select Case Me!lst_sel_a
+  Case 0  'skills
+    Sim_DB.Execute "DELETE * FROM trel_character_x_skill WHERE fi_character=" & Me!txt_id_character & " AND fi_skill=" & Me!lst_a
+  Case 1  'knowledge
+    Sim_DB.Execute "DELETE * FROM trel_character_x_story WHERE fi_character=" & Me!txt_id_character & " AND fi_story=" & Me!lst_a
+  Case 2  'languages
+    Sim_DB.Execute "DELETE * FROM trel_character_x_language WHERE fi_character=" & Me!txt_id_character & " AND fi_language=" & Me!lst_a
+  Case 3  'spells
+    Sim_DB.Execute "DELETE * FROM trel_character_x_spell_symbol WHERE fi_character=" & Me!txt_id_character & " AND fi_spell_symbol=" & Me!lst_a
+  End Select
+  
+  Listbox_Requery Me!lst_a
+    
+Exit_cmd_sub_a_Click:
+  Exit Sub
+Err_cmd_sub_a_Click:
+  Warning Error, "Form_fdlg_character: cmd_sub_a_Click"
+  Resume Exit_cmd_sub_a_Click
+End Sub
+
+Private Sub cmd_sub_b_Click()
+On Local Error GoTo Err_cmd_sub_b_Click
+
+  Select Case Me!lst_sel_b
+  Case 0  'special abilities
+    Sim_DB.Execute "DELETE * FROM trel_character_x_special_ability WHERE fi_character=" & Me!txt_id_character & " AND fi_special_ability=" & Me!lst_b
+  Case 1  'special attacks
+    Sim_DB.Execute "DELETE * FROM trel_character_x_special_attack WHERE fi_character=" & Me!txt_id_character & " AND fi_special_attack=" & Me!lst_b
+  End Select
+  
+  Listbox_Requery Me!lst_b
+    
+Exit_cmd_sub_b_Click:
+  Exit Sub
+Err_cmd_sub_b_Click:
+  Warning Error, "Form_fdlg_character: cmd_sub_b_Click"
+  Resume Exit_cmd_sub_b_Click
+End Sub
+
+Private Sub cmd_sub_c_Click()
+On Local Error GoTo Err_cmd_sub_c_Click
+    
+  Select Case Me!lst_sel_c
+  Case 0  'advancement
+    Sim_DB.Execute "DELETE * FROM trel_character_x_advancement WHERE fi_character=" & Me!txt_id_character & " AND fi_advancement=" & Me!lst_c
+  Case 1  'group tactic
+    Sim_DB.Execute "DELETE * FROM trel_character_x_group_tactic WHERE fi_character=" & Me!txt_id_character & " AND fi_group_tactic=" & Me!lst_c
+  Case 2  'rumor
+    Sim_DB.Execute "DELETE * FROM trel_character_x_rumor WHERE fi_character=" & Me!txt_id_character & " AND fi_rumor=" & Me!lst_c
+  End Select
+  
+  Listbox_Requery Me!lst_c
+    
+Exit_cmd_sub_c_Click:
+  Exit Sub
+  
+Err_cmd_sub_c_Click:
+  Warning Error, "Form_fdlg_character: cmd_sub_c_Click"
+  Resume Exit_cmd_sub_c_Click
+  
+End Sub
+
+Private Sub lst_sel_a_AfterUpdate()
+On Local Error GoTo Err_lst_sel_a_AfterUpdate
+
+  Application.Echo False
+  Me!sub_a.LinkChildFields = ""
+  Me!sub_a.LinkMasterFields = ""
+  Select Case Me!lst_sel_a
+  Case 0  'skills
+    Me!lst_a.RowSource = "qsel_character_skill_skills"
+    Me!sub_a.SourceObject = "fsub_character_skills_skill"
+    Me!sub_a.LinkChildFields = "fi_character;fi_skill"
+  Case 1  'knowledge
+    Me!lst_a.RowSource = "qsel_character_skill_knowledge"
+    Me!sub_a.SourceObject = "fsub_character_skills_knowledge"
+    Me!sub_a.LinkChildFields = "fi_character;fi_story"
+  Case 2  'languages
+    Me!lst_a.RowSource = "qsel_character_skill_languages"
+    Me!sub_a.SourceObject = "fsub_character_skills_language"
+    Me!sub_a.LinkChildFields = "fi_character;fi_language"
+  Case 3  'spells
+    Me!lst_a.RowSource = "qsel_character_skill_spells"
+    Me!sub_a.SourceObject = "fsub_character_skills_spells"
+    Me!sub_a.LinkChildFields = "fi_character;fi_spell_symbol"
+  End Select
+  Me!sub_a.LinkMasterFields = "id_character;lst_a"
+  Application.Echo True
+
+Exit_lst_sel_a_AfterUpdate:
+  Exit Sub
+Err_lst_sel_a_AfterUpdate:
+  Warning Error, "Form_fdlg_character: lst_sel_a_AfterUpdate"
+  Resume Exit_lst_sel_a_AfterUpdate
+End Sub
+
+Private Sub lst_sel_b_AfterUpdate()
+On Local Error GoTo Err_lst_sel_b_AfterUpdate
+
+  Application.Echo False
+  Me!sub_b.LinkChildFields = ""
+  Me!sub_b.LinkMasterFields = ""
+  Select Case Me!lst_sel_b
+  Case 0  'special abilities
+    Me!lst_b.RowSource = "qsel_character_skill_abilities"
+    Me!sub_b.SourceObject = "fsub_character_skills_abilities"
+    Me!sub_b.LinkChildFields = "fi_character;fi_special_ability"
+  Case 1  'special attacks
+    Me!lst_b.RowSource = "qsel_character_skill_attacks"
+    Me!sub_b.SourceObject = "fsub_character_skills_attacks"
+    Me!sub_b.LinkChildFields = "fi_character;fi_special_attack"
+  End Select
+  Me!sub_b.LinkMasterFields = "id_character;lst_b"
+  Application.Echo True
+
+Exit_lst_sel_b_AfterUpdate:
+  Exit Sub
+Err_lst_sel_b_AfterUpdate:
+  Warning Error, "Form_fdlg_character: lst_sel_b_AfterUpdate"
+  Resume Exit_lst_sel_b_AfterUpdate
+End Sub
+
+Private Sub lst_sel_c_AfterUpdate()
+On Local Error GoTo Err_lst_sel_c_AfterUpdate
+
+  Application.Echo False
+  Me!sub_c.LinkChildFields = ""
+  Me!sub_c.LinkMasterFields = ""
+  Select Case Me!lst_sel_c
+  Case 0  'advancement
+    Me!lst_c.RowSource = "qsel_character_skill_advancement"
+    Me!sub_c.SourceObject = "fsub_character_skills_advancement"
+    Me!sub_c.LinkChildFields = "fi_character;fi_advancement"
+  Case 1  'group tactic
+    Me!lst_c.RowSource = "qsel_character_skill_group_tactic"
+    Me!sub_c.SourceObject = "fsub_character_skills_group_tactic"
+    Me!sub_c.LinkChildFields = "fi_character;fi_group_tactic"
+  Case 2  'rumor
+    Me!lst_c.RowSource = "qsel_character_skill_rumor"
+    Me!sub_c.SourceObject = "fsub_character_skills_rumor"
+    Me!sub_c.LinkChildFields = "fi_character;fi_rumor"
+  End Select
+  Me!sub_c.LinkMasterFields = "id_character;lst_c"
+  Application.Echo True
+    
+Exit_lst_sel_c_AfterUpdate:
+  Exit Sub
+Err_lst_sel_c_AfterUpdate:
+  Warning Error, "Form_fdlg_character: lst_sel_c_AfterUpdate"
+  Resume Exit_lst_sel_c_AfterUpdate
+End Sub
+
+Private Sub cmd_add_bodily_Click()
+On Local Error GoTo Err_cmd_add_bodily_Click
+
+  Select Case Me!lst_sel_bodily
+  Case 0   '----   ailments   ----
+    Sim_DB.Execute "INSERT INTO trel_character_x_ailment ( fi_character, fi_ailment, di_multiple_application ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3;"
+  Case 1   '----   invulnerabilities vs daytime  ----
+    Sim_DB.Execute "INSERT INTO trel_character_vulnerability_vs_daytime ( fi_character, fi_daytime ) SELECT " & Me!txt_id_character & " AS Expr1, 1 AS Expr2;"
+  Case 2   '----   invulnerabilities vs material  ----
+    Sim_DB.Execute "INSERT INTO trel_character_vulnerability_vs_material ( fi_character, fi_item ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2;"
+  Case 3   '----   invulnerabilities vs physical attack  ----
+    Sim_DB.Execute "INSERT INTO trel_character_vulnerability_vs_physical_attack ( fi_character, fi_physical_attack ) SELECT " & Me!txt_id_character & " AS Expr1, 1 AS Expr2;"
+  Case 4   '----   invulnerabilities vs special attack  ----
+    Sim_DB.Execute "INSERT INTO trel_character_vulnerability_vs_special_attack ( fi_character, fi_special_attack ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2;"
+  Case 5   '----   mutation   ----
+    Sim_DB.Execute "INSERT INTO trel_character_x_mutation ( fi_character, fi_mutation, fi_possessing_character ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3;"
+  End Select
+  
+  Listbox_Requery Me!lst_bodily, , 0
+    
+Exit_cmd_add_bodily_Click:
+    Exit Sub
+Err_cmd_add_bodily_Click:
+    Warning Error, "Form_fdlg_character: cmd_add_bodily_Click"
+    Resume Exit_cmd_add_bodily_Click
+End Sub
+
+Private Sub cmd_set_body_age_Click()
+  
+  Me!txt_dd_body_age = Me!dd_age
+
+End Sub
+
+Private Sub cmd_sub_bodily_Click()
+On Local Error GoTo Err_cmd_sub_bodily_Click
+
+Dim rs As DAO.Recordset
+
+  Select Case Me!lst_sel_bodily
+  Case 0  '----   ailments   ----
+    Select Case MsgBox("Unapply effects of ailment?", vbYesNoCancel, gcs_PROGRAMNAME)
+    Case vbYes
+      Unapply_Ailment Me!txt_id_character, Me!lst_bodily, True
+    Case vbCancel
+      Exit Sub
+    Case Else
+      Sim_DB.Execute "DELETE * FROM trel_character_x_ailment WHERE fi_character=" & Me!txt_id_character & " AND fi_ailment=" & Me!lst_bodily
+    End Select
+  Case 1  '----   invulnerabilities vs daytime  ----
+    Sim_DB.Execute "DELETE * FROM trel_character_vulnerability_vs_daytime WHERE fi_character=" & Me!txt_id_character & " AND fi_daytime =" & Me!lst_bodily
+  Case 2  '----   invulnerabilities vs material  ----
+    Sim_DB.Execute "DELETE * FROM trel_character_vulnerability_vs_material WHERE fi_character=" & Me!txt_id_character & " AND fi_item =" & Me!lst_bodily
+  Case 3  '----   invulnerabilities vs physical attack  ----
+    Sim_DB.Execute "DELETE * FROM trel_character_vulnerability_vs_physical_attack WHERE fi_character=" & Me!txt_id_character & " AND fi_physical_attack =" & Me!lst_bodily
+  Case 4  '----   invulnerabilities vs special attack  ----
+    Sim_DB.Execute "DELETE * FROM trel_character_vulnerability_vs_special_attack WHERE fi_character=" & Me!txt_id_character & " AND fi_special_attack =" & Me!lst_bodily
+  Case 5  '----   mutation   ----
+    Sim_DB.Execute "DELETE * FROM trel_character_x_mutation WHERE fi_character=" & Me!txt_id_character & " AND fi_mutation = " & Me!lst_bodily
+  End Select
+  
+  Listbox_Requery Me!lst_bodily
+    
+Exit_cmd_sub_bodily_Click:
+    Exit Sub
+Err_cmd_sub_bodily_Click:
+    Warning Error, "Form_fdlg_character: cmd_sub_bodily_Click"
+    Resume Exit_cmd_sub_bodily_Click
+End Sub
+
+Private Sub lst_sel_bodily_AfterUpdate()
+On Local Error GoTo Err_lst_sel_bodily_AfterUpdate
+
+  Application.Echo False
+  Me!sub_bodily.LinkChildFields = ""
+  Me!sub_bodily.LinkMasterFields = ""
+  Select Case Me!lst_sel_bodily
+  Case 0  'ailments
+    Me!lst_bodily.RowSource = "qsel_character_bodily_game_statuses_ailments"
+    Me!sub_bodily.SourceObject = "fsub_character_bodily_game_statuses_ailments"
+    Me!sub_bodily.LinkChildFields = "fi_character;fi_ailment"
+  Case 1  'vulnerabilities vs daytime
+    Me!lst_bodily.RowSource = "qsel_character_bodily_game_statuses_daytime"
+    Me!sub_bodily.SourceObject = "fsub_character_bodily_game_statuses_daytime"
+    Me!sub_bodily.LinkChildFields = "fi_character;fi_daytime"
+  Case 2  'vulnerabilities vs material
+    Me!lst_bodily.RowSource = "qsel_character_bodily_game_statuses_material"
+    Me!sub_bodily.SourceObject = "fsub_character_bodily_game_statuses_material"
+    Me!sub_bodily.LinkChildFields = "fi_character;fi_item"
+  Case 3  'vulnerabilities vs physical attack
+    Me!lst_bodily.RowSource = "qsel_character_bodily_game_statuses_physical_attack"
+    Me!sub_bodily.SourceObject = "fsub_character_bodily_game_statuses_physical_attack"
+    Me!sub_bodily.LinkChildFields = "fi_character;fi_physical_attack"
+  Case 4  'vulnerabilities vs special attack
+    Me!lst_bodily.RowSource = "qsel_character_bodily_game_statuses_special_attack"
+    Me!sub_bodily.SourceObject = "fsub_character_bodily_game_statuses_special_attack"
+    Me!sub_bodily.LinkChildFields = "fi_character;fi_special_attack"
+  Case 5  'mutation
+    Me!lst_bodily.RowSource = "qsel_character_bodily_game_statuses_mutation"
+    Me!sub_bodily.SourceObject = "fsub_character_bodily_game_statuses_mutation"
+    Me!sub_bodily.LinkChildFields = "fi_character;fi_mutation"
+  End Select
+  Me!sub_bodily.LinkMasterFields = "id_character;lst_bodily"
+  
+  Me!lst_bodily = Me!lst_bodily.ItemData(Me!lst_bodily.ListCount - 1)
+  Application.Echo True
+    
+Exit_lst_sel_bodily_AfterUpdate:
+    Exit Sub
+Err_lst_sel_bodily_AfterUpdate:
+    Application.Echo True
+    Warning Error, "Form_fdlg_character: lst_sel_bodily_AfterUpdate"
+    Resume Exit_lst_sel_bodily_AfterUpdate
+End Sub
+
+Private Sub cmd_add_karmic_sign_Click()
+On Local Error GoTo Err_cmd_add_karmic_sign_Click
+
+  Sim_DB.Execute "INSERT INTO trel_character_x_karmic_sign ( fi_character, fi_karmic_sign, db_momentarily_ineffective ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3;"
+  Listbox_Requery Me!lst_karmic_signs, , 0
+    
+Exit_cmd_add_karmic_sign_Click:
+    Exit Sub
+Err_cmd_add_karmic_sign_Click:
+    Warning Error, "Form_fdlg_character: cmd_add_karmic_sign_Click"
+    Resume Exit_cmd_add_karmic_sign_Click
+End Sub
+
+Private Sub cmd_add_social_Click()
+On Local Error GoTo Err_cmd_add_a_Click
+
+  Select Case Me!lst_sel_social
+  Case 0  'dislike vs character
+    Sim_DB.Execute "INSERT INTO trel_character_dislike ( fi_disliking_character, fi_disliked_character, fi_background_text, dn_amount_of_dislike ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4;"
+  Case 1  'warrant
+    Sim_DB.Execute "INSERT INTO trel_warrant ( fi_character, fi_region, dl_minor_offenses, dl_major_offenses, dn_bounty ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4, 0 AS Expr5;"
+  Case 2  'familiar
+    DoCmd.OpenForm "fmnu_character_social_spiritual_statuses_familiar", , , , , A_DIALOG
+  Case 3  'children
+    DoCmd.OpenForm "fmnu_character_social_spiritual_statuses_children", , , , , A_DIALOG
+  End Select
+  
+  Listbox_Requery Me!lst_social, , 0
+    
+Exit_cmd_add_a_Click:
+    Exit Sub
+Err_cmd_add_a_Click:
+    Warning Error, "Form_fdlg_character: cmd_add_a_Click"
+    Resume Exit_cmd_add_a_Click
+End Sub
+
+Private Sub cmd_sub_karmic_sign_Click()
+On Local Error GoTo Err_cmd_sub_karmic_sign_Click
+
+  Sim_DB.Execute "DELETE * FROM trel_character_x_karmic_sign WHERE fi_character=" & Me!txt_id_character & " And fi_karmic_sign=" & Me!lst_karmic_signs
+  Listbox_Requery Me!lst_karmic_signs
+    
+Exit_cmd_sub_karmic_sign_Click:
+    Exit Sub
+Err_cmd_sub_karmic_sign_Click:
+    Warning Error, "Form_fdlg_character: cmd_sub_karmic_sign_Click"
+    Resume Exit_cmd_sub_karmic_sign_Click
+End Sub
+
+Private Sub cmd_sub_social_Click()
+On Local Error GoTo Err_cmd_sub_social_Click
+
+Dim rs As DAO.Recordset
+
+  If IsNull(Me!lst_social) Then GoTo Exit_cmd_sub_social_Click
+
+  Select Case Me!lst_sel_social
+  Case 0  'dislike vs character
+      Sim_DB.Execute "DELETE * FROM trel_character_dislike WHERE fi_disliking_character=" & Me!txt_id_character & " AND fi_disliked_character=" & Me!lst_social
+  
+  Case 1  'warrant
+      Sim_DB.Execute "DELETE * FROM trel_warrant WHERE fi_character=" & Me!txt_id_character & " AND fi_region=" & Me!lst_social
+      
+  Case 2  'familiar
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character=" & Me!lst_social, dbOpenDynaset, dbSeeChanges)
+    If Not rs.NoMatch Then
+      rs.Edit
+      rs![fi_familiar_to_character] = 0
+      rs.Update
+    End If
+    rs.Close
+      
+  Case 3  'children
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_father_of_character FROM tkey_character WHERE fi_father_of_character=" & Me!txt_id_character & " AND id_character=" & Me!lst_social, dbOpenDynaset, dbSeeChanges)
+    If Not rs.NoMatch Then
+      rs.Edit
+      rs!fi_father_of_character = 0
+      rs.Update
+    End If
+    rs.Close
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_mother_of_character FROM tkey_character WHERE fi_mother_of_character=" & Me!txt_id_character & " AND id_character=" & Me!lst_social, dbOpenDynaset, dbSeeChanges)
+    If Not rs.NoMatch Then
+      rs.Edit
+      rs!fi_mother_of_character = 0
+      rs.Update
+    End If
+    rs.Close
+      
+  End Select
+  
+  Listbox_Requery Me!lst_social
+    
+Exit_cmd_sub_social_Click:
+    Exit Sub
+Err_cmd_sub_social_Click:
+    Warning Error, "Form_fdlg_character: cmd_sub_social_Click"
+    Resume Exit_cmd_sub_social_Click
+End Sub
+
+Private Sub lst_sel_social_AfterUpdate()
+On Local Error GoTo Err_lst_sel_social_AfterUpdate
+
+  Application.Echo False
+  Me!sub_social.LinkChildFields = ""
+  Me!sub_social.LinkMasterFields = ""
+  Select Case Me!lst_sel_social
+  Case 0  'dislike vs character
+    Me!lst_social.RowSource = "qsel_character_social_spiritual_statuses_dislike"
+    Me!sub_social.SourceObject = "fsub_character_social_spiritual_statuses_dislike"
+    Me!sub_social.LinkChildFields = "fi_disliking_character;fi_disliked_character"
+    Me!sub_social.LinkMasterFields = "id_character;lst_social"
+    Me!lst_social.ColumnWidths = "0;4,5;0"
+  Case 1  'warrant
+    Me!lst_social.RowSource = "qsel_character_social_spiritual_statuses_warrant"
+    Me!sub_social.SourceObject = "fsub_character_social_spiritual_statuses_warrant"
+    Me!sub_social.LinkChildFields = "fi_character;fi_region"
+    Me!sub_social.LinkMasterFields = "id_character;lst_social"
+    Me!lst_social.ColumnWidths = "0;4,5;0"
+  Case 2  'familiar
+    Me!lst_social.RowSource = "qsel_character_social_spiritual_statuses_familiar"
+    Me!sub_social.SourceObject = "fsub_character_social_spiritual_statuses_familiar"
+    Me!sub_social.LinkChildFields = "id_character"
+    Me!sub_social.LinkMasterFields = "lst_social"
+    Me!lst_social.ColumnWidths = "0;4,5;0"
+  Case 3  'children
+    Me!lst_social.RowSource = "qsel_character_social_spiritual_statuses_children"
+    Me!sub_social.SourceObject = "fsub_character_social_spiritual_statuses_children"
+    Me!sub_social.LinkChildFields = "id_character"
+    Me!sub_social.LinkMasterFields = "lst_social"
+    Me!lst_social.ColumnWidths = "0;4,5;0"
+  End Select
+  
+  Me!lst_social = Me!lst_social.ItemData(Me!lst_social.ListCount - 1)
+  Application.Echo True
+
+Exit_lst_sel_social_AfterUpdate:
+    Exit Sub
+Err_lst_sel_social_AfterUpdate:
+    Application.Echo True
+    Warning Error, "Form_fdlg_character: lst_sel_social_AfterUpdate"
+    Resume Exit_lst_sel_social_AfterUpdate
+End Sub
+
+Private Sub cbo_fi_building_AfterUpdate()
+On Local Error GoTo Err_cbo_fi_building_AfterUpdate
+
+  If Me!cbo_fi_building > 0 Then
+    Me!cbo_fi_habitation = 0
+    Me!cbo_fi_group = 0
+    Me!cbo_fi_dungeon = 0
+    Me!cbo_fi_dungeon_level = 0
+    Me!cbo_fi_body_map = 0
+    Me!txt_body_x_coord = 0
+    Me!txt_body_y_coord = 0
+  End If
+
+  If Not Me!chk_separated_soul.Value Then
+    Me!cbo_fi_soul_in_building = Me!cbo_fi_building
+    cbo_fi_soul_in_building_AfterUpdate
+  End If
+  
+Exit_cbo_fi_building_AfterUpdate:
+    Exit Sub
+Err_cbo_fi_building_AfterUpdate:
+    Warning Error, "Form_fdlg_character: cbo_fi_building_AfterUpdate"
+    Resume Exit_cbo_fi_building_AfterUpdate
+End Sub
+
+Private Sub cbo_fi_dungeon_AfterUpdate()
+On Local Error GoTo Err_cbo_fi_dungeon_AfterUpdate
+
+  Me!cbo_fi_dungeon_level.Requery
+  Me!cbo_fi_dungeon_level = Me!cbo_fi_dungeon_level.ItemData(0)
+  
+  If Me!cbo_fi_dungeon > 0 Then
+    Me!cbo_fi_building = 0
+    Me!cbo_fi_group = 0
+    Me!cbo_fi_habitation = 0
+    Me!cbo_fi_body_map = 0
+    Me!txt_body_x_coord = 0
+    Me!txt_body_y_coord = 0
+  End If
+    
+  If Not Me!chk_separated_soul.Value Then
+    Me!cbo_fi_soul_in_dungeon = Me!cbo_fi_dungeon
+    cbo_fi_soul_in_dungeon_AfterUpdate
+    Me!cbo_fi_soul_in_dungeon_level = Me!cbo_fi_dungeon_level
+  End If
+  
+Exit_cbo_fi_dungeon_AfterUpdate:
+    Exit Sub
+Err_cbo_fi_dungeon_AfterUpdate:
+    Warning Error, "Form_fdlg_character: cbo_fi_dungeon_AfterUpdate"
+    Resume Exit_cbo_fi_dungeon_AfterUpdate
+End Sub
+
+Private Sub cbo_fi_habitation_AfterUpdate()
+On Local Error GoTo Err_cbo_fi_habitation_AfterUpdate
+
+  If Me!cbo_fi_habitation > 0 Then
+    Me!cbo_fi_building = 0
+    Me!cbo_fi_group = 0
+    Me!cbo_fi_dungeon = 0
+    Me!cbo_fi_dungeon_level = 0
+    Me!cbo_fi_body_map = 0
+    Me!txt_body_x_coord = 0
+    Me!txt_body_y_coord = 0
+  End If
+
+  If Not Me!chk_separated_soul.Value Then
+    Me!cbo_fi_soul_in_habitation = Me!cbo_fi_habitation
+    cbo_fi_soul_in_habitation_AfterUpdate
+  End If
+
+Exit_cbo_fi_habitation_AfterUpdate:
+    Exit Sub
+Err_cbo_fi_habitation_AfterUpdate:
+    Warning Error, "Form.fsub_character_other: cbo_fi_habitation_AfterUpdate"
+    Resume Exit_cbo_fi_habitation_AfterUpdate
+End Sub
+
+Private Sub cmd_add_possession_Click()
+On Local Error GoTo Err_cmd_add_possession_Click
+
+  Sim_DB.Execute "INSERT INTO trel_character_x_item ( fi_character, fi_item, dl_amount, dn_fraction ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 1 AS Expr3, 0 AS Expr4;"
+  Listbox_Requery Me!lst_possession, , 0
+    
+Exit_cmd_add_possession_Click:
+    Exit Sub
+Err_cmd_add_possession_Click:
+    Warning Error, "Form_fdlg_character: cmd_add_possession_Click"
+    Resume Exit_cmd_add_possession_Click
+End Sub
+
+Private Sub cmd_sub_possession_Click()
+On Local Error GoTo Err_cmd_sub_possession_Click
+
+  Sim_DB.Execute "DELETE * FROM trel_character_x_item WHERE fi_character=" & Me!txt_id_character & " AND fi_item=" & Me!lst_possession
+  Listbox_Requery Me!lst_possession
+    
+  'recalculate weight of possessions
+  Recalc_Weight
+    
+Exit_cmd_sub_possession_Click:
+    Exit Sub
+Err_cmd_sub_possession_Click:
+    Warning Error, "Form_fdlg_character: cmd_sub_possession_Click"
+    Resume Exit_cmd_sub_possession_Click
+End Sub
+
+Private Sub Form_BeforeUpdate(Cancel As Integer)
+On Local Error GoTo Err_Form_BeforeUpdate
+
+Dim n_calculated_class_level As Single
+Dim i_answer As Integer
+
+  If Me!cbo_class <= 0 And Not b_monster_type And Not b_auto_generate_off Then
+    MsgBox "Character does not have a proper class." & vbCrLf & "You must assign one!", vbExclamation, gcs_PROGRAMNAME
+    Cancel = True
+    DoCmd.GoToControl "cbo_class"
+    Me!cbo_class.Dropdown
+    Exit Sub
+  End If
+  If Me!cbo_race <= 0 Then
+    MsgBox "Character does not have a race." & vbCrLf & "You must assign one!", vbExclamation + vbYesNoCancel + vbDefaultButton1, gcs_PROGRAMNAME
+    Cancel = True
+    DoCmd.GoToControl "cbo_race"
+    Me!cbo_race.Dropdown
+    Exit Sub
+  End If
+  If Me!cbo_people <= 0 And Not b_monster_type And Not b_auto_generate_off Then
+    Select Case MsgBox("Character does not have a people!" & vbCrLf & "Do wish to assign one?", vbExclamation + vbYesNoCancel + vbDefaultButton1, gcs_PROGRAMNAME)
+    Case vbYes
+      Cancel = True
+      DoCmd.GoToControl "cbo_people"
+      Me!cbo_people.Dropdown
+      Exit Sub
+    Case vbCancel
+      Cancel = True
+      Exit Sub
+    End Select
+  End If
+  
+  '-- ensure that if soul is not separated, that body and soul have the same location --
+  If Not (CBool(Me!chk_separated_soul.Value) And Me!dd_current_health > -1) Then
+    Me!fi_soul_in_group = Me!fi_group
+    Me!fi_soul_in_habitation = Me!fi_habitation
+    Me!fi_soul_in_dungeon = Me!fi_dungeon
+    Me!fi_soul_in_dungeon_level = Me!fi_dungeon_level
+    Me!fi_soul_in_building = Me!fi_building
+    Me!fi_soul_map = Me!fi_body_map
+    Me!fi_soul_x_coord = Me!fi_body_x_coord
+    Me!fi_soul_y_coord = Me!fi_body_y_coord
+  End If
+
+  '-- things done for new non-monster type characters --
+  If b_new_character And Not b_monster_type And Not b_auto_generate_off Then
+    If Me!cbo_class_level > 0 Then Auto_Generate_Skills True, Cancel
+    If Cancel <> False Then Exit Sub
+    Auto_Generate_Social_Class True, Cancel
+    If Cancel <> False Then Exit Sub
+    Auto_Generate_Faith True, Cancel
+    If Cancel <> False Then Exit Sub
+    Auto_Generate_Languages True, Cancel
+    If Cancel <> False Then Exit Sub
+    Auto_Generate_Possessions True, Cancel
+    If Cancel <> False Then Exit Sub
+  End If
+  
+  '-- ensure that class level is correct --
+  n_calculated_class_level = Calc_Class_Level(Null_to_Zero(Me!txt_id_character), Me!cbo_class)
+  If Abs(n_calculated_class_level - Me!cbo_class_level) > cn_NEGLIGIBLE_SKILL_DIFF And Not b_auto_generate_off Then
+    If n_calculated_class_level > Me!cbo_class_level Then
+      i_answer = MsgBox("The character's possible class level is " & n_calculated_class_level & vbCrLf & "Raise to this level? ", vbYesNoCancel + vbExclamation, gcs_PROGRAMNAME)
+      If i_answer = vbCancel Then
+        Exit Sub
+      ElseIf i_answer = vbYes Then
+        Me!cbo_class_level = n_calculated_class_level
+      End If
+    Else
+      i_answer = MsgBox("The character's class level of " & Me!cbo_class_level & " is too high." & vbCrLf & "It should be at " & n_calculated_class_level & vbCrLf & "Lower to this level? ", vbYesNoCancel + vbExclamation, gcs_PROGRAMNAME)
+      If i_answer = vbCancel Then
+        Exit Sub
+      ElseIf i_answer = vbYes Then
+        Me!cbo_class_level = n_calculated_class_level
+      End If
+    End If
+  End If
+  
+Exit_Form_BeforeUpdate:
+    Exit Sub
+Err_Form_BeforeUpdate:
+    Warning Error, "Form_fdlg_character: Form_BeforeUpdate"
+    Cancel = True
+    Resume Exit_Form_BeforeUpdate
+End Sub
+
+Private Sub grp_current_equipment_AfterUpdate()
+
+  Select Case Me!grp_current_equipment
+  Case 0
+    Me!fi_current_equipment = 0
+  Case 1
+    Me!fi_current_equipment = Me!fi_combat_equipment
+  Case 2
+    Me!fi_current_equipment = Me!fi_travel_equipment
+  End Select
+  
+End Sub
+
+Private Sub lst_sel_equipment_AfterUpdate()
+On Local Error GoTo Err_lst_sel_equipment_AfterUpdate
+
+  Select Case Me!lst_sel_equipment
+  Case 0  'combat equipment
+      Me!sub_equipment.LinkMasterFields = "fi_combat_equipment"
+  Case 1  'travel equipment
+      Me!sub_equipment.LinkMasterFields = "fi_travel_equipment"
+  End Select
+
+  Me!lst_items_worn.Requery
+  
+Exit_lst_sel_equipment_AfterUpdate:
+    Exit Sub
+Err_lst_sel_equipment_AfterUpdate:
+    Warning Error, "Form_fdlg_character: lst_sel_equipment_AfterUpdate"
+    Resume Exit_lst_sel_equipment_AfterUpdate
+End Sub
+
+Private Sub cmd_add_tactic_inside_group_Click()
+On Local Error GoTo Err_cmd_add_tactic_inside_group_Click
+
+  Sim_DB.Execute "INSERT INTO trel_character_tactic_inside_group ( fi_character, fi_group, fi_character_tactic_ordered, fi_true_character_tactic, fi_desperation_tactic ) SELECT " & Me!txt_id_character & " AS Expr1, 0 AS Expr2, 0 AS Expr3, 0 AS Expr4, 0 AS Expr5;"
+  Listbox_Requery Me!lst_tactic_inside_group, , 0
+
+Exit_cmd_add_tactic_inside_group_Click:
+    Exit Sub
+Err_cmd_add_tactic_inside_group_Click:
+    Warning Error, "Form_fdlg_character: cmd_add_tactic_inside_group_Click"
+    Resume Exit_cmd_add_tactic_inside_group_Click
+End Sub
+
+Private Sub cmd_sub_tactic_inside_group_Click()
+On Local Error GoTo Err_cmd_sub_tactic_inside_group_Click
+
+  Sim_DB.Execute "DELETE * FROM trel_character_tactic_inside_group WHERE fi_character=" & Me!txt_id_character & " AND fi_group=" & Me!lst_tactic_inside_group
+  Listbox_Requery Me!lst_tactic_inside_group
+    
+Exit_cmd_sub_tactic_inside_group_Click:
+    Exit Sub
+Err_cmd_sub_tactic_inside_group_Click:
+    Warning Error, "Form_fdlg_character: cmd_sub_tactic_inside_group_Click"
+    Resume Exit_cmd_sub_tactic_inside_group_Click
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+Dim l_current_id As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound.", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+  
+  l_current_id = Null_to_Zero(Me!txt_id_character)
+  
+  DoCmd.ApplyFilter , "[id_character]>=" & l_lower_bound & " AND " & "[id_character]<=" & l_upper_bound
+
+  'return focus to previously selected record
+  If l_current_id >= l_lower_bound And l_current_id <= l_upper_bound Then
+    DoCmd.GoToControl "txt_id_character"
+    DoCmd.FindRecord l_current_id
+  End If
+  
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "Form_fdlg_character: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+
+End Sub
+
+Private Sub Auto_Generate_Skills(b_dialog_box As Boolean, Optional v_cancel As Variant)
+
+  If Not b_auto_generate_off Then
+    If Me!cbo_class > 0 And DCount("fi_skill", "trel_character_x_skill", "[fi_character]=" & Me!txt_id_character) = 0 Then
+      If b_dialog_box Then
+        Select Case MsgBox("This character does not have any skills." & vbCrLf & "Shall I generate some?", IIf(IsMissing(v_cancel), vbYesNo, vbYesNoCancel) + vbExclamation + vbDefaultButton1, gcs_PROGRAMNAME)
+        Case vbNo
+          Exit Sub
+        Case vbCancel
+          v_cancel = True
+          Exit Sub
+        End Select
+      End If
+      
+      'generate basic skills
+      cmd_generateBasicSkills_Click
+    
+    End If
+  End If
+  
+End Sub
+
+Private Sub Auto_Generate_Social_Class(b_dialog_box As Boolean, Optional v_cancel As Variant)
+
+
+Dim rs As DAO.Recordset
+  
+  If Me!fi_social_class = 0 And Not b_auto_generate_off Then
+    If b_dialog_box Then
+      Select Case MsgBox("This character does not have a social class." & vbCrLf & "Shall I assign one?", IIf(IsMissing(v_cancel), vbYesNo, vbYesNoCancel) + vbExclamation + vbDefaultButton1, gcs_PROGRAMNAME)
+      Case vbNo
+        Exit Sub
+      Case vbCancel
+        v_cancel = True
+        Exit Sub
+      End Select
+    End If
+  
+    'assign a social class according to character class
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT tfix_social_class.id_social_class AS main_id, tfix_social_class_1.id_social_class " & _
+      "AS exception_id, tfix_character_class.id_character_class FROM (tfix_social_class INNER JOIN " & _
+      "(tfix_social_class AS tfix_social_class_1 INNER JOIN tfix_profession_category " & _
+      "ON tfix_social_class_1.id_social_class = tfix_profession_category.fi_exception_social_class) " & _
+      "ON tfix_social_class.id_social_class = tfix_profession_category.fi_main_social_class) " & _
+      "INNER JOIN tfix_character_class ON tfix_profession_category.id_profession_category " & _
+      "= tfix_character_class.fi_profession_category WHERE (((tfix_character_class.id_character_class)=" & Me!cbo_class & "));", dbOpenSnapshot)
+
+    If Not rs.EOF Then
+      Randomize Timer
+      If Rnd < cd_AUTO_GENERATE_SOCIAL_CLASS_EXCEPTION_PROB Then
+        Me!cbo_social_class = rs!exception_id
+      Else
+        Me!cbo_social_class = rs!main_id
+      End If
+    End If
+    rs.Close
+    
+  End If
+  
+End Sub
+
+Private Sub Auto_Generate_Languages(b_dialog_box As Boolean, Optional v_cancel As Variant)
+
+
+Dim rs As DAO.Recordset
+Dim l_language As Long
+Dim b_literate As Boolean
+  
+  If DCount("fi_language", "trel_character_x_language", "[fi_character]=" & Me!txt_id_character) = 0 Then
+    If b_dialog_box Then
+      Select Case MsgBox("This character does not know any languages." & vbCrLf & "Shall I assign some?", IIf(IsMissing(v_cancel), vbYesNo, vbYesNoCancel) + vbExclamation + vbDefaultButton1, gcs_PROGRAMNAME)
+      Case vbNo
+        Exit Sub
+      Case vbCancel
+        v_cancel = True
+        Exit Sub
+      End Select
+    End If
+  
+    'assign languages according to people
+    If Me!cbo_people <= 0 Then
+      MsgBox "Cannot auto-assign languages if character does not belong to a people.", vbExclamation, gcs_PROGRAMNAME
+      If Not IsMissing(v_cancel) Then v_cancel = True
+      Exit Sub
+    End If
+      
+    l_language = Null_to_Zero(QDLookup("fi_language", "tkey_people", "[id_people]=" & Me!cbo_people))
+    If l_language <= 0 Then
+      MsgBox "Cannot auto-assign language because the " & Null_to_Zero(QDLookup("ds_people_name", "tkey_people", "[id_people]=" & Me!cbo_people)) & " people do not have a proper language.", vbExclamation, gcs_PROGRAMNAME
+      If Not IsMissing(v_cancel) Then v_cancel = True
+      Exit Sub
+    End If
+    
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT id_skill FROM tfix_skill INNER JOIN trel_character_x_skill ON tfix_skill.id_skill " & _
+      "= trel_character_x_skill.fi_skill WHERE fi_character=" & Me!txt_id_character & " AND (id_skill=" & gci_SKILL_LITERACY & " OR db_literacy_needed<>False);", dbOpenSnapshot)
+    If Not rs.EOF Then
+      b_literate = True
+    Else
+      b_literate = False
+    End If
+    rs.Close
+      
+    Set rs = Sim_DB.OpenRecordset("trel_character_x_language", dbOpenDynaset, dbSeeChanges)
+
+    rs.AddNew
+    rs!fi_character = Me!txt_id_character
+    rs!fi_language = l_language
+    rs!db_fluent = True
+    rs!db_literate = b_literate
+    rs.Update
+    rs.Close
+    
+  End If
+
+End Sub
+
+Private Sub Auto_Generate_Faith(b_dialog_box As Boolean, Optional v_cancel As Variant)
+
+Dim rs As DAO.Recordset
+  
+  If Me!cbo_faith <= 0 And Not b_auto_generate_off Then
+    If b_dialog_box Then
+      Select Case MsgBox("This character does not have a faith." & vbCrLf & "Shall I assign one?", IIf(IsMissing(v_cancel), vbYesNo, vbYesNoCancel) + vbExclamation + vbDefaultButton1, gcs_PROGRAMNAME)
+      Case vbNo
+        Exit Sub
+      Case vbCancel
+        v_cancel = True
+        Exit Sub
+      End Select
+    End If
+  
+    'assign languages according to people
+    If Me!cbo_people <= 0 Then
+      MsgBox "Cannot auto-assign faith if character does not belong to a people.", vbExclamation, gcs_PROGRAMNAME
+      If Not IsMissing(v_cancel) Then v_cancel = True
+    Else
+      Me!cbo_faith = Null_to_Zero(QDLookup("fi_dominant_faith", "tkey_people", "[id_people]=" & Me!cbo_people))
+    End If
+    
+  End If
+
+End Sub
+
+Public Sub Auto_Generate_Possessions(b_dialog_box As Boolean, Optional v_cancel As Variant)
+
+  If Me!cbo_class > 0 And DCount("fi_item", "trel_character_x_item", "[fi_character]=" & Me!txt_id_character) = 0 Then
+    If b_dialog_box Then
+      Select Case MsgBox("This character does not have any possessions." & vbCrLf & "Shall I generate some?", IIf(IsMissing(v_cancel), vbYesNo, vbYesNoCancel) + vbExclamation + vbDefaultButton1, gcs_PROGRAMNAME)
+      Case vbNo
+        Exit Sub
+      Case vbCancel
+        v_cancel = True
+        Exit Sub
+      End Select
+    End If
+    
+    'generate standard items
+    cmd_give_std_items_Click
+  
+  End If
+
+End Sub
+
+Private Sub txt_body_x_coord_AfterUpdate()
+
+  If Not CBool(Me!chk_separated_soul) Then
+    Me!txt_soul_x_coord = Me!txt_body_x_coord
+  End If
+  
+End Sub
+
+Private Sub txt_body_y_coord_AfterUpdate()
+  
+  If Not CBool(Me!chk_separated_soul) Then
+    Me!txt_soul_y_coord = Me!txt_body_y_coord
+  End If
+
+End Sub
+
+Private Sub txt_soul_x_coord_AfterUpdate()
+  
+  If Not CBool(Me!chk_separated_soul) Then
+    Me!txt_body_x_coord = Me!txt_soul_x_coord
+  End If
+
+End Sub
+
+Private Sub txt_soul_y_coord_AfterUpdate()
+  
+  If Not CBool(Me!chk_separated_soul) Then
+    Me!txt_body_y_coord = Me!txt_soul_y_coord
+  End If
+
+End Sub

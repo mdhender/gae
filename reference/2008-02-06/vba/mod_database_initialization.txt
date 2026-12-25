@@ -1,0 +1,357 @@
+Attribute VB_Name = "mod_database_initialization"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_database_initialization
+'
+' PURPOSE: contains routines that are run when the database is opened
+'
+' HISTORY: 29.08.1998  Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const ci_TASK_PROGRAMMER = 1 'see [tfix_Aufgabe]
+
+'*****************************************************************************
+' name: <Initialize_Database>
+'
+' in: -
+'
+' out: - (has a dummy return variable so that it can be called from a macro)
+'
+' purpose: preparations for the database and game simulation
+'
+' history: 29.06.1996 Channing - created
+'          26.11.1996 Channing - renamed this routine from Initialize_Simulation
+'
+'*****************************************************************************
+Public Function Initialize_Database(Optional b_play_sound As Boolean = True)
+On Local Error GoTo Initialize_Database_Err
+
+Dim b_switch_attempted As Boolean
+
+  'play intro sound
+  If b_play_sound Then Play_Random_Sound "intro-music"
+
+  If Not Auto_Reattach_Tables(True, "Seajay.mdb", "Myr_Setup_front.mdb") Then 'reattach all linked mdb-tables (except from company and setup-front databases)
+    MsgBox "Error in automatic table reattachment", gci_INFO_MSGBOX, gcs_PROGRAMNAME
+  End If
+
+  Randomize Timer
+
+  Sim_DB 'load the global database variable
+  
+  gs_Current_DBDir = Current_DBPath(True) 'set the global database path variable
+  
+  Set_Current_Programmer Current_Programmer(False) 'show the name of the current programmer in the command bar (used for program templates)
+  
+  CommandBars("BasicUtility").Controls(9).text = CStr(ci_DEFAULT_FORMAT_SQL_STRING_WIDTH) 'set the default SQL-string insert width
+  Display_Database_On_Toolbar 'show the currently connected database
+ 
+  Check_If_Correct_Database 'check/get the correct type of database
+  
+  Get_Scenario 'get a valid scenario id and store it in gi_Scenario
+
+  gi_Map_Editor_Map_Id = gci_MAP_EDITOR_DEFAULT_MAP 'set the default map as the current map for editing
+
+  'if current user is a programmer then make backup of code
+  If QDLookup("fi_Aufgabe", "tkey_Mitarbeiter", "id_Mitarbeiter_Nr=" & Current_Author(), 0) = ci_TASK_PROGRAMMER Then
+    If Not In_Autosimulation_Mode() Then
+      User_Module_Backup True, , False, 7  'make a plain-text copy of all modules changed in the last 7 days to the server
+    End If
+  End If
+
+Initialize_Database_Exit:
+  Exit Function
+
+Initialize_Database_Err:
+  If err.Number = 63535 And Not b_switch_attempted Then 'assume connection to incorrect database
+    Switch_Database True
+    b_switch_attempted = True
+    Resume
+  Else
+    Warning Error, "mod_database_initialization: Initialize_Database"
+  End If
+  Resume Initialize_Database_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <AutoReattachTables>
+'
+' purpose: automatically reattach tables
+'
+' history: 09.09.1996 Harry - inserted and adapted
+'
+'*****************************************************************************
+Public Function Auto_Reattach_Tables(b_verify_prompt As Boolean, ParamArray v_excepted_databases()) As Boolean
+'
+' This function is used to automatically (and with optional
+' user verification) reattach tables in databases that have
+' been moved from their original location. It makes two very
+' important assumptions, which I believe are true about many
+' Access databases that are developed:
+'
+' 1.    The main code for the database is in a separate file from
+'       the tables themselves (otherwise this routine isn't needed).
+'       It is assumed that the database containing the code is the
+'       one containing this module, and that it is the current database
+'       when this routine is called.
+' 2.    It is assumed that the files containing the code and tables
+'       are to reside in the same directory.
+'
+' This routine essentially checks the second condition, and will
+' modify the path name pointing to the table database if it doesn't
+' match the path of the code (current) database.
+'
+' This routine is passed one argument: a flag indicating whether the
+' user should be prompted for verification if the table database file
+' location is going to be updated. The user is giving the option of
+' allowing the update (Yes), or skipping it (No). If "No" is selected,
+' no change is made, and the tables will be accessed in the original
+' directories. If the verification flag is false, the update is done
+' unconditionally.
+'
+' If the user verification option is enabled, the user is only prompted
+' on the first table to be updated. Subsequent tables are handled in
+' the same manner as the first. This prevents a large number of prompts
+' when many tables are attached. A more robust solution would be to use
+' "Yes", "Yes to All", "No", and "Cancel" as the options, but the standard
+' message box does not allow this, and I didn't want to create a special
+' form for this routine.
+'
+' This routine can be called from the AutoExec macro, and the user
+' verification flag can be set to true or false as desired.
+'
+' This function returns True (-1) if it succeded or False (0) if there
+' were any errors. Unexpected errors may also display a message box.
+'
+' NOTE: This routine currently only works with attached Access tables,
+' but could be modified for other table types (the code to strip off
+' the .MDB file name from the database path would need to be smarter).
+'
+On Local Error GoTo Auto_Reattach_Tables_Err
+Dim tdfs As TableDefs                     ' TableDefs collection
+Dim s_main_DB_directory As String         ' Path of database containing code
+Dim s_connect_string As String            ' Connect string of table
+Dim s_table_file_name_location As String  ' Path of current table DB file
+Dim s_table_file_name As String           ' DB file name for current table
+Dim s_connect_prefix As String            ' beginning of Connect property value
+Dim s_prompt As String                    ' User verification prompt message
+Dim i_connect_len As Integer              ' Length of Connect property value
+Dim i_DB_dir_position As Integer          ' String pointer
+Dim i_current_table As Integer            ' Counter for cycling through tables
+Dim i_ptr As Integer                      ' Temporary string pointer
+Dim b_excepted_database As Boolean        ' whether to skip this database for reconnect or not
+Dim b_prompt_done As Boolean              ' Flag for prompting user only once
+Dim b_yes_to_all As Boolean               ' User response to verification prompt
+
+    ' Point to current database
+  Set tdfs = Sim_DB.TableDefs          ' open the TableDefs collection
+  s_main_DB_directory = Current_DBPath(False)
+  If s_main_DB_directory = "" Then
+    Auto_Reattach_Tables = False      ' function failed
+    Exit Function
+  End If
+
+  ' check each table in database
+  b_prompt_done = False                 ' we haven't prompted user yet
+  ' the next statement initializes the default update action to True if the
+  ' verification prompt is disabled (otherwise, we assume user will say "No")
+  b_yes_to_all = Not b_verify_prompt
+  For i_current_table = 0 To tdfs.count - 1
+    s_connect_string = tdfs(i_current_table).Connect ' get path to DB dir/file
+    If Left(tdfs(i_current_table).name, 4) <> "MSys" And s_connect_string <> "" _
+        And Nz(InStr(1, s_connect_string, "ODBC;"), 0) = 0 Then ' ignore system and ODBC-linked tables
+      i_connect_len = Len(s_connect_string)    ' length of connect string
+      For i_ptr = i_connect_len To 1 Step -1  ' search for last backslash
+        If Mid$(s_connect_string, i_ptr, 1) = "\" Then ' if found, get table file name
+          s_table_file_name = Right(s_connect_string, i_connect_len - i_ptr)
+          s_table_file_name_location = Left(s_connect_string, i_ptr - 1)
+          Exit For
+        End If
+      Next
+      'check if belongs to excepted database
+      b_excepted_database = False 'default
+      For i_ptr = LBound(v_excepted_databases) To UBound(v_excepted_databases)
+        If s_table_file_name = CStr(v_excepted_databases(i_ptr)) Then
+          b_excepted_database = True
+          Exit For
+        End If
+      Next
+      If Not b_excepted_database Then
+        i_DB_dir_position = InStr(s_table_file_name_location, "DATABASE=") ' find prefix to path name
+        If i_DB_dir_position Then                    ' if we found start of path
+          i_DB_dir_position = i_DB_dir_position + 9 ' Len("DATABASE=") ' point past prefix
+          s_connect_prefix = Left$(s_table_file_name_location, i_DB_dir_position - 1) ' save prefix for later
+          s_table_file_name_location = Right(s_table_file_name_location, Len(s_table_file_name_location) - i_DB_dir_position + 1)
+          If s_table_file_name_location <> s_main_DB_directory Then ' directories don't match
+            If b_verify_prompt And (Not b_prompt_done) Then  ' see if we check with user
+              ' based on the assumptions discussed in the comments
+              ' at the start of this routine, this function words the
+              ' following message accordingly
+              s_prompt = "The database " & s_table_file_name & " has been moved from its original path" & vbCrLf & _
+                s_table_file_name_location & vbCrLf & _
+                "to " & s_main_DB_directory & "." & vbCrLf & _
+                "Do you wish to reconnect these tables?"
+              Select Case MsgBox(s_prompt, vbYesNoCancel) ' get the response
+              Case vbYes
+                b_yes_to_all = True    ' if "Yes", set flag to update
+              Case vbCancel
+                Exit Function
+              End Select
+              b_prompt_done = True
+                                       
+            End If
+            If b_yes_to_all Then       ' if we're to update...
+              ' this is the easy part - construct new path name and force a refresh
+              tdfs(i_current_table).Connect = s_connect_prefix & s_main_DB_directory & "\" & s_table_file_name
+              tdfs(i_current_table).RefreshLink
+            End If
+          End If
+        End If
+      End If
+    End If
+  Next
+  Auto_Reattach_Tables = True       ' function succeeded
+
+Auto_Reattach_Tables_Exit:
+  Exit Function
+
+Auto_Reattach_Tables_Err:
+  Dim ErrMsg As String
+  ErrMsg = "Auto_Reattach_Tables: " & Error$
+  If s_table_file_name <> "" Then ErrMsg = ErrMsg & " (" & s_table_file_name & ")"
+  Warning Error, "mod_database_initialization: Auto_Reattach_Tables"   'Geaendert Stefan 30.05.1996
+  Resume Auto_Reattach_Tables_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Current_Programmer>
+'
+' in: <s_name> the name of the current programmer
+'
+' out: --
+'
+' purpose: insert a name in the toolbar field showing the name of the current programmer
+'
+' history:  15.01.1999 Channing - created
+'
+'*****************************************************************************
+Private Sub Set_Current_Programmer(s_name As String)
+On Local Error GoTo Set_Current_Programmer_Err
+
+Dim rs As DAO.Recordset
+
+  'find aliases in company database
+  Set rs = Sim_DB.OpenRecordset("SELECT ds_Vorname FROM qsel_Mitarbeiter WHERE ds_Vorname='" & s_name & "' OR ds_Windows_Username='" & s_name & "';", dbOpenSnapshot)
+  If Not rs.EOF Then
+    s_name = rs!ds_Vorname
+  End If
+  rs.Close
+  
+  CommandBars("BasicUtility").Controls(7).text = s_name 'set toolbar
+
+Set_Current_Programmer_Exit:
+  Exit Sub
+
+Set_Current_Programmer_Err:
+  Warning Error, "mod_database_initialization: Set_Current_Programmer"
+  Resume Set_Current_Programmer_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Check_If_Correct_Database>
+'
+' in: --
+'
+' out: --
+'
+' purpose: checks if current user is on the correct database
+'
+' history:  31.07.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Check_If_Correct_Database()
+On Local Error GoTo Check_If_Correct_Database_Err
+
+Dim rs_task As DAO.Recordset 'also called 'Aufgabe'
+Dim s_current_datase As String
+Dim b_open_form_loaded As Boolean
+
+  Set rs_task = Sim_DB.OpenRecordset("SELECT tfix_Aufgabe.db_Zugriff_Original_DB, tfix_Aufgabe.db_Zugriff_Spiel_DB FROM " & _
+    "tfix_Aufgabe INNER JOIN tkey_Mitarbeiter ON tfix_Aufgabe.id_Aufgabe = tkey_Mitarbeiter.fi_Aufgabe " & _
+    "WHERE (((tkey_Mitarbeiter.id_Mitarbeiter_Nr)=" & Current_Author() & "));", dbOpenSnapshot)
+  If Not rs_task.EOF Then
+    If QDLookup("ds_database_name", "tfix_database_parameters") Like "*" & gcs_ORIG_DATABASE_KEYWORD & "*" Then
+      If Not CBool(rs_task!db_Zugriff_Original_DB) Then
+        MsgBox "You should not use an 'original' database. You must switch the database."
+        Switch_Database True
+      End If
+    Else
+      If Not CBool(rs_task!db_Zugriff_Spiel_DB) Then
+        MsgBox "You should not use a gaming database. You must switch the database."
+        Switch_Database True
+      End If
+    End If
+  End If
+  rs_task.Close
+  
+Check_If_Correct_Database_Exit:
+  Set rs_task = Nothing
+  Exit Sub
+
+Check_If_Correct_Database_Err:
+  Warning Error, "mod_database_initialization: Check_If_Correct_Database"
+  Resume Check_If_Correct_Database_Exit
+
+End Sub
+
+Public Function Switch_Database(b_update_display As Boolean) As Boolean
+On Error Resume Next
+
+  gs_Database_Select = ""
+  DoCmd.OpenForm "fmnu_database_select", , , , , acDialog
+  If gs_Database_Select <> "" Then
+    Switch_SQL_Server gs_Database_Select
+    If b_update_display Then
+      Display_Database_On_Toolbar
+      If Form_Is_Loaded("fmnu_open") Then
+        Forms!fmnu_open!txt_current_database.Requery
+        Display_Database_Info Forms!fmnu_open
+      End If
+      Switch_Database = True
+    End If
+  End If
+
+End Function
+
+Private Sub Display_Database_On_Toolbar()
+  CommandBars("UserUtility").Controls(2).text = CStr(Nz(DLookup("ds_database_name", "tfix_database_parameters"), "")) 'show the currently connected database
+End Sub
+
+Public Sub Display_Database_Info(frm As Form)
+On Error Resume Next
+
+  If frm!txt_current_database Like "*" & gcs_ORIG_DATABASE_KEYWORD & "*" Then
+    frm!lbl_warning_authoring.Caption = "To Authors: This is an 'original' database. You can safely enter your data here, it will become a permanent part of the game."
+    frm!lbl_warning_authoring.ForeColor = vbBlack
+    frm!lbl_warning_authoring_2.Caption = frm!lbl_warning_authoring.Caption
+    frm!lbl_warning_authoring_2.ForeColor = vbBlack
+    frm!lbl_warning_gaming.Caption = "This is an 'original' database you cannot run any games on this!"
+    frm!lbl_warning_gaming.ForeColor = vbYellow
+  Else
+    frm!lbl_warning_authoring.Caption = "To Authors: WARNING! Do NOT enter your data here. Use the 'original' database instead."
+    frm!lbl_warning_authoring.ForeColor = vbYellow
+    frm!lbl_warning_authoring_2.Caption = frm!lbl_warning_authoring.Caption
+    frm!lbl_warning_authoring_2.ForeColor = vbYellow
+    frm!lbl_warning_gaming.Caption = "You can safely run games on this database."
+    frm!lbl_warning_gaming.ForeColor = vbBlack
+  End If
+
+End Sub
+

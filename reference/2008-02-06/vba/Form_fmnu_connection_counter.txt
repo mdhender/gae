@@ -1,0 +1,57 @@
+Attribute VB_Name = "Form_fmnu_connection_counter"
+Attribute VB_Base = "0{8B898183-F52E-4666-A15F-59778759DFF2}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_Timer()
+On Error Resume Next
+    
+Dim i_count As Integer
+
+    i_count = Recordsets_Left
+    If i_count >= 0 Then
+      Me!txt_recordsets_left = i_count
+    Else
+      Me!txt_recordsets_left = ""
+    End If
+    Me!txt_workspaces = DBEngine.Workspaces.count
+    Me!txt_databases = DBEngine.Workspaces(0).Databases.count
+
+End Sub
+
+Private Function Recordsets_Left() As Integer
+On Local Error GoTo Err_
+
+Const ci_MAX_RS = 200
+
+Dim rs(1 To ci_MAX_RS) As DAO.Recordset
+Dim i As Integer
+Dim i_max As Integer
+Dim db As DAO.Database
+
+  Recordsets_Left = -1 'value for "no result"
+  i = 0
+  Set db = CurrentDb
+  For i = 1 To ci_MAX_RS
+      Set rs(i) = db.OpenRecordset("tdta_text_id_interval")
+  Next
+
+Exit_:
+    i_max = i - 1
+    For i = 1 To i_max
+      rs(i).Close
+      Set rs(i) = Nothing
+    Next
+    Erase rs
+    Exit Function
+    
+Err_:
+    Recordsets_Left = i - 1
+    Resume Exit_
+    
+End Function

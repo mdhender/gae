@@ -1,0 +1,21 @@
+Attribute VB_Name = "Form_fsub_character_behavior_tactic_inside_group"
+Attribute VB_Base = "0{F34F584F-76FF-4E90-B2C8-6AE38597384F}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+     Me.Parent!lst_tactic_inside_group.Requery
+    
+Exit_Form_AfterUpdate:
+    Exit Sub
+Err_Form_AfterUpdate:
+    Warning Error, "Form.fsub_character_skills_language: Form_AfterUpdate"
+    Resume Exit_Form_AfterUpdate
+End Sub
+

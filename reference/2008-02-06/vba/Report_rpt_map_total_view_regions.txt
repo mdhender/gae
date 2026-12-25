@@ -1,0 +1,50 @@
+Attribute VB_Name = "Report_rpt_map_total_view_regions"
+Attribute VB_Base = "0{C86DE0BB-7D41-43A0-856A-6D36D8A2C9F2}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rs As DAO.Recordset
+Dim l_color As Long
+Dim d_rnd As Double
+  
+
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.fi_region, tkey_area.id_x_coord, tkey_area.id_y_coord " & _
+           "FROM tkey_area WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND ((tkey_area.id_x_coord)>0) " & _
+           "AND ((tkey_area.id_y_coord)>0));", dbOpenSnapshot)
+  
+  'set scale to twips.
+  Me.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  
+  'set a random value
+  Randomize
+  d_rnd = Rnd
+  
+  'draw map area by area
+  While Not rs.EOF
+    Select Case rs!fi_region
+    Case 0
+      l_color = 0
+    Case Else
+      l_color = CLng((Sin(CDbl(rs!fi_region) * d_rnd * 10000#) + 1) / 2 * RGB(255, 255, 255))
+    End Select
+    Me.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH))-Step(gci_TOTAL_MAP_DOT_WIDTH, gci_TOTAL_MAP_DOT_WIDTH), l_color, BF
+    rs.MoveNext
+  Wend
+  
+  rs.Close
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid Me, False, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid Me, False
+  End If
+  
+End Sub

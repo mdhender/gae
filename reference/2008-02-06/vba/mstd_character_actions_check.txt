@@ -1,0 +1,1309 @@
+Attribute VB_Name = "mstd_character_actions_check"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_character_actions_check
+'
+' PURPOSE: this routine will contain all checking routines for character and group actions
+'          i.e. all "ensure_correct"-routines
+'
+' HISTORY: 26.12.2000 Channing - created module
+'          12.03.2001 Alexis - continued implementing
+'          14.03.2001 Alexis - continued implementing
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' use this "check-parameter logic"
+Global Const gci_CHECK_DOESNT_MATTER = 0
+Global Const gci_CHECK_MUST_BE_TRUE = 1
+Global Const gci_CHECK_MUST_BE_TRUE_FOR_ONLY_ONE = 1
+Global Const gci_CHECK_MUST_BE_TRUE_FOR_ALL = 2
+Global Const gci_CHECK_MUST_BE_FALSE = -1
+Global Const gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE = -1
+Global Const gci_CHECK_MUST_BE_FALSE_FOR_ALL = -2
+
+Global Const gci_CHECK_MUST_BE_SAME_AS_OTHER = 99
+Global Const gci_CHECK_MUST_BE_SAME_AS_OTHER_FOR_ONLY_ONE = 99
+Global Const gci_CHECK_MUST_BE_SAME_AS_OTHER_FOR_ALL = 100
+
+Global Const gci_CHECK_SAME_GAME_OBJECT_TYPE = 1
+Global Const gci_CHECK_DIFFERENT_GAME_OBJECT_TYPE = 2
+Global Const gci_CHECK_GAME_OBJECT_TYPE_IRRELEVANT = 0
+
+Global Const gci_CHECK_SAME_GAME_POSITION = 1
+Global Const gci_CHECK_DIFFERENT_GAME_POSITION = 2
+Global Const gci_CHECK_GAME_POSITION_IRRELEVANT = 0
+
+Global Const gci_CHECK_SAME_GROUP = 1
+Global Const gci_CHECK_DIFFERENT_GROUP = 2
+Global Const gci_CHECK_GROUP_IRRELEVANT = 0
+
+Global Const gci_CHECK_SAME_OWNER = 1
+Global Const gci_CHECK_DIFFERENT_OWNER = 2
+Global Const gci_CHECK_OWNER_IRRELEVANT = 0
+
+Public Type Check_Parameter
+    check_imprisoned     As Integer
+    check_hospitalized   As Integer
+    check_dead           As Integer
+    check_enslaved       As Integer
+    check_traveling      As Integer
+  check_spirit_space   As Integer
+  check_empty_group    As Integer
+  check_need_material_body As Integer
+End Type
+
+Const ci_PARAMETER_IMPRISONED = 1
+Const ci_PARAMETER_HOSPITALIZED = 2
+Const ci_PARAMETER_DEAD = 3
+Const ci_PARAMETER_ENSLAVED = 4
+Const ci_PARAMETER_TRAVELING = 5
+Const ci_PARAMETER_MAX = 5
+
+' texts consts Ensure_Correct_Parameters
+Const cl_TEXT_NOT_ENOUGH_TIME_LEFT_TO_ACT = 1927
+Const cl_TEXT_NOT_ENOUGH_TIME_LEFT_TO_ACT1 = 1930
+Const cl_TEXT_NOT_ENOUGH_TIME_LEFT_TO_ACT2 = 1931
+Const cl_TEXT_WRONG_GAME_OBJECT_TYPE_EXECUTING = 1928                     ' the name of the gob
+Const cl_TEXT_WRONG_GAME_OBJECT_TYPE_AS_TARGET = 1929                     ' the name of the gob
+Const cl_TEXT_IS_IN_WRONG_SPACE = 1932                                    ' ""/"not", character
+  Const cl_TEXT_EXECUTING_OBJECT_IS_NOT_ABLE_TO_ACT = 1933                     ' gob name
+  Const cl_TEXT_TARGET_OBJECT_IS_NOT_ACCESSIBLE = 1934                      ' gob name
+  Const cl_TEXT_TARGET_NOT_FOUND = 1935                                     ' target gob name
+'Const cl_TEXT_TARGET_GROUP_IS_EMPTY = 2194                                ' name of target group
+  'Const cl_TEXT_CHARACTER_IS_DEAD = 2195                                    ' name of character
+  Const cl_TEXT_MOVE_TO_OTHER_SUBAREA_FOR_INTERACTING = 2198
+  Const cl_TEXT_DID_NOT_ARIVE_IN_SUBAREA = 2199
+Const cl_TEXT_NO_GAME_OBJECT_IS_INVALID_AS_EXECUTING_GOB = 2203
+Const cl_TEXT_NO_GAME_OBJECT_IS_INVALID_AS_TARGET_GOB = 2204
+'Const cl_TEXT_USER_ERROR_IN_THIS_ORDER1 = 2207                            ' date, name of executor
+'Const cl_TEXT_USER_ERROR_IN_THIS_ORDER2 = 2208
+Const cl_TEXT_WRONG_GAME_OBJECT_TYPE_AS_LOCATION = 2209                   ' the name of the gob
+Const cl_TEXT_NO_GAME_OBJECT_IS_INVALID_AS_LOCATION = 2210
+  Const cl_TEXT_GROUP_IS_WRONG_GAME_OBJECT_TYPE_AS_LOCATION = 2231                   ' the name of the gob
+Const cl_TEXT_ACTING_GROUP_IS_EMPTY = 2211                                ' the name of the gob
+Const cl_TEXT_TARGET_GROUP_IS_EMPTY = 2212                                ' the name of the gob
+Const cl_TEXT_LOCATION_GROUP_IS_EMPTY = 2213                              ' the name of the gob
+Const cl_TEXT_HAS_METRIAL_BODY = 2220                                     ' ""/"no", character
+
+Const cl_TEXT_CHARACTER_NOT_ABLE = 8185                                   ' name
+Const cl_TEXT_CHARACTER_NOT_OLD_ENOUGH = 8187                             ' name
+
+' -- texts from Ensure_Correct_GOB --
+Const cl_TEXT_NOT_ALL_TRAVELING_IN_GROUP = 2214
+Const cl_TEXT_CHARACTER_IS_NOT_TRAVELING = 2215
+Const cl_TEXT_ALL_TRAVELING_IN_GROUP = 2216
+Const cl_TEXT_CHARACTER_IS_TRAVELING = 2217
+Const cl_TEXT_ALL_NOT_TRAVELING_IN_GROUP = 2218
+Const cl_TEXT_ONE_TRAVELING_IN_GROUP = 2219
+
+Const cl_TEXT_NOT_ALL_DEAD_IN_GROUP = 8179
+Const cl_TEXT_CHARACTER_IS_ALIVE = 8180
+Const cl_TEXT_ALL_DEAD_IN_GROUP = 8181
+Const cl_TEXT_CHARACTER_IS_DEAD = 8182
+Const cl_TEXT_ALL_ALIVE_IN_GROUP = 8183
+Const cl_TEXT_ONE_DEAD_IN_GROUP = 8184
+
+Const cl_TEXT_NOT_ALL_IMPRISONED_IN_GROUP = 8188
+Const cl_TEXT_ALL_IMPRISONED_IN_GROUP = 8189
+Const cl_TEXT_CHARACTER_IS_IMPRISONED = 8190
+Const cl_TEXT_CHARACTER_IS_NOT_IMPRISONED = 8191
+Const cl_TEXT_ALL_NOT_IMPRISONED_IN_GROUP = 8182
+Const cl_TEXT_ONE_IMPRISONED_IN_GROUP = 8193
+
+Const cl_TEXT_NOT_ALL_ENSLAVED_IN_GROUP = 8194
+Const cl_TEXT_CHARACTER_IS_NOT_ENSLAVED = 8195
+Const cl_TEXT_ALL_ENSLAVED_IN_GROUP = 8196
+Const cl_TEXT_CHARACTER_IS_ENSLAVED = 8197
+Const cl_TEXT_ALL_NOT_ENSLAVED_IN_GROUP = 8198
+Const cl_TEXT_ONE_ENSLAVED_IN_GROUP = 8199
+
+Const cl_TEXT_NOT_ALL_HOSPITALIZED_IN_GROUP = 8200
+Const cl_TEXT_CHARACTER_IS_NOT_HOSPITALIZED = 8202
+Const cl_TEXT_ALL_HOSPITALIZED_IN_GROUP = 8203
+Const cl_TEXT_CHARACTER_IS_HOSPITALIZED = 8204
+Const cl_TEXT_ALL_NOT_HOSPITALIZED_IN_GROUP = 8205
+Const cl_TEXT_ONE_HOSPITALIZED_IN_GROUP = 8206
+
+Const cl_TEXT_NOT_SAME_GOB_TYPES = 8157
+Const cl_TEXT_SAME_GOB_TYPE = 8158
+Const cl_TEXT_NOT_SAME_GAME_POSITION = 8159
+Const cl_TEXT_SAME_GAME_POSITION = 8160
+Const cl_TEXT_BELONG_NOT_TO_SAME_GROUP = 8161
+Const cl_TEXT_BELONGS_TO_SAME_PARENT_GROUP = 8162
+Const cl_TEXT_HAVE_NOT_SAME_OWNER = 8163
+Const cl_TEXT_HAVE_SAME_OWNER = 8164
+
+Const cl_TEXT_ACTING_AND_TARGET_ARE_SAME = 8110
+'*****************************************************************************
+' name: <Cvt_Check_Parameter>
+'
+' in: --
+'
+'     the following are optional:
+'     <i_check_imprisoned>
+'     <i_check_hospitalized>
+'     <i_check_dead>
+'     <i_check_enslaved>
+'     <i_check_traveling>
+'     <i_check_spirit_space>
+'     <i_check_empty_group>
+'     <i_check_need_material_body>
+'
+' out: a Check_Parameter value,
+'
+' purpose:
+'
+' history:  12.03.2001 Alexis - created
+'           20.07.2001 Alexis - added i_check_need_material_body
+'
+'*****************************************************************************
+Public Function Cvt_Check_Parameter(Optional i_check_imprisoned As Integer = gci_CHECK_DOESNT_MATTER, _
+                                    Optional i_check_hospitalized As Integer = gci_CHECK_DOESNT_MATTER, _
+                                    Optional i_check_dead As Integer = gci_CHECK_DOESNT_MATTER, _
+                                    Optional i_check_enslaved As Integer = gci_CHECK_DOESNT_MATTER, _
+                                    Optional i_check_traveling As Integer = gci_CHECK_DOESNT_MATTER, _
+                                    Optional i_check_spirit_space As Integer = gci_CHECK_DOESNT_MATTER, _
+                                    Optional i_check_empty_group As Integer = gci_CHECK_DOESNT_MATTER, _
+                                    Optional i_check_need_material_body As Integer = gci_CHECK_DOESNT_MATTER) As Check_Parameter
+On Local Error GoTo Cvt_Check_Parameter_Err
+  
+  Cvt_Check_Parameter.check_imprisoned = i_check_imprisoned
+  Cvt_Check_Parameter.check_hospitalized = i_check_hospitalized
+  Cvt_Check_Parameter.check_dead = i_check_dead
+  Cvt_Check_Parameter.check_enslaved = i_check_enslaved
+  Cvt_Check_Parameter.check_traveling = i_check_traveling
+  Cvt_Check_Parameter.check_spirit_space = i_check_spirit_space
+  Cvt_Check_Parameter.check_empty_group = i_check_empty_group
+  Cvt_Check_Parameter.check_need_material_body = i_check_need_material_body
+  
+Cvt_Check_Parameter_Exit:
+  Exit Function
+
+Cvt_Check_Parameter_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Cvt_Check_Parameter", , , err.Number
+  Resume Cvt_Check_Parameter_Exit
+End Function
+'*****************************************************************************
+' name: <Most_Restrictive_Check_Parameter>
+'
+' in: --
+'
+' out: a Check_Parameter value,
+'
+' purpose: used as a short cut to Cvt_Check_Parameter() because this is the situation most often
+'          used
+'
+' history:  23.07.2001 Alexis - created
+'
+'*****************************************************************************
+Public Function Most_Restrictive_Check_Parameter() As Check_Parameter
+On Local Error GoTo Most_Restrictive_Check_Parameter_Err
+  
+  Most_Restrictive_Check_Parameter = Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE)
+
+Most_Restrictive_Check_Parameter_Exit:
+  Exit Function
+
+Most_Restrictive_Check_Parameter_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Most_Restrictive_Check_Parameter", , , err.Number
+  Resume Most_Restrictive_Check_Parameter_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Condition_OK>
+'
+' in: <i_check_condition>
+'     <b_value>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  01.02.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Check_Condition_OK(i_check_condition As Integer, b_value As Boolean, Optional b_second_value As Boolean) As Boolean
+On Local Error GoTo Check_Condition_OK_Err
+
+  Select Case i_check_condition
+    Case gci_CHECK_DOESNT_MATTER
+      Check_Condition_OK = True
+    Case gci_CHECK_MUST_BE_TRUE, gci_CHECK_MUST_BE_TRUE_FOR_ONLY_ONE, gci_CHECK_MUST_BE_TRUE_FOR_ALL
+      Check_Condition_OK = (b_value = True)
+    Case gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE, gci_CHECK_MUST_BE_FALSE_FOR_ALL
+      Check_Condition_OK = (b_value = False)
+    Case gci_CHECK_MUST_BE_SAME_AS_OTHER, gci_CHECK_MUST_BE_SAME_AS_OTHER_FOR_ALL, gci_CHECK_MUST_BE_SAME_AS_OTHER_FOR_ONLY_ONE
+      Check_Condition_OK = (b_value = b_second_value)
+  End Select
+  
+Check_Condition_OK_Exit:
+  Exit Function
+
+Check_Condition_OK_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Condition_OK", , , err.Number
+  Resume Check_Condition_OK_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Check_Condition_Array_OK>
+'
+' in: <i_check_condition>
+'     <b_value()>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  01.02.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Check_Condition_Array_OK(i_check_condition As Integer, b_value() As Boolean) As Boolean
+On Local Error GoTo Check_Condition_Array_OK_Err
+
+Dim l As Long
+  
+  For l = LBound(b_value) To UBound(b_value)
+    Select Case i_check_condition
+      Case gci_CHECK_DOESNT_MATTER
+        Check_Condition_Array_OK = True
+        Exit For
+      Case gci_CHECK_MUST_BE_TRUE, gci_CHECK_MUST_BE_TRUE_FOR_ONLY_ONE
+        Check_Condition_Array_OK = (b_value(l) = True)
+        If Check_Condition_Array_OK Then Exit For
+      Case gci_CHECK_MUST_BE_TRUE_FOR_ALL
+        Check_Condition_Array_OK = (b_value(l) = True)
+        If Not Check_Condition_Array_OK Then Exit For
+      Case gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE
+        Check_Condition_Array_OK = (b_value(l) = False)
+        If Check_Condition_Array_OK Then Exit For
+      Case gci_CHECK_MUST_BE_FALSE_FOR_ALL
+        Check_Condition_Array_OK = (b_value(l) = False)
+        If Not Check_Condition_Array_OK Then Exit For
+    End Select
+  Next
+  
+Check_Condition_Array_OK_Exit:
+  Exit Function
+
+Check_Condition_Array_OK_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Condition_Array_OK", , , err.Number
+  Resume Check_Condition_Array_OK_Exit
+End Function
+'*****************************************************************************
+' name: <Check_GOB_OK>
+'
+' in: <gob>
+'     <v_allowed_types>
+'     <l_acting_position>
+'     <l_error_text_id>
+'     <l_error_text_id_no_gob_type>
+'     <txt_name>
+'     <txt_error>
+'
+' out: a Boolean value,
+'
+' purpose: check if GOB.type is allowed and gob exists
+'
+' history:  05.03.2001 Alexis - created
+'           19.05.2001 Alexis - changed indefinite article to demonstrative pronoun
+'           10.10.2001 Alexis - debugged
+'           25.07.2003 Channing - added type descriptor for names of soldier units
+'
+'*****************************************************************************
+Private Function Check_GOB_OK(gob As Game_Object, v_allowed_types As Variant, l_acting_position As Long, l_error_text_id As Long, l_error_text_id_no_gob_type As Long, ByRef txt_name As Text_List, ByRef txt_error As Text_List) As Boolean
+On Local Error GoTo Check_GOB_OK_Err
+
+  Dim i As Integer
+  Dim txt_vague As Text_List
+
+  ' set defaults
+  Check_GOB_OK = False
+  If Not IsArray(v_allowed_types) Then v_allowed_types = Array(v_allowed_types)
+  ' creates a string like: "a building"/"ein gebäude"
+  If gob.type <> gci_NO_GAME_OBJECT Then
+    txt_vague = Cvt_Text_List(QDLookup("ds_game_object_name", "tfix_game_object", "id_game_object=" & gob.type, "thing"), _
+                        QDLookup("ds_game_object_name_german", "tfix_game_object", "id_game_object=" & gob.type, "Sache"))
+    txt_vague = Cvt_Text_List(Demonstrative_Pronoun(gcs_ENGLISH, gci_GENDER_NEUTER, gci_CASE_NOMINATIVE) & " " & txt_vague.text, _
+                                 Demonstrative_Pronoun(gcs_GERMAN, QDLookup("fi_name_gender_german", "tfix_game_object", "id_game_object=" & gob.type, 1), gci_CASE_NOMINATIVE) & " " & txt_vague.text_german)
+  End If
+
+  ' make the check
+  For i = LBound(v_allowed_types) To UBound(v_allowed_types)
+    If v_allowed_types(i) = gob.type Then Check_GOB_OK = True: Exit For
+  Next
+  
+  ' create a name as good as possible
+  If gob.type <> gci_NO_GAME_OBJECT Then
+    If Not Is_Proper_Game_Object(gob, False) Then
+      Check_GOB_OK = False
+      txt_name = txt_vague
+    ElseIf Not GOB_Exists(gob) Then
+      Check_GOB_OK = False
+      txt_name = txt_vague
+    ElseIf Value_In_Set(gob.type, gci_SOLDIER_UNIT, gci_CHARACTER, gci_GROUP, gci_BUILDING) Then
+      ' don't reveal the names of soldier units, characters, groups and building, if not of own game
+      ' position
+      If Game_Position_Of(gob) <> l_acting_position Then
+        txt_name = txt_vague
+      Else
+        txt_name = Name_Of(gob, , , , , , , , IIf(gob.type = gci_SOLDIER_UNIT, True, False))  'make sure "soldier unit" appears for soldier units
+      End If
+    Else
+      txt_name = Name_Of(gob, , , , , , , , IIf(gob.type = gci_SOLDIER_UNIT, True, False)) 'make sure "soldier unit" appears for soldier units
+    End If
+  End If
+  
+  ' produce error text
+  If Not Check_GOB_OK Then
+    If gob.type <> gci_NO_GAME_OBJECT Then
+      txt_error = Concat_Texts(txt_error, Fill_Template_Text_List(Get_Text(l_error_text_id), _
+                              txt_name.text, _
+                              txt_name.text_german))
+'                              txt_vague.text & ", " & txt_name.text, _
+'                              txt_vague.text_german & ", " & txt_name.text_german))
+    Else
+      txt_error = Concat_Texts(txt_error, Fill_Template_Text_List(Get_Text(l_error_text_id_no_gob_type), _
+                                                  Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH)), _
+                                                  Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN))))
+    End If
+  End If
+
+Check_GOB_OK_Exit:
+  Exit Function
+
+Check_GOB_OK_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_GOB_OK", , , err.Number
+  Resume Check_GOB_OK_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Available_Time>
+'
+' in: <d_days>
+'     <txt_error>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  05.03.2001 Alexis - created
+'           08.05.2001 Alexis - added additional text variants
+'
+'*****************************************************************************
+Private Function Check_Available_Time(d_days As Double, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Available_Time_Err
+  
+  Check_Available_Time = True
+  
+  ' check if some time is available (because it is yet unknown what will happen, it is only checked for "some" time)
+  If d_days <= 0 Then
+    txt_error = Get_Text(Random_Select(Rnd, cl_TEXT_NOT_ENOUGH_TIME_LEFT_TO_ACT, cl_TEXT_NOT_ENOUGH_TIME_LEFT_TO_ACT1, cl_TEXT_NOT_ENOUGH_TIME_LEFT_TO_ACT2))
+    Check_Available_Time = False
+  End If
+
+Check_Available_Time_Exit:
+  Exit Function
+
+Check_Available_Time_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Available_Time", , , err.Number
+  Resume Check_Available_Time_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Empty_Groups>
+'
+' in: <gob>
+'     <txt_name>
+'     <i_check_empty_group>
+'     <l_error_text>
+'     <txt_error>
+'
+' out: a Boolean value, set to FALSE if condition for empty group is false
+'
+' purpose: check condition for "group to be empty"
+'
+' history:  12.03.2001 Alexis - created
+'           24.06.2002 Alexis - catches error of be given group #0
+'           06.07.2002 Channing - added workaround so that gob.id<1 is skipped; need to make proper correction!
+'
+'*****************************************************************************
+Private Function Check_Empty_Groups(gob As Game_Object, txt_name As Text_List, i_check_empty_group As Integer, l_error_text As Long, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Empty_Groups_Err
+  
+  Dim l_size As Long
+  
+  Check_Empty_Groups = True
+  If (gob.type <> gci_GROUP) Or (i_check_empty_group = 0) Then Exit Function
+  
+  If (gob.id < 1) And (i_check_empty_group <> 0) Then
+    txt_error = Fill_Template_Text_List(Get_Text(l_error_text), txt_name.text, txt_name.text_german)
+    Check_Empty_Groups = False
+    Exit Function
+  End If
+
+  l_size = Group_Size(gob.id)
+
+  If Not Check_Condition_OK(i_check_empty_group, l_size = 0) Then
+    txt_error = Fill_Template_Text_List(Get_Text(l_error_text), txt_name.text, txt_name.text_german)
+    Check_Empty_Groups = False
+  End If
+
+Check_Empty_Groups_Exit:
+  Exit Function
+
+Check_Empty_Groups_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Empty_Groups", , , err.Number
+  Resume Check_Empty_Groups_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Constellation_Of_Spheres>
+'
+' in: <gob_acting>
+'     <gob_target>
+'     <i_acting_spirit_space>
+'     <i_target_spirit_space>
+'     <i_acting_material_body>
+'     <i_target_material_body>
+'     <txt_error>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  12.03.2001 Alexis - created
+'           17.04.2001 Alexis - debugged results
+'           20.07.2001 Alexis - extended with material body
+'           23.07.2001 Alexis - optimized
+'
+'*****************************************************************************
+Private Function Check_Constellation_Of_Spheres(gob_acting As Game_Object, gob_target As Game_Object, txt_acting As Text_List, txt_target As Text_List, i_acting_spirit_space As Integer, i_target_spirit_space As Integer, i_acting_material_body As Integer, i_target_material_body As Integer, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Constellation_Of_Spheres_Err
+
+  Dim b_acting_spirit_space As Boolean
+  Dim b_target_spirit_space As Boolean
+  Dim b_acting_material_body As Boolean
+  Dim b_target_material_body As Boolean
+  Dim rs As DAO.Recordset
+
+  b_acting_spirit_space = False
+  b_target_spirit_space = False
+  b_acting_material_body = True
+  b_target_material_body = True
+
+  Check_Constellation_Of_Spheres = True
+  If Not Is_Proper_Game_Object(gob_acting, False) Or Not Is_Proper_Game_Object(gob_target, False) Then Exit Function
+  
+  If (i_acting_spirit_space = gci_CHECK_DOESNT_MATTER) And (i_target_spirit_space = gci_CHECK_DOESNT_MATTER) And _
+     (i_acting_material_body = gci_CHECK_DOESNT_MATTER) And (i_target_material_body = gci_CHECK_DOESNT_MATTER) Then Exit Function
+  
+  ' get status 1, if relevant
+  If (i_acting_spirit_space <> gci_CHECK_DOESNT_MATTER) Or (i_target_spirit_space = gci_CHECK_MUST_BE_SAME_AS_OTHER) Then
+    b_acting_spirit_space = Is_Inside_Spirit_Space(gob_acting)
+  End If
+
+  ' get status 2, if relevant
+  If (i_target_spirit_space <> gci_CHECK_DOESNT_MATTER) Or (i_acting_spirit_space = gci_CHECK_MUST_BE_SAME_AS_OTHER) Then
+    b_target_spirit_space = Is_Inside_Spirit_Space(gob_acting)
+    If (gob_target.type = gci_CHARACTER) And (b_target_spirit_space) Then
+      b_target_spirit_space = b_target_spirit_space And (Not CBool(QDLookup("db_soul_materializing", "tkey_character", "id_character=" & gob_acting.id)))
+    End If
+  End If
+
+  txt_error = Empty_Text_List
+  If Not Check_Condition_OK(i_acting_spirit_space, b_acting_spirit_space, b_target_spirit_space) Then
+    Check_Constellation_Of_Spheres = False
+    ' the report output maybe wrong => check it please
+    Stop
+    txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_IS_IN_WRONG_SPACE), Array(IIf(b_acting_spirit_space, " not", ""), txt_acting.text), Array(IIf(b_acting_spirit_space, " nicht", ""), txt_acting.text_german))
+  End If
+  
+  If Not Check_Condition_OK(i_target_spirit_space, b_target_spirit_space, b_acting_spirit_space) Then
+    Check_Constellation_Of_Spheres = False
+    ' the report output maybe wrong => check it please
+    Stop
+    txt_error = Concat_Texts(txt_error, Fill_Template_Text_List(Get_Text(cl_TEXT_IS_IN_WRONG_SPACE), Array(IIf(b_target_spirit_space, " not", ""), txt_target.text), Array(IIf(b_target_spirit_space, " nicht", ""), txt_target.text_german)))
+  End If
+
+  ' Material_body:
+
+  If (i_acting_material_body = gci_CHECK_DOESNT_MATTER) And (i_target_material_body = gci_CHECK_DOESNT_MATTER) Then Exit Function
+  
+  ' get status 1, if relevant
+  If (i_acting_material_body <> gci_CHECK_DOESNT_MATTER) Or (i_acting_material_body = gci_CHECK_MUST_BE_SAME_AS_OTHER) Then
+    b_acting_material_body = Not b_acting_spirit_space
+    If (gob_acting.type = gci_CHARACTER) And (b_acting_material_body) Then
+      Set rs = Sim_DB.OpenRecordset("SELECT db_separated_soul,db_soul_materializing,db_illusion FROM tkey_character WHERE id_character=" & gob_acting.id, dbOpenSnapshot)
+      If Not rs.EOF Then
+        b_acting_material_body = ((Not CBool(rs!db_separated_soul)) Or CBool(rs!db_soul_materializing)) And (Not CBool(rs!db_illusion))
+
+      End If
+      rs.Close
+    End If
+  End If
+  
+  ' get status 2, if relevant
+  If (i_target_material_body <> gci_CHECK_DOESNT_MATTER) Or (i_target_material_body = gci_CHECK_MUST_BE_SAME_AS_OTHER) Then
+    b_target_material_body = Not b_target_spirit_space
+    If (gob_target.type = gci_CHARACTER) And (b_target_material_body) Then
+      Set rs = Sim_DB.OpenRecordset("SELECT db_separated_soul,db_soul_materializing,db_illusion FROM tkey_character WHERE id_character=" & gob_target.id, dbOpenSnapshot)
+      If Not rs.EOF Then
+        b_target_material_body = ((Not CBool(rs!db_separated_soul)) Or CBool(rs!db_soul_materializing)) And (Not CBool(rs!db_illusion))
+
+      End If
+      rs.Close
+    End If
+  End If
+
+  txt_error = Empty_Text_List
+  If Not Check_Condition_OK(i_acting_material_body, b_acting_material_body, b_target_material_body) Then
+    Check_Constellation_Of_Spheres = False
+    ' the report output maybe wrong => check it please
+    Stop
+    txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_HAS_METRIAL_BODY), Array(IIf(b_acting_spirit_space, " no", ""), txt_acting.text), Array(IIf(b_acting_spirit_space, " keinen", ""), txt_acting.text_german))
+  End If
+  
+  If Not Check_Condition_OK(i_target_material_body, b_acting_material_body, b_target_material_body) Then
+    Check_Constellation_Of_Spheres = False
+    ' the report output maybe wrong => check it please
+    Stop
+    txt_error = Concat_Texts(txt_error, Fill_Template_Text_List(Get_Text(cl_TEXT_HAS_METRIAL_BODY), Array(txt_target.text, IIf(b_target_spirit_space, " no", " a")), Array(txt_target.text_german, IIf(b_target_spirit_space, " keinen", " einen"))))
+  End If
+
+Check_Constellation_Of_Spheres_Exit:
+  Exit Function
+
+Check_Constellation_Of_Spheres_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Constellation_Of_Spheres", , , err.Number
+  Resume Check_Constellation_Of_Spheres_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Minimum_Age>
+'
+' in: <gob>
+'     <txt_name>
+'     <d_minimum_age>
+'     <txt_error>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  12.03.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Check_Minimum_Age(gob As Game_Object, txt_name As Text_List, d_minimum_age As Double, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Minimum_Age_Err
+
+  ' everything else then characters and groups are old enough
+  Check_Minimum_Age = True
+  If Not Value_In_Set(gob.type, gci_CHARACTER, gci_GROUP) Then Exit Function
+  
+  Check_Minimum_Age = Have_Minimum_Age(gob, d_minimum_age)
+
+  ' print text if error
+  If Not Check_Minimum_Age Then
+    txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_CHARACTER_NOT_OLD_ENOUGH), txt_name.text, txt_name.text_german)
+  End If
+
+Check_Minimum_Age_Exit:
+  Exit Function
+
+Check_Minimum_Age_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Minimum_Age", , , err.Number
+  Resume Check_Minimum_Age_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Minimum_Ableness>
+'
+' in: <gob>
+'     <txt_name>
+'     <d_minimum_ableness>
+'     <txt_error>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  12.03.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Check_Minimum_Ableness(gob As Game_Object, txt_name As Text_List, d_minimum_ableness As Double, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Minimum_Ableness_Err
+
+  ' everything else then characters and groups are old enough
+  Check_Minimum_Ableness = True
+  If Not Value_In_Set(gob.type, gci_CHARACTER, gci_GROUP) Then Exit Function
+  
+  Check_Minimum_Ableness = Have_Minimum_Ableness(gob, d_minimum_ableness)
+
+  ' print text if error
+  If Not Check_Minimum_Ableness Then
+    txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_CHARACTER_NOT_ABLE), txt_name.text, txt_name.text_german)
+  End If
+
+Check_Minimum_Ableness_Exit:
+  Exit Function
+
+Check_Minimum_Ableness_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Minimum_Ableness", , , err.Number
+  Resume Check_Minimum_Ableness_Exit
+End Function
+'*****************************************************************************
+' name: <Are_All_Traveling>
+'
+' in: <gob_checked> the tested game object, must be a group or a character
+'
+'     the following are optional:
+'     <b_at_least_one_traveling> if TRUE, then the function result is TRUE if
+'                           at least one character within a group is traveling
+'
+' out: a Boolean value, TRUE, if all characters within a group are traveling (the
+'                             character is traveling)
+'
+' purpose: to check a group for dead characters
+'
+' history:  14.03.2001 Alexis - created
+'           29.03.2003 Channing - now uses Current_Speed_Of() since this is more accurate
+'
+'*****************************************************************************
+Private Function Are_All_Traveling(gob_checked As Game_Object, Optional b_at_least_one_traveling As Boolean = False) As Boolean
+On Local Error GoTo Are_All_Traveling_Err
+
+Dim rs_checked As DAO.Recordset
+
+  Are_All_Traveling = False
+  Select Case gob_checked.type
+    Case gci_GROUP, gci_CHARACTER
+      Are_All_Traveling = (Current_Speed_Of(gob_checked, True) > 0)
+    Case Else
+      Simulation_Warning "No proper game object given (Must be character or group)", "mstd_character_actions: Are_All_Traveling"
+  End Select
+
+Are_All_Traveling_Exit:
+  Exit Function
+
+Are_All_Traveling_Err:
+  Simulation_Warning Error, "mstd_character_actions: Are_All_Traveling", , , err.Number
+  Resume Are_All_Traveling_Exit
+End Function
+'*****************************************************************************
+' name: <Are_All_Of_Some_State>
+'
+' in: <i_state>
+'     <gob_tested>
+'
+'     the following are optional:
+'     <b_at_least_one_of_this_state>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  14.03.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Are_All_Of_Some_State(i_state As Integer, gob_tested As Game_Object, Optional b_at_least_one_of_this_state As Boolean = False) As Boolean
+On Local Error GoTo Are_All_Of_Some_State_Err
+  
+  Select Case i_state
+    Case ci_PARAMETER_DEAD:          Are_All_Of_Some_State = Are_All_Dead(gob_tested, b_at_least_one_of_this_state)
+    Case ci_PARAMETER_HOSPITALIZED:  Are_All_Of_Some_State = Are_All_Hospitalized(gob_tested, b_at_least_one_of_this_state)
+    Case ci_PARAMETER_IMPRISONED:    Are_All_Of_Some_State = Are_All_Imprisoned(gob_tested, b_at_least_one_of_this_state)
+    Case ci_PARAMETER_ENSLAVED:      Are_All_Of_Some_State = Are_All_Enslaved(gob_tested, b_at_least_one_of_this_state)
+    Case ci_PARAMETER_TRAVELING:     Are_All_Of_Some_State = Are_All_Traveling(gob_tested, b_at_least_one_of_this_state)
+  End Select
+
+Are_All_Of_Some_State_Exit:
+  Exit Function
+
+Are_All_Of_Some_State_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Are_All_Of_Some_State", , , err.Number
+  Resume Are_All_Of_Some_State_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Some_Status>
+'
+' in: <i_status>
+'     <gob_tested>
+'     <txt_name>
+'     <i_dead>
+'     <v_error_text_ids>
+'     <txt_error>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  14.03.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Check_Some_Status(i_status As Integer, gob_tested As Game_Object, txt_name As Text_List, i_dead As Integer, v_error_text_ids As Variant, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Some_Status_Err
+  
+  Check_Some_Status = True
+  If gob_tested.type = gci_CHARACTER Or gob_tested.type = gci_GROUP Then
+    Select Case i_dead
+      Case gci_CHECK_MUST_BE_TRUE_FOR_ALL
+        If Not Are_All_Of_Some_State(i_status, gob_tested) Then
+          Check_Some_Status = False
+          If gob_tested.type = gci_GROUP Then
+            txt_error = Get_Text(CLng(v_error_text_ids(0)))
+          Else
+            txt_error = Fill_Template_Text_List(Get_Text(CLng(v_error_text_ids(1))), Array(txt_name.text), Array(txt_name.text_german))
+          End If
+        End If
+      Case gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE
+        If Are_All_Of_Some_State(i_status, gob_tested) Then
+          Check_Some_Status = False
+          If gob_tested.type = gci_GROUP Then
+            txt_error = Get_Text(CLng(v_error_text_ids(2)))
+          Else
+            txt_error = Fill_Template_Text_List(Get_Text(CLng(v_error_text_ids(3))), Array(txt_name.text), Array(txt_name.text_german))
+          End If
+        End If
+      Case gci_CHECK_MUST_BE_TRUE_FOR_ONLY_ONE
+        If Not Are_All_Of_Some_State(i_status, gob_tested, True) Then
+          Check_Some_Status = False
+          If gob_tested.type = gci_GROUP Then
+            txt_error = Get_Text(CLng(v_error_text_ids(4)))
+          Else
+            txt_error = Fill_Template_Text_List(Get_Text(CLng(v_error_text_ids(5))), Array(txt_name.text), Array(txt_name.text_german))
+          End If
+        End If
+      Case gci_CHECK_MUST_BE_FALSE_FOR_ALL
+        If Are_All_Of_Some_State(i_status, gob_tested, True) Then
+          Check_Some_Status = False
+          If gob_tested.type = gci_GROUP Then
+            txt_error = Get_Text(CLng(v_error_text_ids(6)))
+          Else
+            txt_error = Fill_Template_Text_List(Get_Text(CLng(v_error_text_ids(7))), Array(txt_name.text), Array(txt_name.text_german))
+          End If
+        End If
+    End Select
+  End If
+
+Check_Some_Status_Exit:
+  Exit Function
+
+Check_Some_Status_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Some_Status", , , err.Number
+  Resume Check_Some_Status_Exit
+End Function
+'*****************************************************************************
+' name: <Check_All_Parameters>
+'
+' in: <gob_tested>
+'     <txt_name>
+'     <status>
+'     <txt_error>
+'
+' out: a Boolean value, True if everything is OK and conditions are met
+'
+' purpose:
+'
+' history:  14.03.2001 Alexis - created
+'           23.04.2001 Alexis - debugged for empty groups
+'
+'*****************************************************************************
+Private Function Check_All_Parameters(gob_tested As Game_Object, txt_name As Text_List, Status As Check_Parameter, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_All_Parameters_Err
+  Dim i As Integer
+  
+  txt_error = Empty_Text_List
+  Check_All_Parameters = True
+  
+  If gob_tested.id < 1 Then Exit Function
+  If Person_Count(gob_tested) < 1 Then Exit Function
+  
+  For i = 1 To ci_PARAMETER_MAX
+    Select Case i
+      Case ci_PARAMETER_DEAD
+        Check_All_Parameters = Check_All_Parameters And Check_Some_Status(i, gob_tested, txt_name, Status.check_dead, Array(cl_TEXT_NOT_ALL_DEAD_IN_GROUP, cl_TEXT_CHARACTER_IS_ALIVE, cl_TEXT_ALL_DEAD_IN_GROUP, cl_TEXT_CHARACTER_IS_DEAD, cl_TEXT_ALL_ALIVE_IN_GROUP, cl_TEXT_CHARACTER_IS_ALIVE, cl_TEXT_ONE_DEAD_IN_GROUP, cl_TEXT_CHARACTER_IS_DEAD), txt_error)
+      Case ci_PARAMETER_ENSLAVED
+        Check_All_Parameters = Check_All_Parameters And Check_Some_Status(i, gob_tested, txt_name, Status.check_enslaved, Array(cl_TEXT_NOT_ALL_ENSLAVED_IN_GROUP, cl_TEXT_CHARACTER_IS_NOT_ENSLAVED, cl_TEXT_ALL_ENSLAVED_IN_GROUP, cl_TEXT_CHARACTER_IS_ENSLAVED, cl_TEXT_ALL_NOT_ENSLAVED_IN_GROUP, cl_TEXT_CHARACTER_IS_NOT_ENSLAVED, cl_TEXT_ONE_ENSLAVED_IN_GROUP, cl_TEXT_CHARACTER_IS_ENSLAVED), txt_error)
+      Case ci_PARAMETER_HOSPITALIZED
+        Check_All_Parameters = Check_All_Parameters And Check_Some_Status(i, gob_tested, txt_name, Status.check_hospitalized, Array(cl_TEXT_NOT_ALL_HOSPITALIZED_IN_GROUP, cl_TEXT_CHARACTER_IS_NOT_HOSPITALIZED, cl_TEXT_ALL_HOSPITALIZED_IN_GROUP, cl_TEXT_CHARACTER_IS_HOSPITALIZED, cl_TEXT_ALL_NOT_HOSPITALIZED_IN_GROUP, cl_TEXT_CHARACTER_IS_NOT_HOSPITALIZED, cl_TEXT_ONE_HOSPITALIZED_IN_GROUP, cl_TEXT_CHARACTER_IS_HOSPITALIZED), txt_error)
+      Case ci_PARAMETER_IMPRISONED
+        Check_All_Parameters = Check_All_Parameters And Check_Some_Status(i, gob_tested, txt_name, Status.check_imprisoned, Array(cl_TEXT_NOT_ALL_IMPRISONED_IN_GROUP, cl_TEXT_CHARACTER_IS_NOT_IMPRISONED, cl_TEXT_ALL_IMPRISONED_IN_GROUP, cl_TEXT_CHARACTER_IS_IMPRISONED, cl_TEXT_ALL_NOT_IMPRISONED_IN_GROUP, cl_TEXT_CHARACTER_IS_NOT_IMPRISONED, cl_TEXT_ONE_IMPRISONED_IN_GROUP, cl_TEXT_CHARACTER_IS_IMPRISONED), txt_error)
+      Case ci_PARAMETER_TRAVELING
+        Check_All_Parameters = Check_All_Parameters And Check_Some_Status(i, gob_tested, txt_name, Status.check_traveling, Array(cl_TEXT_NOT_ALL_TRAVELING_IN_GROUP, cl_TEXT_CHARACTER_IS_NOT_TRAVELING, cl_TEXT_ALL_TRAVELING_IN_GROUP, cl_TEXT_CHARACTER_IS_TRAVELING, cl_TEXT_ALL_NOT_TRAVELING_IN_GROUP, cl_TEXT_CHARACTER_IS_NOT_TRAVELING, cl_TEXT_ONE_TRAVELING_IN_GROUP, cl_TEXT_CHARACTER_IS_TRAVELING), txt_error)
+    End Select
+  Next
+Check_All_Parameters_Exit:
+  Exit Function
+
+Check_All_Parameters_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_All_Parameters", , , err.Number
+  Resume Check_All_Parameters_Exit
+End Function
+'*****************************************************************************
+' name: <Set_Correct_Chaos_Level>
+'
+' in: <gob_executor>
+'
+' history:  22.03.2001 Alexis - created
+'
+'*****************************************************************************
+Private Sub Set_Correct_Chaos_Level(gob_executor As Game_Object)
+On Local Error GoTo Set_Correct_Chaos_Level_Err
+  
+  ' set proper chaos level
+  If (gob_executor.type = gci_NO_GAME_OBJECT) Then Set_Chaos_Level gob_executor '??? ist dies richtig? (Channing)
+
+Set_Correct_Chaos_Level_Exit:
+  Exit Sub
+
+Set_Correct_Chaos_Level_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Set_Correct_Chaos_Level", , , err.Number
+  Resume Set_Correct_Chaos_Level_Exit
+End Sub
+'*****************************************************************************
+' name: <Check_Same_Physical_Location>
+'
+' in: <l_report>
+'     <gob_acting>
+'     <gob_target>
+'     <txt_target>
+'     <d_days>
+'     <d_hiddeness_of_object>
+'     <txt_error>
+'
+' out: a Boolean value, set to TRUE if both GOBs are at the same physical location
+'
+' purpose:
+'
+' history:  22.03.2001 Alexis - created
+'           23.04.2001 Alexis - acting gob may now also be directly inside target
+'           09.10.2001 Alexis - find will not include habitations &c any more
+'
+'*****************************************************************************
+Private Function Check_Same_Physical_Location(l_report As Long, gob_acting As Game_Object, gob_target As Game_Object, txt_target As Text_List, d_days As Double, ByRef d_hiddeness_of_object, ByRef txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Same_Physical_Location_Err
+  
+Dim b_target_reached As Boolean
+Dim gob_location As Game_Object
+  
+  Check_Same_Physical_Location = False
+  txt_error = Empty_Text_List
+  
+  If Find_Main(l_report, gob_acting, gob_target, d_days, , CSng(d_hiddeness_of_object), , False, False, False) <> gci_EXE_FINISHED_SUCCESSFUL Then
+    txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_TARGET_NOT_FOUND), txt_target.text, txt_target.text_german)
+    Exit Function
+  End If
+
+  ' check on same physical location
+  If (gob_acting.type <> gci_NO_GAME_OBJECT) And (gob_target.type <> gci_NO_GAME_OBJECT) Then
+    If Not Is_Same_GObject(Physical_Location_Of(gob_acting, True), Physical_Location_Of(gob_target, True)) And Not Is_Same_GObject(Physical_Location_Of(gob_acting, True), gob_target) Then
+      txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_TARGET_NOT_FOUND), txt_target.text, txt_target.text_german)
+      Exit Function
+    End If
+    ' check whether location is in the countryside - and move executor to target if not in same subarea location
+    gob_location = Location_Of(gob_target)
+    If gob_location.type = gci_AREA And gob_target.type <> gci_AREA Then
+      If Not Is_Same_Subarea_Location(Subarea_Location_In(gob_target), Subarea_Location_In(gob_acting)) Then
+        txt_error = Get_Text(cl_TEXT_MOVE_TO_OTHER_SUBAREA_FOR_INTERACTING)
+        'move executor towards target and if not enough time left then report failure
+        b_target_reached = (Movement_Main(0, l_report, gob_acting, "", Subarea_Location_In(gob_target), d_days) = gci_EXE_FINISHED_SUCCESSFUL)
+        b_target_reached = b_target_reached And (d_days > 0)
+        If Not b_target_reached Then
+          txt_error = Concat_Texts(txt_error, Get_Text(cl_TEXT_DID_NOT_ARIVE_IN_SUBAREA))
+          Exit Function
+        End If
+      End If
+    End If
+  End If
+
+  Check_Same_Physical_Location = True
+
+Check_Same_Physical_Location_Exit:
+  Exit Function
+
+Check_Same_Physical_Location_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Same_Physical_Location", , , err.Number
+  Resume Check_Same_Physical_Location_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Game_Object_Types>
+'
+' in: <i_GOB_type>
+'     <gob_one>
+'     <gob_two>
+'     <txt_error>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  22.03.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Check_Game_Object_Types(i_gob_type As Integer, gob_one As Game_Object, gob_two As Game_Object, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Game_Object_Types_Err
+  Check_Game_Object_Types = True
+
+  ' game object types
+  If Not i_gob_type = gci_CHECK_GAME_OBJECT_TYPE_IRRELEVANT Then
+    If i_gob_type = gci_CHECK_SAME_GAME_OBJECT_TYPE And gob_one.type <> gob_two.type Then
+      txt_error = Get_Text(cl_TEXT_NOT_SAME_GOB_TYPES)
+      Check_Game_Object_Types = False
+    ElseIf i_gob_type = gci_CHECK_DIFFERENT_GAME_OBJECT_TYPE And gob_one.type = gob_two.type Then
+      txt_error = Get_Text(cl_TEXT_SAME_GOB_TYPE)
+      Check_Game_Object_Types = False
+    End If
+  End If
+
+Check_Game_Object_Types_Exit:
+  Exit Function
+
+Check_Game_Object_Types_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Game_Object_Types", , , err.Number
+  Resume Check_Game_Object_Types_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Position>
+'
+' in: <i_game_position>
+'     <gob_one>
+'     <gob_two>
+'     <txt_name_one>
+'     <txt_name_two>
+'     <txt_error>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  22.03.2001 Alexis - created
+'           20.11.2002 Channing - calls Belongs_to_Same_Game_Position() only once now
+'
+'*****************************************************************************
+Private Function Check_Position(i_game_position As Integer, gob_one As Game_Object, gob_two As Game_Object, txt_name_one As Text_List, txt_name_two As Text_List, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Position_Err
+  Check_Position = True
+
+Dim b_belong_to_same_position As Boolean
+
+  ' game position
+  If Not i_game_position = gci_CHECK_GAME_POSITION_IRRELEVANT Then
+    b_belong_to_same_position = Belongs_to_Same_Game_Position(gob_one, gob_two)
+    If i_game_position = gci_CHECK_SAME_GAME_POSITION And Not b_belong_to_same_position Then
+      txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_NOT_SAME_GAME_POSITION), _
+          Array(txt_name_one.text, txt_name_two.text), _
+          Array(txt_name_one.text_german, txt_name_two.text_german))
+      Check_Position = False
+    ElseIf i_game_position = gci_CHECK_DIFFERENT_GAME_POSITION And b_belong_to_same_position Then
+      txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_SAME_GAME_POSITION), _
+          Array(txt_name_one.text, txt_name_two.text), _
+          Array(txt_name_one.text_german, txt_name_two.text_german))
+      Check_Position = False
+    End If
+  End If
+
+Check_Position_Exit:
+  Exit Function
+
+Check_Position_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Position", , , err.Number
+  Resume Check_Position_Exit
+End Function
+'*****************************************************************************
+' name: <Check_Owner>
+'
+' in: <i_owner>
+'     <gob_one>
+'     <gob_two>
+'     <txt_name_one>
+'     <txt_name_two>
+'     <txt_error>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  22.03.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Check_Owner(i_owner As Integer, gob_one As Game_Object, gob_two As Game_Object, txt_name_one As Text_List, txt_name_two As Text_List, txt_error As Text_List) As Boolean
+On Local Error GoTo Check_Owner_Err
+  Check_Owner = True
+  ' owner
+  If Not i_owner = gci_CHECK_OWNER_IRRELEVANT Then
+    If i_owner = gci_CHECK_SAME_OWNER Then
+      If Not Has_Same_Owner(gob_one, gob_two) Then
+        txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_HAVE_NOT_SAME_OWNER), _
+          Array(txt_name_one.text, txt_name_two.text), _
+          Array(txt_name_one.text_german, txt_name_two.text_german))
+        Check_Owner = False
+      End If
+    ElseIf i_owner = gci_CHECK_DIFFERENT_OWNER Then
+      If Has_Same_Owner(gob_one, gob_two) Then
+        txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_HAVE_SAME_OWNER), _
+          Array(txt_name_one.text, txt_name_two.text), _
+          Array(txt_name_one.text_german, txt_name_two.text_german))
+        Check_Owner = False
+      End If
+    End If
+  End If
+
+Check_Owner_Exit:
+  Exit Function
+
+Check_Owner_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Check_Owner", , , err.Number
+  Resume Check_Owner_Exit
+End Function
+Private Function Check_Groups(i_group As Integer, gob_one As Game_Object, gob_two As Game_Object, txt_name_one As Text_List, txt_name_two As Text_List, txt_error As Text_List) As Boolean
+  
+  Check_Groups = True
+  ' group, for characters and groups only
+  If Not i_group = gci_CHECK_GROUP_IRRELEVANT Then
+    If (gob_one.type = gci_CHARACTER Or gob_one.type = gci_GROUP) And (gob_two.type = gci_CHARACTER Or gob_two.type = gci_GROUP) Then
+      If i_group = gci_CHECK_SAME_GROUP And Not Belongs_To_Same_Parent_Group(gob_one.id, gob_two.id) Then
+        txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_BELONG_NOT_TO_SAME_GROUP), _
+          Array(txt_name_one.text, txt_name_two.text), _
+          Array(txt_name_one.text_german, txt_name_two.text_german))
+        Check_Groups = False
+      ElseIf i_group = gci_CHECK_DIFFERENT_GROUP And Belongs_To_Same_Parent_Group(gob_one.id, gob_two.id) Then
+        txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_BELONGS_TO_SAME_PARENT_GROUP), _
+          Array(txt_name_one.text, txt_name_two.text), _
+          Array(txt_name_one.text_german, txt_name_two.text_german))
+        Check_Groups = False
+      End If
+    End If
+  End If
+
+End Function
+'*****************************************************************************
+' name: <Ensure_Correct_Action_Parameters>
+'
+' in: <l_report_id>
+'     <gob_acting>            if not used don't set v_allowed_acting_types      \ in this case, it doesn't matter
+'     <gob_target>            if not used don't set v_allowed_target_types      | what's given here. But why not use
+'     <gob_location>          if not used don't set v_allowed_location_types    / Empty_GOB() ?
+'     <d_days>                amount of time available (only tested for >0)
+'     <acting_parameters>     \   for each of  check_*:
+'     <target_parameters>     /     imprisoned
+'                                   hospitalized
+'                                   dead
+'                                   enslaved
+'                                   traveling
+'                                   spirit_space
+'                                   empty_group
+'
+'                               set one of the following: (or nothing for "doesn't matter")
+'                               - DOESNT_MATTER ... :-)
+'                                  e.g.: it doesn't matter wether the building is inside the spirit space or not
+'                               - TRUE, TRUE_FOR_ONLY_ONE: the property must be given/true for at least
+'                                           one of the acting/target characters/GOBs
+'                               - TRUE_FOR_ALL: the property must hold for all of the specified characters/GOBs
+'                                  e.g.: the group must be prisoned
+'                               - FALSE, FALSE_FOR_ONLY_ONE: the property may not be given/true for at least
+'                                           one of the acting/target characters
+'                               - FALSE_FOR_ALL: the property may not hold for all of the specified characters/GOBs
+'                                   e.g.: the group may not be empty
+'                               - SAME_AS_OTHER_FOR_ONLY_ONE: should be used for the targets characters, but can also be used
+'                                           for the acting characters: the given property must have the same value
+'                                           for at least one GOB of each list
+'                               - SAME_AS_OTHER_FOR_ALL: ... for all GOBs from both lists
+'                                   e.g.: both GOBs can be on a material plane or inside spirit space,
+'                                           but it's not OK, is one's inside and the other one's outside
+'
+'     the following are optional:
+'     <v_allowed_acting_types>      \ Array of gob-types    e.g.: Array(gci_CHARACTER, gci_GROUP)
+'     <v_allowed_target_types>      |  of leave blank, if it's not used
+'     <v_allowed_location_types>    /
+'     <b_call_find_routine>         set to TRUE if it's not clear that the acting GOB is near the target GOB
+'                                   (if not sure, leave untouched)
+'     <d_hiddeness_of_target>       RETURNS the hiddeness of the target GOB
+'                                   (it's calculated either way, so why do that twice?)
+'     <v_minimum_ableness>          if not missing, then if the acting game object could be alive then it must
+'                                   have at least this ableness (in groups at least one member must have this ableness)
+'     <v_minimum_age>               if not missing, then if the acting game object has an age at all then it must
+'                                   have at least this age (relative to standard human age)
+'                                   (in groups at least one member must have this age)
+'     <v_compare_gob_types>         comparing game object types of the acting gob with the target gob, constants are:
+'                                           gci_CHECK_GAME_OBJECT_TYPE_IRRELEVANT = 0
+'                                           gci_CHECK_SAME_GAME_OBJECT_TYPE = 1
+'                                           gci_CHECK_DIFFERENT_GAME_OBJECT_TYPE = 2
+'     <v_compare_game_positions>    comparing game position belonging to of the acting gob and the target gob, constants are:
+'                                           gci_CHECK_GAME_POSITION_IRRELEVANT = 0
+'                                           gci_CHECK_SAME_GAME_POSITION = 1
+'                                           gci_CHECK_DIFFERENT_GAME_POSITION = 2
+'     <v_compare_groups>            comparing if acting and target gob are in the same group, constants are:
+'                                           gci_CHECK_GROUP_IRRELEVANT = 0
+'                                           gci_CHECK_SAME_GROUP = 1
+'                                           gci_CHECK_DIFFERENT_GROUP = 2
+'     <v_compare_owner>             comparing ownership of the acting gob and the target gob available values, constants are:
+'                                           gci_CHECK_OWNER_IRRELEVANT = 0
+'                                           gci_CHECK_SAME_OWNER = 1
+'                                           gci_CHECK_DIFFERENT_OWNER = 2
+'     <v_action_description>        \   should fit in template #2 in text #90:
+'     <v_action_description_german> /   "Am <#1> gab es folgendes Problem, als <#2>."
+'                                       "On the <#1> there was a problem when <#2>."
+'     <b_acting_and_target_must_differ> if TRUE the acting game object and the target game object must be different
+'                                       default value is TRUE
+'
+' out: a Boolean value, set to FALSE if anything is not the way it should be
+'
+' purpose: standardize tests of correct parameters in each begining section of a character/group action
+'          all tests are collected here
+'
+' history:  01.03.2001 Alexis - created
+'           03.04.2001 Alexis - improved at several lines
+'           04.04.2001 Alexis - debugged
+'           22.04.2001 Alexis - suppressed some error messages, if order has no record in tdta_order_to_be_executed
+'           23.04.2001 Alexis - name of location is returned, even if v_location_types is missing
+'           20.07.2001 Alexis - completed documentation
+'           10.10.2001 Alexis - changed report ouput if the location of the action is a group, which is not allowed
+'           26.11.2001 Alexis - report is linked to acting GOB
+'           20.11.2002 Channing - when using location of actiong-gob as default for location, then checks if acting-gob is a proper game object at all
+'           24.07.2003 Channing - more detailed parameter description
+'           22.08.2003 Channing - added option to catch error when acting and target game objects are identical
+'
+'*****************************************************************************
+Public Function Ensure_Correct_Action_Parameters(l_report_id As Long, gob_acting As Game_Object, gob_target As Game_Object, gob_location As Game_Object, d_days As Double, acting_parameters As Check_Parameter, target_parameters As Check_Parameter, Optional v_allowed_acting_types, Optional v_allowed_target_types, Optional v_allowed_location_types, Optional b_call_find_routine As Boolean = True, Optional ByRef d_hiddeness_of_target, Optional v_minimum_ableness, Optional v_minimum_age, Optional v_compare_gob_types, Optional v_compare_game_positions, Optional v_compare_groups, Optional v_compare_owner, Optional v_action_description, Optional v_action_description_german, Optional b_acting_and_target_must_differ As Boolean = True) As Boolean
+On Local Error GoTo Ensure_Correct_Action_Parameters_Err
+
+Dim txt_executor As Text_List             ' used to create an error message
+Dim txt_error As Text_List
+Dim txt_target As Text_List
+Dim txt_location As Text_List
+Dim b_added_text As Boolean
+Dim l_acting_position As Long
+Dim b_error As Boolean
+  
+  ' set default values
+  Ensure_Correct_Action_Parameters = True
+  txt_executor = Cvt_Text_List("someone of your followers", "jemand aus Eurer Gefolgschaft")
+  txt_target = Cvt_Text_List("something", "etwas")
+  txt_location = Cvt_Text_List("somewhere", "irgendwo")
+  b_added_text = False
+  
+  l_acting_position = Get_Current_Orders_Executing_Game_Position(True, b_error)
+  If b_error Then l_acting_position = Game_Position_Of(gob_acting, True)
+  
+  ' check on correct type and existance of GOBs. Don't print any errors before all names are set
+  b_error = False
+  txt_error = Empty_Text_List
+  If Not IsMissing(v_allowed_acting_types) Then
+    b_error = b_error Or (Not Check_GOB_OK(gob_acting, v_allowed_acting_types, l_acting_position, cl_TEXT_WRONG_GAME_OBJECT_TYPE_EXECUTING, cl_TEXT_NO_GAME_OBJECT_IS_INVALID_AS_EXECUTING_GOB, txt_executor, txt_error))
+  End If
+  If Not IsMissing(v_allowed_target_types) Then
+    b_error = b_error Or (Not Check_GOB_OK(gob_target, v_allowed_target_types, l_acting_position, cl_TEXT_WRONG_GAME_OBJECT_TYPE_AS_TARGET, cl_TEXT_NO_GAME_OBJECT_IS_INVALID_AS_TARGET_GOB, txt_target, txt_error))
+  Else
+    If Is_Proper_Game_Object(gob_target, False) Then
+      If GOB_Exists(gob_target) Then txt_target = Name_Of(gob_target)
+    End If
+  End If
+  If Not IsMissing(v_allowed_location_types) Then
+    b_error = b_error Or (Not Check_GOB_OK(gob_location, v_allowed_location_types, l_acting_position, IIf(gob_location.type = gci_GROUP, cl_TEXT_GROUP_IS_WRONG_GAME_OBJECT_TYPE_AS_LOCATION, cl_TEXT_WRONG_GAME_OBJECT_TYPE_AS_LOCATION), cl_TEXT_NO_GAME_OBJECT_IS_INVALID_AS_LOCATION, txt_location, txt_error))
+  Else
+    If Not Is_Proper_Game_Object(gob_location, False) Then
+      If Is_Proper_Game_Object(gob_acting, False) Then
+        gob_location = Physical_Location_Of(gob_acting, True)
+      End If
+    End If
+    If Is_Proper_Game_Object(gob_location, False) Then
+      If GOB_Exists(gob_location) Then txt_location = Name_Of(gob_location)
+    End If
+  End If
+  If b_error Then GoTo Ensure_Correct_Action_Parameters_Found_Error
+
+  ' if the acting GOB is OK, then link the report to it
+  Link_Report gob_acting, l_report_id, True
+  
+  'check if target different from acting gob
+  If b_acting_and_target_must_differ Then
+    If Is_Proper_Game_Object(gob_acting, False) And Is_Proper_Game_Object(gob_target, False) Then
+      If Is_Same_GObject(gob_acting, gob_target) Then
+        txt_error = Fill_Template_TXT_1(Get_Text(cl_TEXT_ACTING_AND_TARGET_ARE_SAME), txt_executor)
+        GoSub Local_Add_Text_To_Report
+      End If
+    End If
+  End If
+
+  ' check on enough time
+  If Not Check_Available_Time(d_days, txt_error) Then GoSub Local_Add_Text_To_Report
+
+  ' check on empty groups
+  If Not Check_Empty_Groups(gob_acting, txt_executor, acting_parameters.check_empty_group, cl_TEXT_ACTING_GROUP_IS_EMPTY, txt_error) Then GoSub Local_Add_Text_To_Report
+  If Not Check_Empty_Groups(gob_target, txt_target, target_parameters.check_empty_group, cl_TEXT_TARGET_GROUP_IS_EMPTY, txt_error) Then GoSub Local_Add_Text_To_Report
+
+  ' check on constellation of spheres
+  If Not Check_Constellation_Of_Spheres(gob_acting, gob_target, txt_executor, txt_target, acting_parameters.check_spirit_space, target_parameters.check_spirit_space, acting_parameters.check_need_material_body, target_parameters.check_need_material_body, txt_error) Then GoSub Local_Add_Text_To_Report
+
+  ' check minimum age
+  If Not IsMissing(v_minimum_age) Then
+    If Not Check_Minimum_Age(gob_acting, txt_executor, CDbl(v_minimum_age), txt_error) Then GoSub Local_Add_Text_To_Report
+    If Not Check_Minimum_Age(gob_target, txt_target, CDbl(v_minimum_age), txt_error) Then GoSub Local_Add_Text_To_Report
+  End If
+
+  ' check minimum ableness
+  If Not IsMissing(v_minimum_ableness) Then
+    If Not Check_Minimum_Ableness(gob_acting, txt_executor, CDbl(v_minimum_ableness), txt_error) Then GoSub Local_Add_Text_To_Report
+    If Not Check_Minimum_Ableness(gob_target, txt_target, CDbl(v_minimum_ableness), txt_error) Then GoSub Local_Add_Text_To_Report
+  End If
+
+  ' check on other possibilities (imprisoned, hospitalized, moving, enslaved, dead)
+  If Not Check_All_Parameters(gob_acting, txt_executor, acting_parameters, txt_error) Then GoSub Local_Add_Text_To_Report
+  If Not Check_All_Parameters(gob_target, txt_target, target_parameters, txt_error) Then GoSub Local_Add_Text_To_Report
+
+  ' check on same-different GOB-types, positions, owners
+  If Not IsMissing(v_compare_gob_types) Then
+    If Not Check_Game_Object_Types(CInt(v_compare_gob_types), gob_acting, gob_target, txt_error) Then GoSub Local_Add_Text_To_Report
+  End If
+  If Not IsMissing(v_compare_game_positions) Then
+    If Not Check_Position(CInt(v_compare_game_positions), gob_acting, gob_target, txt_executor, txt_target, txt_error) Then GoSub Local_Add_Text_To_Report
+  End If
+  If Not IsMissing(v_compare_owner) Then
+    If Not Check_Owner(CInt(v_compare_owner), gob_acting, gob_target, txt_executor, txt_target, txt_error) Then GoSub Local_Add_Text_To_Report
+  End If
+  If Not IsMissing(v_compare_groups) Then
+    If Not Check_Groups(CInt(v_compare_groups), gob_acting, gob_target, txt_executor, txt_target, txt_error) Then GoSub Local_Add_Text_To_Report
+  End If
+
+  ' check whether one can find the target person
+  '  (since this can use a lot of resources, don't call it, if there are already some other mistakes found )
+  If Ensure_Correct_Action_Parameters Then
+    If b_call_find_routine And (gob_acting.type <> gci_NO_GAME_OBJECT) And (gob_target.type <> gci_NO_GAME_OBJECT) Then
+      If Not Check_Same_Physical_Location(l_report_id, gob_acting, gob_target, txt_target, d_days, d_hiddeness_of_target, txt_error) Then GoSub Local_Add_Text_To_Report
+    End If
+  End If
+
+  ' set new chaos level
+  If Is_Proper_Game_Object(gob_acting, False) Then
+    Set_Correct_Chaos_Level gob_acting
+  ElseIf Is_Proper_Game_Object(gob_target, False) Then
+    Set_Correct_Chaos_Level gob_target
+  End If
+
+Ensure_Correct_Action_Parameters_Exit:
+  Exit Function
+
+Local_Add_Text_To_Report:
+    Ensure_Correct_Action_Parameters = False
+    If l_report_id > 0 Then
+      If Not b_added_text Then
+        If Not (IsMissing(v_action_description) Or IsMissing(v_action_description_german)) Then
+          Add_Text_to_Report l_report_id, Leading_Sentence_For_User_Error(gob_location, txt_executor, txt_target, txt_location, Cvt_Text_List(CStr(v_action_description), CStr(v_action_description_german)))
+        Else
+          Add_Text_to_Report l_report_id, Leading_Sentence_For_User_Error(gob_location, txt_executor, txt_target, txt_location, Empty_Text_List)
+        End If
+        b_added_text = True
+      End If
+      If Not Is_Empty_Text_List(txt_error) Then
+        Add_Text_to_Report l_report_id, txt_error
+        txt_error = Empty_Text_List
+      End If
+    End If
+  Return
+
+Ensure_Correct_Action_Parameters_Found_Error:
+  GoSub Local_Add_Text_To_Report
+  Exit Function
+
+Ensure_Correct_Action_Parameters_Err:
+  Simulation_Warning Error, "mstd_character_actions_check: Ensure_Correct_Action_Parameters", , , err.Number
+  Resume Ensure_Correct_Action_Parameters_Exit
+End Function
+

@@ -1,0 +1,22 @@
+Attribute VB_Name = "Form_fsub_soldier_unit"
+Attribute VB_Base = "0{5D09C296-AAB2-4544-9AD9-6C4E12497366}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_generate_exp_Click()
+  
+  Me!txt_dd_experience_points = Reciprocal_Learning_Curve(CDbl(Me!txt_dn_experience_level))
+  Me.Refresh
+  
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_soldier_units.Requery
+
+End Sub

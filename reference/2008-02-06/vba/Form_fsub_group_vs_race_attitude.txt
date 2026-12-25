@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_group_vs_race_attitude"
+Attribute VB_Base = "0{E483FB08-0BE5-451E-96DA-4F5A1808079A}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+Me.Parent!lst_vs_race_attitude.Requery
+End Sub

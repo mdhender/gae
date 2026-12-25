@@ -1,0 +1,189 @@
+Attribute VB_Name = "Report_rpt_map_total_view_trade_routes"
+Attribute VB_Base = "0{A51C7143-DCEA-4D29-8435-72DF3D2439DE}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cl_MIN_HAB_SIZE_FOR_NAME_DISPLAY = 7000
+Const ci_FONT_SIZE = 2 '2 is good for screen viewing with zooming, 6 is needed for printout
+Const cl_LAND_ROUTE_COLOR = vbYellow
+Const cl_SEA_ROUTE_COLOR = vbMagenta
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rpt As Report
+Dim rs As DAO.Recordset
+Dim l_color As Long
+Dim l_trade_route As Long
+Dim s_name As String
+Dim n_current_x As Single
+Dim n_current_y As Single
+Dim n_x_prev As Single
+Dim n_y_prev As Single
+Dim i As Integer
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.id_x_coord, tkey_area.id_y_coord, tfix_terrain_type.fi_terrain_type_category " & _
+           "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+           "WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND ((tkey_area.id_x_coord)>0) AND ((tkey_area.id_y_coord)>0));", dbOpenSnapshot)
+  Set rpt = Me
+  
+  'set scale to pixels and set font
+  rpt.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  rpt.FontName = "Arial"
+  rpt.FontSize = ci_FONT_SIZE
+    
+  'draw map area by area
+  While Not rs.EOF
+    Select Case rs!fi_terrain_type_category
+    Case gci_LAND_TERRAIN
+      l_color = RGB(0, 128, 0)
+    Case gci_LAKE_TERRAIN
+      l_color = RGB(0, 0, 255)
+    Case gci_OCEAN_TERRAIN
+      l_color = RGB(0, 255, 255)
+    Case gci_CELESTIAL_TERRAIN
+      l_color = RGB(255, 255, 128)
+    Case gci_UNDERWORLD_TERRAIN
+      l_color = RGB(0, 0, 0)
+    End Select
+    
+    rpt.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW))-Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), l_color, BF
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  l_trade_route = 0
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_trade_route.id_trade_route, tkey_trade_route.dn_trade_volume_max, tkey_trade_route.db_sea_transport, tkey_habitation_1.fi_x_coord " & _
+    "AS x_exporting, tkey_habitation_1.fi_y_coord AS y_exporting, tkey_habitation_1.ds_habitation_name " & _
+    "AS name_exporting, tkey_habitation.fi_x_coord AS x_importing, tkey_habitation.fi_y_coord " & _
+    "AS y_importing, tkey_habitation.ds_habitation_name AS name_importing, trel_trade_route_turn_point.fi_x_coord " & _
+    "AS x_turn_point, trel_trade_route_turn_point.fi_y_coord AS y_turn_point FROM (tkey_habitation " & _
+    "AS tkey_habitation_1 INNER JOIN (tkey_habitation INNER JOIN tkey_trade_route ON " & _
+    "tkey_habitation.id_habitation = tkey_trade_route.fi_importing_habitation) ON tkey_habitation_1.id_habitation " & _
+    "= tkey_trade_route.fi_exporting_habitation) LEFT JOIN trel_trade_route_turn_point " & _
+    "ON tkey_trade_route.id_trade_route = trel_trade_route_turn_point.fi_trade_route " & _
+    "WHERE (((tkey_habitation_1.fi_x_coord) > 0) AND ((tkey_habitation_1.fi_y_coord) " & _
+    "> 0) AND ((tkey_habitation.fi_x_coord) > 0) AND ((tkey_habitation.fi_y_coord) " & _
+    "> 0) AND ((tkey_trade_route.id_trade_route) > 0) AND ((tkey_habitation_1.fi_map) " & _
+    "= " & Current_Map() & ") AND ((tkey_habitation.fi_map) = " & Current_Map() & ") AND ((Nz(trel_trade_route_turn_point.fi_map, " & _
+    "" & Current_Map() & ")) = " & Current_Map() & ")) ORDER BY tkey_trade_route.fi_exporting_habitation, tkey_trade_route.id_trade_route, " & _
+    "trel_trade_route_turn_point.di_sequence;", dbOpenSnapshot)
+  'draw a line for each trade route and a red dot name for each habitation
+  Do While Not rs.EOF
+    If l_trade_route <> rs!id_trade_route And l_trade_route > 0 Then
+      rs.MovePrevious
+      Me.DrawWidth = Trade_Route_Line_Width(CDbl(rs!dn_trade_volume_max))
+      If CBool(rs!db_sea_transport) Then
+        l_color = cl_SEA_ROUTE_COLOR
+      Else
+        l_color = cl_LAND_ROUTE_COLOR
+      End If
+      Print_Trade_Route_Line rs!x_turn_point * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!y_turn_point * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!x_importing * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!y_importing * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, l_color
+      Print_Habitation rs!x_exporting, rs!y_exporting, rs!name_exporting
+      Print_Habitation rs!x_importing, rs!y_importing, rs!name_importing
+      rs.MoveNext
+      If rs.EOF Then Exit Do
+    End If
+    'Me.DrawWidth = Int(Log10(Maximum(10, rs!dn_trade_volume_max))) * ci_LINE_WIDTH_PER_LOG10
+    Me.DrawWidth = Trade_Route_Line_Width(CDbl(rs!dn_trade_volume_max))
+    If CBool(rs!db_sea_transport) Then
+      l_color = cl_SEA_ROUTE_COLOR
+    Else
+      l_color = cl_LAND_ROUTE_COLOR
+    End If
+    If IsNull(rs!x_turn_point) Then
+      Print_Trade_Route_Line rs!x_exporting * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!y_exporting * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!x_importing * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!y_importing * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, l_color
+      Print_Habitation rs!x_exporting, rs!y_exporting, rs!name_exporting
+      Print_Habitation rs!x_importing, rs!y_importing, rs!name_importing
+      l_trade_route = 0
+    Else
+      If l_trade_route <> rs!id_trade_route Then
+        Print_Trade_Route_Line rs!x_exporting * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!y_exporting * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!x_turn_point * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!y_turn_point * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, l_color
+        l_trade_route = rs!id_trade_route
+        n_x_prev = rs!x_turn_point
+        n_y_prev = rs!y_turn_point
+      Else
+        Print_Trade_Route_Line n_x_prev * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, n_y_prev * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!x_turn_point * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, rs!y_turn_point * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, l_color
+        n_x_prev = rs!x_turn_point
+        n_y_prev = rs!y_turn_point
+      End If
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+  
+  'draw grid
+  Me.DrawWidth = 1
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid rpt, True, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid rpt, True
+  End If
+    
+End Sub
+
+Private Sub Print_Trade_Route_Line(n_x1 As Single, n_y1 As Single, n_x2 As Single, n_y2 As Single, l_color As Long)
+
+Dim n As Single
+
+  n = gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW / 2
+  Me.Line (n_x1 + n, n_y1 + n)-(n_x2 + n, n_y2 + n), l_color
+
+End Sub
+
+Private Sub Print_Habitation(i_x As Integer, i_y As Integer, s_name As String)
+
+  Me.DrawWidth = 1
+  Me.CurrentX = CSng(i_x * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW)
+  Me.CurrentY = CSng(i_y * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW)
+  
+  Me.Line -Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), RGB(255, 0, 0), BF
+  
+  Me.ForeColor = vbBlack
+  Me.CurrentY = Me.CurrentY - gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW
+  Me.Print s_name
+
+End Sub
+
+Private Function Trade_Route_Line_Width(d_volume As Double) As Single
+  Trade_Route_Line_Width = Maximum(1, Int(1.85 ^ Log10(Maximum(1, d_volume))))
+End Function
+
+Private Sub PageHeader_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim l_color As Long
+Dim n_current_x As Single
+Dim n_current_y As Single
+Dim n_x_base As Single
+Dim i As Integer
+Dim i_power As Integer
+
+  'draw key
+  If PrintCount = 1 Then
+    Me.FontSize = 6
+    For i = 1 To 2
+      If i = 1 Then
+        l_color = cl_SEA_ROUTE_COLOR
+        n_x_base = 0
+      Else
+        l_color = cl_LAND_ROUTE_COLOR
+        n_x_base = 60 * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW
+      End If
+      For i_power = 0 To 6
+        n_current_x = 20 * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW + n_x_base
+        n_current_y = i_power * 2.75 * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW
+        Me.CurrentX = n_current_x
+        Me.CurrentY = n_current_y
+        Me.ForeColor = vbBlack
+        Me.Print Format_Number(10 ^ i_power / 1000, gcs_ENGLISH) & " tons:"
+        Me.DrawWidth = Trade_Route_Line_Width(10 ^ i_power)
+        Print_Trade_Route_Line n_current_x + 18 * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, n_current_y + gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, n_current_x + 33 * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, n_current_y + gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, l_color
+      Next
+    Next
+  End If
+  
+End Sub

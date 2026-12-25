@@ -1,0 +1,1274 @@
+Attribute VB_Name = "mstd_character_actions"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_character_actions
+'
+' PURPOSE: contains standard routines for the character actions
+'
+' HISTORY: 05.10.1998 Alexis - created module, moved from criminal actions: Get_Current_Money_Amount, Bribery_*,
+'          05.10.1998 Alexis - Eff_Skill_Level_GOL, Ensure_Correct_Parameters, Get_Variation_Modifier, Multiple_Eff_Skill_Level
+'          05.10.1998 Alexis - new: Expected_Wages
+'          30.10.1998 Alexis - bribery function may be called with urgency-flag
+'          05.11.1998 Alexis - added possibility of gci_BOTH_THE_SAME (see there) to Ensure_Correct_Parameters
+'          12.12.1998 Alexis - existance of records is checked in Ensure_Correct_Parameters
+'          18.12.1998 Alexis - renamed gcd_USE_AS_MUCH_MONEY_AS_NEEDED to gcd_USE_AS_MUCH_MONEY_AS_NEEDED, and other work with the consts
+'          25.01.1999 Alexis - changed way of experience points given in Bribery
+'          19.02.1999 Alexis - debugged Ensure_Correct_Parameters
+'          26.03.1999 Alexis - inserted Check_For_Ableness where necessary
+'          07.04.1999 Alexis - moved Getting_Sexual_Desease and Becoming_Pregnant from diplomatic actions to this place
+'          20.06.1999 Alexis - extended Ensure_Correct_Parameters
+'          29.06.1999 Alexis - Get_Current_Money_In_Group
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          14.08.2000 Alexis - improved Ensure_Correct_Parameters
+'          29.08.2000 Alexis - makes use of QDLookup
+'          12.12.2000 Alexis - debugged Ensure_Correct_Parameters
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'---------------------------- consts for bribery -------------------------------------------------------------
+'------------ global consts
+' system const, to describe that villain should use all of its money to bribe
+Global Const gcd_USE_AS_MUCH_MONEY_AS_NEEDED = -1
+
+' reason given for bribery?
+Global Const gci_BRIBE_FOR_STANDARD_REASON = 0        ' <- standard value: normal difficulty
+Global Const gci_BRIBE_TO_OVERLOOK_ILLEGAL_DEED = 0
+Global Const gci_BRIBE_TO_OVERLOOK_HIGHLY_ILLEGAL_DEED = 1
+Global Const gci_BRIBE_TO_COMMIT_ILLEGAL_DEED = 2
+Global Const gci_BRIBE_TO_COMMIT_HIGHLY_ILLEGAL_DEED = 3
+Global Const gci_BRIBE_TO_GIVE_UP_LOYALTY = 4
+Global Const gci_BRIBE_TO_SWITCH_LOYALTY = 5
+Global Const gci_BRIBE_TO_TELL_SECRET = 6
+Global Const gci_BRIBE_TO_TELL_DEEP_SECRET = 7
+
+'the following consts are used for standard bribery situations and if the villain just wants to better up chances
+Global Const gcd_MAXIMUM_POSSIBILITY_TO_USE_BRIBERY = 0.2     ' if the opposed_skill_test_prob lies below this mark, the
+                                                             '   villain uses bribery to better it up
+Global Const gcd_POSSIBILITY_MODIFIER_IF_VILLAIN_PRUDENT = 1.3   ' this value modifies the above value
+
+'----------- private consts
+Const cd_BRIBERY_MODIFIER_FOR_COMMITING_A_DEED = 1.5        ' multiply difficulty by this if target should
+                                                            ' commit the deed rather than only to overlook it
+Const cd_BRIBERY_MODIFIER_FOR_GIVE_UP_LOYALTY = 2.5         ' modify if a characters loyalty is questioned
+Const cd_BRIBERY_MODIFIER_FOR_TELLING_SECRET = 0.25         ' modify difficulty for telling secrets
+Const cd_BRIBERY_MODIFIER_FOR_MORE_STRONG_VERSION_OF_INTENTION = 2  ' e.g. if gci_BRIBE_TO_COMMIT_HIGHLY_ILLEGAL_DEED
+                                                            ' is used rather than gci_BRIBE_TO_COMMIT_ILLEGAL_DEED,
+                                                            ' the normal modifier is multiplied by this value
+
+' if the result (-1 .. 1) if absolute beneath this value (abs (result) < this) then describe as attempt as if
+' nearly nothing happened
+Const cd_BRIBERY_RESULT_LEVEL_DESCRIBED_AS_NEARLY_NOTHING_CHANGED = 0.1
+
+' apply this modifier to the value of cf_wealth if target is not payed right now but
+' is promised to get the money later on
+Const cd_MODIFIER_CF_WEALTH_TO_REAL_WEALTH = 1.5
+
+' round money amount to this number accuracy (e.g. 2 means: 10.23 is ok, 10.345 not)
+Const cd_MONEY_AMOUNT_ACCURACY = 1
+
+' those modifiers are used fo the sum of money which is demanded
+Const cd_BRIBERY_MONEY_MODIFIER_PER_DISLIKE_LEVEL = 1.5          ' foes
+Const cd_BRIBERY_MONEY_MODIFIER_PER_NEGATIVE_DISLIKE_LEVEL = 0.9 ' friends
+Const cd_STANDARD_AMOUNT_OF_SOMEONES_MONEY_BEING_REGARDED_IN_BRIBERY_ATTEMPTS = 25# / 100#  ' if someone if bribed, he wants at least this amount of his already owned money
+Const cd_BRIBE_AMOUNT_MODIFIER_PER_LOYALTY_CHECK = 2
+Const cd_BRIBE_VARIATION = 0.95
+
+' amount of money wanted by soldiers
+Const cd_BRIBERY_DIFFICULTY_WEALTH_MIN_PER_CLASS_LEVEL = 200
+
+' these values determine whether a villain breaks off his attempt
+Const cd_MINIMUM_PROBABILITY_OF_BRIBERY_ATTEMPT_BEING_NOT_DANGEROUS = 0.5
+Const cd_AMOUNT_CHANGED_PER_PRUDENT_LEVEL = 1.7
+
+'determines the maximum modifier for random_variation to let the villain estimate the amount of money used
+Const cd_MAXIMUM_MODIFIER_IN_ESTIMATING_BRIBERY_SUM = 25
+' a certain character always wants at least the sum: Expected_Wages (see there for explains) times this values
+Const cd_MULTPLIER_FOR_EXPECTED_WAGE_FOR_USE_AS_BRIBERY_MINIMUM = 30
+
+Const cd_MODIFIER_TO_EXP_BY_BRIBERY = 0.3
+
+' make everything most worse for the character to be bribed
+Const cd_BRIBE_DANGER_LEVEL = gci_DANGER_LEVEL_HIGHLY
+Const cd_BRIBE_LEGALITY = gci_LEGALITY_HIGHLY_ILLEGAL
+Const cd_BRIBE_MORALITY = -1
+
+' per every amount the values are differ 3, this value is added (or subtracted, if below 3)
+Const cd_DISLIKE_AMOUNT_ADDED_IF_TARGET_IS_INTEGER = 2
+Const cd_DISLIKE_AMOUNT_ADDED_IF_TARGET_IS_GENEROUS = 2
+Const cd_DISLIKE_AMOUNT_ADDED_IF_TARGET_IS_LOYAL = 2
+Const cd_DISLIKE_AMOUNT_ADDED_BY_TARGETS_ALIGNMENT = 2
+
+' modifiers for the skills to create the personal "bribery"-skill
+Const cd_MODIFIER_TRADING_SKILL_TO_BRIBE = 0.4
+Const cd_MODIFIER_SPYING_SKILL_TO_BRIBE = 0.7
+Const cd_MODIFIER_PERSUASION_SKILL_TO_BRIBE = 0.9
+'---------------------------- consts for bribery - end -------------------------------------------------------
+'---------------------------- const for "Ensure_Correct_Parameters" ------------------------------------------
+' some fields to test
+'global Const gci_MUST_BE_IMPRISONED = 1
+'global Const gci_MUST_BE_HOSPITALIZED = 2
+'global Const gci_MUST_BE_TRAVELING = 4
+'global Const gci_MUST_BE_ENSLAVED = 8
+'global Const gci_MUST_BE_ENSLAVED_OR_IMPRISONED = 256
+'global Const gci_MAY_NOT_BE_IMPRISONED = 16
+'global Const gci_MAY_NOT_BE_HOSPITALIZED = 32
+'global Const gci_MAY_NOT_BE_TRAVELING = 64
+'global Const gci_MAY_NOT_BE_ENSLAVED = 128
+' the total of the above
+'global Const gci_MUST_BE_EVERYTHING = gci_MUST_BE_IMPRISONED + gci_MUST_BE_HOSPITALIZED + gci_MUST_BE_TRAVELING + gci_MUST_BE_ENSLAVED
+'global Const gci_MAY_BE_NOTHING = gci_MAY_NOT_BE_IMPRISONED + gci_MAY_NOT_BE_HOSPITALIZED + gci_MAY_NOT_BE_TRAVELING + gci_MAY_NOT_BE_ENSLAVED
+'global Const gci_MAY_BE_EVERYTHING = 0
+
+' some alternative "boolean" values
+'global Const gci_MUST_BE_TRUE = gci_CHECK_MUST_BE_TRUE
+'global Const gci_MUST_BE_FALSE = gci_CHECK_MUST_BE_FALSE
+'global Const gci_DOESNT_MATTER = gci_CHECK_DOESNT_MATTER
+'global Const gci_BOTH_THE_SAME = gci_CHECK_MUST_BE_SAME_AS_OTHER                   ' if e.g. for the material state the second parameter
+                                                    ' (the target person) gets this value, it doesn't matter
+                                                    ' what state it is, as long as it's the same as the main character owns
+'---------------------------- const for "Ensure_Correct_Parameters" - end ------------------------------------
+'---------------------------- const for sexual dangers -----------------------------------------------------
+' used for applying some of the additional dangers
+Const ci_AILMENT_PREGNANCY = 48
+Const ci_AILMENT_SEXUAL_DESEASE = 49
+
+' used to decide whether a woman/neuter becomes pregnant
+Const cd_PROBABILITY_OF_BECOMING_PREGNANT = 0.15 '15% per menstrual cycle
+
+' used to decide if a desease will spread
+Const cd_PROBABILITY_OF_GETTING_INFECTED_BY_SEXUAL_INTERCOURSE_IF_OTHER_WAS_INFECTED = 0.2
+Const cd_PROBABILITY_OF_GETTING_INFECTED_BY_SEXUAL_INTERCOURSE_IF_OTHER_WAS_NOT_INFECTED = 0.005
+Const cd_PROBABILITY_OF_GETTING_INFECTED_BY_SEXUAL_INTERCOURSE_IF_OTHER_WAS_NPC = 0.015
+'---------------------------- const for sexual dangers - end -----------------------------------------------
+'---------------------------- consts for the text ids ------------------------------------------------------
+' text consts Bribery
+Const cl_TEXT_STARTED_TO_BRIBE1 = 1834
+Const cl_TEXT_STARTED_TO_BRIBE2 = 1835
+Const cl_TEXT_TRIED_TO_BRIBE_AND_EVERYTHING_GOT_WORSE1 = 1836              ' contains the amount of shilligns used, name
+Const cl_TEXT_TRIED_TO_BRIBE_AND_EVERYTHING_GOT_WORSE2 = 1837              ' contains the amount of shilligns used
+Const cl_TEXT_TRIED_TO_BRIBE_AND_SUCCEDED1 = 1838                          ' contains the amount of shilligns used
+Const cl_TEXT_TRIED_TO_BRIBE_AND_SUCCEDED2 = 1839                          ' contains the amount of shilligns used
+Const cl_TEXT_TRIED_TO_BRIBE_AND_NEARLY_NOTHING_CHANGED1 = 1840            ' contains the amount of shilligns used
+Const cl_TEXT_TRIED_TO_BRIBE_AND_NEARLY_NOTHING_CHANGED2 = 1841            ' contains the amount of shilligns used
+Const cl_TEXT_VILLAIN_TRIES_TO_BRIBE1 = 1876                               'name of the villain, amount of money, bribery intention, #gender
+Const cl_TEXT_VILLAIN_TRIES_TO_BRIBE2 = 1877                               'name of the villain, amount of money, bribery intention, #gender
+Const cl_TEXT_GET_BRIBED_BY_VILLAIN1 = 1878                                'name of the villain, amount of money, bribery intention, #gender
+Const cl_TEXT_GET_BRIBED_BY_VILLAIN2 = 1879                                'name of the villain, amount of money, bribery intention, #gender
+Const cl_TEXT_DONT_WANT_TO_GET_BRIBED1 = 1880                              'name of the villain, amount of money, bribery intention, #gender
+Const cl_TEXT_DONT_WANT_TO_GET_BRIBED2 = 1881                              'name of the villain, amount of money, bribery intention, #gender
+Const cl_TEXT_STOPPED_BRIBERY_ATTEMPT1 = 2132
+Const cl_TEXT_STOPPED_BRIBERY_ATTEMPT2 = 2133
+' texts consts Ensure_Correct_Parameters
+'Const cl_TEXT_NOT_ENOUGH_TIME_LEFT_TO_ACT = 1927
+'Const cl_TEXT_WRONG_GAME_OBJECT_TYPE_EXECUTING = 1928                        ' the name of the gob
+'Const cl_TEXT_WRONG_GAME_OBJECT_TYPE_AS_TARGET = 1929                     ' the name of the gob
+'Const cl_TEXT_GOB_IS_INVALID = 1930                                       ' the name of the gob
+'Const cl_TEXT_GROUP_IS_EMPTY = 1931                                       ' name of the group
+'Const cl_TEXT_IS_IN_WRONG_SPACE = 1932                                    ' ""/"not", character
+'Const cl_TEXT_EXECUTING_OBJECT_IS_NOT_ABLE_TO_ACT = 1933                     ' gob name
+'Const cl_TEXT_TARGET_OBJECT_IS_NOT_ACCESSIBLE = 1934                      ' gob name
+'Const cl_TEXT_TARGET_NOT_FOUND = 1935                                     ' target gob name
+'Const cl_TEXT_TARGET_GROUP_IS_EMPTY = 2194                                ' name of target group
+'Const cl_TEXT_CHARACTER_IS_DEAD = 2195                                    ' name of character
+'Const cl_TEXT_MOVE_TO_OTHER_SUBAREA_FOR_INTERACTING = 2198
+'Const cl_TEXT_DID_NOT_ARIVE_IN_SUBAREA = 2199
+'Const cl_TEXT_NO_GAME_OBJECT_IS_INVALID_AS_EXECUTING_GOB = 2203
+'Const cl_TEXT_NO_GAME_OBJECT_IS_INVALID_AS_TARGET_GOB = 2204
+'Const cl_TEXT_USER_ERROR_IN_THIS_ORDER1 = 2207                            ' date, name of executor
+'Const cl_TEXT_USER_ERROR_IN_THIS_ORDER2 = 2208
+' text consts for sexual dangers
+Const cl_TEXT_GOT_INFECTED_BY_THIS_INTERCOURSE1 = 2484
+Const cl_TEXT_GOT_INFECTED_BY_THIS_INTERCOURSE2 = 2485
+
+'*********************************************************************
+' name: Bribery_Level_GOL
+'
+' in: <gol>           a list of objects being bribed
+'
+' out: <single>       a value describing the affinity of being bribed
+'
+' purpose: returns the difficulty of a bribery situation  as a value from 0 (absolutely not possible) to
+'          6 (very easy bribed), without regarding the amount of money etc.
+'
+' history:  03.08.1998 Alexis * created
+'           22.08.1998 Channing - now weights bribery level by number of persons
+'
+'*********************************************************************
+Public Function Bribery_Level_GOL(gol As Game_Object_List) As Single
+On Local Error GoTo Bribery_Level_GOL_Err
+
+Dim d_sum As Single
+Dim i As Integer
+Dim l_person_count As Long
+Dim l_person_sum As Long
+
+  ' set default values, make security checks
+  Bribery_Level_GOL = 0
+  If Not gol.non_empty Then Exit Function
+  d_sum = 0
+  l_person_count = 0
+  
+  ' loop for all objects
+  For i = LBound(gol.member) To UBound(gol.member)
+    l_person_count = Person_Count(gol.member(i))
+    d_sum = d_sum + Bribery_Level(gol.member(i)) * l_person_count
+    l_person_sum = l_person_sum + l_person_count
+  Next
+  
+  ' calculate final value
+  Bribery_Level_GOL = CSng(d_sum / l_person_sum)
+
+Bribery_Level_GOL_Exit:
+  Exit Function
+  
+Bribery_Level_GOL_Err:
+  Simulation_Warning Error, "mstd_character_actions: Bribery_Level_GOL", , , err.Number
+  Resume Bribery_Level_GOL_Exit
+End Function
+'*********************************************************************
+' name: Bribery_Level
+'
+' in: <gob>               the gob being bribed
+'
+' out: <single>           a value describing the affinity of being bribed
+'
+' purpose: returns the difficulty of a bribery situation  as a value from 0 (absolutely not possible) to
+'          6 (very easy bribed), without regarding the amount of money etc.
+'
+' history:  03.08.1998 Alexis * created
+'           22.08.1998 Channing - changed calculation of character bribery level,
+'                                removed use of dislike level since it it already considered in Estimate_Bribery_Difficulty
+'
+'*********************************************************************
+Public Function Bribery_Level(gob As Game_Object) As Single
+On Local Error GoTo Bribery_Level_Err
+
+Const cn_BRIBERY_LEVEL_RANDOM_VARIATION_PER_INCONSISTENCY_LEVEL = 0.1 '10% variation for a medium consistency attribute (soll in den Modulkopf verlegt werden)
+
+Dim rs As DAO.Recordset
+
+Dim gob_temp As Game_Object
+Dim gol As Game_Object_List
+  
+  ' set default values, make security checks
+
+  Bribery_Level = 0
+
+  Select Case gob.type
+    Case gci_CHARACTER
+      Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character=" & gob.id, dbOpenSnapshot)
+      If rs.EOF Then
+        Simulation_Warning "No data for character #" & gob.id & "", "mstd_character_actions: Bribery_Level"
+        Bribery_Level = gci_MEDIUM_ATTRIBUTE 'default value
+      Else
+        ' check on greed-generosity, alignment
+        Bribery_Level = Attribute_Anti_Level(Character_Trait_Value(gob.id, gci_TRAIT_GENEROUS)) * -(Current_Alignment(rs!dn_morality) - 1) 'a totally evil person uses double greediness, a totally good person has no greediness
+        ' use people
+        Bribery_Level = Bribery_Level * Attribute_Effect_Factor(Bribery_Level(Cvt_Gobject(gci_PEOPLE, rs!fi_people))) 'a corrupt person from a corrupt culture is doubly corrupt
+        ' random variation with consistency
+        Bribery_Level = Bribery_Level * Random_Variation(1 + cn_BRIBERY_LEVEL_RANDOM_VARIATION_PER_INCONSISTENCY_LEVEL * Attribute_Anti_Effect_Factor(rs!dn_consistency), Random_Roll) 'bribery level varies randomly somewhat
+      End If
+      rs.Close
+    Case gci_SOLDIER_UNIT
+      ' calc on the base of the soldier's race
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_type.fi_race, tkey_soldier_unit.fi_origin_people, tkey_soldier_unit.dl_amount " & _
+                               "FROM tkey_soldier_unit INNER JOIN tkey_soldier_type ON tkey_soldier_unit.fi_soldier_type = tkey_soldier_type.id_soldier_type " & _
+                               "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob.id & "))", dbOpenSnapshot)
+      Bribery_Level = Bribery_Level(Cvt_Gobject(gci_RACE, rs!fi_race)) * rs!dl_amount 'multiply with amount because need to bribe whole group
+      If rs!fi_origin_people > 0 Then Bribery_Level = (Bribery_Level + Bribery_Level(Cvt_Gobject(gci_PEOPLE, rs!fi_origin_people))) / 2
+      ' random variation with consistency
+      Bribery_Level = Bribery_Level * Random_Variation(1 + cn_BRIBERY_LEVEL_RANDOM_VARIATION_PER_INCONSISTENCY_LEVEL * Attribute_Anti_Effect_Factor(Null_to_Medium_Attribute(QDLookup("dn_consistency", "tkey_race", "[id_race]=" & rs!fi_race))), Random_Roll) 'bribery level varies randomly somewhat
+      rs.Close
+    Case gci_PEOPLE
+      ' use corruption level
+      Bribery_Level = Null_to_Medium_Attribute(QDLookup("dn_corruption_level", "tkey_people", "id_people=" & gob.id))
+    Case gci_RACE
+      ' use morality
+      Bribery_Level = Attribute_Anti_Level(Null_to_Medium_Attribute(QDLookup("dn_morality", "tkey_race", "id_race=" & gob.id)))
+    Case gci_ESTATE
+      ' calc value from morale, race and people
+      Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_rural_pop_group WHERE fi_estate=" & gob.id, dbOpenSnapshot)
+      Bribery_Level = (Attribute_Anti_Level(Null_to_Medium_Attribute(rs!dn_morale)) + _
+                       Bribery_Level(Cvt_Gobject(gci_RACE, rs!fi_race)) + _
+                       Bribery_Level(Cvt_Gobject(gci_PEOPLE, rs!fi_people))) / 3
+      rs.Close
+    Case gci_URBAN_POP_GROUP
+      ' calc value from morale, race and people
+      Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_urban_pop_group WHERE id_urban_pop_group=" & gob.id, dbOpenSnapshot)
+      Bribery_Level = (Attribute_Anti_Level(Null_to_Medium_Attribute(rs!dn_morale)) + _
+                       Bribery_Level(Cvt_Gobject(gci_RACE, rs!fi_race)) + _
+                       Bribery_Level(Cvt_Gobject(gci_PEOPLE, rs!fi_people))) / 3
+      rs.Close
+    Case gci_HABITATION
+      ' calc value from all pop groups
+      Set rs = Sim_DB.OpenRecordset("SELECT id_urban_pop_group FROM tkey_urban_pop_group WHERE fi_habitation=" & gob.id, dbOpenSnapshot)
+      Do Until rs.EOF
+        gol = Combine_GObject_List(gol, Cvt_GObject_List(Cvt_Gobject(gci_URBAN_POP_GROUP, rs!id_urban_pop_group)))
+        rs.MoveNext
+      Loop
+      rs.Close
+      Bribery_Level = Bribery_Level_GOL(gol)
+    Case gci_GROUP
+      ' calculate the bribery level from all persons and soldiers inside group
+      Bribery_Level = Bribery_Level_GOL(Cvt_GObject_to_Person_List(gob))
+    Case gci_TITLE
+      ' use bribery level of owner
+      Bribery_Level = Bribery_Level(Owner_Of(gob))
+    Case gci_BUILDING
+      ' get buildings location
+      gob_temp = Location_Of(gob)
+      If Value_In_Set(gob_temp.type, gci_ESTATE, gci_HABITATION) Then  ' building in habitation/estate
+        Bribery_Level = Bribery_Level(gob_temp)
+      Else        ' use owners bribery_level
+        Bribery_Level = Bribery_Level(Owner_Of(gob))
+      End If
+    Case Else
+      ' do nothing, can't be bribed
+  End Select
+
+Bribery_Level_Exit:
+  Exit Function
+  
+Bribery_Level_Err:
+  Simulation_Warning Error, "mstd_character_actions: Bribery_Level", , , err.Number
+  Resume Bribery_Level_Exit
+End Function
+'*********************************************************************
+' name: Estimate_Bribery_Difficulty
+'
+' in: <l_character>           the id of the acting character
+'     <gob_target>            the GOB being bribed. may be character or habitation
+'     <i_bribery_intention>   (refer to the gci_BRIBE_* constants)
+'     <d_bribe_amount>        if zero, player shall not try to bribe anyone
+'                             if =gcd_USE_AS_MUCH_MONEY_AS_NEEDED the player all the money the owns
+'                             if larger than zero than player uses this amount to bribe persons
+'
+'     the following parameters are optional:
+'     <v_skill_level>         the characters skill level in bribery
+'     <d_dislike_level>       how much does the target like the villain actually?
+'     <b_loyalty_check>       if FALSE, target makes no loyalty check to avoid being bribed
+'     <d_target_takes_amount> returns the amount of money the target character wants to have
+'     <d_character_gives_amount> returns the amount of money, the villain is ready to give
+'     <d_factor_to_bribe_level>  an additional factor to the bribe level
+'     <b_actually_pay_money>  if FALSE no money is payed right now, but it is seen as a promise to be payed
+'                             later on
+'
+' out: <double> from 0 to 6
+'
+' purpose: returns the difficulty of a bribery situation  as a value from 0 (absolutely not possible) to
+'          6 (very easy bribed) plus the amount of money wanted from the target and given from the villain
+'          note: the factor due to given money / wanted money is already included
+'
+' history:  30.07.1998 Alexis * created
+'           03.08.1998 Alexis * removed calculation of d_test_level to Bribery_Level
+'           07.08.1998 Alexis * modified slightly to be used from Estimate_Bribery_Difficulty_GOL
+'           17.08.1998 Alexis * changed ways of calculating sums of money and difficulties
+'           22.08.1998 Channing - removed redundant use of data (e.g. loyalty check, generous-greed trait, dislike level);
+'                                 now returns the finally calculated test level including factor due to money given;
+'                                 moved random variation for characters to Bribery_Level();
+'                                 added non-character targets
+'           05.09.1998 Alexis * changed way of calculating final value
+'           05.10.1998 Alexis * inserted Estimated_Wages as minimum amount of a characters wanted money instead of a calculation over the character class level
+'           18.12.1998 Alexis * redone some calculations
+'
+'*********************************************************************
+Public Function Estimate_Bribery_Difficulty(l_character As Long, gob_target As Game_Object, i_bribery_intention As Integer, d_bribe_amount As Double, _
+                                            Optional v_skill_level, Optional d_dislike_level As Double = 0, Optional b_loyalty_check As Boolean = False, _
+                                            Optional ByRef d_target_takes_amount As Double, Optional ByRef d_character_gives_amount As Double, _
+                                            Optional d_factor_to_bribe_level As Double = 1, Optional b_actually_pay_money As Boolean = True) As Double
+                                            
+On Local Error GoTo Estimate_Bribery_Difficulty_Err
+
+Dim rs As DAO.Recordset
+
+Dim d_total_money As Double
+Dim d_intentions_modifier As Double ' is the modifier which can be applied after checking the villains intention
+Dim d_test_level As Double          ' just used for the final random variation
+
+  ' default values and security checks
+  Estimate_Bribery_Difficulty = 0
+  
+  'code begin...
+
+
+  ' set amount of money used
+  ' first calc the largest possibble sum
+  d_total_money = Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_character))
+  If Not b_actually_pay_money Then
+    d_total_money = Maximum(d_total_money, cd_MODIFIER_CF_WEALTH_TO_REAL_WEALTH * QDLookup("cf_wealth", "tkey_character", "id_character=" & l_character, 0))
+  End If
+  If Not (d_bribe_amount = gcd_USE_AS_MUCH_MONEY_AS_NEEDED) Then
+    d_character_gives_amount = Minimum(d_total_money, d_bribe_amount)
+  Else
+    d_character_gives_amount = d_total_money
+  End If
+  If d_character_gives_amount = 0 Then Exit Function        ' if no try is made, nothing will happen
+  
+  ' calculate skill level if not given
+  If IsMissing(v_skill_level) Then _
+    v_skill_level = Multiple_Eff_Skill_Level(l_character, gci_SKILL_PERSUASION, gci_SKILL_SPYING, cd_MODIFIER_SPYING_SKILL_TO_BRIBE, gci_SKILL_TRADING, cd_MODIFIER_TRADING_SKILL_TO_BRIBE)
+    
+  ' calculate the modifer for the bribery intention
+  ' use modifier for stronger versions of intentions
+  If Value_In_Set(i_bribery_intention, gci_BRIBE_TO_OVERLOOK_HIGHLY_ILLEGAL_DEED, _
+                                       gci_BRIBE_TO_COMMIT_HIGHLY_ILLEGAL_DEED, _
+                                       gci_BRIBE_TO_SWITCH_LOYALTY, _
+                                       gci_BRIBE_TO_TELL_DEEP_SECRET) Then
+    d_intentions_modifier = cd_BRIBERY_MODIFIER_FOR_MORE_STRONG_VERSION_OF_INTENTION
+  Else
+    d_intentions_modifier = 1
+  End If
+  ' use special-case-modifiers
+  Select Case i_bribery_intention
+    Case gci_BRIBE_TO_COMMIT_ILLEGAL_DEED, gci_BRIBE_TO_COMMIT_HIGHLY_ILLEGAL_DEED
+      d_intentions_modifier = d_intentions_modifier * cd_BRIBERY_MODIFIER_FOR_COMMITING_A_DEED
+    Case gci_BRIBE_TO_GIVE_UP_LOYALTY, gci_BRIBE_TO_SWITCH_LOYALTY
+      d_intentions_modifier = d_intentions_modifier * cd_BRIBERY_MODIFIER_FOR_GIVE_UP_LOYALTY
+    Case gci_BRIBE_TO_TELL_SECRET, gci_BRIBE_TO_TELL_DEEP_SECRET
+      d_intentions_modifier = d_intentions_modifier * cd_BRIBERY_MODIFIER_FOR_TELLING_SECRET
+    Case Else
+      ' treat everything else as a standard case. so no further special modifier applies
+  End Select
+      
+  ' set start value by  bribery level, intentions and dislike level
+  d_test_level = Attribute_Anti_Level(Bribery_Level(gob_target) * d_factor_to_bribe_level) 'also store value for final random variation
+  d_target_takes_amount = Attribute_Effect_Factor(CSng(d_test_level)) * d_intentions_modifier * (IIf(d_dislike_level > 0, cd_BRIBERY_MONEY_MODIFIER_PER_DISLIKE_LEVEL, cd_BRIBERY_MONEY_MODIFIER_PER_NEGATIVE_DISLIKE_LEVEL) ^ d_dislike_level)
+  
+  ' then calc the amount for each target type to be bribed
+  Select Case gob_target.type
+  Case gci_CHARACTER
+    ' a certain character is bribed
+    ' get bribe amount due to wealth or estimated wage
+    d_target_takes_amount = d_target_takes_amount * cd_STANDARD_AMOUNT_OF_SOMEONES_MONEY_BEING_REGARDED_IN_BRIBERY_ATTEMPTS _
+                                                  * Maximum(Expected_Wages(gob_target.id) * cd_MULTPLIER_FOR_EXPECTED_WAGE_FOR_USE_AS_BRIBERY_MINIMUM, _
+                                                            QDLookup("cf_wealth", "tkey_character", "id_character=" & gob_target.id, 0))
+    ' do loyalty check
+    If b_loyalty_check Then
+      If Loyalty_Check(gob_target.id, cd_BRIBE_DANGER_LEVEL, cd_BRIBE_MORALITY, cd_BRIBE_LEGALITY, Minimum(d_character_gives_amount, d_target_takes_amount), 0, False, Cvt_Text_List("to be bribed", "bestochen zu werden"), txt_dummy, , False, , False) Then
+        d_target_takes_amount = d_target_takes_amount * cd_BRIBE_AMOUNT_MODIFIER_PER_LOYALTY_CHECK
+        d_test_level = d_test_level * cd_BRIBE_AMOUNT_MODIFIER_PER_LOYALTY_CHECK 'also modify test level for final random variation
+      Else
+        d_target_takes_amount = d_target_takes_amount / cd_BRIBE_AMOUNT_MODIFIER_PER_LOYALTY_CHECK
+        d_test_level = d_test_level / cd_BRIBE_AMOUNT_MODIFIER_PER_LOYALTY_CHECK 'also modify test level for final random variation
+      End If
+    End If
+  Case gci_SOLDIER_UNIT
+    ' get bribe amount due to experience level
+    d_target_takes_amount = d_target_takes_amount * Maximum(1, Null_to_Zero(QDLookup("dn_experience_level", "tkey_soldier_Unit", "[id_soldier_unit]=" & gob_target.id)) * cd_BRIBERY_DIFFICULTY_WEALTH_MIN_PER_CLASS_LEVEL)
+  Case gci_ESTATE, gci_RURAL_POP_GROUP
+    ' get bribe amount due to wealth or class level
+    Set rs = Sim_DB.OpenRecordset("SELECT DISTINCTROW Sum(dl_number_of_individuals) / Sum([dn_wealth]*[dl_number_of_individuals]) AS wealth " & _
+                              "FROM trel_rural_pop_subgroup WHERE (((trel_rural_pop_subgroup.fi_estate)=" & gob_target.id & "));", dbOpenSnapshot)
+    d_target_takes_amount = d_target_takes_amount * Maximum(1, Null_to_Zero(rs!wealth))
+    ' random variation due to random selection of standard individual
+    d_target_takes_amount = d_target_takes_amount * Random_Variation(cd_BRIBE_VARIATION, Personal_Luck(l_character)) 'bribing character may luck out and get a "cheap" target
+    rs.Close
+  Case gci_URBAN_POP_GROUP
+    ' get bribe amount due to average wealth
+    Set rs = Sim_DB.OpenRecordset("SELECT DISTINCTROW Sum(dl_number_of_individuals) / Sum([dn_wealth]*[dl_number_of_individuals]) AS wealth " & _
+                              "FROM trel_urban_pop_subgroup WHERE (((trel_urban_pop_subgroup.fi_urban_pop_group)=" & gob_target.id & "));", dbOpenSnapshot)
+    d_target_takes_amount = d_target_takes_amount * Maximum(1, Null_to_Zero(rs!wealth))
+    ' random variation due to random selection of standard individual
+    d_target_takes_amount = d_target_takes_amount * Random_Variation(cd_BRIBE_VARIATION, Personal_Luck(l_character)) 'bribing character may luck out and get a "cheap" target
+    rs.Close
+  Case gci_HABITATION
+    ' get bribe amount due to average wealth
+    Set rs = Sim_DB.OpenRecordset("SELECT DISTINCTROW Sum(dl_number_of_individuals)/Sum([dn_wealth]*[dl_number_of_individuals]) AS wealth " & _
+                              "FROM tkey_urban_pop_group INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group " & _
+                              "WHERE (((tkey_urban_pop_group.fi_habitation)=" & gob_target.id & "));", dbOpenSnapshot)
+    d_target_takes_amount = d_target_takes_amount * Maximum(1, Null_to_Zero(rs!wealth))
+    ' random variation due to random selection of standard individual
+    d_target_takes_amount = d_target_takes_amount * Random_Variation(cd_BRIBE_VARIATION, Personal_Luck(l_character)) 'bribing character may luck out and get a "cheap" target
+    rs.Close
+  Case Else
+    Simulation_Warning "Illegal target type of " & Gobject_Type_Name(gob_target.type) & " given", "mstd_character_actions: Estimate_Bribery_Difficulty"
+  End Select
+  
+  ' calculate amount of money given by the villain
+  '       d_character_gives_amount already contains maximum amount which can be given
+  d_character_gives_amount = Minimum(d_character_gives_amount, d_target_takes_amount * Random_Variation(Get_Variation_Modifier(v_skill_level, d_test_level, cd_MAXIMUM_MODIFIER_IN_ESTIMATING_BRIBERY_SUM), Random_Roll))
+  
+  ' set values to "near" integers
+  d_character_gives_amount = Int(d_character_gives_amount * 10 ^ cd_MONEY_AMOUNT_ACCURACY) * 10 ^ (-cd_MONEY_AMOUNT_ACCURACY)
+  d_target_takes_amount = Int(d_target_takes_amount * 10 ^ cd_MONEY_AMOUNT_ACCURACY) * 10 ^ (-cd_MONEY_AMOUNT_ACCURACY)
+  
+  ' return final value
+  Estimate_Bribery_Difficulty = d_test_level / Value_In_Bounds(d_target_takes_amount / Maximum(1, d_character_gives_amount), 0.001)
+  
+Estimate_Bribery_Difficulty_Exit:
+  Exit Function
+  
+Estimate_Bribery_Difficulty_Err:
+  Simulation_Warning Error, "mstd_character_actions: Estimate_Bribery_Difficulty", , , err.Number
+  Resume Estimate_Bribery_Difficulty_Exit
+End Function
+'*********************************************************************
+' name: Estimate_Bribery_Difficulty_GOL
+'
+' in: <l_character>           the id of the acting character
+'     <gob_target>            the GOB being bribed. may be character or habitation
+'     <i_bribery_intention>   (refer to the gci_BRIBE_* constants)
+'     <d_bribe_amount>        if zero, player shall not try to bribe anyone
+'                             if =gcd_USE_AS_MUCH_MONEY_AS_NEEDED the player all the money the owns
+'                             if larger than zero than player uses this amount to bribe persons
+'
+'     the following parameters are optional:
+'     <v_skill_level>         the characters skill level in bribery
+'     <d_dislike_level>       how much does the target like the villain actually?
+'     <b_loyalty_check>       if FALSE, target makes no loyalty check to avoid being bribed
+'     <d_target_takes_amount> returns the amount of money the target character wants to have
+'     <d_character_gives_amount> returns the amount of money, the villain is ready to give
+'     <d_factor_to_bribe_level> an additional factor to the bribe level
+'
+' out: <double> from 0 to 6
+'
+' purpose: shell function for Estimate_Bribery_Difficulty_GOL
+'
+' history:  07.08.1998 Alexis * created
+'
+'*********************************************************************
+Public Function Estimate_Bribery_Difficulty_GOL(l_character As Long, gol_target As Game_Object_List, i_bribery_intention As Integer, ByVal d_bribe_amount As Double, _
+                                                 Optional v_skill_level, Optional d_dislike_level As Double = 0, Optional b_loyalty_check As Boolean = False, _
+                                                 Optional ByRef d_target_takes_amount As Double, Optional ByRef d_character_gives_amount As Double, Optional d_factor_to_bribe_level As Double = 1) As Double
+On Local Error GoTo Estimate_Bribery_Difficulty_GOL_Err
+
+Dim i As Integer
+
+Dim d As Double
+Dim d1 As Double
+
+  ' set default values
+  d_character_gives_amount = 0
+  d_target_takes_amount = 0
+  Estimate_Bribery_Difficulty_GOL = 0
+  ' check if object is empty
+  If Not gol_target.non_empty Then Exit Function
+  
+  ' calculate skill level if not given
+  If IsMissing(v_skill_level) Then _
+    v_skill_level = Multiple_Eff_Skill_Level(l_character, gci_SKILL_PERSUASION, gci_SKILL_SPYING, cd_MODIFIER_SPYING_SKILL_TO_BRIBE, gci_SKILL_TRADING, cd_MODIFIER_TRADING_SKILL_TO_BRIBE)
+  
+  ' adjust bribe amount to number of characters
+  If d_bribe_amount = gcd_USE_AS_MUCH_MONEY_AS_NEEDED Then d_bribe_amount = Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_character))
+  d_bribe_amount = d_bribe_amount / (1 + UBound(gol_target.member))
+
+  ' calculate for each character
+  For i = 0 To UBound(gol_target.member)
+    Estimate_Bribery_Difficulty_GOL = Maximum(Estimate_Bribery_Difficulty_GOL, _
+                                      Estimate_Bribery_Difficulty(l_character, gol_target.member(i), i_bribery_intention, d_bribe_amount, v_skill_level, d_dislike_level, _
+                                                                  b_loyalty_check, d, d1, d_factor_to_bribe_level))
+    d_character_gives_amount = d_character_gives_amount + d1
+    d_target_takes_amount = d_target_takes_amount + d
+  Next
+  
+Estimate_Bribery_Difficulty_GOL_Exit:
+  Exit Function
+  
+Estimate_Bribery_Difficulty_GOL_Err:
+  Simulation_Warning Error, "mstd_character_actions: Estimate_Bribery_Difficulty_GOL", , , err.Number
+  Resume Estimate_Bribery_Difficulty_GOL_Exit
+End Function
+'*********************************************************************
+' name: Bribery_Attempt
+'
+' in: <l_character>                 the character trying to bribe
+'     <gob_target>                  the object of affection
+'     <i_bribery_intention>         (refer to gci_BRIBE_TO_* constants)
+'     <d_max_bribe_amount>          the maximum amount of money being used. the value gcd_USE_AS_MUCH_MONEY_AS_NEEDED may be used
+'     <txt_result>                  the text for the villain, produced by the process of bribery
+'     <txt_target_result>           the text for the target object of what happend
+'
+'     the following parameters are optional:
+'     <b_actually_guards_of_target> if not the target, but the targets guards should be bribed
+'     <d_dislike_level>             the dislike level of the target to the one that bribes
+'     <b_loyalty_check>             whether or not a loyalty check shall be made
+'     <d_modifier_difficulty>       if set to another value >0, the difficulty is modified. The higher the number
+'                                   the easier the attempt
+'     <b_urgency>                   is the character treated with urgency? if yes, character will try even if
+'                                   if chance of success is minimal and he will get in trouble
+'     <b_give_experience>           if TRUE then some exp-points will be given
+'     <b_attempt_canceled>          RETURN wether the attemüpt to bribe was canceld due to too low
+'                                   chances of success
+'     <d_use_this_amount>           RETURNS the money actual spent for bribing (ignore if b_attempt_chanceled is TRUE)
+'     <d_factor_to_bribe_level>     an additional factor to the bribe level
+'
+' out: <double> a value from -1 to 1. Description: -1 : the situation is geting worst
+'                                                   0 : though bribery nothing will change
+'                                                   1 : perfect change of situation
+'
+' purpose: determines the course of a bribery attempt
+'
+' history:  03.08.1998 Alexis * created
+'           18.09.1998 Alexis * sub is left quickly if bribe amount = 0
+'           18.10.1998 Alexis * added the parameter d_modifier_difficulty
+'           30.10.1998 Alexis * now urgency-flag my be passed to bribery function and better report output
+'           12.12.1998 Alexis * experience points may be given
+'           25.01.1999 Alexis * changed way of experience points given
+'           12.11.2000 Alexis - added b_attempt_canceled
+'           12.11.2000 Björn  * added d_use_this_amount
+'           30.08.2001 Alexis - debugged report output
+'
+'*********************************************************************
+Public Function Bribery_Attempt(l_character As Long, gob_target As Game_Object, _
+                                i_bribery_intention As Integer, d_max_bribe_amount As Double, _
+                                txt_result As Text_List, txt_target_result As Text_List, _
+                                Optional b_actually_guards_of_target As Boolean = False, _
+                                Optional d_dislike_level As Double = 0, _
+                                Optional b_loyalty_check As Boolean = False, _
+                                Optional d_modifier_difficulty As Double = 1, _
+                                Optional b_urgency As Boolean = False, _
+                                Optional b_give_experience As Boolean = False, _
+                                Optional ByRef b_attempt_canceled As Boolean, _
+                                Optional ByRef d_use_this_amount As Double, _
+                                Optional d_factor_to_bribe_level As Double = 1) As Double
+
+On Local Error GoTo Bribery_Attempt_Err
+
+Dim rs As DAO.Recordset
+      
+Dim txt_bribery_description As Text_List
+Dim txt_dummy As Text_List
+Dim txt_name As Text_List
+      
+Dim d_skill_level As Double
+Dim d_test_level As Double
+
+Dim d_target_wants_amount As Double   ' this amount is wanted by the target. the difficulty differs, if both values vary
+      
+Dim gol_get_bribed As Game_Object_List    ' use this instead of gob_target because gob_target if given "byref" and should better not be changed
+Dim i As Integer
+Dim i_number As Integer
+      
+  'code begin..., check if correct values are given
+
+  Bribery_Attempt = 0
+  b_attempt_canceled = False
+  txt_result = Empty_Text_List
+  txt_target_result = Empty_Text_List
+  If d_max_bribe_amount = 0 Then Exit Function
+  If d_modifier_difficulty <= 0 Then
+    Simulation_Warning "Wrong argument given for d_modifier_difficulty", "mstd_character_actions: Bribery_Attempt"
+    Exit Function
+  End If
+  
+  ' prepare description of bribery intention
+  i = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+  Select Case i_bribery_intention
+    Case gci_BRIBE_TO_OVERLOOK_ILLEGAL_DEED
+      txt_bribery_description = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i, gci_CASE_DATIVE, False), Personal_Pronoun(gcs_GERMAN, i, gci_CASE_DATIVE, False))
+      txt_bribery_description = Cvt_Text_List("to overlook " & txt_bribery_description.text & " illegal deed", txt_bribery_description.text_german & " verbrecherischen Taten zu ignorieren")
+    Case gci_BRIBE_TO_OVERLOOK_HIGHLY_ILLEGAL_DEED
+      txt_bribery_description = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i, gci_CASE_DATIVE, False), Personal_Pronoun(gcs_GERMAN, i, gci_CASE_DATIVE, False))
+      txt_bribery_description = Cvt_Text_List("to overlook " & txt_bribery_description.text & " highly illegal deed", txt_bribery_description.text_german & " extrem illegalen Taten zu ignorieren")
+    Case gci_BRIBE_TO_COMMIT_ILLEGAL_DEED
+      txt_bribery_description = Cvt_Text_List("to commit an illegal deed for " & Personal_Pronoun(gcs_ENGLISH, i, gci_CASE_ACCUSATIVE), "für " & Personal_Pronoun(gcs_GERMAN, i, gci_CASE_ACCUSATIVE) & " verbrecherischen Taten zu begehen")
+    Case gci_BRIBE_TO_COMMIT_HIGHLY_ILLEGAL_DEED
+      txt_bribery_description = Cvt_Text_List("to commit a highly illegal deed for " & Personal_Pronoun(gcs_ENGLISH, i, gci_CASE_ACCUSATIVE), "für " & Personal_Pronoun(gcs_GERMAN, i, gci_CASE_ACCUSATIVE) & " extrem illegale Taten zu begehen")
+    Case gci_BRIBE_TO_GIVE_UP_LOYALTY
+      txt_bribery_description = Cvt_Text_List("to give up loyalty", "in der Gefolgsamkeit nachzulassen")
+    Case gci_BRIBE_TO_SWITCH_LOYALTY
+      txt_bribery_description = Cvt_Text_List("to switch loyalty", "in " & Possessive_Pronoun(gcs_GERMAN, i, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE) & " Gefolgschaft zu wechseln")
+    Case gci_BRIBE_TO_TELL_SECRET
+      txt_bribery_description = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i, gci_CASE_DATIVE), Personal_Pronoun(gcs_GERMAN, i, gci_CASE_DATIVE))
+      txt_bribery_description = Cvt_Text_List("to tell " & txt_bribery_description.text & " a secret", txt_bribery_description.text_german & " ein Geheimnis zu verraten")
+    Case gci_BRIBE_TO_TELL_DEEP_SECRET
+      txt_bribery_description = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i, gci_CASE_DATIVE), Personal_Pronoun(gcs_GERMAN, i, gci_CASE_DATIVE))
+      txt_bribery_description = Cvt_Text_List("to tell " & txt_bribery_description.text & " a deep secret", txt_bribery_description.text_german & " ein großes Geheimnis zu verraten")
+    Case Else
+      ' would only be the case, if new consts are added, or false values given
+     txt_bribery_description = Cvt_Text_List("to help " & txt_bribery_description.text, txt_bribery_description.text_german & " zu helfen")
+  End Select
+  
+  ' show in the report, that a bribe attempt starts
+  txt_result = Get_Text(Random_Select(Rnd, cl_TEXT_STARTED_TO_BRIBE1, cl_TEXT_STARTED_TO_BRIBE2))
+  
+  ' set skill level  (persuasion, spying, trading)
+  d_skill_level = Multiple_Eff_Skill_Level(l_character, gci_SKILL_PERSUASION, gci_SKILL_SPYING, cd_MODIFIER_SPYING_SKILL_TO_BRIBE, gci_SKILL_TRADING, cd_MODIFIER_TRADING_SKILL_TO_BRIBE)
+ 
+  ' if the guards should be bribed, change main gob
+  If b_actually_guards_of_target Then
+    gol_get_bribed = Check_For_Ableness(Guardians_Of(gob_target))
+    ' get difficulty level and calculate amount of money used
+    d_test_level = Estimate_Bribery_Difficulty_GOL(l_character, gol_get_bribed, i_bribery_intention, d_max_bribe_amount, d_skill_level, d_dislike_level, b_loyalty_check, d_target_wants_amount, d_use_this_amount, d_factor_to_bribe_level)
+  Else
+    gol_get_bribed = Cvt_GObject_List(gob_target)
+    ' get difficulty level and calculate amount of money used
+    d_test_level = Estimate_Bribery_Difficulty(l_character, gob_target, i_bribery_intention, d_max_bribe_amount, d_skill_level, d_dislike_level, b_loyalty_check, d_target_wants_amount, d_use_this_amount, d_factor_to_bribe_level)
+  End If
+  
+  ' modify skill and test level
+  d_test_level = d_test_level / d_modifier_difficulty
+  
+  ' check if bribery attenmpt is too dangerous (e.g. not enough money, target is not "bribe-able")
+  Bribery_Attempt = Opposed_Skill_Test_Prob(d_skill_level, d_test_level)
+  If (Not b_urgency) And (Bribery_Attempt < cd_MINIMUM_PROBABILITY_OF_BRIBERY_ATTEMPT_BEING_NOT_DANGEROUS * Attribute_Exp_Effect_Factor(cd_AMOUNT_CHANGED_PER_PRUDENT_LEVEL, Character_Trait_Value(l_character, gci_TRAIT_PRUDENT))) Then
+    b_attempt_canceled = True
+    txt_result = Get_Text(Random_Select(Rnd, cl_TEXT_STOPPED_BRIBERY_ATTEMPT1, cl_TEXT_STOPPED_BRIBERY_ATTEMPT2))
+    txt_target_result = Empty_Text_List
+    Bribery_Attempt = 0
+    Exit Function
+  End If
+  
+  ' return value
+  Bribery_Attempt = (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) - Personal_Luck(l_character))
+  
+  ' if succeded, give money to other person
+  If Bribery_Attempt > 0 Then
+    ' transfer money. if transfer doesn't suceed, reset success of bribery attempt
+    If Get_Money_From(Cvt_Gobject(gci_CHARACTER, l_character), d_use_this_amount, txt_dummy) Then
+      ' divide money in equal parts for each bribed object
+      i_number = 1 + UBound(gol_get_bribed.member) - LBound(gol_get_bribed.member)
+      For i = 0 To UBound(gol_get_bribed.member)
+        If Not Give_Money_To(gob_target, d_use_this_amount / i_number) Then Bribery_Attempt = 0
+      Next
+    Else
+      Bribery_Attempt = 0
+    End If
+  End If
+  
+  ' print out text ot the report
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  i = Gender_Of(l_character)
+  i_number = Maximum(2, Report_Round(d_use_this_amount, Character_Report_Exactness_Bonus(l_character)))
+  Select Case Bribery_Attempt
+    Case -cd_BRIBERY_RESULT_LEVEL_DESCRIBED_AS_NEARLY_NOTHING_CHANGED To cd_BRIBERY_RESULT_LEVEL_DESCRIBED_AS_NEARLY_NOTHING_CHANGED
+      txt_dummy = Get_Text(Random_Select(Rnd, cl_TEXT_TRIED_TO_BRIBE_AND_NEARLY_NOTHING_CHANGED1, cl_TEXT_TRIED_TO_BRIBE_AND_NEARLY_NOTHING_CHANGED2))
+      txt_target_result = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_VILLAIN_TRIES_TO_BRIBE1, cl_TEXT_VILLAIN_TRIES_TO_BRIBE2)), Array(txt_name.text, Number_Description(i_number, gcs_ENGLISH), txt_bribery_description.text, i), Array(txt_name.text_german, Number_Description(i_number, gcs_GERMAN), txt_bribery_description.text_german, i))
+    Case Is > cd_BRIBERY_RESULT_LEVEL_DESCRIBED_AS_NEARLY_NOTHING_CHANGED
+      txt_dummy = Get_Text(Random_Select(Rnd, cl_TEXT_TRIED_TO_BRIBE_AND_SUCCEDED1, cl_TEXT_TRIED_TO_BRIBE_AND_SUCCEDED2))
+      txt_target_result = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_GET_BRIBED_BY_VILLAIN1, cl_TEXT_GET_BRIBED_BY_VILLAIN2)), Array(txt_name.text, Number_Description(i_number, gcs_ENGLISH), txt_bribery_description.text, i), Array(txt_name.text_german, Number_Description(i_number, gcs_GERMAN), txt_bribery_description.text_german, i))
+    Case Else
+      txt_dummy = Get_Text(Random_Select(Rnd, cl_TEXT_TRIED_TO_BRIBE_AND_EVERYTHING_GOT_WORSE1, cl_TEXT_TRIED_TO_BRIBE_AND_EVERYTHING_GOT_WORSE2))
+      txt_target_result = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DONT_WANT_TO_GET_BRIBED1, cl_TEXT_DONT_WANT_TO_GET_BRIBED2)), Array(txt_name.text, Number_Description(i_number, gcs_ENGLISH), txt_bribery_description.text, i), Array(txt_name.text_german, Number_Description(i_number, gcs_GERMAN), txt_bribery_description.text_german, i))
+  End Select
+  ' print final sentence
+  txt_name = Name_Of(gob_target)
+  If Value_In_Set(gob_target.type, gci_HABITATION, gci_BUILDING) Then txt_name = Concat_Texts(Cvt_Text_List("someone from ", "jemand aus "), txt_name)
+  txt_result = Concat_Texts(txt_result, Fill_Template_Text_List(txt_dummy, Array(Number_Description(i_number, gcs_ENGLISH), txt_name.text), Array(Number_Description(i_number, gcs_GERMAN, "keinen", "einen"), txt_name.text_german)))
+  
+  ' maybe give some exp. points
+  If b_give_experience Then
+    Multiple_Try_Get_Skill_Experience_by_Doing l_character, d_test_level, True, False, gci_SKILL_PERSUASION, 1, gci_SKILL_SPYING, cd_MODIFIER_SPYING_SKILL_TO_BRIBE, gci_SKILL_TRADING, cd_MODIFIER_TRADING_SKILL_TO_BRIBE
+  End If
+  
+Bribery_Attempt_Exit:
+  Exit Function
+  
+Bribery_Attempt_Err:
+  Simulation_Warning Error, "mstd_character_actions: Bribery_Attempt", , , err.Number
+  Resume Bribery_Attempt_Exit
+End Function
+'*********************************************************************
+' name: Eff_Skill_Level_GOL
+'
+' in: <gol>                 a GOL containing characters and soldiers
+'     <i_skill>             the id of the skill
+'
+'     the following parameters are optional:
+'     <b_use_maximum>       calculate the maximum value instead of the mean (average) value
+'
+' out: a Double value, the best or average effective skill level of the whole GOL
+'
+' purpose: creates a value of a skill level for a whole group/GOL
+'
+' history:  10.08.1998 Alexis * created
+'           22.02.2000 Björn  * added the possibility to use a GOL containing
+'                               soldiers, changed integer parameters to long parameters
+'           23.08.2001 Channing - minor reformatting
+'           01.10.2001 Alexis * debugged
+'
+'*********************************************************************
+Public Function Eff_Skill_Level_GOL(gol As Game_Object_List, i_skill As Integer, Optional b_use_maximum As Boolean = False) As Double
+  
+Dim l As Long
+Dim l_members As Long
+Dim d As Double
+  
+  l_members = 0
+  Eff_Skill_Level_GOL = 0
+
+  If Not gol.non_empty Then
+    Exit Function
+  End If
+  
+  For l = LBound(gol.member) To UBound(gol.member)
+    If gol.member(l).type = gci_CHARACTER Then
+      d = Eff_Skill_Level(gol.member(l).id, i_skill)
+      If b_use_maximum Then
+        Eff_Skill_Level_GOL = Maximum(Eff_Skill_Level_GOL, d)
+      Else
+        Eff_Skill_Level_GOL = Eff_Skill_Level_GOL + d
+        l_members = l_members + 1
+      End If
+    ElseIf gol.member(l).type = gci_GROUP Then
+      d = Eff_Skill_Level_GOL(Cvt_GObject_to_Person_List(gol.member(l)), i_skill, b_use_maximum)
+      If b_use_maximum Then
+        Eff_Skill_Level_GOL = Maximum(Eff_Skill_Level_GOL, d)
+      Else
+        Eff_Skill_Level_GOL = Eff_Skill_Level_GOL + d
+        l_members = l_members + Soldier_Unit_Size(gol.member(l).id)
+      End If
+    Else
+      d = Soldier_Unit_Eff_Skill_Level(gol.member(l).id, i_skill)
+      If b_use_maximum Then
+        Eff_Skill_Level_GOL = Maximum(Eff_Skill_Level_GOL, d)
+      Else
+        Eff_Skill_Level_GOL = Eff_Skill_Level_GOL + d
+        l_members = l_members + Soldier_Unit_Size(gol.member(l).id)
+      End If
+    End If
+  Next l
+
+  If Not b_use_maximum Then
+    If l_members > 0 Then
+      Eff_Skill_Level_GOL = Eff_Skill_Level_GOL / l_members
+    Else
+      Eff_Skill_Level_GOL = 0
+    End If
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Eff_Skill_Level_GOB>
+'
+' in: <gob>           may be a character, soldier unit or group
+'     <i_skill>       the skill
+'
+'     the following parameters are optional:
+'     <b_use_maximum>  calculate the maximum value instead of the mean (average) value
+'
+' out: a Double value, the effective skill level of the Game Object
+'
+' purpose: calculate the skill level by using the proper routine for each type of game object;
+'          note that calculation for groups can be very tedious!
+'
+' history:  23.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Eff_Skill_Level_GOB(gob As Game_Object, i_skill As Integer, Optional b_use_maximum As Boolean = False) As Double
+On Local Error GoTo Eff_Skill_Level_GOB_Err
+
+Dim gol_group As Game_Object_List
+
+  Select Case gob.type
+  Case gci_CHARACTER
+    Eff_Skill_Level_GOB = Eff_Skill_Level(gob.id, i_skill)
+  Case gci_SOLDIER_UNIT
+    Eff_Skill_Level_GOB = Soldier_Unit_Eff_Skill_Level(gob.id, i_skill)
+  Case gci_GROUP
+    gol_group = Cvt_GObject_to_Person_List(gob)
+    Eff_Skill_Level_GOB = Eff_Skill_Level_GOL(gol_group, i_skill, b_use_maximum)
+  End Select
+  
+Eff_Skill_Level_GOB_Exit:
+  Exit Function
+
+Eff_Skill_Level_GOB_Err:
+  Simulation_Warning Error, "mstd_character_actions: Eff_Skill_Level_GOB", , , err.Number
+  Resume Eff_Skill_Level_GOB_Exit
+
+End Function
+
+'*********************************************************************
+' name: Get_Variation_Modifier
+'
+' in: <d_skill_level>         the characters skill level
+'     <d_test_level>          the test level to be competed
+'     <d_max_modifier>        a value which is the most worse factor given back
+'                             possible are values >1 and <1 (look at Random_Variation for more details).
+'                             BUT BE CAREFULL! USE 0.9 TO GET A VARIATION FROM 0.9..1.1, _NOT_ the value
+'                             of 0.1, like in the original description
+'
+' out: <double> the final modifier
+'
+' purpose: creates a modifier to be used with Random_Variation
+'
+' history:  07.06.1998  Alexis * created
+'           20.06.1998  Alexis * corrected way of calculating
+'           05.07.1998  Alexis * corrected results for 0 <= d_max_modifier < 1.
+'
+'*********************************************************************
+Public Function Get_Variation_Modifier(ByVal d_skill_level As Double, ByVal d_test_level As Double, ByVal d_max_modifier As Double) As Double
+  ' correct value, if given in wrong way
+  If d_max_modifier < 0 Then d_max_modifier = -d_max_modifier
+  ' calculate final value
+  Get_Variation_Modifier = 1 + (d_max_modifier - 1) * (1 - Opposed_Skill_Test_Prob(d_skill_level, d_test_level))
+  ' correct value if 0 <= d_max_modifier <= 1
+  If d_max_modifier <= 1 Then Get_Variation_Modifier = 1 - Get_Variation_Modifier
+End Function
+'*****************************************************************************
+' name: <Expected_Wages>
+'
+' in: <l_character>        the character for which the calculation shall be made
+'
+' out: a Double value, giving the expected daily pay for this character
+'
+' purpose: calculates what this character can expect to get payed for his work on the market. This is a firm
+'          value and there should definitely be no Random_Variation in this function. What is payed for the
+'          character in fact is not regarded in this function.
+'          This amount should to be payed for the work of one day!
+'
+' history:  05.10.1998 Alexis - created
+'           25.11.2000 Channing - changed how prestige is used
+'
+'*****************************************************************************
+Public Function Expected_Wages(l_character As Long) As Double
+On Local Error GoTo Expected_Wages_Err
+
+Dim rs As DAO.Recordset
+      
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_character.dn_class_level, tkey_character.cf_prestige, tfix_character_class.dn_odd_job_income_base " & _
+                            "FROM tkey_character INNER JOIN tfix_character_class ON tkey_character.fi_character_class = tfix_character_class.id_character_class WHERE tkey_character.id_character=" & l_character, dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "No data for character #" & l_character, "mstd_character_actions: Expected_Wages"
+  Else
+    ' set raw data
+    If IsNull(rs!dn_odd_job_income_base) Then
+      Expected_Wages = gcn_SUBSISTENCE_INCOME
+    Else
+      Expected_Wages = rs!dn_odd_job_income_base
+    End If
+    ' multiply as it is described for tfix_character_class.dn_odd_job_income_base and use prestige (in case class-level is low)
+    Expected_Wages = Expected_Wages * Maximum(Null_to_Zero(rs!dn_class_level), Sqr(Abs(Null_to_Zero(rs!cf_prestige))))
+  End If
+  rs.Close
+  
+  ' check if value is below the minimum
+  Expected_Wages = Maximum(Expected_Wages, gcn_SUBSISTENCE_INCOME) ' 1/2 shilling per day is even paid for stupid workers
+
+Expected_Wages_Exit:
+  Exit Function
+
+Expected_Wages_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Expected_Wages", , , err.Number
+  Resume Expected_Wages_Exit
+End Function
+'*****************************************************************************
+' name: <Getting_Sexual_Desease>
+'
+' in: <l_report>             if something new happens, add here
+'     <l_character>          the character which maybe gets ill
+'     <l_sexual_partner>     the other character, which had sex with the main character, may be 0 for NPC
+'
+'     the following parameters are optional:
+'     <d_modifier_probability>  depending on other factors, this modifier can be applied
+'
+' out: a Boolean value, set to TRUE, if the main character now has a desease, and hadn't before
+'
+' purpose: by the sexual intercourse one can get a lot of different deseases, this simulates it
+'
+' history:  08.12.1998 Alexis - created
+'           07.04.1999 Alexis - moved here from diplomatic actions and extended to NPC-use
+'
+'*****************************************************************************
+Public Function Getting_Sexual_Desease(l_report As Long, l_character As Long, l_sexual_partner As Long, Optional d_modifier_probability As Double = 1) As Boolean
+On Local Error GoTo Getting_Sexual_Desease_Err
+
+  ' default value
+  Getting_Sexual_Desease = False
+  
+  ' check if desease already persists
+  If DCount("fi_ailment", "trel_character_x_ailment", "fi_character=" & l_character & " AND fi_ailment=" & ci_AILMENT_SEXUAL_DESEASE) > 0 Then Exit Function
+  
+  ' a real character was the sexual partner
+  If l_sexual_partner > 0 Then
+    ' check if partner was already infected
+    If DCount("fi_ailment", "trel_character_x_ailment", "fi_character=" & l_sexual_partner & " AND fi_ailment=" & ci_AILMENT_SEXUAL_DESEASE) > 0 Then
+      ' do some sort of check
+      Getting_Sexual_Desease = (Personal_Luck() <= cd_PROBABILITY_OF_GETTING_INFECTED_BY_SEXUAL_INTERCOURSE_IF_OTHER_WAS_INFECTED * d_modifier_probability)
+    Else
+      Getting_Sexual_Desease = (Personal_Luck() <= cd_PROBABILITY_OF_GETTING_INFECTED_BY_SEXUAL_INTERCOURSE_IF_OTHER_WAS_NOT_INFECTED * d_modifier_probability)
+    End If
+  Else
+    ' some npc
+    Getting_Sexual_Desease = (Personal_Luck() <= cd_PROBABILITY_OF_GETTING_INFECTED_BY_SEXUAL_INTERCOURSE_IF_OTHER_WAS_NPC * d_modifier_probability)
+  End If
+
+  ' now do the main work
+  If Getting_Sexual_Desease Then
+    ' apply desease
+    Apply_Ailment l_character, ci_AILMENT_SEXUAL_DESEASE
+    ' print text to report
+    Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_GOT_INFECTED_BY_THIS_INTERCOURSE1, cl_TEXT_GOT_INFECTED_BY_THIS_INTERCOURSE2))
+  End If
+
+Getting_Sexual_Desease_Exit:
+  Exit Function
+
+Getting_Sexual_Desease_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Getting_Sexual_Desease", , , err.Number
+  Resume Getting_Sexual_Desease_Exit
+End Function
+
+'*****************************************************************************
+' name: <Are_All_Dead>
+'
+' in: <gob_checked> the tested game object, must be a group or a character
+'
+'     the following are optional:
+'     <b_at_least_one_dead> if TRUE, then the function result is TRUE if
+'                           at least one character within a group is dead
+'
+' out: a Boolean value, TRUE, if all characters within a group are dead (the
+'                             character is dead)
+'
+' purpose: to check a group for dead characters
+'
+' history:  14.10.1999 Björn - created
+'           26.08.2003 Channing - reduced to call of Are_All_Flag_Status()
+'
+'*****************************************************************************
+Public Function Are_All_Dead(gob_checked As Game_Object, Optional b_at_least_one_dead As Boolean = False) As Boolean
+On Local Error GoTo Are_All_Dead_Err
+
+  Are_All_Dead = Are_All_Flag_Status(gob_checked, "(dd_current_health<=0)", b_at_least_one_dead)
+
+Are_All_Dead_Exit:
+  Exit Function
+
+Are_All_Dead_Err:
+  Simulation_Warning Error, "mstd_character_actions: Are_All_Dead", , , err.Number
+  Resume Are_All_Dead_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Are_All_Enslaved>
+'
+' in: <gob_checked> the tested game object, must be a character or a group
+'
+'     the following are optional:
+'     <b_at_least_one_enslaved>  if TRUE, then the function result is TRUE if
+'                                at least one character within a group is enslaved
+'
+' out: a Boolean value, TRUE, if all characters within a group are enslaved
+'
+' purpose: to check a group for enslaved characters
+'
+' history:  14.10.1999 Björn - created
+'           26.08.2003 Channing - reduced to call of Are_All_Flag_Status()
+'
+'*****************************************************************************
+Public Function Are_All_Enslaved(gob_checked As Game_Object, Optional b_at_least_one_enslaved As Boolean = False) As Boolean
+On Local Error GoTo Are_All_Enslaved_Err
+
+  Are_All_Enslaved = Are_All_Flag_Status(gob_checked, "db_enslaved", b_at_least_one_enslaved)
+
+Are_All_Enslaved_Exit:
+  Exit Function
+
+Are_All_Enslaved_Err:
+  Simulation_Warning Error, "mstd_character_actions: Are_All_Enslaved", , , err.Number
+  Resume Are_All_Enslaved_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Are_All_Imprisoned>
+'
+' in: <gob_checked> the tested game object, must be a group or a character
+'
+'     the following are optional:
+'     <b_at_least_one_imprisoned> if TRUE, then the function result is TRUE if
+'                                 at least one character within a group is imprisoned
+'
+' out: a Boolean value, TRUE, if all characters within a group are imprisoned
+'                             (the character is imprisoned)
+'
+' purpose: to check a group for imprisoned characters
+'
+' history:  14.10.1999 Björn - created
+'           26.08.2003 Channing - reduced to call of Are_All_Flag_Status()
+'
+'*****************************************************************************
+Public Function Are_All_Imprisoned(gob_checked As Game_Object, Optional b_at_least_one_imprisoned As Boolean = False) As Boolean
+On Local Error GoTo Are_All_Imprisoned_Err
+  
+  Are_All_Imprisoned = Are_All_Flag_Status(gob_checked, "db_imprisoned", b_at_least_one_imprisoned)
+
+Are_All_Imprisoned_Exit:
+  Exit Function
+
+Are_All_Imprisoned_Err:
+  Simulation_Warning Error, "mstd_character_actions: Are_All_Imprisoned", , , err.Number
+  Resume Are_All_Imprisoned_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Are_All_Hospitalized>
+'
+' in: <gob_checked> a tested game object, must be a group or a character
+'
+'     the following are optional:
+'     <b_at_least_one_hospitalized> if TRUE, then the function result is TRUE if
+'                                   at least one character within a group is imprisoned
+'
+' out: a Boolean value, TRUE, if all character within a group are hospitalized
+'                             (the character is hospitalized)
+'
+' purpose: to check a group for hospitalized characters
+'
+' history:  14.10.1999 Björn - created
+'           26.08.2003 Channing - reduced to call of Are_All_Flag_Status()
+'
+'*****************************************************************************
+Public Function Are_All_Hospitalized(gob_checked As Game_Object, Optional b_at_least_one_hospitalized As Boolean = False) As Boolean
+On Local Error GoTo Are_All_Hospitalized_Err
+
+  Are_All_Hospitalized = Are_All_Flag_Status(gob_checked, "db_hospitalized", b_at_least_one_hospitalized)
+
+Are_All_Hospitalized_Exit:
+  Exit Function
+
+Are_All_Hospitalized_Err:
+  Simulation_Warning Error, "mstd_character_actions: Are_All_Hospitalized", , , err.Number
+  Resume Are_All_Hospitalized_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Are_All_Flag_Status>
+'
+' in: <gob_checked> a tested game object, must be a group, character or soldier units
+'
+'     the following are optional:
+'     <b_at_least_one_has_flag_status> if TRUE, then the function result is TRUE if
+'                                   at least one character/soldier unit within the group has this status
+'
+' out: a Boolean value, TRUE, if all character/soldier unit within a group (or solitary) are
+'                             of the given flag field (or expression) status
+'
+' purpose: to check a group for characters or soldier units with a certain status
+'          in order to check for execution of orders (Ensure_Correct_Action_Parameters)
+'
+' history:  26.08.2003 Channing - created on basis of Are_All_... routines by Björn (14.10.1999)
+'
+'*****************************************************************************
+Private Function Are_All_Flag_Status(gob_checked As Game_Object, s_flag_field_name As String, Optional b_at_least_one_has_flag_status As Boolean = False) As Boolean
+On Local Error GoTo Are_All_Flag_Status_Err
+
+Dim rs_checked As DAO.Recordset
+Dim b_character_has_flag_status As Boolean
+  
+  Are_All_Flag_Status = False
+  Select Case gob_checked.type
+  Case gci_GROUP
+    If b_at_least_one_has_flag_status Then
+      Set rs_checked = Sim_DB.OpenRecordset("SELECT tkey_character.id_character, tkey_group.fi_parent_group FROM tkey_group INNER " & _
+        "JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_soul_in_group WHERE " & _
+        "(((tkey_group.id_group)=" & gob_checked.id & ") OR ((tkey_group.fi_parent_group)=" & gob_checked.id & ") AND (" & s_flag_field_name & "<>False));", dbOpenSnapshot)
+      If rs_checked.EOF Then
+        rs_checked.Close
+        Set rs_checked = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.id_soldier_unit, tkey_group.fi_parent_group FROM tkey_group INNER " & _
+          "JOIN tkey_soldier_unit ON tkey_group.id_group = tkey_soldier_unit.fi_in_group WHERE " & _
+          "(((tkey_group.id_group)=" & gob_checked.id & ") OR ((tkey_group.fi_parent_group)=" & gob_checked.id & ") AND (" & Field_Name_for_Soldier_Units(s_flag_field_name) & "<>False));", dbOpenSnapshot)
+        If rs_checked.EOF Then
+          Are_All_Flag_Status = False
+        Else
+          Are_All_Flag_Status = True
+        End If
+      Else
+        Are_All_Flag_Status = True
+      End If
+    Else
+      Set rs_checked = Sim_DB.OpenRecordset("SELECT tkey_character.id_character, tkey_group.fi_parent_group FROM tkey_group INNER " & _
+        "JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_soul_in_group WHERE " & _
+        "(((tkey_group.id_group)=" & gob_checked.id & ") OR ((tkey_group.fi_parent_group)=" & gob_checked.id & ") AND (" & s_flag_field_name & "=False));", dbOpenSnapshot)
+      If rs_checked.EOF Then
+        rs_checked.Close
+        Set rs_checked = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.id_soldier_unit, tkey_group.fi_parent_group FROM tkey_group INNER " & _
+          "JOIN tkey_soldier_unit ON tkey_group.id_group = tkey_soldier_unit.fi_in_group WHERE " & _
+          "(((tkey_group.id_group)=" & gob_checked.id & ") OR ((tkey_group.fi_parent_group)=" & gob_checked.id & ") AND (" & Field_Name_for_Soldier_Units(s_flag_field_name) & "=False));", dbOpenSnapshot)
+        If rs_checked.EOF Then
+          Are_All_Flag_Status = True
+        Else
+          Are_All_Flag_Status = False
+        End If
+      Else
+        Are_All_Flag_Status = False
+      End If
+    End If
+  Case gci_CHARACTER
+    Are_All_Flag_Status = DLookup(s_flag_field_name, "tkey_character", "id_character = " & gob_checked.id) 'using DLookup here to allow universal expressions
+  Case gci_SOLDIER_UNIT
+    Are_All_Flag_Status = DLookup(Field_Name_for_Soldier_Units(s_flag_field_name), "tkey_soldier_unit", "id_soldier_unit = " & gob_checked.id) 'using DLookup here to allow universal expressions
+  Case Else
+    Simulation_Warning "Improper game object type #" & gob_checked.type & " given (must be character or group)", "mstd_character_actions: Are_All_Flag_Status"
+  End Select
+
+Are_All_Flag_Status_Exit:
+  Set rs_checked = Nothing
+  Exit Function
+
+Are_All_Flag_Status_Err:
+  Simulation_Warning Error, "mstd_character_actions: Are_All_Flag_Status", , , err.Number
+  Resume Are_All_Flag_Status_Exit
+
+End Function
+
+Private Function Field_Name_for_Soldier_Units(s_flag_field_name As String) As String
+
+  Select Case s_flag_field_name
+  Case "db_imprisoned"
+    Field_Name_for_Soldier_Units = "db_prisoners"
+  Case "db_enslaved"
+    Field_Name_for_Soldier_Units = "db_prisoners"
+  Case "db_hospitalized"
+    Field_Name_for_Soldier_Units = "(dn_freshness=0)" 'if exhausted, they are considered in need of hospitalization
+  Case "(dd_current_health<=0)" 'flag for if dead or not
+    Field_Name_for_Soldier_Units = "(dn_unwounded<=0)"
+  Case Else
+    Simulation_Warning "Unknown flag field '" & s_flag_field_name & "' given", "mstd_character_actions: Field_Name_for_Soldier_Units"
+  End Select
+  
+End Function
+
+Public Function Bribery_Attempt_GOL(gol_bribing As Game_Object_List, gob_money_source As Game_Object, gob_target As Game_Object, _
+                                i_bribery_intention As Integer, d_max_bribe_amount As Double, _
+                                txt_result As Text_List, txt_target_result As Text_List, _
+                                Optional b_actually_guards_of_target As Boolean = False, _
+                                Optional d_dislike_level As Double = 0, _
+                                Optional b_loyalty_check As Boolean = False, _
+                                Optional d_modifier_difficulty As Double = 1, _
+                                Optional b_urgency As Boolean = False, _
+                                Optional b_give_experience As Boolean = False) As Double
+
+Dim l_character As Long
+Dim d_character_wealth As Double
+Dim d_gob_wealth As Double
+Dim txt As Text_List
+Dim d_money_owned As Double
+Dim d_money_transfered As Double
+Dim d_money_spent As Double
+
+  l_character = Get_Best_Skilled_Character(gol_bribing, gcd_BRIBERY_ATTEMPT_GROUP_RANDOM_SKILL_VARIATION, gci_SKILL_PERSUASION, gci_SKILL_SPYING, cd_MODIFIER_SPYING_SKILL_TO_BRIBE, gci_SKILL_TRADING, cd_MODIFIER_TRADING_SKILL_TO_BRIBE)
+  If l_character = 0 Then
+    Bribery_Attempt_GOL = gci_EXE_USER_ERROR
+    txt_result = Cvt_Text_List("It was no character there who could bribe.", "Es gab keinen Charakter hier, der bestechen konnte.")
+  Else
+    'give money to character
+    d_character_wealth = Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_character))
+    d_gob_wealth = Money_Owned_By(gob_money_source)
+    Get_Money_From Cvt_Gobject(gci_CHARACTER, l_character), d_character_wealth, txt
+    If d_max_bribe_amount = gcd_USE_AS_MUCH_MONEY_AS_NEEDED Then
+      Give_Money_To Cvt_Gobject(gci_CHARACTER, l_character), d_gob_wealth
+    Else
+      Give_Money_To Cvt_Gobject(gci_CHARACTER, l_character), Minimum(d_gob_wealth, d_max_bribe_amount)
+    End If
+    Bribery_Attempt_GOL = Bribery_Attempt(l_character, gob_target, i_bribery_intention, d_max_bribe_amount, txt_result, txt_target_result, b_actually_guards_of_target, d_dislike_level, b_loyalty_check, d_modifier_difficulty, b_urgency, b_give_experience)
+    d_money_owned = Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_character))
+    d_money_spent = Minimum(d_gob_wealth, d_max_bribe_amount) - d_money_owned
+    Get_Money_From gob_money_source, d_money_spent, txt
+    Get_Money_From Cvt_Gobject(gci_CHARACTER, l_character), d_money_owned, txt
+    Give_Money_To Cvt_Gobject(gci_CHARACTER, l_character), d_character_wealth
+  End If
+  
+End Function
+
+
+
+

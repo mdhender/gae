@@ -1,0 +1,166 @@
+Attribute VB_Name = "Form_fdlg_alliance"
+Attribute VB_Base = "0{C38C34B3-B1FB-4D6D-AD74-8D0291044C5D}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_close_Click()
+On Local Error GoTo Err_close_Click
+
+    DoCmd.Close
+
+Exit_close_Click:
+    Exit Sub
+
+Err_close_Click:
+    MsgBox Error$
+    Resume Exit_close_Click
+    
+End Sub
+
+Private Sub cmd_del_alliance_Click()
+On Local Error GoTo cmd_del_alliance_Click_err
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked alliance?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_alliance_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_alliance_x_alliance.* FROM trel_alliance_x_alliance WHERE trel_alliance_x_alliance.fi_acting_alliance=" & Me!txt_id_alliance _
+  & " And trel_alliance_x_alliance.fi_target_alliance=" & Me!lst_alliance & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_alliance
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_alliance_Click_Exit:
+  Exit Sub
+cmd_del_alliance_Click_err:
+  Warning Error, "fdlg_alliance: cmd_del_alliance_Click"
+  Resume cmd_del_alliance_Click_Exit
+End Sub
+
+Private Sub cmd_del_leader_Click()
+On Local Error GoTo cmd_del_leader_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked leader?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_leader_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_alliance_leader.* FROM trel_alliance_leader WHERE trel_alliance_leader.fi_alliance=" & Me!id_alliance _
+    & " And trel_alliance_leader.fi_title=" & Me!txt_dummy1 & " And trel_alliance_leader.fi_character=" & Me!txt_dummy2 & ";", dbOpenDynaset, dbSeeChanges)
+  
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_leader
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_leader_Click_Exit:
+  Exit Sub
+cmd_del_leader_Click_err:
+  Warning Error, "fdlg_alliance: cmd_del_leader_Click"
+  Resume cmd_del_leader_Click_Exit
+End Sub
+
+Private Sub cmd_new_alliance_Click()
+On Local Error GoTo cmd_new_alliance_Click_Err
+    
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_alliance_x_alliance")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_acting_alliance = Me!txt_id_alliance
+  rs!fi_target_alliance = 0
+  rs!fi_current_relationship = 1
+  rs!fi_traditional_relationship = 1
+  rs!dl_current_relationship_expiration = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_alliance
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_alliance_Click_Exit:
+  Exit Sub
+cmd_new_alliance_Click_Err:
+  Warning Error, "fdlg_alliance: cmd_new_alliance_Click"
+  Resume cmd_new_alliance_Click_Exit
+End Sub
+
+Private Sub cmd_new_leader_Click()
+On Local Error GoTo cmd_new_leader_Click_Err
+    
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_alliance_leader")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_alliance = Me!id_alliance
+  rs!fi_title = 0
+  rs!fi_character = 1
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_leader
+
+cmd_new_leader_Click_Exit:
+  Exit Sub
+  
+cmd_new_leader_Click_Err:
+  Warning Error, "fdlg_alliance: cmd_new_leader_Click"
+  Resume cmd_new_leader_Click_Exit
+  
+End Sub
+
+Private Sub Form_Current()
+Dim ctl As Control
+
+  Set ctl = lst_leader
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = lst_alliance
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub

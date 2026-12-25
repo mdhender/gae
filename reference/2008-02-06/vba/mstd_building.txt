@@ -1,0 +1,722 @@
+Attribute VB_Name = "mstd_building"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_building
+'
+' PURPOSE:  contains generally applicable routines for the treatment of buildings
+'
+' HISTORY: 13.05.2001 Björn - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cn_BUILDING_AREA_RANDOM_VARIATION = 0.15 'randomly variate building area by 25%
+Const cn_BUILDING_AREA_SINTORND_STETCH_FACTOR = 245 'stretch out distances between building-ids for SinToRnd purpose
+
+Const cn_DUNGEON_AREA_RANDOM_VARIATION = 0.33 'randomly variate dungeon area by 25%
+Const cn_DUNGEON_AREA_SINTORND_STETCH_FACTOR = 137 'stretch out distances between dungeon-ids for SinToRnd purpose
+
+'*****************************************************************************
+' name: <Is_Lodging_Building>
+'
+' in: <l_building> the building id
+'
+' out: a Boolean value, TRUE if the given building is a lodging one
+'
+' purpose: to check if a building can be entered
+'
+' history:  19.11.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Is_Lodging_Building(l_building As Long) As Boolean
+On Local Error GoTo Is_Lodging_Building_Err
+
+Dim i_building_type As Integer
+
+  i_building_type = QDLookup("fi_building_type", "tkey_building", "id_building = " & l_building)
+  Is_Lodging_Building = QDLookup("db_lodging", "tfix_building_type", "id_building_type = " & i_building_type)
+  
+Is_Lodging_Building_Exit:
+  Exit Function
+
+Is_Lodging_Building_Err:
+  Simulation_Warning Error, "mstd_building: Is_Lodging_Building", , , err.Number
+  Resume Is_Lodging_Building_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Is_Public_Building>
+'
+' in: <l_building> the building's id
+'
+' out: a Boolean value, TRUE if the given building is a public one
+'
+' purpose: to check if a building can be entered
+'
+' history:  19.11.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Is_Public_Building(l_building As Long) As Boolean
+On Local Error GoTo Is_Public_Building_Err
+
+Dim i_building_type As Integer
+
+  i_building_type = QDLookup("fi_building_type", "tkey_building", "id_building = " & l_building)
+  Is_Public_Building = QDLookup("db_public", "tfix_building_type", "id_building_type = " & i_building_type)
+
+Is_Public_Building_Exit:
+  Exit Function
+
+Is_Public_Building_Err:
+  Simulation_Warning Error, "mstd_building: Is_Public_Building", , , err.Number
+  Resume Is_Public_Building_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Building_Inhabitant>
+'
+' in: <l_building_type> the building type
+'     <i_case>          the case of the inhabitan strings
+'
+'     the following are optional:
+'     <b_plural>        if TRUE, plural inhabitants will be returned
+'
+' out: a Text_List value, contains standard inhabitant string (e.g. "miller", "Müller" for mills)
+'
+' purpose: to describe a person a character encountered when entering a building
+'
+' history:  19.11.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Get_Building_Inhabitant(l_building_type As Long, i_case As Integer, Optional b_plural As Boolean = False) As Text_List
+On Local Error GoTo Get_Building_Inhabitant_Err
+
+  Select Case l_building_type
+    Case gci_BUILDING_TYPE_TOWER, gci_BUILDING_TYPE_CITADEL, gci_BUILDING_TYPE_CASTLE_ON_HILLTOP, gci_BUILDING_TYPE_CASTLE, gci_BUILDING_TYPE_CASTLE_WITH_MOAT, gci_BUILDING_TYPE_ROYAL_PALACE, gci_BUILDING_TYPE_TOWER_AND_MARKETPLACE
+      If b_plural Then
+        Get_Building_Inhabitant.text = "guards"
+      Else
+        Get_Building_Inhabitant.text = "guard"
+      End If
+      Select Case i_case
+        Case gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Gardisten"
+          Else
+            Get_Building_Inhabitant.text_german = "Gardist"
+          End If
+        Case gci_CASE_ACCUSATIVE, gci_CASE_GENITIVE, gci_CASE_DATIVE
+            Get_Building_Inhabitant.text_german = "Gardisten"
+      End Select
+    Case gci_BUILDING_TYPE_TOWN_HALL, gci_BUILDING_TYPE_TOWN_HOUSE, gci_BUILDING_TYPE_BANK
+      If b_plural Then
+        Get_Building_Inhabitant.text = "clerks"
+      Else
+        Get_Building_Inhabitant.text = "clerk"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Schreiber"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Schreibern"
+          Else
+            Get_Building_Inhabitant.text_german = "Schreiber"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Schreiber"
+          Else
+            Get_Building_Inhabitant.text_german = "Schreibers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_PALACE, gci_BUILDING_TYPE_ROYAL_PALACE, gci_BUILDING_TYPE_PIXIE_PALACE, gci_BUILDING_TYPE_MANOR
+      If b_plural Then
+        Get_Building_Inhabitant.text = "servants"
+      Else
+        Get_Building_Inhabitant.text = "servant"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Diener"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Dienern"
+          Else
+            Get_Building_Inhabitant.text_german = "Diener"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Diener"
+          Else
+            Get_Building_Inhabitant.text_german = "Dieners"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_SHRINE, gci_BUILDING_TYPE_TEMPLE, gci_BUILDING_TYPE_BASILICA, gci_BUILDING_TYPE_CATHEDRAL, gci_BUILDING_TYPE_ORACLE, gci_BUILDING_TYPE_TEMPLE_PYRAMID, gci_BUILDING_TYPE_DRAGONTEMPLE
+      If b_plural Then
+        Get_Building_Inhabitant.text = "priests"
+      Else
+        Get_Building_Inhabitant.text = "priest"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Priester"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Priestern"
+          Else
+            Get_Building_Inhabitant.text_german = "Priester"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Priester"
+          Else
+            Get_Building_Inhabitant.text_german = "Priesters"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_CLOISTER
+      If b_plural Then
+        Get_Building_Inhabitant.text = "monks"
+      Else
+        Get_Building_Inhabitant.text = "monk"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Mönche"
+          Else
+            Get_Building_Inhabitant.text_german = "Mönch"
+          End If
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Mönchen"
+          Else
+            Get_Building_Inhabitant.text_german = "Mönch"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Mönche"
+          Else
+            Get_Building_Inhabitant.text_german = "Mönchs"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_PHILOSOPHERS_SCHOOL, gci_BUILDING_TYPE_UNIVERSITY
+      If b_plural Then
+        Get_Building_Inhabitant.text = "scholars"
+      Else
+        Get_Building_Inhabitant.text = "scholar"
+      End If
+      Select Case i_case
+        Case gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Gelehrte"
+          Else
+            Get_Building_Inhabitant.text_german = "Gelehrter"
+          End If
+        Case gci_CASE_ACCUSATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Gelehrte"
+          Else
+            Get_Building_Inhabitant.text_german = "Gelehrten"
+          End If
+        Case gci_CASE_DATIVE
+          Get_Building_Inhabitant.text_german = "Gelehrten"
+        Case gci_CASE_GENITIVE
+          Get_Building_Inhabitant.text_german = "Gelehrten"
+      End Select
+    Case gci_BUILDING_TYPE_LIBRARY
+      If b_plural Then
+        Get_Building_Inhabitant.text = "librarians"
+      Else
+        Get_Building_Inhabitant.text = "librarian"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Bibliothekare"
+          Else
+            Get_Building_Inhabitant.text_german = "Bibliothekar"
+          End If
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Bibliothekaren"
+          Else
+            Get_Building_Inhabitant.text_german = "Bibliothekar"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Bibliothekare"
+          Else
+            Get_Building_Inhabitant.text_german = "Bibliothekars"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_THEATER
+      If b_plural Then
+        Get_Building_Inhabitant.text = "actors"
+      Else
+        Get_Building_Inhabitant.text = "actor"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Schauspieler"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Schauspielern"
+          Else
+            Get_Building_Inhabitant.text_german = "Schauspieler"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Schauspieler"
+          Else
+            Get_Building_Inhabitant.text_german = "Schauspielers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_COLISEUM, gci_BUILDING_TYPE_AQUEDUCT, gci_BUILDING_TYPE_STATUE, gci_BUILDING_TYPE_ARCH, gci_BUILDING_TYPE_CLOCK, gci_BUILDING_TYPE_PUBLIC_BATHS, gci_BUILDING_TYPE_GARDENS, gci_BUILDING_TYPE_GREAT_LONGHOUSE
+      If b_plural Then
+        Get_Building_Inhabitant.text = "citizens"
+      Else
+        Get_Building_Inhabitant.text = "citizen"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Bürger"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Bürgern"
+          Else
+            Get_Building_Inhabitant.text_german = "Bürger"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Bürger"
+          Else
+            Get_Building_Inhabitant.text_german = "Bürgers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_BARRACKS, gci_BUILDING_TYPE_LARGE_BARRACKS
+      If b_plural Then
+        Get_Building_Inhabitant.text = "soldiers"
+      Else
+        Get_Building_Inhabitant.text = "soldier"
+      End If
+      Select Case i_case
+        Case gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Soldaten"
+          Else
+            Get_Building_Inhabitant.text_german = "Soldat"
+          End If
+        Case gci_CASE_ACCUSATIVE, gci_CASE_DATIVE, gci_CASE_GENITIVE
+          Get_Building_Inhabitant.text_german = "Soldaten"
+      End Select
+    Case gci_BUILDING_TYPE_SMALL_HARBOR, gci_BUILDING_TYPE_HARBOR, gci_BUILDING_TYPE_LARGE_HARBOR, gci_BUILDING_TYPE_HARBOR_TOWER, gci_BUILDING_TYPE_GIANT_STATUE_LIGHT_HOUSE
+      If b_plural Then
+        Get_Building_Inhabitant.text = "dockers"
+      Else
+        Get_Building_Inhabitant.text = "docker"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Hafenarbeiter"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Hafenarbeitern"
+          Else
+            Get_Building_Inhabitant.text_german = "Hafenarbeiter"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Hafenarbeiter"
+          Else
+            Get_Building_Inhabitant.text_german = "Hafenarbeiters"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_BESTIARY
+      If b_plural Then
+        Get_Building_Inhabitant.text = "attendants"
+      Else
+        Get_Building_Inhabitant.text = "attendant"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Aufseher"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Aufsehern"
+          Else
+            Get_Building_Inhabitant.text_german = "Aufseher"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Aufseher"
+          Else
+            Get_Building_Inhabitant.text_german = "Aufsehers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_WIZARDS_TOWER
+      If b_plural Then
+        Get_Building_Inhabitant.text = "wizards"
+      Else
+        Get_Building_Inhabitant.text = "wizard"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Magier"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Magiern"
+          Else
+            Get_Building_Inhabitant.text_german = "Magier"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Magier"
+          Else
+            Get_Building_Inhabitant.text_german = "Magiers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_CEMETARY
+      If b_plural Then
+        Get_Building_Inhabitant.text = "grave-diggers"
+      Else
+        Get_Building_Inhabitant.text = "grave-digger"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Totengräber"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Totengräbern"
+          Else
+            Get_Building_Inhabitant.text_german = "Totengräber"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Totengräber"
+          Else
+            Get_Building_Inhabitant.text_german = "Totengräbers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_GYMNASIUM, gci_BUILDING_TYPE_MAGIC_FOUNTAIN, gci_BUILDING_TYPE_BATTLEFIELD, gci_BUILDING_TYPE_ANCIENT_BATTLEFIELD, gci_BUILDING_TYPE_FAMOUS_TAVERN, gci_BUILDING_TYPE_FAMOUS_INN, gci_BUILDING_TYPE_STONE_CIRCLE, gci_BUILDING_TYPE_PRACTICE_ARENA, gci_BUILDING_TYPE_HUT, gci_BUILDING_TYPE_BRIDGE, gci_BUILDING_TYPE_FOREST
+      If b_plural Then
+        Get_Building_Inhabitant.text = "adventurers"
+      Else
+        Get_Building_Inhabitant.text = "adventurers"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Abenteurer"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Abenteurern"
+          Else
+            Get_Building_Inhabitant.text_german = "Abenteurer"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Abenteurer"
+          Else
+            Get_Building_Inhabitant.text_german = "Abenteurers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_MERCHANTS_GUILD, gci_BUILDING_TYPE_MARKETPLACE
+      If b_plural Then
+        Get_Building_Inhabitant.text = "merchants"
+      Else
+        Get_Building_Inhabitant.text = "merchant"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Händler"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Händlern"
+          Else
+            Get_Building_Inhabitant.text_german = "Händler"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Händler"
+          Else
+            Get_Building_Inhabitant.text_german = "Händlers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_FAMOUS_TAVERN
+      If b_plural Then
+        Get_Building_Inhabitant.text = "merchants"
+      Else
+        Get_Building_Inhabitant.text = "merchant"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Händler"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Händlern"
+          Else
+            Get_Building_Inhabitant.text_german = "Händler"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Händler"
+          Else
+            Get_Building_Inhabitant.text_german = "Händlers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_BARDS_SCHOOL
+      If b_plural Then
+        Get_Building_Inhabitant.text = "bards"
+      Else
+        Get_Building_Inhabitant.text = "bard"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Barden"
+          Else
+            Get_Building_Inhabitant.text_german = "Barde"
+          End If
+        Case gci_CASE_DATIVE, gci_CASE_GENITIVE
+            Get_Building_Inhabitant.text_german = "Barden"
+      End Select
+    Case gci_BUILDING_TYPE_FORGERY
+      If b_plural Then
+        Get_Building_Inhabitant.text = "smiths"
+      Else
+        Get_Building_Inhabitant.text = "smith"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Schmiede"
+          Else
+            Get_Building_Inhabitant.text_german = "Schmiede"
+          End If
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Schmieden"
+          Else
+            Get_Building_Inhabitant.text_german = "Schmied"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Schmiede"
+          Else
+            Get_Building_Inhabitant.text_german = "Schmiedes"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_MINE, gci_BUILDING_TYPE_WORKSHOP
+      If b_plural Then
+        Get_Building_Inhabitant.text = "workers"
+      Else
+        Get_Building_Inhabitant.text = "worker"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Arbeiter"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Arbeitern"
+          Else
+            Get_Building_Inhabitant.text_german = "Arbeiter"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Arbeiter"
+          Else
+            Get_Building_Inhabitant.text_german = "Arbeiters"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_MILL
+      If b_plural Then
+        Get_Building_Inhabitant.text = "millers"
+      Else
+        Get_Building_Inhabitant.text = "miller"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          Get_Building_Inhabitant.text_german = "Müller"
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Müllern"
+          Else
+            Get_Building_Inhabitant.text_german = "Müller"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Müller"
+          Else
+            Get_Building_Inhabitant.text_german = "Müllers"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_HALFLINGS_HUT
+      If b_plural Then
+        Get_Building_Inhabitant.text = "halflings"
+      Else
+        Get_Building_Inhabitant.text = "halfling"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Halblinge"
+          Else
+            Get_Building_Inhabitant.text_german = "Halbling"
+          End If
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Halblingen"
+          Else
+            Get_Building_Inhabitant.text_german = "Halbling"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Halblinge"
+          Else
+            Get_Building_Inhabitant.text_german = "Halblings"
+          End If
+      End Select
+    Case gci_BUILDING_TYPE_LIZARDS_TEMPLE
+      If b_plural Then
+        Get_Building_Inhabitant.text = "lizards"
+      Else
+        Get_Building_Inhabitant.text = "lizard"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Echsen"
+          Else
+            Get_Building_Inhabitant.text_german = "Echse"
+          End If
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Echsen"
+          Else
+            Get_Building_Inhabitant.text_german = "Echse"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Echsen"
+          Else
+            Get_Building_Inhabitant.text_german = "Echse"
+          End If
+      End Select
+    Case Else
+      If b_plural Then
+        Get_Building_Inhabitant.text = "men"
+      Else
+        Get_Building_Inhabitant.text = "man"
+      End If
+      Select Case i_case
+        Case gci_CASE_ACCUSATIVE, gci_CASE_NOMINATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Männer"
+          Else
+            Get_Building_Inhabitant.text_german = "Mann"
+          End If
+        Case gci_CASE_DATIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Männern"
+          Else
+            Get_Building_Inhabitant.text_german = "Mann"
+          End If
+        Case gci_CASE_GENITIVE
+          If b_plural Then
+            Get_Building_Inhabitant.text_german = "Männer"
+          Else
+            Get_Building_Inhabitant.text_german = "Mannes"
+          End If
+      End Select
+  End Select
+      
+Get_Building_Inhabitant_Exit:
+  Exit Function
+
+Get_Building_Inhabitant_Err:
+  Simulation_Warning Error, "mstd_building: Get_Building_Inhabitant", , , err.Number
+  Resume Get_Building_Inhabitant_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Building_Area>
+'
+' in: <l_building_id> the building id
+'
+' out: a Double value, the area of a building in square meters
+'
+' purpose: calculation the area of a building in square meters
+'
+' history:  23.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Building_Area(l_building_id As Long) As Double
+On Local Error GoTo Building_Area_Err
+
+Dim l_building_type As Long
+
+  l_building_type = QDLookup("fi_building_type", "tkey_building", "id_building=" & l_building_id)
+  If l_building_type > 0 Then
+    Building_Area = QDLookup("dn_area_of_site", "tfix_building_type", "id_building_type=" & l_building_type)
+    If Building_Area = 0 Then
+      Simulation_Warning "Building type #" & l_building_type & " has a site area of 0 square meters.", "mstd_building: Building_Area"
+    End If
+  End If
+  Building_Area = Building_Area * Random_Variation(cn_BUILDING_AREA_RANDOM_VARIATION, SinToRnd(l_building_id * cn_BUILDING_AREA_SINTORND_STETCH_FACTOR))
+  
+Building_Area_Exit:
+  Exit Function
+
+Building_Area_Err:
+  Simulation_Warning Error, "mstd_building: Building_Area", , , err.Number
+  Resume Building_Area_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Dungeon_Area>
+'
+' in: <l_dungeon_id>  the dungeon id
+'
+' out: a Double value, the area of dungeon in square meters
+'
+' purpose: calculate the area of a dungeon in square meters
+'
+' history:  23.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Dungeon_Area(l_dungeon_id As Long) As Double
+On Local Error GoTo Dungeon_Area_Err
+
+Dim l_building_type As Long
+Dim rs_dungeon_level_type As DAO.Recordset
+
+  Dungeon_Area = 0 'default value
+  l_building_type = QDLookup("fi_building_type", "tkey_dungeon", "id_dungeon=" & l_dungeon_id)
+  If l_building_type > 0 Then
+    Dungeon_Area = QDLookup("dn_area_of_site", "tfix_building_type", "id_building_type=" & l_building_type)
+  End If
+  If Dungeon_Area = 0 Then
+    Set rs_dungeon_level_type = Sim_DB.OpenRecordset("SELECT Max([dl_nodes]*([dn_avg_clear_space]^2)) AS area FROM tfix_dungeon_level_type " & _
+      "INNER JOIN tkey_dungeon_level ON tfix_dungeon_level_type.id_dungeon_level_type " & _
+      "= tkey_dungeon_level.fi_level_type GROUP BY tkey_dungeon_level.fi_dungeon HAVING " & _
+      "(((tkey_dungeon_level.fi_dungeon)=" & l_dungeon_id & "));", dbOpenSnapshot)
+    If Not rs_dungeon_level_type.EOF Then
+      Dungeon_Area = rs_dungeon_level_type!Area
+    End If
+    rs_dungeon_level_type.Close
+  End If
+  Dungeon_Area = Dungeon_Area * Random_Variation(cn_DUNGEON_AREA_RANDOM_VARIATION, SinToRnd(l_dungeon_id * cn_DUNGEON_AREA_SINTORND_STETCH_FACTOR))
+  
+Dungeon_Area_Exit:
+  Exit Function
+
+Dungeon_Area_Err:
+  Simulation_Warning Error, "mstd_building: Dungeon_Area", , , err.Number
+  Resume Dungeon_Area_Exit
+
+End Function

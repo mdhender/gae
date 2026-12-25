@@ -1,0 +1,490 @@
+Attribute VB_Name = "mstd_date"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_date
+'
+' PURPOSE: contains all the function necessary for the conversion and handling
+'          of game world dates
+'
+' HISTORY: 11.12.1996 Channing - created
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          29.08.2000 Alexis - makes use of QDLookup
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- date dividers --
+Const cs_DATE_DIVIDER1 = "-"
+Const cs_DATE_DIVIDER2 = ":"
+Const cs_DATE_DIVIDER3 = "/"
+Const cs_DATE_DIVIDER4 = "."
+
+'-- the minimum length of the month name the players need to give --
+Const ci_MONTH_NAME_MINIMUM_LENGTH = 3
+
+Global Const gcl_DATE_TEXT_USE_CURRENT_DATE = -1
+
+'*****************************************************************************
+' name: <Datestring_to_Number>
+'
+' in: <s_date>      the descriptive date to be converted
+'
+' the following are optional:
+'     <b_syntax_ok> returns FALSE if the string could not be converted
+'
+' out: returns the module date number
+'
+' purpose: convert a descriptive date to a running module date number
+'
+' history: 11.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Datestring_to_Number(s_date As String, Optional ByRef b_syntax_ok As Boolean) As Long
+On Local Error GoTo Datestring_to_Number_Err
+
+Dim i_month As Integer
+Dim l_days_per_year As Long
+
+  Datestring_to_Number = 0 'default date
+
+  If Nz(s_date, "") = "" Then
+    b_syntax_ok = False
+    Exit Function
+  End If
+  
+  If Not ((s_date Like ("#*" & cs_DATE_DIVIDER1 & "*" & cs_DATE_DIVIDER1 & "#*")) Or _
+          (s_date Like ("#*" & cs_DATE_DIVIDER2 & "*" & cs_DATE_DIVIDER2 & "#*")) Or _
+          (s_date Like ("#*" & cs_DATE_DIVIDER2 & "*" & cs_DATE_DIVIDER3 & "#*")) Or _
+          (s_date Like ("#*" & cs_DATE_DIVIDER4 & "*" & cs_DATE_DIVIDER4 & "#*"))) Then
+    b_syntax_ok = False
+    Exit Function
+  End If
+  
+  l_days_per_year = DSum("di_number_of_days", "tfix_month", "id_month>0")
+  i_month = Get_Month(s_date)
+  Datestring_to_Number = Get_Day_of_Month(s_date) _
+    + Null_to_Zero(DSum("di_number_of_days", "tfix_month", "id_month>0 And id_month<" & i_month)) _
+    - QDLookup("dl_scenario_starting_day", "tkey_Mystic_Realms_scenario", "id_scenario=" & Current_Scenario) _
+    + (Get_Year(s_date) - QDLookup("dl_scenario_starting_year", "tkey_Mystic_Realms_scenario", "id_scenario=" & Current_Scenario)) * l_days_per_year _
+    + 1
+    
+  b_syntax_ok = True
+
+Datestring_to_Number_Exit:
+  Exit Function
+
+Datestring_to_Number_Err:
+  Simulation_Warning Error, "mstd_date: Datestring_to_Number", , , err.Number
+  Resume Datestring_to_Number_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Day_of_Month>
+'
+' in: <v_date> the date to be examined, may be either a string for a descriptive date
+'     or simply a whole number
+'
+' out: returns the day of the month
+'
+' purpose: extract the day number from a string date or
+'          calculate the day number from the running day number of the module
+'
+' history: 11.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Get_Day_of_Month(v_date As Variant) As Integer
+On Local Error GoTo Get_Day_of_Month_Err
+
+Dim s As String
+Dim l_days_per_year As Long
+Dim l_days_count As Long
+Dim rs_month As DAO.Recordset
+
+  If IsNull(v_date) Then v_date = 0
+  
+  If VarType(v_date) = vbString Then
+    s = v_date
+    Get_Day_of_Month = Val(Left(s, Date_Divider_Position(s, 1) - 1))
+    
+  ElseIf IsNumeric(v_date) Then
+  
+    If v_date < 0 Then
+      Simulation_Warning "Negative date " & v_date & " given", "mstd_date: Get_Day_of_Month"
+      Exit Function
+    End If
+    
+    l_days_per_year = DSum("di_number_of_days", "tfix_month", "[id_month]>0")
+    l_days_count = (CLng(v_date) + QDLookup("[dl_scenario_starting_day]", "tkey_Mystic_Realms_scenario", "[id_scenario]=" & Current_Scenario) - 1) Mod l_days_per_year
+    If l_days_count = 0 Then l_days_count = l_days_per_year
+    
+  
+    Set rs_month = Sim_DB.OpenRecordset("SELECT tfix_month.* FROM tfix_month WHERE (tfix_month.id_month)>0 ORDER BY tfix_month.id_month;", dbOpenSnapshot)
+    While l_days_count > rs_month!di_number_of_days
+      l_days_count = l_days_count - rs_month!di_number_of_days
+      rs_month.MoveNext
+    Wend
+    
+    Get_Day_of_Month = l_days_count
+    
+    rs_month.Close
+    
+  End If
+
+Get_Day_of_Month_Exit:
+  Exit Function
+
+Get_Day_of_Month_Err:
+  Simulation_Warning Error, "mstd_date: Get_Day_of_Month", , , err.Number
+  Resume Get_Day_of_Month_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Month>
+'
+' in: <v_date> the date to be examined, may be either a string for a descriptive date
+'     or simply a whole number
+'
+' out: returns the month number
+'
+' purpose: extract the month number from a string date or
+'          calculate the month number from the running day number of the module
+'
+' history: 11.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Get_Month(v_date As Variant) As Integer
+On Local Error GoTo Get_Month_Err
+
+Dim s As String
+Dim s_month_name As String
+Dim s_jokerfied_player_input As String
+Dim l_days_per_year As Long
+Dim l_days_count As Long
+Dim rs_month As DAO.Recordset
+
+  If IsNull(v_date) Then v_date = 0
+   
+  If VarType(v_date) = vbString Then
+    s = v_date
+    s_month_name = Trim(Mid(s, Date_Divider_Position(s, 1) + 1, Date_Divider_Position(s, 2) - Date_Divider_Position(s, 1) - 1))
+    If IsNumeric(s_month_name) Then
+      Get_Month = Val(s_month_name)
+    Else
+      s_jokerfied_player_input = Trim(Left(s_month_name, ci_MONTH_NAME_MINIMUM_LENGTH)) & "*" 'used to have Convert_to_Umlauts()
+      Get_Month = Null_to_Zero(QDLookup("[id_month]", "tfix_month", "[id_month]>0 And ([ds_month_name] LIKE '" & s_jokerfied_player_input & "') OR ([ds_month_name_german] LIKE '" & s_jokerfied_player_input & "') OR ([ds_month_name] LIKE '" & s_jokerfied_player_input & "') OR ([ds_month_name_german] LIKE '" & s_jokerfied_player_input & "')"))
+      If Get_Month = 0 Then Simulation_Warning "Couldn't find month name that matches " & s_month_name, "mstd_date: Get_Month"
+    End If
+    
+  ElseIf IsNumeric(v_date) Then
+  
+    If v_date < 0 Then
+      Simulation_Warning "Negative date " & v_date & " given", "mstd_date: Get_Month"
+      Exit Function
+    End If
+    
+    l_days_per_year = DSum("di_number_of_days", "tfix_month", "[id_month]>0")
+    l_days_count = (CLng(v_date) + QDLookup("[dl_scenario_starting_day]", "tkey_Mystic_Realms_scenario", "[id_scenario]=" & Current_Scenario) - 1) Mod l_days_per_year
+    If l_days_count = 0 Then l_days_count = l_days_per_year
+    
+  
+    Set rs_month = Sim_DB.OpenRecordset("SELECT tfix_month.* FROM tfix_month WHERE (tfix_month.id_month)>0 ORDER BY tfix_month.id_month;", dbOpenSnapshot)
+    While l_days_count > rs_month!di_number_of_days
+      l_days_count = l_days_count - rs_month!di_number_of_days
+      rs_month.MoveNext
+    Wend
+    
+    Get_Month = rs_month!id_month
+    
+    rs_month.Close
+    
+  End If
+ 
+Get_Month_Exit:
+  Exit Function
+
+Get_Month_Err:
+  Simulation_Warning Error, "mstd_date: Get_Month", , , err.Number
+  Resume Get_Month_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Year>
+'
+' in: <v_date> the date to be examined, may be either a string for a descriptive date
+'     or simply a whole number
+'
+' out: returns the year number
+'
+' purpose: extract the year number from a string date or
+'          calculate the year number from the running day number of the module
+'
+' history: 11.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Get_Year(v_date As Variant) As Long
+On Local Error GoTo Get_Year_Err
+
+Dim l As Long
+Dim s As String
+
+  If IsNull(v_date) Then v_date = 0
+    
+  If VarType(v_date) = vbString Then
+    s = v_date
+    s = Trim(Right(s, Len(s) - Date_Divider_Position(s, 2)))
+    l = Val(s)
+    '-- if given number has only two digits then interpret it as the last two digits --
+    If l >= 0 And l < 100 Then
+      Get_Year = l + 100 * (QDLookup("[dl_scenario_starting_year]", "tkey_Mystic_Realms_scenario", "[id_scenario]=" & Current_Scenario) \ 100)
+    Else
+      Get_Year = l
+    End If
+  ElseIf IsNumeric(v_date) Then
+  
+    Get_Year = Int((CLng(v_date) - 2 + QDLookup("[dl_scenario_starting_day]", "tkey_Mystic_Realms_scenario", "[id_scenario]=" & Current_Scenario)) / DSum("di_number_of_days", "tfix_month", "[id_month]>0")) _
+      + QDLookup("[dl_scenario_starting_year]", "tkey_Mystic_Realms_scenario", "[id_scenario]=" & Current_Scenario)
+      
+  End If
+  
+Get_Year_Exit:
+  Exit Function
+
+Get_Year_Err:
+  Simulation_Warning Error, "mstd_date: Get_Year", , , err.Number
+  Resume Get_Year_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Date_Divider_Position>
+'
+' in: <s_date> the date string to be examined
+'     <i_division_number> the i-th date divider to be found
+'
+' out: returns the position in the string where the date divider is
+'
+' purpose: enable the division of a date string into its components
+'
+' history: 11.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Date_Divider_Position(s_date As String, i_division_number As Integer) As Integer
+On Local Error GoTo Date_Divider_Position_Err
+
+Dim i_loop As Integer
+Dim i_pos As Integer
+
+  If IsNull(s_date) Then
+    Date_Divider_Position = 0
+    Exit Function
+  End If
+  
+  Date_Divider_Position = 0
+  i_pos = 0
+  
+  For i_loop = 1 To i_division_number
+    i_pos = InStr(Date_Divider_Position + 1, s_date, cs_DATE_DIVIDER1, vbTextCompare)
+    If i_pos = 0 Then
+      i_pos = InStr(Date_Divider_Position + 1, s_date, cs_DATE_DIVIDER2, vbTextCompare)
+      If i_pos = 0 Then
+        i_pos = InStr(Date_Divider_Position + 1, s_date, cs_DATE_DIVIDER3, vbTextCompare)
+        If i_pos = 0 Then
+          i_pos = InStr(Date_Divider_Position + 1, s_date, cs_DATE_DIVIDER4, vbTextCompare)
+        End If
+      End If
+    End If
+    Date_Divider_Position = i_pos
+    If Date_Divider_Position = 0 Then Exit For
+  Next
+  
+Date_Divider_Position_Exit:
+  Exit Function
+
+Date_Divider_Position_Err:
+  Simulation_Warning Error, "mstd_date: Date_Divider_Position", , , err.Number
+  Resume Date_Divider_Position_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Datenumber_to_String>
+'
+' in: <l_date> the number date to be converted
+'
+' out: returns the module date number
+'
+' purpose: convert a running module date number to a descriptive date
+'
+' history: 11.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Datenumber_to_String(l_date As Long, s_language As String) As String
+On Local Error GoTo Datenumber_to_String_Err
+
+Dim s_append As String
+
+  If s_language = gcs_GERMAN Then
+    s_append = "_" & LCase(gcs_GERMAN)
+  Else
+    s_append = ""
+  End If
+  
+  Datenumber_to_String = Format(Get_Day_of_Month(l_date), "00") & cs_DATE_DIVIDER1 & QDLookup("ds_month_name" & s_append, "[tfix_month]", "[id_month]=" & Get_Month(l_date)) & cs_DATE_DIVIDER1 & LTrim(Str(Get_Year(l_date)))
+
+Datenumber_to_String_Exit:
+  Exit Function
+
+Datenumber_to_String_Err:
+  Simulation_Warning Error, "mstd_date: Datenumber_to_String", , , err.Number
+  Resume Datenumber_to_String_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Datenumber_to_Fancystring>
+'
+' in: <l_date> the number date to be converted
+'
+' the following are optional:
+'     <b_include_year>  set to FALSE to exclude mentioning the year
+'
+' out: returns the module date number
+'
+' purpose: convert a running module date number to a verbose descriptive date
+'
+' history: 11.12.1996 Channing - created
+'          19.08.2000 Channing - added option to switch off name of year
+'
+'*****************************************************************************
+Public Function Datenumber_to_Fancystring(l_date As Long, s_language As String, Optional b_include_year As Boolean = True) As String
+On Local Error GoTo Datenumber_to_Fancystring_Err
+
+Dim s_append As String
+Dim s_Ordinality_Word As String
+
+  If s_language = gcs_GERMAN Then
+    s_append = gcs_GERMAN_POSTFIX
+  Else
+    s_append = ""
+  End If
+  
+  Datenumber_to_Fancystring = LTrim(Str(Get_Day_of_Month(l_date))) & Ordinality_Append(Get_Day_of_Month(l_date), s_language) & " "
+  If Not s_language = gcs_GERMAN Then
+    Datenumber_to_Fancystring = Datenumber_to_Fancystring & "of "
+  End If
+  Datenumber_to_Fancystring = Datenumber_to_Fancystring & QDLookup("ds_month_name" & s_append, "tfix_month", "id_month=" & Get_Month(l_date))
+  If b_include_year Then Datenumber_to_Fancystring = Datenumber_to_Fancystring & " " & LTrim(Str(Get_Year(l_date))) & " " & QDLookup("ds_year_name" & s_append, "tkey_Mystic_Realms_Scenario", "id_scenario=" & Current_Scenario)
+
+Datenumber_to_Fancystring_Exit:
+  Exit Function
+
+Datenumber_to_Fancystring_Err:
+  Simulation_Warning Error, "mstd_date: Datenumber_to_Fancystring", , , err.Number
+  Resume Datenumber_to_Fancystring_Exit
+
+End Function
+
+'"shell" function to return a Text_List-type variable
+Public Function Datenumber_to_Fancystring_TXT(l_date As Long, Optional b_include_year As Boolean = True) As Text_List
+  
+  Datenumber_to_Fancystring_TXT = Cvt_Text_List(Datenumber_to_Fancystring(l_date, gcs_ENGLISH, b_include_year), Datenumber_to_Fancystring(l_date, gcs_GERMAN, b_include_year))
+
+End Function
+
+Public Function Get_Season(l_date As Long) As Integer
+On Local Error GoTo Get_Season_Err
+
+Dim l_days_per_year As Long
+Dim l_days_count As Long
+Dim i_number_of_seasons As Integer
+
+  If IsNull(l_date) Then Exit Function
+   
+  If IsNumeric(l_date) Then
+  
+    If l_date < 0 Then
+      Simulation_Warning "Negative date " & l_date & " given", "mstd_date: Get_Season"
+      Exit Function
+    End If
+    
+    l_days_per_year = DSum("di_number_of_days", "tfix_month", "[id_month]>0")
+    l_days_count = (l_date + QDLookup("[dl_scenario_starting_day]", "tkey_Mystic_Realms_scenario", "[id_scenario]=" & Current_Scenario) - 1) Mod l_days_per_year
+    If l_days_count = 0 Then l_days_count = l_days_per_year
+    
+    i_number_of_seasons = gci_NUMBER_OF_SEASONS '=Null_to_Zero(DCount("id_season", "tfix_season", "[id_season]>0"))
+    
+    If i_number_of_seasons <= 0 Then
+      Simulation_Warning "No seasons present", "mstd_date: Get_Season"
+      Exit Function
+    End If
+    
+    Get_Season = Int((l_days_count - 1) / (l_days_per_year / i_number_of_seasons)) Mod i_number_of_seasons + 1
+    
+  End If
+ 
+Get_Season_Exit:
+  Exit Function
+
+Get_Season_Err:
+  Simulation_Warning Error, "mstd_date: Get_Season", , , err.Number
+  Resume Get_Season_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Date_Text>
+'
+' in: --
+'
+'     the following are optional:
+'     <l_date> the date to be transformed into a text_list. If missing, the current date is used
+'
+' out: a Text_List value, the fancystrings of given date
+'
+' purpose: to write date expressions to reports
+'
+' history:  19.11.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Date_Text(Optional l_date As Long = gcl_DATE_TEXT_USE_CURRENT_DATE) As Text_List
+On Local Error GoTo Date_Text_Err
+
+  If l_date = gcl_DATE_TEXT_USE_CURRENT_DATE Then
+    l_date = Current_Date
+  End If
+  Date_Text = Cvt_Text_List(Datenumber_to_Fancystring(l_date, gcs_ENGLISH), Datenumber_to_Fancystring(l_date, gcs_GERMAN))
+
+Date_Text_Exit:
+  Exit Function
+
+Date_Text_Err:
+  Simulation_Warning Error, "mstd_date: Date_Text", , , err.Number
+  Resume Date_Text_Exit
+
+End Function
+
+Public Function Is_Like_Date(s_string_to_check As String) As Boolean
+
+Dim s_compare As String
+Dim i As Integer
+
+  Is_Like_Date = False 'default value
+  For i = 1 To 4
+    Select Case i
+    Case 1: s_compare = cs_DATE_DIVIDER1
+    Case 2: s_compare = cs_DATE_DIVIDER2
+    Case 3: s_compare = cs_DATE_DIVIDER3
+    Case 4: s_compare = cs_DATE_DIVIDER4
+    End Select
+    If s_string_to_check Like "#*" & s_compare & "*" Then
+      Is_Like_Date = True
+      Exit Function
+    End If
+  Next
+  
+End Function

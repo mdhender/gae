@@ -1,0 +1,21 @@
+Attribute VB_Name = "Form_fdlg_picture"
+Attribute VB_Base = "0{51C32B7A-2875-4CD5-9DCD-5CFCE1A91E34}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub chk_without_ids_AfterUpdate()
+
+  If Me!chk_without_ids.Value = True Then
+    Me!sub_character_std_picture.SourceObject = "fsub_character_std_pic_without_ids"
+  Else
+    Me!sub_character_std_picture.SourceObject = "fsub_character_std_picture"
+  End If
+  Me!sub_character_std_picture.LinkChildFields = "fi_picture"
+  Me!sub_character_std_picture.LinkMasterFields = "id_picture"
+  
+End Sub

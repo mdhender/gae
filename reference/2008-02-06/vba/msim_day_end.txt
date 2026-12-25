@@ -1,0 +1,3301 @@
+Attribute VB_Name = "msim_day_end"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_day_end
+'
+' PURPOSE:  the routines for the end of simulation day checks
+'
+' HISTORY: 19.08.2000 Channing - created
+'          16.10.2000 Alexis - started implementing (copied most stuff from day-begin)
+'          07.11.2000 Alexis - Soldier units and supply
+'          10.11.2000 Alexis - finished supply
+'          14.11.2000 Alexis - removed usage of ByRef in combination with rs!.. fields (which doesn't work)
+'          15.11.2000 Channing - added type Game_Components
+'          15.11.2000 Channing - removed use of cf_ordering_game_position in flush tables
+'          19.11.2000 Alexis - some smaller changes
+'          13.03.2001 Alexis - some more text variants
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' if any value is changed less than this, and the change is not lost if not saved
+' (e.g. at cf_* fields) then don't record change
+Const cn_DEFAULT_TOLERANCE = 0.05
+
+' because it would be too much to calculate all this stuff for every character every day
+' only some character's are done per day
+Const cl_DEFAULT_UPDATE_FREQUENCY = 1
+
+' if the payment for a hired character/soldier unit is denied for more than
+'   this mount of months, the character/soldier unit starts to loose
+'   loyalty or even leaves the position
+Const cd_LOSE_LOYALTY_IF_PAYMENT_IS_DENIED_MONTHS = 1
+  ' the test level for the loyalty check for soldiers is the amount of
+  '  money owed in months multiplied by this
+  Const cd_SOLDIERS_LOSE_LOYALTY_IF_PAYMENT_IS_DENIED_MONTHS = 4
+
+'Character_Checks_Corrective_And_Program_Error_Checks
+Const cn_WEALTH_FACTOR_BUILDING_INDIRECTLY_OWNED = 0.25 'less wealth for indirectly owned building
+Const cn_WEALTH_VALUE_PER_ESTATE_PRODUCTIVITY = 2
+Const cn_WEALTH_VALUE_PER_HABITATION_PRODUCTIVITY = 5 'habitation population produces more valuable goods
+
+'Character_Checks_Passage_Of_Time
+'Character_Checks_Game_Mechanics_Checks
+
+' Corrective calculations for habitations
+  ' - correct food on local market like this (temporary effect)
+  '     amount_new = minimum(inhabitants*alpha,amount_old + inhabitants*beta)
+  '         for alpha=0.3 and beta=0.01
+  Const cd_MARKET_MAXIMUM_FOOD_PER_INHABITANT = 0.3
+  Const cd_MARKET_FOOD_GROWTH_PER_INHABITANT = 0.01
+
+'------------Effects_Of_Supply
+  Const cd_HEALTH_LOSS_STARVING_VARIATION = 0.2
+  Const cd_HEALTH_LOSS_STARVING = 1# / 30#
+  Const cd_HEALTH_LOSS_STARVING_AND_NO_WATER = 1# / 5#
+  
+  'for population
+  Const cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY = 5 'calculate only every 5 days so that there are less reports generated (a report will be generated every time something changes)
+  Const cn_HABITATION_WITHOUT_MARKET_DEFAULT_SUPPLY_LEVEL = 0.5 'default supply level for habitations without a market
+  Const cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_POPULATION_STARVATION = 30 'lack of food
+  Const cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_MORALE_LOSS_STARVATION = 30 'lack of food
+  Const cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_INFRASTRUCTURE_DETERIORATION = 360 'lack of raw materials & manufactured
+  Const cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_FIGHTER_EMIGRATION = 120 'lack of arms
+  Const cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_MORALE_LOSS_FEAR = 360 'lack of arms
+  Const cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_MILITIA_DETERIORATION = 240 'lack of arms
+  Const cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_NOBLE_EMIGRATION = 120 'lack of luxury goods
+  Const cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_MERCHANT_EMIGRATION = 360 'lack of luxury goods
+  Const cl_EFFECTS_OF_SUPPLY_POPULATION_EMIGRATION_PAKET = 10
+  Const cl_EFFECTS_OF_SUPPLY_POPULATION_EMIGRATION_PAKET_RND_VAR = 0.5
+  Const cd_EFFECTS_OF_SUPPLY_POPULATION_STARVE_PORTION = 0.7 'when lack of food, percentage of poeple actually dying (remainder is emigrating)
+  ' stuff that does spoil in one day is this times more valuable if
+  ' does not spoil
+  Const cd_EAT_FOOD_FACTOR_LESS_PROBABLE_IF_DOES_NOT_SPOIL = 5
+  
+    ' if non divisible items (horses) are eaten, take what they need and turn the
+    ' rest into "item food"
+    Const cd_MODIFIER_NON_DIVISIBLE_ITEMS_TO_FOOD = 0.5
+  
+  ' have meal at tavern
+    Const cd_HAVE_MEAL_AT_TAVERN_MIN_INHABITANTS = 500 'minimum number of inhabitants needed if there is no specific tavern
+    Const cd_HAVE_MEAL_AT_TAVERN_MIN_INHABITANTS_RND_VAR = 0.1 'minimum number of inhabitants needed if there is no specific tavern
+    Const cd_HAVE_MEAL_AT_TAVERN_MAX_VISITORS_STD = 50 'maximum number of visitors if there is no specific tavern
+    Const cd_HAVE_MEAL_AT_TAVERN_MAX_VISITORS_STD_RND_VAR = 0.2 'random variation of maximum number of visitors if there is no specific tavern
+    Const cd_HAVE_MEAL_AT_TAVERN_PRICE_FACTOR = 2 'factor to "normal" price of food on market when eating at a tavern
+    Const cd_HAVE_MEAL_AT_TAVERN_MIN_FOOD_SUPPLY = 0.2 'minimum food supply needed in habitations for taverns to keep running
+    Const cd_HAVE_MEAL_AT_TAVERN_MIN_FOOD_SUPPLY_RND_VAR = 0.5 'random varation of minimum food supply needed in habitations for taverns to keep running
+    Const cd_HAVE_MEAL_AT_TAVERN_TAVERN_SELECT_PEAK = 0.25 'peak of random number used to select tavern
+    Const cd_HAVE_MEAL_AT_TAVERN_MAX_VISITORS_RND_VAR = 0.1 'random variation of the maximum number of visitors
+    Const cd_HAVE_MEAL_AT_TAVERN_SUPPLY_LEVEL_HAB_WITHOUT_MARKET = 0.25 'default food supply level of habitation without market
+    Const cd_HAVE_MEAL_AT_TAVERN_PRICE_EXACTNESS = 1.2 'report-round exactness of price of meal at tavern
+    
+  ' buy food in estates
+    ' modifers for skill
+    Const cd_BUY_FOOD_IN_ESTATE_SKILL_MINIMUM = 0.85
+    Const cd_BUY_FOOD_IN_ESTATE_SKILL_CONSTANT = 1.5
+    Const cd_BUY_FOOD_IN_ESTATE_SKILL_FACTOR = 0.05
+    ' dislike check
+    Const cd_DISLIKE_LEVEL_TEST_LEVEL = 2
+    ' only smaller amounts of food can be bought in estates
+    Const ci_MINIMUM_PERCENTAGE_FOOD_STORAGE_RETAINED_WHEN_BUY_IN_ESTATES = 0.5
+      Const cd_VARIATION_OF_MINIMUM_PERCENTAGE_FOOD_STORAGE_RETAINED_WHEN_BUY_IN_ESTATES = 0.1
+    ' minimum estate size needed to supply food
+    Const ci_MINIMUM_ESTATE_SIZE_TO_SUPPLY_FOOD = 100
+      Const cd_VARIATION_OF_MINIMUM_ESTATE_SIZE_TO_SUPPLY_FOOD = 0.1
+    ' minimum relative supply level needed to supply food
+    Const ci_MINIMUM_ESTATE_SUPPLY_LEVEL_FOOD = 0.4
+      Const cd_VARIATION_OF_MINIMUM_ESTATE_SUPPLY_LEVEL_FOOD = 0.25
+    ' price factor in estates
+    Const cn_ESTATE_BUYING_PRICE_BONUS = 0.4 'this percentage of the price is added to the normal price
+      Const cn_VARIATION_OF_ESTATE_BUYING_PRICE_BONUS = 0.5
+    Const cn_FOOD_AMOUNT_REPORT_TOO_MUCH = 100
+      Const cn_FOOD_AMOUNT_REPORT_TOO_MUCH_RND_VAR = 0.1
+    ' report exactness of prices
+    Const cn_REPORT_EXACTNESS = 1.5
+  ' foraging
+    Const cd_EFFECTS_OF_SUPPLY_HEALTH_LEVEL_MAKING_FORAGING_URGENT = 0.5
+    Const cd_EFFECTS_OF_SUPPLY_HEALTH_LEVEL_ALSO_FORAGE_ON_FIELDS = 0.3
+      Const cd_VARIATION_OF_EFFECTS_OF_SUPPLY_HEALTH_LEVEL_VALUES = 0.25
+    Const cd_MINIMUM_AMOUNT_OF_FOOD_FORAGED_SUFFICENT_TO_CREATE_REPORT = 1.5
+          
+  ' auto odd job
+    Const cd_MINIMUM_ABLENESS_NEEDED_TO_DO_AUTO_ODD_JOBS = 1#
+    Const cd_MINIMUM_TIME_NEEDED_TO_DO_AUTO_ODD_JOBS = 0.85
+      Const cd_VARIATION_OF_MINIMUM_TIME_NEEDED_TO_DO_AUTO_ODD_JOBS = 0.1
+    Const cd_LEAVE_TIME_AVAILABLE_AFTER_ODD_JOBS = 1 / gcn_HOURS_PER_DAY
+    ' if a character has enough money to supply himself for these days then don't
+    ' do an auto-odd-job
+    Const cd_MAXIMUM_DAYS_OF_SUPPLY_FOR_CHARACTER_TO_DO_AUTO_ODD_JOBS = 30
+      Const cd_VARIATION_OF_MAXIMUM_AMOUNT_OF_MONEY_FOR_CHARACTER_TO_DO_AUTO_ODD_JOBS = 0.25
+    
+  ' if character goes shopping, do this for some more days in advance
+  ' to avoid more calls of this
+  Const cd_ADDITIONAL_FOOD_BOUGHT = 4
+  Const cd_VARIATION_OF_ADDITIONAL_FOOD_BOUGHT = 0.5
+
+  ' if a character only has this percentage food left needing, then don't bother
+  Const cn_CHARACTER_NEED_PERCENTAGE_SKIP = 0.333
+  Const cn_CHARACTER_NEED_PERCENTAGE_SKIP_RND_VAR = 0.1
+  
+Private Type supply_reports
+  position As Long
+  gob_type As Long
+  report_id As Long
+End Type
+
+' organizational features
+  ' used to stop execution of threads
+  Dim b_stop_executing_parallel_threads As Boolean
+  ' thread size
+  Const cl_THREAD_SIZE = 1000 * cl_DEFAULT_UPDATE_FREQUENCY
+  ' consts
+
+'--------- text ids -----------
+Const cl_TEXT_DIED_OF_OLD_AGE1 = 73     ' name, date
+Const cl_TEXT_DIED_OF_OLD_AGE2 = 74
+Const cl_TEXT_CANT_PAY_BUILDING_ANY_MORE1 = 75    ' name, name of building, date
+Const cl_TEXT_CANT_PAY_BUILDING_ANY_MORE2 = 76
+Const cl_TEXT_DEATH_BY_STARVING = 78
+Const cl_TEXT_STOPPED_WORKING_DUE_TO_NO_PAYMENT1 = 79   ' date, name, #gender
+Const cl_TEXT_STOPPED_WORKING_DUE_TO_NO_PAYMENT2 = 80
+Const cl_TEXT_SOLDIERS_STOPPED_WORKING_DUE_TO_NO_PAYMENT1 = 79   ' date, name
+Const cl_TEXT_SOLDIERS_STOPPED_WORKING_DUE_TO_NO_PAYMENT2 = 80
+'=77 or =91 or =92 or =93 or =94 or =95 or =96 or =97 or =672 or =673 or =674 or =675 or =676 or =677 or =678 or =679 or =680 or =681
+Const cl_TEXT_FIRST_TEXT_FOR_STARVING1 = 77        ' date, name, #number of people
+Const cl_TEXT_FIRST_TEXT_FOR_STARVING2 = 91
+Const cl_TEXT_FIRST_TEXT_FOR_STARVING3 = 92
+Const cl_TEXT_FIRST_TEXT_FOR_STARVING4 = 93
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING1 = 94     ' name, poss pronoun acc, #number
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING2 = 95
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING3 = 96
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING4 = 97
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING5 = 672
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING6 = 673
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING7 = 674
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING8 = 675
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING9 = 676
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING10 = 677
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING11 = 678
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING12 = 679
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING13 = 680
+Const cl_TEXT_ALSO_THIS_GOB_IS_STARVING14 = 681
+Const cl_TEXT_STARTING_SENTENCE_STARVING_REPORT = 98
+Const cl_TEXT_AMOUNT_TOO_MUCH_FOR_BUYING_FOOD = 99
+
+' continue using intervall 600-699
+Const cl_TEXT_TOO_FEW_INHABITANTS_TO_GET_FOOD1 = 652
+Const cl_TEXT_TOO_FEW_INHABITANTS_TO_GET_FOOD2 = 653
+Const cl_TEXT_TOO_FEW_INHABITANTS_TO_GET_FOOD3 = 654
+Const cl_TEXT_TOO_FEW_INHABITANTS_TO_GET_FOOD4 = 655
+Const cl_TEXT_NOT_ENOUGH_FOOD_AVAILABLE1 = 656          ' name, #gender of farmer
+Const cl_TEXT_NOT_ENOUGH_FOOD_AVAILABLE2 = 657
+Const cl_TEXT_NOT_ENOUGH_FOOD_AVAILABLE3 = 658
+Const cl_TEXT_NOT_ENOUGH_FOOD_AVAILABLE4 = 659
+Const cl_TEXT_WANT_TO_BUY_FOOD_IN_ESTATE1 = 660          ' name, #gender of farmer, amount, costs
+Const cl_TEXT_WANT_TO_BUY_FOOD_IN_ESTATE2 = 661
+Const cl_TEXT_WANT_TO_BUY_FOOD_IN_ESTATE3 = 662
+Const cl_TEXT_WANT_TO_BUY_FOOD_IN_ESTATE4 = 663
+Const cl_TEXT_BOUGHT_FOOD_IN_ESTATE1 = 664          ' name, #gender of farmer,1=bought all/2=bought parts,
+Const cl_TEXT_BOUGHT_FOOD_IN_ESTATE2 = 665          '    amount, costs
+Const cl_TEXT_BOUGHT_FOOD_IN_ESTATE3 = 666
+Const cl_TEXT_BOUGHT_FOOD_IN_ESTATE4 = 667
+Const cl_TEXT_DIDNT_BUY_FOOD_BECAUSE_DISLIKED1 = 668
+Const cl_TEXT_DIDNT_BUY_FOOD_BECAUSE_DISLIKED2 = 669
+Const cl_TEXT_DIDNT_BUY_FOOD_BECAUSE_DISLIKED3 = 670
+Const cl_TEXT_DIDNT_BUY_FOOD_BECAUSE_DISLIKED4 = 671
+Const cl_TEXT_DIVIDED_FOOD_TO_PIECES1 = 682         ' name, item, number, #number, #folks, #gender item
+Const cl_TEXT_DIVIDED_FOOD_TO_PIECES2 = 683
+Const cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_INTRO = 690
+Const cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_ARMS = 691
+Const cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_FOOD1 = 692
+Const cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_FOOD2 = 693
+Const cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_MANUFACTURED = 694
+Const cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_RAW_MATERIALS = 695
+Const cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_LUXURY = 696
+Const cl_TEXT_BUY_FOOD_IN_ESTATE_MAXIMUM_EXCEEDED = 698
+Const cl_TEXT_TOO_LITTLE_FOOD_IN_STOCK = 1331
+Const cl_TEXT_EFFECTS_OF_SUPPLY_HAVE_MEAL_AT_TAVERN_UNNAMED = 8735
+Const cl_TEXT_EFFECTS_OF_SUPPLY_HAVE_MEAL_AT_TAVERN_NAMED = 8736
+
+Private Type Game_Position
+  l_position As Long
+  i_game As Integer
+End Type
+
+Private Type Positions_Main_Characters
+  position As Game_Position
+  l_main_character As Long
+End Type
+
+Private Type Character_Controlling_Character
+  l_character As Long
+  l_controlling_character As Long
+End Type
+
+'*****************************************************************************
+' name: <End_of_Simulation_Day_Checks>
+'
+' purpose: go through all routines that follow player order execution,
+'          e.g. death, computed fields, etc.
+'
+' history: 19.08.2000 Channing - created
+'          16.10.2000 Alexis - copied from day-begin and adapted
+'          14.11.2000 Alexis   - moved Effects_Of_Supply to outside of all loops
+'          15.11.2000 Channing - removed Do_Characters_Ordering_Game
+'          14.04.2002 Alexis   - inserted call of Synchronize_Setup_DB
+'          30.03.2003 Channing - inserted call of Set_Speed_Status
+'          22.04.2003 Channing - inserted call of Execute_Economy
+'          21.11.2004 Channing - added rs_current_game parameter
+'
+'*****************************************************************************
+Public Sub End_of_Simulation_Day_Checks(rs_current_game As DAO.Recordset)
+On Local Error GoTo Character_Checks_Err
+
+Dim l_no_of_positions_downloaded As Long 'number of new positions downloaded from MySQL setup DB
+
+  Simulation_Remark "Calculating Game Positions Belonging", "msim_day_end: End_of_Simulation_Day_Checks"
+    Recalculate_Positional_Fields
+  
+  Simulation_Remark "End of Simulation Day Checks", "msim_day_end: End_of_Simulation_Day_Checks"
+    
+  ' do checks that are meant for a lesser number of GOBs & other things
+    Effects_Of_Supply False, False, False, False '<= do here: possibly switch on supply for estates and habitations at some time
+    Execute_Economy
+    '# TO DO: other things #
+    'Forest_Regrowth (faster regrowth in temperate zones!)
+    'Change_Terrain (switch terrain type if below or above timber limit)
+    'Harvest_Weather (average of last X days of weather??)
+    
+    Do_Payments_For_Hired_GOBs
+    Remove_Unused_Training_Records
+    Remove_Item_Records_Of_Zero_Amount
+    Set_Speed_Status
+    Delete_Unused_Player_Directories Current_Scenario, Current_Game
+    
+  ' get new player data
+    Synchronize_Setup_DB rs_current_game, , l_no_of_positions_downloaded
+    If l_no_of_positions_downloaded > 0 Then 'need to recalculate position numbers
+      Simulation_Remark "Need to recalculate Game Positions Belonging because " & l_no_of_positions_downloaded & " positions were downloaded", "msim_day_end: End_of_Simulation_Day_Checks"
+      Recalculate_Positional_Fields
+    End If
+    
+  ' calculation of cf_-fields &c
+    Prepare_Parallel_Execution_Threads gci_SIMULATION_STATUS_PARALLEL_DAY_END, , , , True, cl_THREAD_SIZE
+  
+    ' start execution
+    Set_Game_Simulation_Status Current_Game, gci_SIMULATION_STATUS_PARALLEL_DAY_END
+  
+    ' THEN: so the checks that are meant to be for most or all GOBs of one type
+    Execute_Parallel_Day_End_Threads True, Current_Game
+        
+    ' stop execution
+    Set_Game_Simulation_Status Current_Game, gci_SIMULATION_STATUS_SIMULATION_RUNNING
+
+Character_Checks_Exit:
+  Exit Sub
+
+Character_Checks_Err:
+  Simulation_Warning Error, "msim_day_end: End_of_Simulation_Day_Checks", , , err.Number
+  Resume Character_Checks_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Execute_Economy>
+'
+' in: --
+'
+' out: --
+'
+' purpose: if the current game date is at the end of a production cycle
+'          then loop over all maps of a game and do the economic simulation
+'          for that map
+'
+' history:  22.04.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Execute_Economy()
+On Local Error GoTo Execute_Economy_Err
+
+Dim rs_map As DAO.Recordset
+Dim l_production_cycle As Long
+Dim l_last_production_module_date As Long
+Dim i_map As Integer
+Dim b_error As Boolean
+
+  Set rs_map = Sim_DB.OpenRecordset("SELECT tkey_Mystic_Realms_game.dl_production_cycle, tkey_Mystic_Realms_game.dl_scenario_date_start, " & _
+    "tkey_Mystic_Realms_game.dl_current_module_date, tkey_map.id_map, * FROM tkey_map " & _
+    "INNER JOIN tkey_Mystic_Realms_game ON tkey_map.fi_game = tkey_Mystic_Realms_game.id_game " & _
+    "WHERE (((tkey_Mystic_Realms_game.id_game)=" & Current_Game() & "));", dbOpenSnapshot)
+  If rs_map.EOF Then
+    Simulation_Warning "Game #" & Current_Game() & " has no maps! No economic simulation done.", "msim_day_end: Execute_Economy"
+  Else
+    b_error = False
+    l_production_cycle = rs_map!dl_production_cycle
+    l_last_production_module_date = Maximum(rs_map!dl_last_production_module_date, rs_map!dl_scenario_date_start - 1) 'last production date cannot be earlier than day before game originally started
+    Do While l_last_production_module_date + l_production_cycle <= Current_Date() And Not b_error
+      Do 'loop over all maps of this game
+        i_map = rs_map!id_map
+        rs_map.MoveNext
+        Simulation_Remark "Starting economic simulation of map #" & i_map & " for module date " & (l_last_production_module_date + l_production_cycle) & " ...", "msim_day_end: Execute_Economy"
+        If Economy_Main(i_map, l_production_cycle) Then 'do an economic run for each cycle of days behind current module date
+          Simulation_Remark "Sucessful economic simulation of map #" & i_map & " for module date " & (l_last_production_module_date + l_production_cycle) & "!", "msim_day_end: Execute_Economy"
+          If rs_map.EOF Then 'if last map simulated then save the result
+            l_last_production_module_date = l_last_production_module_date + l_production_cycle
+            DSave "dl_last_production_module_date", "tkey_Mystic_Realms_game", l_last_production_module_date, "id_game=" & Current_Game()
+          End If
+        Else
+          Simulation_Warning "Economic simulation of map #" & i_map & " for module date " & (l_last_production_module_date + l_production_cycle) & " failed.", "msim_day_end: Execute_Economy"
+          b_error = True
+          Exit Do
+        End If
+      Loop Until rs_map.EOF
+      rs_map.MoveFirst
+    Loop
+  End If
+  rs_map.Close
+
+Execute_Economy_Exit:
+  Set rs_map = Nothing
+  Exit Sub
+
+Execute_Economy_Err:
+  Simulation_Warning Error, "msim_day_end: Execute_Economy", , , err.Number
+  Resume Execute_Economy_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Execute_Single_Parallel_Thread>
+'
+' in: <l_gob_type>        characters, habitations or soldier units
+'     <l_lower_bound>
+'     <l_upper_bound>
+'
+' purpose: used to execute one single thread for the given gob type
+'
+' history: 16.10.2000 Alexis - copied from day-begin and adapted
+'          18.07.2003 Channing - converted debug-output to Simulation_Remark
+'
+'*****************************************************************************
+Private Sub Execute_Single_Parallel_Thread(l_gob_type As Long, l_lower_bound As Long, l_upper_bound As Long)
+On Local Error GoTo Execute_Single_Parallel_Thread_Err
+
+  ' last security check
+  If l_upper_bound < l_lower_bound Then
+    Simulation_Warning "Wrong algorithm creating threads of day end: upper bound is lower then lower bound", _
+                       "msim_day_end: Execute_Single_Parallel_Thread", , , err.Number
+  Else
+    ' now do the thread
+    Select Case l_gob_type
+      Case gci_CHARACTER
+        Simulation_Remark "Doing character checks for range " & l_lower_bound & " to " & l_upper_bound, "msim_day_end: Execute_Single_Parallel_Thread"
+        Do_Character_Checks l_lower_bound, l_upper_bound
+      Case gci_SOLDIER_UNIT
+        'Simulation_Remark "Do soldier unit checks for range " & l_lower_bound & " to " & l_upper_bound, "msim_day_end: Execute_Single_Parallel_Thread"
+        'Do_Soldier_Unit_Checks l_lower_bound, l_upper_bound
+      Case gci_HABITATION
+        Simulation_Remark "Doing habitation checks for range " & l_lower_bound & " to " & l_upper_bound, "msim_day_end: Execute_Single_Parallel_Thread"
+        Do_Habitation_Checks l_lower_bound, l_upper_bound
+      Case Else
+        Simulation_Warning "Checks for gob type " & Gobject_Type_Name(CInt(l_gob_type)) & " not implemented yet", _
+                           "msim_day_end: Execute_Single_Parallel_Thread", , , err.Number
+    End Select
+  End If
+
+Execute_Single_Parallel_Thread_Exit:
+  Exit Sub
+
+Execute_Single_Parallel_Thread_Err:
+  Simulation_Warning Error, "msim_day_end: Execute_Single_Parallel_Thread", , , err.Number
+  Resume Execute_Single_Parallel_Thread_Exit
+End Sub
+'*****************************************************************************
+' name: <Execute_Parallel_Day_End_Threads>
+'
+' in: <b_master_process>
+'     <i_game>
+'
+' purpose: used as a main loop to work on begin-of-day checks
+'
+' history: 16.10.2000 Alexis   - copied from day-begin and adapted
+'          12.04.2003 Channing - added assignment of gi_Module_Season
+'
+'*****************************************************************************
+Public Sub Execute_Parallel_Day_End_Threads(ByVal b_master_process As Boolean, Optional i_game As Integer = 0)
+On Local Error GoTo Execute_Parallel_Day_End_Threads_Err
+
+  Dim rs_threads As DAO.Recordset
+  Dim s_sql As String
+  Dim b_quit As Boolean
+
+  Clear_Local_Tables
+  
+  'If Not b_master_process Then
+  'End If
+
+  b_stop_executing_parallel_threads = False
+  If b_master_process And i_game <= 0 Then
+    i_game = Current_Game
+  ElseIf Not b_master_process And i_game <= 0 Then
+    Simulation_Warning "Must give a specific game for parallel order execution.", "morg_player_order_execution: Execute_Parallel_Orders_Main"
+    Exit Sub
+  End If
+
+  s_sql = "SELECT * FROM tdta_organizational_threads WHERE (fi_game=" & i_game & ")AND(NOT db_being_executed)AND(fi_Mystic_Realms_simulation_status=" & gci_SIMULATION_STATUS_PARALLEL_DAY_END & ")"
+    '* just for debugging purposes, can be removed afterwards, but doesn't matter, if kept
+    s_sql = s_sql & " ORDER BY dl_lower_bound"
+
+  Set rs_threads = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges, dbPessimistic)
+  Do
+    Do Until rs_threads.EOF
+      On Local Error GoTo Resume_Next_Record
+      rs_threads.Edit     ' lock record
+      On Local Error GoTo Execute_Parallel_Day_End_Threads_Err
+      If Not rs_threads!db_being_executed Then  ' check for execution flag
+        ' set execution flag
+        rs_threads!db_being_executed = True
+        rs_threads.Update
+        ' simulate thread
+          ' set global variables
+          If Not b_master_process Then
+            gi_Game = i_game
+            gl_Module_Date = Null_to_Zero(QDLookup("dl_current_module_date", "tkey_Mystic_Realms_game", "id_game=" & i_game))
+            gi_Module_Month = Get_Month(gl_Module_Date)
+            gi_Module_Season = Get_Season(gl_Module_Date)
+          End If
+          ' execute thread
+          Execute_Single_Parallel_Thread rs_threads!fi_gobject_type, rs_threads!dl_lower_bound, rs_threads!dl_upper_bound
+        ' set finished flag
+        rs_threads.Edit
+        rs_threads!db_finished = True
+      End If
+      rs_threads.Update
+Resume_Next_Record:
+      On Local Error GoTo Execute_Parallel_Day_End_Threads_Err
+      rs_threads.MoveNext
+    Loop
+    If Not b_master_process Then
+      ' give other applications on this computer some time to work
+      Pause_Seconds 60 'cn_SLAVE_PROCESSES_WAITING_TIME_BETWEEN_CHECKS
+    End If
+    rs_threads.Requery
+    If b_master_process Then
+      b_quit = DCount("dl_lower_bound", "tdta_organizational_threads", "(fi_game=" & i_game & ")AND(NOT db_finished)") = 0
+    Else
+      b_quit = rs_threads.EOF
+    End If
+  Loop Until b_quit Or (b_stop_executing_parallel_threads And Not b_master_process) ' interrupt request only for secondary processes
+  
+  rs_threads.Close
+
+  Flush_Local_Tables_To_Main_Tables
+
+  'If Not b_master_process Then
+  'End If
+
+Execute_Parallel_Day_End_Threads_Exit:
+  Set rs_threads = Nothing
+  Exit Sub
+
+Execute_Parallel_Day_End_Threads_Err:
+  Simulation_Warning Error, "msim_day_end: Execute_Parallel_Day_End_Threads", , , err.Number
+  Resume Execute_Parallel_Day_End_Threads_Exit
+End Sub
+'*****************************************************************************
+' name: <Execute_Parallel_Day_End_Threads_Stop>
+'
+' purpose: if called stops the execution of further threads on slave processes after the
+'          complete execution of the current thread
+'
+' history: 16.10.2000 Alexis - copied from day-begin and adapted
+'
+'*****************************************************************************
+Public Sub Execute_Parallel_Day_End_Threads_Stop()
+On Local Error GoTo Execute_Parallel_Day_End_Threads_Stop_Err
+  
+  b_stop_executing_parallel_threads = True
+
+Execute_Parallel_Day_End_Threads_Stop_Exit:
+  Exit Sub
+
+Execute_Parallel_Day_End_Threads_Stop_Err:
+  Simulation_Warning Error, "msim_day_end: Execute_Parallel_Day_End_Threads_Stop", , , err.Number
+  Resume Execute_Parallel_Day_End_Threads_Stop_Exit
+End Sub
+'*****************************************************************************
+' name: <Clear_Local_Tables>
+'
+' purpose: used to reduce data flow between databses as much as possible
+'
+' history:  14.11.2000 Alexis - created
+'
+'*****************************************************************************
+Private Sub Clear_Local_Tables()
+On Local Error GoTo Clear_Local_Tables_Err
+  
+  Sim_DB.Execute "DELETE * FROM ttmp_soldier_unit_day_end"
+  Sim_DB.Execute "DELETE * FROM ttmp_character_day_end"
+
+Clear_Local_Tables_Exit:
+  Exit Sub
+
+Clear_Local_Tables_Err:
+  Simulation_Warning Error, "msim_day_end: Clear_Local_Tables", , , err.Number
+  Resume Clear_Local_Tables_Exit
+End Sub
+'*****************************************************************************
+' name: <Flush_Local_Tables_To_Main_Tables>
+'
+' purpose:
+'
+' history:  12.11.2000 Alexis - created
+'
+'*****************************************************************************
+Private Sub Flush_Local_Tables_To_Main_Tables()
+On Local Error GoTo Flush_Local_Tables_To_Main_Tables_Err
+  ' flush character tables
+  Sim_DB.Execute "UPDATE tkey_character INNER JOIN ttmp_character_day_end " & _
+                  " ON tkey_character.id_character=ttmp_character_day_end.id_character " & _
+                  " SET tkey_character.dd_current_freshness=ttmp_character_day_end.dd_current_freshness," & _
+                  "     tkey_character.dd_current_health=ttmp_character_day_end.dd_current_health," & _
+                  "     tkey_character.dn_class_level=ttmp_character_day_end.dn_class_level," & _
+                  "     tkey_character.cf_name_presented=ttmp_character_day_end.cf_name_presented," & _
+                  "     tkey_character.cf_name_presented_german=ttmp_character_day_end.cf_name_presented_german," & _
+                  "     tkey_character.dd_age=ttmp_character_day_end.dd_age," & _
+                  "     tkey_character.cf_wealth=ttmp_character_day_end.cf_wealth" & _
+                  " WHERE ttmp_character_day_end.id_character>0"
+  ' flush soldier unit tables (ttmp_soldier_unit_day_end)
+  Sim_DB.Execute "UPDATE tkey_soldier_unit INNER JOIN ttmp_soldier_unit_day_end " & _
+                  " ON tkey_soldier_unit.id_soldier_unit=ttmp_soldier_unit_day_end.id_soldier_unit " & _
+                  " SET tkey_soldier_unit.dn_freshness=ttmp_soldier_unit_day_end.dn_freshness, " & _
+                  "     tkey_soldier_unit.dn_unwounded=ttmp_soldier_unit_day_end.dn_unwounded " & _
+                  " WHERE ttmp_soldier_unit_day_end.id_soldier_unit>0"
+
+  Clear_Local_Tables
+  
+Flush_Local_Tables_To_Main_Tables_Exit:
+  Exit Sub
+
+Flush_Local_Tables_To_Main_Tables_Err:
+  Simulation_Warning Error, "msim_day_begin: Flush_Local_Tables_To_Main_Tables", , , err.Number
+  Resume Flush_Local_Tables_To_Main_Tables_Exit
+End Sub
+'*****************************************************************************
+' name: <Do_Character_Checks>
+'
+' in: the following are optional:
+'     <l_lower_bound>         \ used to make the checks only for a reduced
+'     <l_upper_bound>         / number of characters, if given
+'
+' purpose: does the 'end-of-day' checks for characters
+'
+' history:  19.10.2000 Alexis - copied from day-begin and adapted
+'           07.12.2000 Channing - debugged error in SQL-statement
+'
+'*****************************************************************************
+Private Sub Do_Character_Checks(Optional l_lower_bound As Long = 0, Optional l_upper_bound As Long = 0)
+On Local Error GoTo Do_Character_Checks_Err
+
+  Dim rs As DAO.Recordset                               ' data access
+  Dim rs_tmp As DAO.Recordset
+  Dim s_sql As String
+  
+  Dim gob As Game_Object
+  Dim gob_location As Game_Object
+  Dim n_character_trait_ambitious As Single         ' temporary values
+  Dim b_inside_spirit_space As Boolean
+  Dim l_area_id  As Long
+  
+  Dim b_modified_data As Boolean
+  
+  ' set default values
+  gob.type = gci_CHARACTER
+  If l_lower_bound <= 0 Then l_lower_bound = 1
+  If l_upper_bound <= 0 Then l_upper_bound = DMax("id_character", "tkey_character")
+  l_lower_bound = Maximum(1, l_lower_bound)
+  
+  ' create query over the tables (tkey_character,tkey_race)
+  ' select fields
+  s_sql = "SELECT id_character,dn_class_level,cf_name_presented,cf_name_presented_german,db_separated_soul,db_soul_materializing,dd_current_health,dd_age,cf_physical_game,dd_current_freshness, " & _
+          "       tkey_character.fi_race,dn_payments_made,dn_monthly_pay,fi_sex,cf_ordering_game_position, " & _
+          "       tkey_race.fi_minimum_temperature,tkey_race.fi_maximum_temperature,tkey_race.dn_life_span, " & _
+          "       cf_wealth " & _
+          "FROM tkey_character INNER JOIN tkey_race ON tkey_character.fi_race = tkey_race.id_race"
+  ' do the where-clause
+  s_sql = s_sql & " WHERE (id_character>=" & l_lower_bound & ") AND (id_character<=" & l_upper_bound & ")" & _
+                  " AND (cf_ordering_game=" & Current_Game & ")" & _
+                  " AND ((id_character MOD " & cl_DEFAULT_UPDATE_FREQUENCY & ")=" & (Current_Date Mod cl_DEFAULT_UPDATE_FREQUENCY) & ")"
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Set rs_tmp = Sim_DB.OpenRecordset("ttmp_character_day_end", dbOpenDynaset)
+  
+  If rs.EOF Then
+    Simulation_Warning "No characters found to update this day.", "msim_day_begin: Do_Character_Checks"
+  Else
+    Do
+      gob.id = rs!id_character
+      gob_location = Physical_Location_Of(gob)
+      ' additional checks
+      ' - don't do for dead
+      If (rs!dd_current_health > 0) Then
+      
+        rs_tmp.AddNew
+        rs_tmp!id_character = rs!id_character
+        rs_tmp!dn_class_level = rs!dn_class_level
+        rs_tmp!cf_name_presented = rs!cf_name_presented
+        rs_tmp!cf_name_presented_german = rs!cf_name_presented_german
+        rs_tmp!dd_age = rs!dd_age
+        rs_tmp!dd_current_freshness = Nz(rs!dd_current_freshness, 1)
+        rs_tmp!dd_current_health = rs!dd_current_health
+        rs_tmp!dn_payments_made = rs!dn_payments_made
+      
+        ' set temporary values
+        n_character_trait_ambitious = Character_Trait_Value(gob.id, gci_TRAIT_AMBITIOUS)
+        b_inside_spirit_space = Inside_Spirit_Space(gob.id, CBool(rs!db_separated_soul), CBool(rs!db_soul_materializing), rs!dd_current_health)
+        b_modified_data = False
+        
+        ' **************************** do smaller jobs (each of about one line)
+        ' I: corrective / program error checks
+        Character_Checks_Corrective_And_Program_Error_Checks gob.id, gob_location, b_modified_data, rs_tmp
+        
+        ' II: natural growth / passage of time
+        Character_Checks_Passage_Of_Time gob.id, gob_location, b_modified_data, Cvt_Text_List(rs_tmp!cf_name_presented, rs_tmp!cf_name_presented_german), rs_tmp, rs!dn_life_span, rs!fi_race, rs!dn_monthly_pay, rs!fi_sex, rs!cf_ordering_game_position
+        
+        ' III: game mechanics checks
+        Character_Checks_Game_Mechanics_Checks
+      
+        ' write changes and do next
+        If b_modified_data Then
+            'rs.Update
+            rs_tmp.Update
+        End If
+        
+      End If
+      rs.MoveNext
+    Loop While Not rs.EOF '(gob.id < l_upper_bound)
+  End If
+  rs.Close
+
+Do_Character_Checks_Exit:
+  Set rs = Nothing
+  Set rs_tmp = Nothing
+  Exit Sub
+
+Do_Character_Checks_Err:
+  Simulation_Warning Error, "msim_day_begin: Do_Character_Checks", , , err.Number
+  Resume Do_Character_Checks_Exit
+End Sub
+'*****************************************************************************
+' name: <Do_Habitation_Checks>
+'
+' in: the following are optional:
+'     <l_lower_bound>         \ used to make the checks only for a reduced
+'     <l_upper_bound>         / number of characters, if given
+'
+' purpose: does the 'end-of-day' checks for habitations
+'
+' history: 16.10.2000 Alexis - created
+'
+'*****************************************************************************
+Private Sub Do_Habitation_Checks(Optional l_lower_bound As Long = 0, Optional l_upper_bound As Long = 0)
+On Local Error GoTo Do_Habitation_Checks_Err
+
+  Dim rs As DAO.Recordset                               ' data access
+  Dim s_sql As String
+  
+  Dim gob As Game_Object
+  Dim gob_location As Game_Object
+  
+  Dim b_modified_data As Boolean
+  
+  ' set default values
+  gob.type = gci_HABITATION
+  If l_lower_bound <= 0 Then l_lower_bound = 1
+  If l_upper_bound <= 0 Then l_upper_bound = DMax("id_character", "tkey_character")
+  l_lower_bound = Maximum(1, l_lower_bound)
+  
+  ' create query over the tables (tkey_character,tkey_race)
+  ' select fields
+  s_sql = "SELECT tkey_habitation.id_habitation, tkey_habitation.cf_inhabitants " & _
+        "FROM tkey_habitation INNER JOIN tkey_map ON tkey_habitation.fi_map = tkey_map.id_map "
+  ' do the where-clause
+  s_sql = s_sql & " WHERE (id_habitation>=" & l_lower_bound & ") AND (id_habitation<=" & l_upper_bound & ")"
+  ' check for correct game
+  s_sql = s_sql & "AND (tkey_map.fi_game=" & Current_Game() & ")"
+  s_sql = s_sql & "AND ((id_habitation MOD " & cl_DEFAULT_UPDATE_FREQUENCY & ")=" & (Current_Date Mod cl_DEFAULT_UPDATE_FREQUENCY) & ")"
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    Do
+      gob.id = rs!id_habitation
+      gob_location = Physical_Location_Of(gob)
+      ' additional checks
+      ' open data for writing
+      rs.Edit
+      ' set temporary values
+      b_modified_data = False
+      
+      ' **************************** do smaller jobs (each of about one line)
+      Habitation_Checks_Corrective_And_Program_Error_Checks gob.id, b_modified_data, rs
+    
+      ' write changes and do next
+      If b_modified_data Then rs.Update
+      rs.MoveNext
+    Loop While Not rs.EOF '(gob.id < l_upper_bound)
+  End If
+  rs.Close
+
+Do_Habitation_Checks_Exit:
+  Set rs = Nothing
+  Exit Sub
+
+Do_Habitation_Checks_Err:
+  Simulation_Warning Error, "msim_day_end: Do_Habitation_Checks", , , err.Number
+  Resume Do_Habitation_Checks_Exit
+End Sub
+'*****************************************************************************
+' name: <Do_Soldier_Unit_Checks>
+'
+' in: the following are optional:
+'     <l_lower_bound>         \ used to make the checks only for a reduced
+'     <l_upper_bound>         / number of Soldier_Units, if given
+'
+' purpose: does the 'end-of-day' checks for Soldier_Units
+'
+' history:  07.11.2000 Alexis - copied and adapted
+'
+'*****************************************************************************
+Private Sub Do_Soldier_Unit_Checks(Optional l_lower_bound As Long = 0, Optional l_upper_bound As Long = 0)
+On Local Error GoTo Do_Soldier_Unit_Checks_Err
+
+  Dim rs As DAO.Recordset                               ' data access
+  Dim rs_tmp As DAO.Recordset
+  Dim s_sql As String
+  
+  Dim gob As Game_Object
+  Dim gob_location As Game_Object
+  'Dim n_Soldier_Unit_trait_ambitious As Single         ' temporary values
+  Dim b_inside_spirit_space As Boolean
+  Dim l_area_id  As Long
+  
+  Dim b_modified_data As Boolean
+  
+  ' no checks are done up to now!!!
+  
+  '' set default values
+  'gob.type = gci_SOLDIER_UNIT
+  'If l_lower_bound <= 0 Then l_lower_bound = 1
+  'If l_upper_bound <= 0 Then l_upper_bound = DMax("id_soldier_unit", "tkey_soldier_unit")
+  'l_lower_bound = Maximum(1, l_lower_bound)
+  '
+  '' create query over the tables (qsel_Soldier_Unit,tkey_race)
+  '' select fields
+  's_sql = "SELECT tkey_Soldier_Unit.*, tkey_soldier_type.fi_race, * " & _
+  '        "FROM tkey_soldier_type INNER JOIN tkey_Soldier_Unit ON tkey_soldier_type.id_soldier_type = tkey_Soldier_Unit.fi_soldier_type "
+  '
+  '' do the where-clause
+  's_sql = s_sql & " WHERE (id_Soldier_Unit>=" & l_lower_bound & ") AND (id_Soldier_Unit<=" & l_upper_bound & ") " & _
+  '                "AND ((id_Soldier_Unit MOD " & cl_DEFAULT_UPDATE_FREQUENCY & ")=" & (Current_Date Mod cl_DEFAULT_UPDATE_FREQUENCY) & ")"
+  ''                "AND (cf_physical_game=" & Current_Game & ")" & _
+  '
+  'Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  ''Sim_DB.Execute "DELETE * FROM ttmp_Soldier_Unit_day_end"
+  'Set rs_tmp = Sim_DB.OpenRecordset("ttmp_Soldier_Unit_day_end", dbOpenDynaset)
+  '
+  'If Not rs.EOF Then
+  '  Do
+  '    gob.id = rs!id_soldier_unit
+  '    gob_location = Physical_Location_Of(gob)
+  '    ' additional checks
+  '    ' - don't do for dead
+  '    If (rs!dd_current_health > 0) Then
+  '
+  '      rs_tmp.AddNew
+  '      rs_tmp!id_soldier_unit = rs!id_soldier_unit
+  '      rs_tmp!dn_unwounded = rs!dn_unwounded
+  '      rs_tmp!dn_freshness = rs!dn_freshness
+  '
+  '      ' set temporary values
+  '      'n_Soldier_Unit_trait_ambitious = Soldier_Unit_Trait_Value(gob.id, gci_TRAIT_AMBITIOUS)
+  '      'b_inside_spirit_space = Inside_Spirit_Space(gob.id, cbool(rs!db_separated_soul), cbool(rs!db_soul_materializing), rs!dd_current_health)
+  '      b_modified_data = False
+  '
+  '      ' **************************** do smaller jobs (each of about one line)
+  '      ' I: corrective / program error checks
+  '      'Soldier_Unit_Checks_Corrective_And_Program_Error_Checks gob.id, gob_location, b_modified_data
+  '
+  '      ' II: natural growth / passage of time
+  '      'Soldier_Unit_Checks_Passage_Of_Time gob.id, gob_location, b_modified_data, rs_tmp
+  '
+  '      ' III: game mechanics checks
+  '      'Soldier_Unit_Checks_Game_Mechanics_Checks
+  '
+  '      ' write changes and do next
+  '      If b_modified_data Then
+  '          'rs.Update
+  '          rs_tmp.Update
+  '      End If
+  '
+  '    End If
+  '    rs.MoveNext
+  '  Loop While Not rs.EOF '(gob.id < l_upper_bound)
+  'End If
+  'rs.Close
+
+Do_Soldier_Unit_Checks_Exit:
+  Set rs_tmp = Nothing
+  Exit Sub
+
+Do_Soldier_Unit_Checks_Err:
+  Simulation_Warning Error, "msim_day_begin: Do_Soldier_Unit_Checks", , , err.Number
+  Resume Do_Soldier_Unit_Checks_Exit
+End Sub
+
+'******************************************************************************* ABOVE THIS LINE IS ORGANIZATIONAL WORK
+'******************************************************************************* REAL CHECKS
+'*****************************************************************************
+' name: <Character_Checks_Corrective_And_Program_Error_Checks>
+'
+' purpose: <refer to document end of simulation day checklist.doc>
+'
+' history:  31.08.2000 Alexis - created
+'           16.10.2000 Alexis - implemented class level and presentation name recalculation
+'           27.10.2000 Alexis - physical game
+'           19.09.2001 Alexis - started cf_wealth
+'           30.09.2001 Alexis - debugged cf_wealth
+'           17.07.2003 Channing - now uses Characters_Estimated_Wealth()
+'
+'*****************************************************************************
+Private Sub Character_Checks_Corrective_And_Program_Error_Checks(l_character As Long, gob_location As Game_Object, ByRef b_modified_data As Boolean, ByRef rs_new As DAO.Recordset)
+On Local Error GoTo Character_Checks_Corrective_And_Program_Error_Checks_Err
+
+Dim d_characters_wealth As Double
+Dim n_class_level_new As Single
+Dim txt_presentation_name As Text_List
+Dim gob_map As Game_Object
+Dim l_new_physical_game As Long
+Dim l_new_ordering_game As Long
+Dim rs As DAO.Recordset
+  
+  ' high priority:
+  
+    ' redetermine calculated field values (cf_*):
+    
+    '-- character class levels --
+    n_class_level_new = Calc_Class_Level(l_character)
+    If Abs(n_class_level_new - rs_new!dn_class_level) >= cn_DEFAULT_TOLERANCE Then
+      rs_new!dn_class_level = n_class_level_new
+      b_modified_data = True
+    End If
+    
+    '-- character's presentation name --
+    txt_presentation_name.text = Compute_Presentation_Name(l_character, gcs_ENGLISH, , , , , , , , , , , , rs_new!dn_class_level)
+    txt_presentation_name.text_german = Compute_Presentation_Name(l_character, gcs_GERMAN, , , , , , , , , , , , rs_new!dn_class_level)
+    If (rs_new!cf_name_presented <> txt_presentation_name.text) Or (rs_new!cf_name_presented_german <> txt_presentation_name.text_german) Then
+      rs_new!cf_name_presented = txt_presentation_name.text
+      rs_new!cf_name_presented_german = txt_presentation_name.text_german
+      b_modified_data = True
+    End If
+    
+    '-- character's wealth --
+    d_characters_wealth = Characters_Estimated_Wealth(l_character)
+    If Abs(d_characters_wealth - Nz(rs_new!cf_wealth, 0)) >= 1 Then
+      rs_new!cf_wealth = d_characters_wealth
+      b_modified_data = True
+    End If
+
+Character_Checks_Corrective_And_Program_Error_Checks_Exit:
+  Set rs = Nothing
+  Exit Sub
+
+Character_Checks_Corrective_And_Program_Error_Checks_Err:
+  Simulation_Warning Error, "msim_day_end: Character_Checks_Corrective_And_Program_Error_Checks", , , err.Number
+  Resume Character_Checks_Corrective_And_Program_Error_Checks_Exit
+End Sub
+
+Public Function Characters_Estimated_Wealth(l_character As Long) As Double
+
+Dim rs_item_total As DAO.Recordset
+Dim rs_gob_owned As DAO.Recordset
+Dim d As Double
+
+  Characters_Estimated_Wealth = 0
+  
+  ' - personal possessions
+  Set rs_item_total = Sim_DB.OpenRecordset("SELECT Sum((trel_character_x_item.dl_amount+trel_character_x_item.dn_fraction)*[dn_item_condition]*IIf(tkey_item.db_money,tkey_item.dn_money_value,tkey_item.dn_price)) AS dn_value " & _
+                                "FROM trel_character_x_item INNER JOIN tkey_item ON trel_character_x_item.fi_item = tkey_item.id_item " & _
+                                "WHERE fi_character=" & l_character, dbOpenSnapshot)
+  If Not rs_item_total.EOF Then
+    Characters_Estimated_Wealth = Characters_Estimated_Wealth + Nz(rs_item_total!dn_value, 0)
+  End If
+  rs_item_total.Close
+  
+  ' - one owns all items in possession of all groups that one leads
+  Set rs_item_total = Sim_DB.OpenRecordset("SELECT Sum((([dl_amount]+[dn_fraction])*[dn_item_condition]*IIf([tkey_item].[db_money],[tkey_item].[dn_money_value],[tkey_item].[dn_price]))) AS dn_value " & _
+                                "FROM (tkey_group INNER JOIN trel_group_x_item ON tkey_group.id_group = trel_group_x_item.fi_group) INNER JOIN tkey_item ON trel_group_x_item.fi_item = tkey_item.id_item " & _
+                                "WHERE (((tkey_group.fi_leading_character)=" & l_character & "));", dbOpenSnapshot)
+  If Not rs_item_total.EOF Then
+    Characters_Estimated_Wealth = Characters_Estimated_Wealth + Nz(rs_item_total!dn_value, 0)
+  End If
+  rs_item_total.Close
+  
+  ' and the value of the buildings
+  Set rs_gob_owned = Sim_DB.OpenRecordset("SELECT tkey_building.id_building, tkey_building.fi_personal_possession, tkey_title.fi_title_holder, tkey_building.fi_building_type, tkey_building.dn_condition " & _
+                                "FROM ((((tkey_building INNER JOIN tkey_title ON tkey_building.fi_titular_possession = tkey_title.id_title) INNER JOIN tkey_habitation ON tkey_building.fi_habitation = tkey_habitation.id_habitation) INNER JOIN tkey_estate ON tkey_building.fi_estate = tkey_estate.id_estate) " & _
+                                "INNER JOIN tkey_title AS tkey_title_1 ON tkey_habitation.fi_current_ruler = tkey_title_1.id_title) INNER JOIN tkey_title AS tkey_title_2 ON tkey_estate.fi_current_ruler = tkey_title_2.id_title " & _
+                                "WHERE (((tkey_building.fi_personal_possession)=" & l_character & ")) OR (((tkey_title.fi_title_holder)=" & l_character & ")) OR (((tkey_title_1.fi_title_holder)=" & l_character & ")) OR (((tkey_title_2.fi_title_holder)=" & l_character & "));", dbOpenSnapshot)
+  Do While Not rs_gob_owned.EOF
+    Set rs_item_total = Sim_DB.OpenRecordset("SELECT Sum((([dl_amount]+[dn_fraction])*[dn_item_condition]*IIf([tkey_item].[db_money],[tkey_item].[dn_money_value],[tkey_item].[dn_price]))) AS dn_value " & _
+                                  "FROM trel_building_x_item INNER JOIN tkey_item ON trel_building_x_item.fi_item = tkey_item.id_item " & _
+                                  "WHERE (((trel_building_x_item.fi_building)=" & rs_gob_owned!id_building & "));", dbOpenSnapshot)
+    If Not rs_item_total.EOF Then
+      d = Nz(rs_item_total!dn_value, 0)
+      d = d + QDLookup("dd_standard_price", "tfix_building_type", "id_building_type=" & rs_gob_owned!fi_building_type, 0) * rs_gob_owned!dn_condition
+      If rs_gob_owned!fi_personal_possession <> l_character And rs_gob_owned!fi_title_holder <> l_character Then
+        'indirectly possessed
+        d = d * cn_WEALTH_FACTOR_BUILDING_INDIRECTLY_OWNED
+      End If
+      Characters_Estimated_Wealth = Characters_Estimated_Wealth + d
+    End If
+    rs_item_total.Close
+    rs_gob_owned.MoveNext
+  Loop
+  rs_gob_owned.Close
+  
+  ' and the value of estates
+  Set rs_gob_owned = Sim_DB.OpenRecordset("SELECT * FROM tkey_estate INNER JOIN tkey_title ON tkey_estate.fi_current_ruler = tkey_title.id_title WHERE tkey_title.fi_title_holder=" & l_character, dbOpenSnapshot)
+  Do While Not rs_gob_owned.EOF
+    Characters_Estimated_Wealth = Characters_Estimated_Wealth + Round(Estate_Productivity(rs_gob_owned!id_estate, , 1) * cn_WEALTH_VALUE_PER_ESTATE_PRODUCTIVITY, -1)
+    rs_gob_owned.MoveNext
+  Loop
+  rs_gob_owned.Close
+  
+  ' and the value of habitations
+  Set rs_gob_owned = Sim_DB.OpenRecordset("SELECT * FROM tkey_habitation INNER JOIN tkey_title ON tkey_habitation.fi_current_ruler = tkey_title.id_title WHERE tkey_title.fi_title_holder=" & l_character, dbOpenSnapshot)
+  Do While Not rs_gob_owned.EOF
+    Characters_Estimated_Wealth = Characters_Estimated_Wealth + Round(Habitation_Productivity(rs_gob_owned!id_habitation, , 1, True) * cn_WEALTH_VALUE_PER_HABITATION_PRODUCTIVITY, -1)
+    rs_gob_owned.MoveNext
+  Loop
+  rs_gob_owned.Close
+  
+  ' note that soldiers have no value for this calculation (they are both asset and liabilty thus cancel out their wealth value)
+  
+  Set rs_item_total = Nothing
+  Set rs_gob_owned = Nothing
+  
+  Characters_Estimated_Wealth = Round(Characters_Estimated_Wealth, 1)
+  
+End Function
+
+'*****************************************************************************
+' name: <Character_Checks_Passage_Of_Time>
+'
+' purpose: contains: (in this order)
+'         - increase age & resulting effects (die of old age)
+'         - do effects of bodily and soul death
+'         - do body decay
+'         - daily fee for buildings
+'
+' history:  31.08.2000 Alexis - created
+'           19.10.2000 Alexis - implemented increase of age
+'           27.10.2000 Alexis - daily fee for buildings
+'           10.11.2000 Alexis - debugged
+'           14.11.2000 Alexis - started payments, regards undead character: never die
+'
+'*****************************************************************************
+Private Sub Character_Checks_Passage_Of_Time(l_character As Long, gob_location As Game_Object, b_modified_data As Boolean, _
+                    txt_name As Text_List, ByRef rs_new As DAO.Recordset, n_life_span As Single, l_race As Long, n_monthly_pay As Single, l_sex As Long, l_game_position As Long)
+On Local Error GoTo Character_Checks_Passage_Of_Time_Err
+
+  Dim l_report As Long
+  Dim gob_building As Game_Object
+  Dim n_fee As Single
+  Dim txt_result As Text_List
+
+  ' increase age & resulting effects (die of old age)
+    b_modified_data = True
+    rs_new!dd_age = rs_new!dd_age + cl_DEFAULT_UPDATE_FREQUENCY / gcn_DAYS_PER_YEAR
+    If rs_new!dd_age > n_life_span Then
+      ' check for undead
+      If Not Is_Undead(Cvt_Gobject(gci_CHARACTER, l_character)) Then
+        rs_new!dd_current_health = 0
+        l_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+        Link_Report Cvt_Gobject(gci_CHARACTER, l_character), l_report
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIED_OF_OLD_AGE1, cl_TEXT_DIED_OF_OLD_AGE2)), _
+                                    Array(txt_name.text, Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH)), _
+                                    Array(txt_name.text_german, Datenumber_to_Fancystring(Current_Date, gcs_GERMAN)))
+      End If
+    End If
+  
+  ' do effects of bodily and soul death
+  
+  ' do body decay
+  
+  ' daily fee for buildings
+  If l_game_position > 0 Then
+    gob_building = Location_Of_Until(gob_location, gci_BUILDING, gci_AREA, gci_HABITATION, gci_ESTATE)
+    If gob_building.type = gci_BUILDING Then
+      ' check whether building has a daily fee
+      n_fee = QDLookup("dn_entry_fee", "tkey_building", "id_building=" & gob_building.id, 0) * cl_DEFAULT_UPDATE_FREQUENCY
+      If n_fee > 0 Then
+        ' if can't pay fee, then exit building
+        If Not Get_Money_From(Cvt_Gobject(gci_CHARACTER, l_character), n_fee, txt_result) Then
+          l_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+          Link_Report Cvt_Gobject(gci_CHARACTER, l_character), l_report
+          txt_result = Name_Of(gob_building)
+          Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CANT_PAY_BUILDING_ANY_MORE1, cl_TEXT_CANT_PAY_BUILDING_ANY_MORE2)), _
+                                  Array(txt_name.text, txt_result.text, Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH)), _
+                                  Array(txt_name.text_german, txt_result.text_german, Datenumber_to_Fancystring(Current_Date, gcs_GERMAN)))
+          Relocate_GObject Cvt_Gobject(gci_CHARACTER, l_character), Location_Of(gob_building)
+        End If
+      End If
+    End If
+  End If
+
+Character_Checks_Passage_Of_Time_Exit:
+  Exit Sub
+
+Character_Checks_Passage_Of_Time_Err:
+  Simulation_Warning Error, "msim_day_end: Character_Checks_Passage_Of_Time", , , err.Number
+  Resume Character_Checks_Passage_Of_Time_Exit
+End Sub
+'*****************************************************************************
+' name: <Character_Checks_Game_Mechanics_Checks>
+'
+' purpose:
+'
+' history:  31.08.2000 Alexis - created
+'
+'*****************************************************************************
+Private Sub Character_Checks_Game_Mechanics_Checks()
+On Local Error GoTo Character_Checks_Game_Mechanics_Checks_Err
+
+  ' none with high priority
+
+Character_Checks_Game_Mechanics_Checks_Exit:
+  Exit Sub
+
+Character_Checks_Game_Mechanics_Checks_Err:
+  Simulation_Warning Error, "msim_day_end: Character_Checks_Game_Mechanics_Checks", , , err.Number
+  Resume Character_Checks_Game_Mechanics_Checks_Exit
+End Sub
+'*****************************************************************************
+' name: <Habitation_Checks_Corrective_And_Program_Error_Checks>
+'
+' purpose: <refer to document end of simulation day checklist.doc>
+'
+' history:  16.10.2000 Alexis - implemented correction of cf_inhabitants
+'           19.11.2000 Alexis - removed very stupid bug
+'           02.05.2003 Alexis - removed old habitation food supply, economy module is now working
+'
+'*****************************************************************************
+Private Sub Habitation_Checks_Corrective_And_Program_Error_Checks(l_habitations As Long, ByRef b_modified_data As Boolean, _
+                                        ByRef rs As DAO.Recordset)
+On Local Error GoTo Habitation_Checks_Corrective_And_Program_Error_Checks_Err
+
+  Dim rs_pop As DAO.Recordset
+  Dim l_inhabitants_new As Long
+  Dim d_amount As Double
+    Dim d_modifier As Double
+    Dim rs_food As DAO.Recordset
+  
+  ' high priority:
+  
+    ' redetermine cf_inhabitants:
+    Set rs_pop = Sim_DB.OpenRecordset("SELECT Sum(trel_urban_pop_subgroup.dl_number_of_individuals) AS dl_number_of_individuals " & _
+                                      "FROM tkey_urban_pop_group INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group " & _
+                                      "WHERE (((tkey_urban_pop_group.fi_habitation)=" & l_habitations & "));", dbOpenSnapshot)
+    If rs_pop.EOF Then
+      l_inhabitants_new = 0
+    Else
+      l_inhabitants_new = Nz(rs_pop!dl_number_of_individuals, 0)
+    End If
+    rs_pop.Close
+    If (rs!cf_inhabitants <> l_inhabitants_new) Then
+      rs!cf_inhabitants = l_inhabitants_new
+      b_modified_data = True
+    End If
+
+Habitation_Checks_Corrective_And_Program_Error_Checks_Exit:
+  Set rs_pop = Nothing
+  Set rs_food = Nothing
+  Exit Sub
+
+Habitation_Checks_Corrective_And_Program_Error_Checks_Err:
+  Simulation_Warning Error, "msim_day_end: Habitation_Checks_Corrective_And_Program_Error_Checks", , , err.Number
+  Resume Habitation_Checks_Corrective_And_Program_Error_Checks_Exit
+End Sub
+'*****************************************************************************
+' name: <Soldier_Unit_Checks_Passage_Of_Time>
+'
+' in: <l_soldier_unit>
+'     <gob_location>
+'     <b_modified_data>
+'
+' purpose:  contains: - Effect Of Supply
+'
+' history:  07.11.2000 Alexis - created
+'
+'*****************************************************************************
+Private Sub Soldier_Unit_Checks_Passage_Of_Time(l_soldier_unit As Long, gob_location As Game_Object, ByRef b_modified_data As Boolean, _
+                                                ByRef rs_new As DAO.Recordset, l_race As Long)
+On Local Error GoTo Soldier_Unit_Checks_Passage_Of_Time_Err
+
+  ' Effect Of Supply:
+  'Effects_Of_Supply Cvt_GObject(gci_SOLDIER_UNIT, l_soldier_unit), gob_location, d_freshness, d_health, l_race
+
+Soldier_Unit_Checks_Passage_Of_Time_Exit:
+  Exit Sub
+
+Soldier_Unit_Checks_Passage_Of_Time_Err:
+  Simulation_Warning Error, "msim_day_end: Soldier_Unit_Checks_Passage_Of_Time", , , err.Number
+  Resume Soldier_Unit_Checks_Passage_Of_Time_Exit
+End Sub
+'**********************************************************************************************************
+'*************************** functions that are meant for a lesser number of GOBs *************************
+'**********************************************************************************************************
+'*****************************************************************************
+' name: <Remove_Unused_Training_Records>
+'
+' purpose: used to remove records in tdta_train, tdta_train_results or tdta_teach which
+'          are no longer used.
+'          Since the normal code is supposed to keep track of those records and delete
+'          them after usage give simulation_remarks for every record found
+'
+' history:  21.04.2001 Alexis - created
+'
+'*****************************************************************************
+Public Sub Remove_Unused_Training_Records()
+On Local Error GoTo Remove_Unused_Training_Records_Err
+
+  Dim rs As DAO.Recordset
+  
+  ' remove teaching records
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_teach.*, tdta_order_to_be_executed.id_order_to_be_executed " & _
+                                "FROM tdta_order_to_be_executed INNER JOIN tdta_teach ON tdta_order_to_be_executed.id_order_to_be_executed = tdta_teach.fi_order_to_be_executed " & _
+                                "WHERE (((tdta_order_to_be_executed.fi_game)=" & Current_Game() & "))AND(NOT " & Create_Order_Executable_SQL & ")", dbOpenSnapshot)
+  Do Until rs.EOF
+    Simulation_Remark "Removing a record from tdta_teach which is no longer used. (Order:" & rs!id_order_to_be_executed & ")", _
+                      "msim_day_end: Remove_Unused_Training_Records", , , err.Number
+    Sim_DB.Execute "DELETE * FROM tdta_teach WHERE fi_order_to_be_executed=" & rs!id_order_to_be_executed
+    rs.MoveNext
+  Loop
+  rs.Close
+
+  ' remove training records
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_train.*, tdta_order_to_be_executed.id_order_to_be_executed " & _
+                                "FROM tdta_order_to_be_executed INNER JOIN tdta_train ON tdta_order_to_be_executed.id_order_to_be_executed = tdta_train.fi_order_to_be_executed " & _
+                                "WHERE (((tdta_order_to_be_executed.fi_game)=" & Current_Game() & "))AND(NOT " & Create_Order_Executable_SQL & ")", dbOpenSnapshot)
+  Do Until rs.EOF
+    Simulation_Remark "Removing a record from tdta_train which is no longer used. (Order:" & rs!id_order_to_be_executed & ")", _
+                      "msim_day_end: Remove_Unused_Training_Records", , , err.Number
+    Sim_DB.Execute "DELETE * FROM tdta_train WHERE fi_order_to_be_executed=" & rs!id_order_to_be_executed
+    rs.MoveNext
+  Loop
+  rs.Close
+
+Remove_Unused_Training_Records_Exit:
+  Set rs = Nothing
+  Exit Sub
+
+Remove_Unused_Training_Records_Err:
+  Simulation_Warning Error, "msim_day_end: Remove_Unused_Training_Records", , , err.Number
+  Resume Remove_Unused_Training_Records_Exit
+End Sub
+'*****************************************************************************
+' name: <Remove_Item_Records_Of_Zero_Amount>
+'
+' purpose: to be used for several gob-types
+'
+' history:  25.09.2003 Alexis - created
+'
+'*****************************************************************************
+Private Sub Remove_Item_Records_Of_Zero_Amount()
+On Local Error GoTo Remove_Item_Records_Of_Zero_Amount_Err
+
+  Sim_DB.Execute "DELETE * FROM trel_character_x_item WHERE dl_amount+dn_fraction<=0"
+  Sim_DB.Execute "DELETE * FROM trel_building_x_item WHERE dl_amount+dn_fraction<=0"
+  Sim_DB.Execute "DELETE * FROM trel_group_x_item WHERE dl_amount+dn_fraction<=0"
+  Sim_DB.Execute "DELETE * FROM trel_rural_pop_group_x_item WHERE dl_amount+dn_fraction<=0"
+  Sim_DB.Execute "DELETE * FROM trel_urban_pop_group_x_item WHERE dl_amount+dn_fraction<=0"
+  
+  Sim_DB.Execute "DELETE * FROM trel_dungeon_level_x_item WHERE (dl_amount+dn_fraction<=0)and" & _
+                  "(not(fi_dungeon in (SELECT fi_dungeon FROM tdta_dungeon_adventure)))"
+  
+  ' DON'T NEVER EVER DO THE FOLLOWING:
+  '"DELETE * FROM trel_market_x_item WHERE dd_amount_stored<=0"
+
+Remove_Item_Records_Of_Zero_Amount_Exit:
+  Exit Sub
+
+Remove_Item_Records_Of_Zero_Amount_Err:
+  Simulation_Warning Error, "msim_day_end: Remove_Item_Records_Of_Zero_Amount", , , err.Number
+  Resume Remove_Item_Records_Of_Zero_Amount_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Do_Payments_For_Hired_GOBs_Kernel>
+'
+' in: <gob>             character or soldier unit
+'     <gob_get_money_from>
+'     <rs_new>
+'     <n_monthly_pay>
+'     <l_sex>
+'
+' purpose: do the payment for a single character
+'
+' history:  14.11.2000 Alexis - created
+'           19.11.2000 Alexis - debugged and extended for soldier unit use, too
+'
+'*****************************************************************************
+Private Sub Do_Payments_For_Hired_GOBs_Kernel(gob As Game_Object, gob_get_money_from As Game_Object, rs_new As DAO.Recordset, n_monthly_pay As Single, txt_name As Text_List, Optional l_sex As Long = 0, Optional d_loyalty As Double = 0)
+On Local Error GoTo Do_Payments_For_Hired_GOBs_Kernel_Err
+  
+  Dim b_still_follower As Boolean
+  Dim l_report As Long
+  
+  ' payments for characters
+  If n_monthly_pay <> 0 Then
+    ' set new value to expected value
+    rs_new!dn_payments_made = rs_new!dn_payments_made - n_monthly_pay * cl_DEFAULT_UPDATE_FREQUENCY / gcn_DAYS_PER_MONTH
+    ' if money if expected, redraw amount from ... ?
+    If rs_new!dn_payments_made < 0 Then
+      ' if amount can't be payed and owed money is more than one month, then ...
+      If (Not Get_Money_From(gob_get_money_from, Abs(rs_new!dn_payments_made), txt_dummy)) And (rs_new!dn_payments_made < -1 * cd_LOSE_LOYALTY_IF_PAYMENT_IS_DENIED_MONTHS * n_monthly_pay) Then
+        If gob.type = gci_CHARACTER Then
+          ' make loyalty check
+          Loyalty_Check gob.id, 0, 0, 0, -rs_new!dn_payments_made, 0, False, Cvt_Text_List("to work any more for thou", "weiterhin für Euch zu arbeiten"), txt_dummy, b_still_follower
+          If Not b_still_follower Then
+            l_report = Create_Report(gci_REPORT_TYPE_PRODUCTION)
+            Link_Report gob, l_report
+            Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_STOPPED_WORKING_DUE_TO_NO_PAYMENT1, cl_TEXT_STOPPED_WORKING_DUE_TO_NO_PAYMENT2)), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text, l_sex), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german, l_sex))
+          End If
+        Else
+          ' make loyalty check for soldier
+          If Personal_Luck() <= Unopposed_Skill_Test_Prob(d_loyalty, Abs(Save_Division(rs_new!dn_payments_made, cd_SOLDIERS_LOSE_LOYALTY_IF_PAYMENT_IS_DENIED_MONTHS, gcd_VERY_HIGH_NUMBER))) Then
+            l_report = Create_Report(gci_REPORT_TYPE_PRODUCTION)
+            Link_Report gob_get_money_from, l_report
+            Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SOLDIERS_STOPPED_WORKING_DUE_TO_NO_PAYMENT1, cl_TEXT_SOLDIERS_STOPPED_WORKING_DUE_TO_NO_PAYMENT2)), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german))
+            ' remove soldier unit from position
+            rs_new!fi_group = 0
+          End If
+        End If
+      End If
+    ' in the rare event that a character pays for his job, add money to the money amount of
+    ' the character
+    ElseIf (rs_new!dn_payments_made > 0) And (n_monthly_pay < 0) Then
+      If Give_Money_To(gob_get_money_from, rs_new!dn_payments_made) Then
+        rs_new!dn_payments_made = 0
+      End If
+    End If
+  End If
+
+Do_Payments_For_Hired_GOBs_Kernel_Exit:
+  Exit Sub
+
+Do_Payments_For_Hired_GOBs_Kernel_Err:
+  Simulation_Warning Error, "msim_day_end: Do_Payments_For_Hired_GOBs_Kernel", , , err.Number
+  Resume Do_Payments_For_Hired_GOBs_Kernel_Exit
+End Sub
+'*****************************************************************************
+' name: <Do_Payments_For_Hired_GOBs>
+'
+' purpose: do the payment for all hired characters
+'
+' history:  14.11.2000 Alexis - created
+'           19.11.2000 Alexis - debugged
+'           15.12.2000 Alexis - debugged
+'
+'*****************************************************************************
+Private Sub Do_Payments_For_Hired_GOBs()
+On Local Error GoTo Do_Payments_For_Hired_GOBs_Err
+  
+  Dim rs As DAO.Recordset
+  Dim i As Integer
+  Dim s_sql As String
+  
+  ' do for
+  ' 1) characters
+  ' 2) soldier units
+  For i = 1 To 2
+    Select Case i
+      Case 1
+        s_sql = "SELECT tkey_character.id_character, tkey_character.fi_sex, tkey_character.dn_payments_made, tkey_character.dn_monthly_pay,tkey_character.cf_name_presented, tkey_character.cf_name_presented_german " & _
+                "FROM tkey_character " & _
+                "WHERE (tkey_character.cf_ordering_game=" & Current_Game() & ")AND(((tkey_character.id_character)>0) AND ((tkey_character.dn_monthly_pay)<>0));"
+      Case 2
+        s_sql = "SELECT tkey_group.cf_ordering_game, tkey_soldier_unit.id_soldier_unit, tkey_soldier_unit.dn_daily_pay, tkey_soldier_unit.dn_payments_made, tkey_soldier_type.dn_loyalty,tkey_soldier_unit.fi_group " & _
+                "FROM tkey_group INNER JOIN (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) ON tkey_group.id_group = tkey_soldier_unit.fi_group " & _
+                "WHERE (tkey_soldier_unit.dn_daily_pay<>0)AND(((tkey_group.cf_ordering_game)=" & Current_Game() & "));"
+    End Select
+    ' make it
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+    Do Until rs.EOF
+      rs.Edit
+      Select Case i
+        Case 1
+          Do_Payments_For_Hired_GOBs_Kernel Cvt_Gobject(gci_CHARACTER, rs!id_character), Cvt_Gobject(gci_CHARACTER, rs!id_character), rs, rs!dn_monthly_pay, Cvt_Text_List(Nz(rs!cf_name_presented, ""), Nz(rs!cf_name_presented_german, "")), rs!fi_sex
+        Case 2
+          Do_Payments_For_Hired_GOBs_Kernel Cvt_Gobject(gci_SOLDIER_UNIT, rs!id_soldier_unit), Cvt_Gobject(gci_GROUP, rs!fi_group), rs, gcn_DAYS_PER_MONTH * rs!dn_daily_pay, Name_Of(Cvt_Gobject(gci_SOLDIER_UNIT, rs!id_soldier_unit)), , rs!dn_loyalty
+      End Select
+      rs.Update
+      rs.MoveNext
+    Loop
+    rs.Close
+  Next
+  
+Do_Payments_For_Hired_GOBs_Exit:
+  Set rs = Nothing
+  Exit Sub
+
+Do_Payments_For_Hired_GOBs_Err:
+  Simulation_Warning Error, "msim_day_end: Do_Payments_For_Hired_GOBs", , , err.Number
+  Resume Do_Payments_For_Hired_GOBs_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Buy_Food_In_Estate>
+'
+' in: <l_report>
+'     <gob_buying>
+'     <d_amount>            amount of food needed
+'
+' out: a Boolean value, TRUE if anything was bought
+'
+' purpose:  used for characters and small groups to get supplies while outside of towns
+'
+' history:  02.08.2001 Alexis - created
+'           17.08.2003 Channing - extended for use with "buy"-command
+'
+'*****************************************************************************
+Public Function Buy_Food_In_Estate(l_report As Long, gob_buying As Game_Object, ByVal d_amount As Double, Optional d_maximum_price As Double = 0, Optional b_buy_whatever_available As Boolean = False) As Boolean
+On Local Error GoTo Buy_Food_In_Estate_Err
+  
+  Dim gob_area As Game_Object
+    Dim gob_group As Game_Object
+  Dim rs_estate As DAO.Recordset
+    Dim s_name As String
+    Dim i_gender As Integer
+  Dim l_inhabitants As Long
+    Dim l_this_one As Long
+  Dim d_money As Double
+    Dim d_money_of_group As Double
+  Dim d_costs As Double
+    Dim d_maximum_purchase As Double
+    Dim d_report_costs As Double
+    Dim d_report_amount As Double
+    Dim d_variation_by_skill As Double
+    Dim d_food_supply_value As Double
+    Dim d_food_standard_price As Double
+    Dim d_food_consumption_factor As Double
+    Dim d_amount_bought As Single
+  Dim d_dislike_level As Double
+  Dim i_buy_case As Integer
+  Dim b_buy_from_storage As Boolean
+  
+  Buy_Food_In_Estate = False
+  
+  If d_amount <= 0 Then Exit Function
+  
+  gob_group = Location_Of(gob_buying)
+  If gob_group.type <> gci_GROUP Then gob_group = Empty_Game_Object
+  
+  ' quit if no money available
+  If gob_buying.type = gci_CHARACTER Then d_money = Money_Owned_By(gob_buying) Else d_money = 0
+  If gob_group.type = gci_GROUP Then d_money_of_group = Money_Owned_By(gob_group) Else d_money_of_group = 0
+  If d_money + d_money_of_group <= 1 Then Exit Function
+  
+  d_food_standard_price = Food_Standard_Price()
+  
+  ' check if there are estates
+  gob_area = Location_Of_Until(gob_buying, gci_AREA)
+  Set rs_estate = Sim_DB.OpenRecordset("SELECT tkey_estate.*, tkey_rural_pop_group.* FROM tkey_estate INNER " & _
+    "JOIN tkey_rural_pop_group ON tkey_estate.id_estate = tkey_rural_pop_group.fi_estate WHERE (((tkey_estate.fi_map) " & _
+    "= " & gob_area.id & ") AND ((tkey_estate.fi_x_coord) = " & gob_area.id2 & ") AND ((tkey_estate.fi_y_coord) = " & gob_area.id3 & ")) " & _
+    "ORDER BY Sin(id_estate*" & Random_Integer(Rnd, 1, 100) & ");", dbOpenDynaset)
+    
+  If Not rs_estate.EOF Then
+    Do
+      ' read food storage data
+      l_inhabitants = Estate_Inhabitant_Totals(rs_estate!id_estate)
+      d_food_consumption_factor = QDLookup("dn_food_consumption_factor", "tkey_race", "id_race=" & rs_estate!fi_race)
+      d_maximum_purchase = Maximum(rs_estate!dd_food_storage - Get_Estate_Food_Storage(rs_estate!id_estate, rs_estate!dn_tax_rate, True) * ci_MINIMUM_PERCENTAGE_FOOD_STORAGE_RETAINED_WHEN_BUY_IN_ESTATES * Random_Variation(cd_VARIATION_OF_MINIMUM_PERCENTAGE_FOOD_STORAGE_RETAINED_WHEN_BUY_IN_ESTATES, Rnd), (rs_estate!dn_food - gcd_FULL_SUPPLY_LEVEL) * d_food_consumption_factor * l_inhabitants, 0)
+      b_buy_from_storage = (d_maximum_purchase > ((rs_estate!dn_food - gcd_FULL_SUPPLY_LEVEL) * d_food_consumption_factor * l_inhabitants))
+      If d_amount <= d_maximum_purchase Or b_buy_whatever_available Then
+        ' check if enough food available
+        If l_inhabitants >= ci_MINIMUM_ESTATE_SIZE_TO_SUPPLY_FOOD * Random_Variation(cd_VARIATION_OF_MINIMUM_ESTATE_SIZE_TO_SUPPLY_FOOD, Rnd) Then
+          ' get information about a random peasant
+          i_gender = IIf(Rnd >= rs_estate!dn_grown_females, gci_GENDER_MALE, gci_GENDER_FEMALE)
+          s_name = Character_Random_First_Name(rs_estate!fi_people, i_gender)
+          ' make dislike check
+          d_dislike_level = Dislike_Level(Cvt_Gobject(gci_PEOPLE, rs_estate!fi_people), gob_buying)
+          If d_dislike_level <= 0 Or (Personal_Luck() <= Unopposed_Skill_Test_Prob(cd_DISLIKE_LEVEL_TEST_LEVEL, d_dislike_level)) Then
+            ' check for supply level
+            If rs_estate!dn_food >= ci_MINIMUM_ESTATE_SUPPLY_LEVEL_FOOD * Random_Variation(cd_VARIATION_OF_MINIMUM_ESTATE_SUPPLY_LEVEL_FOOD, Rnd) Then
+              ' calculate costs of a single food
+              ' base prices
+              d_costs = Minimum(d_amount, d_maximum_purchase) * d_food_standard_price / rs_estate!dn_food
+              ' price penalty due to estate
+              d_costs = d_costs + d_costs * cn_ESTATE_BUYING_PRICE_BONUS * Random_Variation(cn_VARIATION_OF_ESTATE_BUYING_PRICE_BONUS, Rnd)
+              ' variation due to skill
+              If gob_buying.type = gci_CHARACTER Then
+                d_variation_by_skill = Maximum((cd_BUY_FOOD_IN_ESTATE_SKILL_CONSTANT - (Eff_Skill_Level(gob_buying.id, gci_SKILL_TRADING) * cd_BUY_FOOD_IN_ESTATE_SKILL_FACTOR)), cd_BUY_FOOD_IN_ESTATE_SKILL_MINIMUM)
+              Else
+                d_variation_by_skill = Maximum((cd_BUY_FOOD_IN_ESTATE_SKILL_CONSTANT - (gcn_NOVICE_SKILL_LEVEL * cd_BUY_FOOD_IN_ESTATE_SKILL_FACTOR)), cd_BUY_FOOD_IN_ESTATE_SKILL_MINIMUM)
+              End If
+              d_costs = d_costs * d_variation_by_skill
+              If d_maximum_price <= 0 Or d_costs / Minimum(d_amount, d_maximum_purchase) <= d_maximum_price Then
+                d_report_costs = Report_Round(Maximum(2, d_costs), cn_REPORT_EXACTNESS)
+                d_report_amount = Report_Round(Maximum(2, Minimum(d_amount, d_maximum_purchase)), cn_REPORT_EXACTNESS)
+                Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_WANT_TO_BUY_FOOD_IN_ESTATE1, cl_TEXT_WANT_TO_BUY_FOOD_IN_ESTATE2, cl_TEXT_WANT_TO_BUY_FOOD_IN_ESTATE3, cl_TEXT_WANT_TO_BUY_FOOD_IN_ESTATE4)), _
+                                                Array(s_name, i_gender, Number_Description(d_report_amount, gcs_ENGLISH), Number_Description(d_report_costs, gcs_ENGLISH)), _
+                                                Array(s_name, i_gender, Number_Description(d_report_amount, gcs_GERMAN), Number_Description(d_report_costs, gcs_GERMAN)))
+                ' check if money OK
+                If d_money + d_money_of_group >= d_costs Then
+                  d_amount_bought = Minimum(d_amount, d_maximum_purchase)
+                  If d_amount <= d_maximum_purchase Then
+                    i_buy_case = 1 'case: enough money to buy food amount wanted
+                  Else
+                    i_buy_case = 3 'case: not willing to sell amount wanted
+                  End If
+                Else
+                  d_amount_bought = Save_Division(d_money + d_money_of_group, d_costs / Minimum(d_amount, d_maximum_purchase), 0)
+                  d_costs = d_money + d_money_of_group
+                  i_buy_case = 2 'case: not enough money for amount wanted
+                End If
+                ' buy, if enough money
+                If d_amount_bought > 0 Then
+                  ' character's side
+                  Dim d_own As Double
+                  Dim d_group_own As Double
+                  d_group_own = Maximum(d_costs - d_money, 0)
+                  d_own = d_costs - d_group_own
+                  
+                  ' give items and take money in exchange
+                  If d_own > 0 Then Get_Money_From gob_buying, d_own, txt_dummy
+                  If d_group_own > 0 Then Get_Money_From gob_group, d_group_own, txt_dummy
+                  Give_Item_To gob_buying, gcl_ITEM_FOOD, d_amount_bought * d_own / (d_own + d_group_own)
+                  If Is_Proper_Game_Object(gob_group, False) Then
+                    Give_Item_To gob_group, gcl_ITEM_FOOD, d_amount_bought * d_group_own / (d_own + d_group_own)
+                  End If
+                  ' estate's side
+                  rs_estate.Edit
+                  rs_estate!dd_trade_account = rs_estate!dd_trade_account + d_costs
+                  If b_buy_from_storage Then
+                    rs_estate!dd_food_storage = rs_estate!dd_food_storage - d_amount_bought
+                  Else
+                    rs_estate!dn_food = (rs_estate!dn_food * d_food_consumption_factor * l_inhabitants - d_amount_bought) / (d_food_consumption_factor * l_inhabitants)
+                  End If
+                  rs_estate.Update
+                  ' print sentence
+                  d_report_amount = Report_Round(Maximum(2, d_amount_bought), cn_REPORT_EXACTNESS)
+                  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_BOUGHT_FOOD_IN_ESTATE1, cl_TEXT_BOUGHT_FOOD_IN_ESTATE2, cl_TEXT_BOUGHT_FOOD_IN_ESTATE3, cl_TEXT_BOUGHT_FOOD_IN_ESTATE4)), _
+                                                  Array(s_name, i_gender, i_buy_case, Number_Description(d_report_amount, gcs_ENGLISH)), _
+                                                  Array(s_name, i_gender, i_buy_case, Number_Description(d_report_amount, gcs_GERMAN)))
+                  Buy_Food_In_Estate = True
+                End If
+              Else
+                rs_estate.MoveNext
+                If rs_estate.EOF Then
+                  Add_Text_to_Report l_report, Fill_Template_TXT_1(Get_Text(cl_TEXT_BUY_FOOD_IN_ESTATE_MAXIMUM_EXCEEDED), Cvt_Number_to_Text_List(d_maximum_price))
+                End If
+              End If
+            Else
+              rs_estate.MoveNext
+              If rs_estate.EOF Then
+                Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_NOT_ENOUGH_FOOD_AVAILABLE1, cl_TEXT_NOT_ENOUGH_FOOD_AVAILABLE2, cl_TEXT_NOT_ENOUGH_FOOD_AVAILABLE3, cl_TEXT_NOT_ENOUGH_FOOD_AVAILABLE4)), _
+                                                              Array(s_name, i_gender), Array(s_name, i_gender))
+              End If
+            End If
+          Else
+            rs_estate.MoveNext
+            If rs_estate.EOF Then
+              Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_DIDNT_BUY_FOOD_BECAUSE_DISLIKED1, cl_TEXT_DIDNT_BUY_FOOD_BECAUSE_DISLIKED2, cl_TEXT_DIDNT_BUY_FOOD_BECAUSE_DISLIKED3, cl_TEXT_DIDNT_BUY_FOOD_BECAUSE_DISLIKED4))
+            End If
+          End If
+        Else
+          rs_estate.MoveNext
+          If rs_estate.EOF Then
+            Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_TOO_FEW_INHABITANTS_TO_GET_FOOD1, cl_TEXT_TOO_FEW_INHABITANTS_TO_GET_FOOD2, cl_TEXT_TOO_FEW_INHABITANTS_TO_GET_FOOD3, cl_TEXT_TOO_FEW_INHABITANTS_TO_GET_FOOD4))
+          End If
+        End If
+      Else
+        rs_estate.MoveNext
+        If rs_estate.EOF Then
+          If d_amount > cn_FOOD_AMOUNT_REPORT_TOO_MUCH * Random_Variation(cn_FOOD_AMOUNT_REPORT_TOO_MUCH_RND_VAR, Rnd) Then
+            Add_Text_to_Report l_report, Get_Text(cl_TEXT_AMOUNT_TOO_MUCH_FOR_BUYING_FOOD)
+          Else
+            Add_Text_to_Report l_report, Get_Text(cl_TEXT_TOO_LITTLE_FOOD_IN_STOCK)
+          End If
+        End If
+      End If
+    Loop Until rs_estate.EOF Or Buy_Food_In_Estate
+  End If
+  rs_estate.Close
+  
+Buy_Food_In_Estate_Exit:
+  Set rs_estate = Nothing
+  Exit Function
+
+Buy_Food_In_Estate_Err:
+  Simulation_Warning Error, "msim_day_end: Buy_Food_In_Estate", , , err.Number
+  Resume Buy_Food_In_Estate_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Effects_Of_Supply_Do_Auto_Odd_Job>
+'
+' in: <l_character>
+'
+' purpose: if a character is in a habitation and is not injured or lazy and has
+'          anough time: do odd_jobs
+'
+' history:  21.08.2001 Alexis - created
+'           30.08.2001 Alexis - smaller changes
+'           12.10.2001 Alexis - debugged (oh, what a stupid error...)
+'
+'*****************************************************************************
+Private Sub Effects_Of_Supply_Do_Auto_Odd_Job(l_character As Long)
+On Local Error GoTo Effects_Of_Supply_Do_Auto_Odd_Job_Err
+
+  'Dim rs As DAO.Recordset
+  Dim d_time As Double
+  Dim d_time_old As Double
+  Dim l_report As Long
+  Dim gob_habitation As Game_Object
+  Dim d_money As Double
+  
+  ' check time
+  d_time = Get_GOBs_Time_Left(Cvt_Gobject(gci_CHARACTER, l_character)) - cd_LEAVE_TIME_AVAILABLE_AFTER_ODD_JOBS
+  If d_time < cd_MINIMUM_TIME_NEEDED_TO_DO_AUTO_ODD_JOBS * Attribute_Anti_Effect_Factor(Character_Trait_Value(l_character, gci_TRAIT_LAZY)) * Random_Variation(cd_VARIATION_OF_MINIMUM_TIME_NEEDED_TO_DO_AUTO_ODD_JOBS, Rnd) Then Exit Sub
+  ' check supply-situation of character
+  d_money = Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_character))
+  If d_money > Attribute_Effect_Factor(gci_TRAIT_AMBITIOUS) * _
+               (Food_Standard_Price() * cd_MAXIMUM_DAYS_OF_SUPPLY_FOR_CHARACTER_TO_DO_AUTO_ODD_JOBS) * _
+               Random_Variation(cd_VARIATION_OF_MAXIMUM_AMOUNT_OF_MONEY_FOR_CHARACTER_TO_DO_AUTO_ODD_JOBS, Rnd) Then Exit Sub
+  ' check standard stuff
+  gob_habitation = Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_character), gci_HABITATION)
+      ' save time, if not in habitation
+      If gob_habitation.type <> gci_HABITATION Then Exit Sub
+  If Ensure_Correct_Action_Parameters(0, Cvt_Gobject(gci_CHARACTER, l_character), Empty_Game_Object, gob_habitation, d_time, _
+                          Most_Restrictive_Check_Parameter, Cvt_Check_Parameter(), gci_CHARACTER, , gci_HABITATION, False, , cd_MINIMUM_ABLENESS_NEEDED_TO_DO_AUTO_ODD_JOBS, , , , , , "<#1> had to work", "<#1> Gelegenheitsarbeiten machen sollte") Then
+    ' do odd_jobs
+    d_time_old = d_time
+    l_report = Create_Report(gci_REPORT_TYPE_PRODUCTION)
+    Link_Report Cvt_Gobject(gci_CHARACTER, l_character), l_report
+    Odd_Jobs l_report, l_character, d_time, , , True
+    ' reduce time used
+    Reduce_GOBs_Time_Left Cvt_Gobject(gci_CHARACTER, l_character), d_time_old - d_time, , False
+  End If
+
+Effects_Of_Supply_Do_Auto_Odd_Job_Exit:
+  Exit Sub
+
+Effects_Of_Supply_Do_Auto_Odd_Job_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply_Do_Auto_Odd_Job", , , err.Number
+  Resume Effects_Of_Supply_Do_Auto_Odd_Job_Exit
+End Sub
+'*****************************************************************************
+' name: <Effects_Of_Supply_Buy_Food_In_Habitation>
+'
+' in: <l_report>
+'     <gob_buying>
+'     <rs>
+'     <n_amount>
+'
+' out: a Boolean value, TRUE if any food is bought
+'
+' purpose: a character buys food in an habitation. If neccessary, take money from group
+'
+' history:  12.10.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Effects_Of_Supply_Buy_Food_In_Habitation(l_report As Long, gob_buying As Game_Object, rc As RecordClone, ByVal n_amount As Single, reports() As supply_reports) As Boolean
+On Local Error GoTo Effects_Of_Supply_Buy_Food_In_Habitation_Err
+  
+  Dim pol_food As Possession_List
+  Dim d_days As Double
+  Dim d_temporary_time_addition As Double
+  Dim d_temporary_money_addition As Double
+    
+    Dim d_own_money As Double
+    Dim d_approx_money_needed As Double
+  
+  Dim gob_group As Game_Object
+  
+  Effects_Of_Supply_Buy_Food_In_Habitation = False
+  pol_food.non_empty = False
+  Add_to_Possession_List pol_food, gcl_ITEM_FOOD, CDbl(n_amount)
+    
+    ' check for additional time given
+    If (RecordClone_Read(rc, "dn_time_left") <= 0) And (RecordClone_Read(rc, "dn_time_left") > (gcn_WORKING_HOURS - gcn_MAXIMUM_WORKING_HOURS) / gcn_HOURS_PER_DAY) Then
+      d_temporary_time_addition = (gcn_MAXIMUM_WORKING_HOURS - gcn_WORKING_HOURS) / gcn_HOURS_PER_DAY
+    Else
+      d_temporary_time_addition = 0
+    End If
+    d_days = RecordClone_Read(rc, "dn_time_left") + d_temporary_time_addition
+  
+  If d_days > 0 Then
+    gob_group = Location_Of(gob_buying)
+    d_own_money = Money_Owned_By(gob_buying)
+    d_approx_money_needed = n_amount * Food_Standard_Price()
+    ' check for additional money given from group, if doesn't own enough self
+    If (d_own_money < d_approx_money_needed) And (gob_group.type = gci_GROUP) Then
+      d_temporary_money_addition = Value_In_Bounds(Money_Owned_By(gob_group), 0, d_approx_money_needed - d_own_money)
+    Else
+      d_temporary_money_addition = 0
+    End If
+    
+    ' check if amount of money is roughly enough
+    If d_own_money + d_temporary_money_addition > 0 Then
+    
+      If d_temporary_money_addition > 0 Then
+        Get_Money_From gob_group, d_temporary_money_addition, txt_dummy
+        Give_Money_To gob_buying, d_temporary_money_addition
+      End If
+    
+      Dim d_price_array(1 To 1) As Double
+      d_price_array(1) = -1 'a max. price of -1 means that it will be ignored
+      'it seems this text in the following line is created double (may need to uncomment if not so - Channing 24.08.2003)
+      'Effects_Of_Supply_Create_Report l_report, gob_buying, RecordClone_Read(rc, "cf_ordering_game_position"), reports()
+      If Value_In_Set(Buy(l_report, d_days, gob_buying, pol_food, d_price_array, True), gci_EXE_FINISHED_HALF_SUCCESSFUL, gci_EXE_FINISHED_SUCCESSFUL) Then
+        Effects_Of_Supply_Buy_Food_In_Habitation = True
+      End If
+    
+      ' write new time value
+      If RecordClone_Read(rc, "dn_time_left") + d_temporary_time_addition <> d_days Then
+        Sim_DB.Execute "UPDATE tkey_character SET dn_time_left=" & Str(d_days - d_temporary_time_addition) & " WHERE id_character=" & gob_buying.id
+      End If
+      
+      ' give money back, if anything is left
+      If d_temporary_money_addition > 0 Then
+        d_temporary_money_addition = Minimum(Money_Owned_By(gob_buying), d_temporary_money_addition)
+        If d_temporary_money_addition > 0 Then
+          Get_Money_From gob_buying, d_temporary_money_addition, txt_dummy
+          Give_Money_To gob_group, d_temporary_money_addition
+        End If
+      End If
+    End If
+  End If
+
+Effects_Of_Supply_Buy_Food_In_Habitation_Exit:
+  Exit Function
+
+Effects_Of_Supply_Buy_Food_In_Habitation_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply_Buy_Food_In_Habitation", , , err.Number
+  Resume Effects_Of_Supply_Buy_Food_In_Habitation_Exit
+End Function
+'*****************************************************************************
+' name: <Effects_Of_Supply_Read_Possession_Lists>
+'
+' in: <gob>
+'     <l_amount_of_food_needed>
+'     <rs_mutation>
+'     <rs_possession>
+'     <rs_possession2>
+'     <rs_possession3>
+'     <rs_possession4>
+'
+' purpose: used to read all the possessions into recordsets, to which the GOB has access to.
+'          in addition: read informations about the GOBs mutation(s)
+'
+' history:  12.10.2001 Alexis - created
+'
+'*****************************************************************************
+Private Sub Effects_Of_Supply_Read_Possession_Lists(gob As Game_Object, l_amount_of_food_needed As Long, rs_mutation As DAO.Recordset, rs_possession As DAO.Recordset, rs_possession2 As DAO.Recordset, rs_possession3 As DAO.Recordset, rs_possession4 As DAO.Recordset)
+On Local Error GoTo Effects_Of_Supply_Read_Possession_Lists_Err
+  
+  Dim s_sql_sort As String
+    
+    Dim l_group As Long
+    Dim l_parent_group As Long
+    Dim gob_building As Game_Object
+    Dim gob_owner As Game_Object
+    Dim l_leader As Long
+  
+  ' eat food, prioritized by this selection criteria
+  s_sql_sort = "ORDER BY " & _
+                    " (CBool(tkey_item.fi_activated_effect>0)) DESC," & _
+                    " (CBool(tkey_item.db_divisible)) DESC," & _
+                    " (tkey_item.dn_price/tkey_item.dn_food_supply_value)/(1+" & cd_EAT_FOOD_FACTOR_LESS_PROBABLE_IF_DOES_NOT_SPOIL & "*tkey_item.dn_spoil_chance) ASC"
+  
+  If gob.type = gci_CHARACTER Then
+    ' check all mutations for a character
+    Set rs_mutation = Sim_DB.OpenRecordset("SELECT trel_character_x_mutation.dy_counter, tkey_mutation.* " & _
+                                           "FROM tkey_mutation INNER JOIN trel_character_x_mutation ON tkey_mutation.id_mutation = trel_character_x_mutation.fi_mutation " & _
+                                           "WHERE (((trel_character_x_mutation.fi_character)=" & gob.id & ") AND ((trel_character_x_mutation.db_momentarily_ineffective)=False) AND ((tkey_mutation.id_mutation)>0));", dbOpenSnapshot)
+    ' get items of character and ....
+    Set rs_possession = Sim_DB.OpenRecordset("SELECT trel_character_x_item.fi_item, trel_character_x_item.dl_amount, trel_character_x_item.dn_fraction, trel_character_x_item.dn_item_condition, tkey_item.* " & _
+                                             "FROM trel_character_x_item INNER JOIN tkey_item ON trel_character_x_item.fi_item = tkey_item.id_item " & _
+                                             "WHERE ((trel_character_x_item.fi_character) = " & gob.id & ")AND(dn_food_supply_value>0) " & _
+                                             s_sql_sort, dbOpenDynaset, dbSeeChanges)
+      ' of group of character (in that order) sorted by spoil-chance
+      l_group = QDLookup("fi_soul_in_group", "tkey_character", "id_character=" & gob.id, 0)
+    l_amount_of_food_needed = 1
+  Else  ' check the single mutation for a soldier unit
+    Set rs_mutation = Sim_DB.OpenRecordset("SELECT 1 as dy_counter, tkey_mutation.* " & _
+                                           "FROM tkey_mutation INNER JOIN (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) ON tkey_mutation.id_mutation = tkey_soldier_type.fi_mutation " & _
+                                           "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob.id & ") AND ((tkey_mutation.id_mutation)>0));", dbOpenSnapshot)
+      ' get items of group of soldiers sorted by spoil-chance
+      l_group = QDLookup("fi_group", "tkey_soldier_unit", "id_soldier_unit=" & gob.id, 0)
+    Set rs_possession = Nothing
+    l_amount_of_food_needed = Soldier_Unit_Size(gob.id)
+  End If
+  
+  ' get secondary groups possessions
+  Set rs_possession2 = Nothing
+  Set rs_possession3 = Nothing
+  Set rs_possession4 = Nothing
+  l_parent_group = 0
+  If l_group > 0 Then
+    Set rs_possession2 = Sim_DB.OpenRecordset("SELECT trel_group_x_item.fi_item, trel_group_x_item.dl_amount, trel_group_x_item.dn_fraction, trel_group_x_item.dn_item_condition, tkey_item.* " & _
+                                              "FROM trel_group_x_item INNER JOIN tkey_item ON trel_group_x_item.fi_item = tkey_item.id_item " & _
+                                              "WHERE ((trel_group_x_item.fi_group) = " & l_group & ")AND(dn_food_supply_value>0) " & _
+                                              s_sql_sort, dbOpenDynaset, dbSeeChanges)
+    l_parent_group = QDLookup("fi_parent_group", "tkey_group", "id_group=" & l_group, 0)
+    If (l_parent_group > 0) Then
+      ' check if same position or alliance
+      If Is_Same_Game_Position(Cvt_Gobject(gci_GROUP, l_group), Cvt_Gobject(gci_GROUP, l_parent_group)) Or _
+         Belongs_to_Same_Alliance(Group_Get_Leading_Character(l_parent_group), Group_Get_Leading_Character(l_group), gcl_ALLIANCE_TYPE_ECONOMIC + gcl_ALLIANCE_TYPE_MILITARY, False) Then
+          Set rs_possession3 = Sim_DB.OpenRecordset("SELECT trel_group_x_item.fi_item, trel_group_x_item.dl_amount, trel_group_x_item.dn_fraction, trel_group_x_item.dn_item_condition, tkey_item.* " & _
+                                                    "FROM trel_group_x_item INNER JOIN tkey_item ON trel_group_x_item.fi_item = tkey_item.id_item " & _
+                                                    "WHERE ((trel_group_x_item.fi_group) = " & l_parent_group & ")AND(dn_food_supply_value>0) " & _
+                                                    s_sql_sort, dbOpenDynaset, dbSeeChanges)
+      End If
+    End If
+  End If
+  gob_building = Location_Of_Until(gob, gci_BUILDING)
+  If gob_building.type = gci_BUILDING Then
+    ' get leading characters
+      ' building
+      gob_owner = Owner_Of(gob_building, False)
+      If gob_owner.type <> gci_CHARACTER Then gob_owner = Owner_Of(gob_owner, False)
+      ' gob
+      If gob.type = gci_CHARACTER Then
+        l_leader = gob.id
+      Else
+        l_leader = Group_Get_Leading_Character(l_group)
+      End If
+    ' check if same position or alliance
+    If Is_Proper_Game_Object(gob_owner, False) And (l_leader > 0) Then
+      If Is_Same_Game_Position(gob, gob_building) Or _
+          Belongs_to_Same_Alliance(gob_owner.id, l_leader, gcl_ALLIANCE_TYPE_ECONOMIC + gcl_ALLIANCE_TYPE_MILITARY, False) Then
+          Set rs_possession4 = Sim_DB.OpenRecordset("SELECT trel_building_x_item.fi_item, trel_building_x_item.dl_amount, trel_building_x_item.dn_fraction, trel_building_x_item.dn_item_condition, tkey_item.* " & _
+                                                    "FROM trel_building_x_item INNER JOIN tkey_item ON trel_building_x_item.fi_item = tkey_item.id_item " & _
+                                                    "WHERE ((trel_building_x_item.fi_building) = " & gob_building.id & ")AND(dn_food_supply_value>0) " & _
+                                                    s_sql_sort, dbOpenDynaset, dbSeeChanges)
+      End If
+    End If
+  End If
+
+Effects_Of_Supply_Read_Possession_Lists_Exit:
+  Exit Sub
+
+Effects_Of_Supply_Read_Possession_Lists_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply_Read_Possession_Lists", , , err.Number
+  Resume Effects_Of_Supply_Read_Possession_Lists_Exit
+End Sub
+'*****************************************************************************
+' name: <Effects_Of_Supply_Create_Report>
+'
+' in: <l_report>    - give the report to add to, if 0 then a new report is generated & RETURNS the new report id
+'     <gob>         - game object affected by lack of supply
+'     <l_position>  - the player position this game object belongs
+'     <reports()>   - a list of already generated reports
+'
+' purpose: used to find the report, where others of the same position and game object type are affected from supply too
+'
+' history:  12.10.2001 Alexis   - created
+'           08.02.2002 Alexis   - debugged
+'           15.05.2003 Channing - modified to include habitations and estates
+'           17.08.2003 Channing - replaced use of Name_Of() with Report_GOB_Name_TXT() so that IDs are shown
+'
+'*****************************************************************************
+Private Sub Effects_Of_Supply_Create_Report(ByRef l_report As Long, gob As Game_Object, l_position As Long, reports() As supply_reports)
+On Local Error GoTo Effects_Of_Supply_Create_Report_Err
+  
+Dim l As Long
+Dim l_text_id As Long
+Dim l_number_of_people As Long
+Dim txt_name As Text_List
+Dim txt_temp As Text_List
+  
+  If l_position > 0 Then 'do only for players
+    ' find fitting report if already exists. If not, write leading sentence to report
+    If l_report = 0 Then
+      For l = 1 To UBound(reports)
+        If reports(l).position = l_position And reports(l).gob_type = gob.type Then
+          l_report = reports(l).report_id
+          Exit For
+        End If
+      Next
+      If l_report = 0 Then
+        ' create new report
+        l_report = Create_Report(gci_REPORT_TYPE_PRODUCTION, l_position)
+        ReDim Preserve reports(0 To UBound(reports) + 1)
+        reports(UBound(reports)).gob_type = gob.type
+        reports(UBound(reports)).position = l_position
+        reports(UBound(reports)).report_id = l_report
+        Add_Text_to_Report l_report, Concat_Texts(Get_Text(cl_TEXT_STARTING_SENTENCE_STARVING_REPORT), Cvt_Text_List(vbCrLf, vbCrLf)), True
+        If Value_In_Set(gob.type, gci_CHARACTER, gci_SOLDIER_UNIT) Then
+          l_number_of_people = 2 'instead of GObject_List_Person_Count(Cvt_GObject_List(gob), True)
+          txt_name = Cvt_Text_List("some of your followers", "einige Eurer Leute")
+          Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FIRST_TEXT_FOR_STARVING1, cl_TEXT_FIRST_TEXT_FOR_STARVING2, cl_TEXT_FIRST_TEXT_FOR_STARVING3, cl_TEXT_FIRST_TEXT_FOR_STARVING4)), _
+                                            Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text, l_number_of_people), _
+                                            Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german, l_number_of_people))
+        End If
+      End If
+    End If
+    ' insert line break
+    Append_CR_To_Report l_report
+    Select Case gob.type
+    Case gci_CHARACTER
+      ' get text variation
+      l_text_id = Random_Select(Rnd, cl_TEXT_ALSO_THIS_GOB_IS_STARVING1, cl_TEXT_ALSO_THIS_GOB_IS_STARVING2, cl_TEXT_ALSO_THIS_GOB_IS_STARVING3, cl_TEXT_ALSO_THIS_GOB_IS_STARVING4, cl_TEXT_ALSO_THIS_GOB_IS_STARVING5, cl_TEXT_ALSO_THIS_GOB_IS_STARVING6, cl_TEXT_ALSO_THIS_GOB_IS_STARVING7, cl_TEXT_ALSO_THIS_GOB_IS_STARVING8, cl_TEXT_ALSO_THIS_GOB_IS_STARVING9, cl_TEXT_ALSO_THIS_GOB_IS_STARVING10, cl_TEXT_ALSO_THIS_GOB_IS_STARVING11, cl_TEXT_ALSO_THIS_GOB_IS_STARVING12, cl_TEXT_ALSO_THIS_GOB_IS_STARVING13, cl_TEXT_ALSO_THIS_GOB_IS_STARVING14)
+      ' write about current GOB
+      txt_name = Report_GOB_Name_TXT(gob)
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(l_text_id), _
+                                    Array(txt_name.text, Possessive_Pronoun(gcs_ENGLISH, Gender_Of(gob.id), gci_CASE_ACCUSATIVE, True), 1), _
+                                    Array(txt_name.text_german, Possessive_Pronoun(gcs_GERMAN, Gender_Of(gob.id), gci_CASE_ACCUSATIVE, True), 1))
+    Case gci_SOLDIER_UNIT
+      ' get text variation
+      l_text_id = Random_Select(Rnd, cl_TEXT_ALSO_THIS_GOB_IS_STARVING1, cl_TEXT_ALSO_THIS_GOB_IS_STARVING2, cl_TEXT_ALSO_THIS_GOB_IS_STARVING3, cl_TEXT_ALSO_THIS_GOB_IS_STARVING4, cl_TEXT_ALSO_THIS_GOB_IS_STARVING5, cl_TEXT_ALSO_THIS_GOB_IS_STARVING6, cl_TEXT_ALSO_THIS_GOB_IS_STARVING7, cl_TEXT_ALSO_THIS_GOB_IS_STARVING8, cl_TEXT_ALSO_THIS_GOB_IS_STARVING9, cl_TEXT_ALSO_THIS_GOB_IS_STARVING10, cl_TEXT_ALSO_THIS_GOB_IS_STARVING11, cl_TEXT_ALSO_THIS_GOB_IS_STARVING12, cl_TEXT_ALSO_THIS_GOB_IS_STARVING13, cl_TEXT_ALSO_THIS_GOB_IS_STARVING14)
+      ' write about current GOB
+      txt_name = Report_GOB_Name_TXT(gob)
+      l_number_of_people = GObject_List_Person_Count(Cvt_GObject_List(gob), True)
+      ' put a capital letter at beginning of sentence
+      txt_temp = Fill_Template_Text_List(Get_Text(l_text_id), _
+                                    Array(txt_name.text, Possessive_Pronoun(gcs_ENGLISH, gci_GENDER_MALE, gci_CASE_ACCUSATIVE, l_number_of_people = 1), l_number_of_people), _
+                                    Array(txt_name.text_german, Possessive_Pronoun(gcs_GERMAN, gci_GENDER_MALE, gci_CASE_ACCUSATIVE, l_number_of_people = 1, gci_GENDER_FEMALE), l_number_of_people))
+      txt_temp.text = Capitalize(txt_temp.text)
+      txt_temp.text_german = Capitalize(txt_temp.text_german)
+      Add_Text_to_Report l_report, txt_temp
+    End Select
+  End If
+
+Effects_Of_Supply_Create_Report_Exit:
+  Exit Sub
+
+Effects_Of_Supply_Create_Report_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply_Create_Report", , , err.Number
+  Resume Effects_Of_Supply_Create_Report_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Effects_Of_Supply_Starving>
+'
+' in: <l_report>
+'     <gob>
+'     <rs>
+'     <gob_location>
+'     <n_still_needed>      the amount of supply still needed
+'     <n_needs>             the amount of supply that would have been needed
+'     <l_position>          \ used to create a report
+'     <reports()>           /
+'
+' purpose: called, if someone has not enough food and suffers
+'
+' history:  12.10.2001 Alexis - created
+'
+'*****************************************************************************
+Private Sub Effects_Of_Supply_Starving(l_report As Long, gob As Game_Object, rc As RecordClone, gob_location As Game_Object, n_still_needed As Single, n_needs As Single, l_position As Long, reports() As supply_reports)
+On Local Error GoTo Effects_Of_Supply_Starving_Err
+    
+  Dim l_terrain_type As Long
+  Dim d_health_loss As Double
+  
+  If n_still_needed <= 0 Then Exit Sub
+  
+  ' select how much health/freshness loss
+  Select Case gob_location.type
+    Case gci_AREA
+      l_terrain_type = QDLookup("fi_terrain_type", "tkey_area", "(fi_map=" & gob_location.id & ") AND (id_y_coord=" & gob_location.id3 & ") AND (id_x_coord=" & gob_location.id2 & ")")
+      If QDLookup("db_water_shortage_in_dry_zone", "tfix_terrain_type", "id_terrain_type=" & l_terrain_type, 0) Then
+        d_health_loss = cd_HEALTH_LOSS_STARVING_AND_NO_WATER
+      Else
+        d_health_loss = cd_HEALTH_LOSS_STARVING
+      End If
+    Case Else
+      d_health_loss = cd_HEALTH_LOSS_STARVING
+  End Select
+  ' do loss
+  d_health_loss = Save_Division(d_health_loss * n_still_needed, n_needs)
+  Dim d_new_freshness As Double
+  Dim d_new_health As Double
+  d_new_freshness = Value_In_Bounds(RecordClone_Read(rc, "dd_current_freshness") - d_health_loss * Random_Variation(cd_HEALTH_LOSS_STARVING_VARIATION, Rnd), 0)
+  d_new_health = Value_In_Bounds(RecordClone_Read(rc, "dd_current_health") - d_health_loss * Random_Variation(cd_HEALTH_LOSS_STARVING_VARIATION, Rnd), 0)
+  On Local Error GoTo Err_Updating_Health_Loss
+  If gob.type = gci_CHARACTER Then
+    Sim_DB.Execute "UPDATE tkey_character SET dd_current_freshness=" & Str(d_new_freshness) & " , dd_current_health=" & Str(d_new_health) & " WHERE id_character=" & gob.id, dbSeeChanges + dbFailOnError + dbSQLPassThrough
+  ElseIf gob.type = gci_SOLDIER_UNIT Then
+    Sim_DB.Execute "UPDATE tkey_soldier_unit SET dn_freshness=" & Str(d_new_freshness) & " , dn_unwounded=" & Str(d_new_health) & " WHERE id_soldier_unit=" & gob.id
+  Else
+    Warning "Unsupported GOB-Type " & gob.type, "msim_day_end: Effects_Of_Supply_Starving"
+  End If
+  GoTo Cont_With_Text
+Err_Updating_Health_Loss:
+  Debug.Print "Error while updating Health and Freshness by starving. "
+  Resume Cont_With_Text
+Cont_With_Text:
+  On Local Error GoTo Effects_Of_Supply_Starving_Err
+  ' add text to report
+  If (l_report = 0) Or (d_new_health <= 0) Then
+    Effects_Of_Supply_Create_Report l_report, gob, l_position, reports
+    ' death by starving
+    If d_new_health <= 0 Then Add_Text_to_Report l_report, Get_Text(cl_TEXT_DEATH_BY_STARVING)
+  End If
+
+Effects_Of_Supply_Starving_Exit:
+  Exit Sub
+
+Effects_Of_Supply_Starving_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply_Starving", , , err.Number
+  Resume Effects_Of_Supply_Starving_Exit
+End Sub
+'*****************************************************************************
+' name: <Effects_Of_Supply_Check_For_Food>
+'
+' in: <l_starving_text_report>
+'     <gob>
+'     <n_still_needed>
+'     <s_find_criteria>
+'     <rs_possession>
+'     <rs_possession2>
+'     <rs_possession3>
+'     <rs_possession4>
+'     <l_position>          \ used to create a report
+'     <reports()>           /
+'
+' purpose: checks all possessions for items given by "s_find_criteria" and calls
+'          starving sub, if there's not enough available
+'
+' history:  12.10.2001 Alexis - created
+'           13.10.2001 Channing - use of Name_of_Item_with_Article()
+'
+'*****************************************************************************
+Private Sub Effects_Of_Supply_Check_For_Food(l_starving_text_report As Long, gob As Game_Object, n_still_needed As Single, s_find_criteria As String, rs_possession As DAO.Recordset, rs_possession2 As DAO.Recordset, rs_possession3 As DAO.Recordset, rs_possession4 As DAO.Recordset, l_position As Long, reports() As supply_reports)
+On Local Error GoTo Effects_Of_Supply_Check_For_Food_Err
+  
+Dim rs_lookup As DAO.Recordset
+Dim i As Integer
+Dim n_curr_amount As Single
+Dim n_delta As Single
+Dim i_report_delta As Integer
+Dim txt_name As Text_List
+Dim txt_name_item As Text_List
+Dim l_number_of_people As Long
+  
+  If n_still_needed <= 0 Then Exit Sub
+  
+  On Local Error GoTo Check_Next_Food_Recordset
+  For i = 1 To 4
+    Select Case i
+      Case 1: Set rs_lookup = rs_possession
+      Case 2: Set rs_lookup = rs_possession2
+      Case 3: Set rs_lookup = rs_possession3
+      Case 4: Set rs_lookup = rs_possession4
+    End Select
+    ' take a look at the possessions
+    If IsNothing(rs_lookup) Then GoTo Check_Next_Food_Recordset
+    On Local Error GoTo Effects_Of_Supply_Check_For_Food_Err
+    If rs_lookup.EOF Then GoTo Check_Next_Food_Recordset
+    rs_lookup.FindFirst s_find_criteria
+    Do Until rs_lookup.NoMatch Or (n_still_needed <= 0)
+      n_curr_amount = (rs_lookup!dl_amount + rs_lookup!dn_fraction) * rs_lookup!dn_item_condition * rs_lookup!dn_food_supply_value
+      If rs_lookup!db_divisible Then
+          ' 29.03.2002 Alexis - inserted to debug: check if problems occur because the recordsets used are not updateable
+          ' Stop 18.04.2002 Alexis - no problems here
+        Change_Item_Amount rs_lookup, -n_still_needed
+      Else
+        ' item is not divisible: destroy whole and give a smaller part of food
+        n_delta = 1 - Frac(n_still_needed)
+        Change_Item_Amount rs_lookup, -Int(n_still_needed + 1)
+        ' give food
+          ' standard modifier
+          n_delta = n_delta * cd_MODIFIER_NON_DIVISIBLE_ITEMS_TO_FOOD
+          ' modify by food consumption factor of source item
+          n_delta = n_delta * rs_lookup!dn_item_condition * rs_lookup!dn_food_supply_value
+          ' modify by food consumption factor of target item
+          n_delta = n_delta / Food_Supply_Level()
+        Give_Item_To gob, gcl_ITEM_FOOD, CDbl(n_delta)
+        ' print to report
+        i_report_delta = Report_Round(n_delta, cn_REPORT_EXACTNESS)
+        Effects_Of_Supply_Create_Report l_starving_text_report, gob, l_position, reports
+        txt_name = Name_Of(gob)
+        txt_name_item = Name_of_Item_with_Article(rs_lookup!fi_item, gci_CASE_ACCUSATIVE, False, True)
+        l_number_of_people = GObject_List_Person_Count(Cvt_GObject_List(gob), True)
+        Add_Text_to_Report l_starving_text_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIVIDED_FOOD_TO_PIECES1, cl_TEXT_DIVIDED_FOOD_TO_PIECES2)), _
+                                          Array(txt_name.text, txt_name_item.text, Number_Description(i_report_delta, gcs_ENGLISH), i_report_delta), _
+                                          Array(txt_name.text_german, txt_name_item.text_german, Number_Description(i_report_delta, gcs_GERMAN), i_report_delta, l_number_of_people))
+      End If
+      n_still_needed = Maximum(0, n_still_needed - n_curr_amount)
+      On Local Error GoTo Check_Next_Food_Recordset
+      rs_lookup.FindNext s_find_criteria
+    Loop
+    rs_lookup.MoveFirst
+    Set rs_lookup = Nothing
+Check_Next_Food_Recordset:
+  Next
+  On Local Error GoTo Effects_Of_Supply_Check_For_Food_Err
+
+Effects_Of_Supply_Check_For_Food_Exit:
+  Set rs_lookup = Nothing
+  Exit Sub
+
+Effects_Of_Supply_Check_For_Food_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply_Check_For_Food", , , err.Number
+  Resume Effects_Of_Supply_Check_For_Food_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Effects_Of_Supply_Kernel>
+'
+' in: <gob_needing_supply> a character or soldier unit
+'     <rc_needing_supply>  the data of this character or soldier unit
+'     <l_race>             the race of the GOB
+'
+' purpose: simulates the supply of a single character or soldier unit
+'
+' history:  07.11.2000 Alexis - created
+'           10.11.2000 Alexis - continued
+'           19.11.2000 Alexis - debugged eating from group possessions
+'           30.11.2000 Alexis - implemented foraging if no other possibility
+'           18.12.2000 Alexis - corrected mathematical scalars
+'           23.01.2001 Alexis - corrected time used in buying
+'           27.01.2001 Alexis - changed starting sentence
+'           13.03.2001 Alexis - if character buys on market some days in advance are regarded for consumption
+'           14.03.2001 Channing - Random_Select() was missing for text-variations
+'           14.03.2001 Alexis - reduced amount of reports send to players
+'           01.04.2001 Alexis - debugged
+'           21.04.2001 Alexis - reduced total number of reports
+'           22.04.2001 Alexis - debugged work of yesterday
+'           08.05.2001 Alexis - additional leading sentence (title) for report
+'           15.05.2001 Alexis - beautified report, debugged
+'           19.05.2001 Alexis - beautified report, changed call for buy
+'           31.07.2001 Alexis - inserted item requery after forage
+'           01.08.2001 Channing - cl_TEXT_ALSO_THIS_GOB_IS_STARVING2 needs possessive pronoun
+'           08.08.2001 Alexis - more texts
+'           17.08.2001 Alexis - changed SQL-query to suit new boolean values 0/1 instead of 0/-1
+'           21.08.2001 Alexis - debugging and improvement
+'           30.08.2001 Alexis - handling of non-divisible items
+'           01.10.2001 Channing - max. prices for buying is now array of Double, using -1 as infinitely high price
+'           12.10.2001 Alexis - removed all Gosub-Resumes to own subs/functions
+'           19.08.2003 Channing - added possibility of having a meal at a tavern as last resort
+'
+'*****************************************************************************
+Private Sub Effects_Of_Supply_Kernel(gob_needing_supply As Game_Object, ByRef rc_needing_supply As RecordClone, l_race As Long, l_position As Long, reports() As supply_reports)
+On Local Error GoTo Effects_Of_Supply_Kernel_Err
+
+  Dim gob_location As Game_Object
+  Dim gob_payer As Game_Object
+  Dim rs_mutation As DAO.Recordset
+  Dim rs_possession As DAO.Recordset
+  Dim rs_possession2 As DAO.Recordset
+  Dim rs_possession3 As DAO.Recordset
+  Dim rs_possession4 As DAO.Recordset
+  Dim rs_lodging As DAO.Recordset
+  Dim s_find_criteria As String
+  Dim d_days As Double
+  Dim d_old_days As Double
+  Dim n_food_needed As Single
+  Dim n_food_still_needed As Single 'countdown from n_food_needed
+  Dim n_food_consumption_factor As Single
+  Dim l_starving_text_report As Long
+  Dim l_terrain_type As Long
+  Dim l_person_count As Long
+  Dim l_text_id As Long
+  
+  ' call auto-odd-job
+  If gob_needing_supply.type = gci_CHARACTER Then Effects_Of_Supply_Do_Auto_Odd_Job gob_needing_supply.id
+  
+  ' init vars
+  l_starving_text_report = 0
+  l_terrain_type = 0
+  Effects_Of_Supply_Read_Possession_Lists gob_needing_supply, l_person_count, rs_mutation, _
+                              rs_possession, rs_possession2, rs_possession3, rs_possession4
+
+  n_food_consumption_factor = Race_Food_Consumption_Factor(l_race)
+  gob_location = Location_Of(gob_needing_supply)
+  If gob_needing_supply.type = gci_SOLDIER_UNIT Then
+    gob_payer = gob_location
+  Else
+    gob_payer = gob_needing_supply
+  End If
+  
+  ' check for no food need
+  rs_mutation.FindFirst "db_need_no_food<>False"
+  If Not rs_mutation.NoMatch Then
+    ' in addition to no special supply needed
+    rs_mutation.FindFirst "fi_special_supply>0"
+    If rs_mutation.NoMatch Then Exit Sub          ' THUS: quit
+    ' otherwise just check special supplies
+    GoTo Check_Special_Supply
+  End If
+
+  ' check standard food
+    ' somehow try to get this amount from any of the below possibilities
+    n_food_still_needed = n_food_consumption_factor * cl_DEFAULT_UPDATE_FREQUENCY * l_person_count
+    n_food_needed = n_food_still_needed
+    
+    '-- pay for lodging --
+    If (n_food_still_needed > 0) And (gob_location.type = gci_BUILDING) And (gob_needing_supply.type = gci_CHARACTER) Then
+      Set rs_lodging = Sim_DB.OpenRecordset("SELECT tkey_building.dn_entry_fee " & _
+                                            "FROM tfix_building_type INNER JOIN tkey_building ON tfix_building_type.id_building_type = tkey_building.fi_building_type " & _
+                                            "WHERE (tkey_building.id_building=" & gob_location.id & ") AND (tfix_building_type.db_lodging<>False OR tfix_building_type.db_serve_food<>False);", dbOpenSnapshot)
+      If Not rs_lodging.EOF Then
+        ' try to pay
+        If n_food_still_needed * Nz(rs_lodging!dn_entry_fee, 0) > 0 Then
+          If Get_Money_From(gob_payer, n_food_still_needed * Nz(rs_lodging!dn_entry_fee, 0), txt_dummy) Then n_food_still_needed = 0
+        Else
+          n_food_still_needed = 0
+        End If
+      End If
+      rs_lodging.Close
+    End If
+    
+    '-- look in backpack for food --
+    Effects_Of_Supply_Check_For_Food l_starving_text_report, gob_needing_supply, n_food_still_needed, "db_edible", rs_possession, rs_possession2, rs_possession3, rs_possession4, l_position, reports
+    
+    '-- characters can just tough out a small amount of food missing (this makes for a few less reports) --
+    If gob_needing_supply.type = gci_CHARACTER And n_food_still_needed <= n_food_consumption_factor * l_person_count * cn_CHARACTER_NEED_PERCENTAGE_SKIP * Random_Variation(cn_CHARACTER_NEED_PERCENTAGE_SKIP_RND_VAR, Rnd) Then
+      n_food_still_needed = 0
+    End If
+    
+    gob_location = Location_Of_Until(gob_location, gci_HABITATION, gci_AREA, gci_DUNGEON)
+    ' inside a habitation
+    If (n_food_still_needed > 0) Then
+      Effects_Of_Supply_Create_Report l_starving_text_report, gob_needing_supply, l_position, reports
+      If (gob_location.type = gci_HABITATION) And (gob_needing_supply.type = gci_CHARACTER) Then
+        '-- first go and buy what is missing on market --
+        If Effects_Of_Supply_Buy_Food_In_Habitation(l_starving_text_report, gob_needing_supply, rc_needing_supply, n_food_still_needed + l_person_count * n_food_consumption_factor * cd_ADDITIONAL_FOOD_BOUGHT * Random_Variation(cd_VARIATION_OF_ADDITIONAL_FOOD_BOUGHT, Rnd), reports) Then
+          ' repeat checking for some food
+          rs_possession.Requery
+          If Not IsNothing(rs_possession2) Then rs_possession2.Requery
+          Effects_Of_Supply_Check_For_Food l_starving_text_report, gob_needing_supply, n_food_still_needed, "db_edible", rs_possession, rs_possession2, rs_possession3, rs_possession4, l_position, reports
+        Else
+          '-- have a meal at a tavern as last resort --
+          If Effects_Of_Supply_Have_Meal_At_Tavern(l_starving_text_report, gob_needing_supply, gob_payer, gob_location.id, l_person_count, n_food_still_needed) Then
+            ' repeat checking for some food
+            rs_possession.Requery
+            If Not IsNothing(rs_possession2) Then rs_possession2.Requery
+          End If
+        End If
+      End If
+    End If
+    ' on the countryside
+    If (n_food_still_needed > 0) And (gob_location.type = gci_AREA) Then
+      d_days = RecordClone_Read(rc_needing_supply, "dn_time_left")
+      '-- first go and have a meal at a tavern or inn --
+      If Effects_Of_Supply_Have_Meal_At_Tavern_Rural(l_starving_text_report, gob_needing_supply, gob_payer, gob_location, l_person_count, n_food_still_needed, d_days) Then
+        ' repeat checking for some food
+        If Not IsNothing(rs_possession) Then rs_possession.Requery
+        If Not IsNothing(rs_possession2) Then rs_possession2.Requery
+      End If
+      If n_food_still_needed > 0 Then
+        '-- then try to buy from the estates --
+        Effects_Of_Supply_Create_Report l_starving_text_report, gob_needing_supply, l_position, reports
+        If Buy_Food_In_Estate(l_starving_text_report, gob_needing_supply, (n_food_still_needed + l_person_count * n_food_consumption_factor * cd_ADDITIONAL_FOOD_BOUGHT * Random_Variation(cd_VARIATION_OF_ADDITIONAL_FOOD_BOUGHT, Rnd) / Food_Supply_Level())) Then
+          ' repeat checking for some food
+          If Not IsNothing(rs_possession) Then rs_possession.Requery
+          If Not IsNothing(rs_possession2) Then rs_possession2.Requery
+          Effects_Of_Supply_Check_For_Food l_starving_text_report, gob_needing_supply, n_food_still_needed, "db_edible", rs_possession, rs_possession2, rs_possession3, rs_possession4, l_position, reports
+        End If
+        '-- go and forage as last resort --
+        If (n_food_still_needed > 0) And (gob_needing_supply.type = gci_CHARACTER) Then
+          ' do even more then working hours to get some food
+          d_days = d_days + (gcn_MAXIMUM_WORKING_HOURS - gcn_WORKING_HOURS) / gcn_HOURS_PER_DAY
+          d_old_days = RecordClone_Read(rc_needing_supply, "dn_time_left") + (gcn_MAXIMUM_WORKING_HOURS - gcn_WORKING_HOURS) / gcn_HOURS_PER_DAY
+          Forage l_starving_text_report, gob_needing_supply, d_days, RecordClone_Read(rc_needing_supply, "dd_current_health") < cd_EFFECTS_OF_SUPPLY_HEALTH_LEVEL_MAKING_FORAGING_URGENT * Random_Variation(cd_VARIATION_OF_EFFECTS_OF_SUPPLY_HEALTH_LEVEL_VALUES, Rnd), RecordClone_Read(rc_needing_supply, "dd_current_health") < cd_EFFECTS_OF_SUPPLY_HEALTH_LEVEL_ALSO_FORAGE_ON_FIELDS * Random_Variation(cd_VARIATION_OF_EFFECTS_OF_SUPPLY_HEALTH_LEVEL_VALUES, Rnd), True, cd_MINIMUM_AMOUNT_OF_FOOD_FORAGED_SUFFICENT_TO_CREATE_REPORT
+          Reduce_GOBs_Time_Left gob_needing_supply, d_old_days - d_days
+          ' repeat checking for some food
+          rs_possession.Requery
+          If Not IsNothing(rs_possession2) Then rs_possession2.Requery
+          Effects_Of_Supply_Check_For_Food l_starving_text_report, gob_needing_supply, n_food_still_needed, "db_edible", rs_possession, rs_possession2, rs_possession3, rs_possession4, l_position, reports
+        End If
+      End If
+    End If
+    ' now, there are no more possibilities left
+    Effects_Of_Supply_Starving l_starving_text_report, gob_needing_supply, rc_needing_supply, gob_location, n_food_still_needed, n_food_needed, l_position, reports
+    
+  ' check for special supply needed
+Check_Special_Supply:
+  n_food_still_needed = 0
+  rs_mutation.FindFirst "fi_special_supply>0"
+  Do Until rs_mutation.NoMatch
+    n_food_still_needed = rs_mutation!dy_counter * n_food_consumption_factor * cl_DEFAULT_UPDATE_FREQUENCY
+    n_food_needed = n_food_still_needed
+    Effects_Of_Supply_Check_For_Food l_starving_text_report, gob_needing_supply, n_food_still_needed, "(id_item=" & rs_mutation!fi_special_supply & ")", rs_possession, rs_possession2, rs_possession3, rs_possession4, l_position, reports
+    rs_mutation.FindNext "fi_special_supply>0"
+  Loop
+  Effects_Of_Supply_Starving l_starving_text_report, gob_needing_supply, rc_needing_supply, gob_location, n_food_still_needed, n_food_needed, l_position, reports
+  rs_mutation.Close
+  
+Effects_Of_Supply_Kernel_Exit:
+  Set rs_mutation = Nothing
+  Set rs_possession = Nothing
+  Set rs_possession2 = Nothing
+  Set rs_possession3 = Nothing
+  Set rs_possession4 = Nothing
+  Set rs_lodging = Nothing
+  Exit Sub
+  
+Effects_Of_Supply_Kernel_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply_Kernel", , , err.Number
+  Resume Effects_Of_Supply_Kernel_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Effects_Of_Supply_Have_Meal_At_Tavern>
+'
+' in: <l_report>          report to store result
+'     <gob_eating>        game object in need of food
+'     <gob_payer>         game object paying (i.e. in case of soldier unit: its group)
+'     <l_habitation>      the habitation where the eating game object is
+'     <l_persons>         number of persons in game object
+'     <n_food_needed>     total amount of food needed
+'
+' out: a Boolean value, TRUE if the game object's need was satisfied
+'
+' purpose: last resort to get food supply in habitation if there no food on market
+'
+' history:  19.08.2003 Channing - created
+'
+'*****************************************************************************
+Private Function Effects_Of_Supply_Have_Meal_At_Tavern(l_report As Long, gob_eating As Game_Object, gob_payer As Game_Object, l_habitation As Long, l_persons As Long, ByRef n_food_needed As Single) As Boolean
+On Local Error GoTo Effects_Of_Supply_Have_Meal_At_Tavern_Err
+
+Dim rs_tavern As DAO.Recordset
+Dim txt_gob_eating As Text_List
+Dim txt_tavern As Text_List
+Dim d_price As Double
+Dim d_profit As Double
+Dim d_money_available As Double
+Dim l_inhabitants As Long
+Dim n_food_supply_level As Single
+Dim b_can_have_meal As Boolean
+Dim b_has_min_inhabitants As Boolean
+
+  'either a habitation with at least ~500 inhabitants or with a tavern
+  If Not Under_Siege(Cvt_Gobject(gci_HABITATION, l_habitation)) Then
+    l_inhabitants = Habitation_Inhabitant_Totals(l_habitation)
+    b_has_min_inhabitants = (l_inhabitants > cd_HAVE_MEAL_AT_TAVERN_MIN_INHABITANTS * Random_Variation(cd_HAVE_MEAL_AT_TAVERN_MIN_INHABITANTS_RND_VAR, Rnd))
+    Set rs_tavern = Sim_DB.OpenRecordset("SELECT tkey_building.*, tfix_building_type.dl_maximum_visitors " & _
+      "FROM tfix_building_type INNER JOIN tkey_building ON tfix_building_type.id_building_type " & _
+      "= tkey_building.fi_building_type WHERE (((tkey_building.fi_habitation) = " & l_habitation & ") AND ((tkey_building.db_working) <> False) " & _
+      "AND ((tfix_building_type.db_serve_food) <> False) AND ((tfix_building_type.db_public) " & _
+      "<> False)) ORDER BY tkey_building.dn_reputation DESC;", dbOpenSnapshot)
+    If rs_tavern.EOF Then
+      If b_has_min_inhabitants Then
+        b_can_have_meal = True
+      Else
+        b_can_have_meal = False
+      End If
+      Set rs_tavern = Nothing 'to mark that no specific tavern was found
+    Else
+      b_can_have_meal = True
+    End If
+    If b_can_have_meal Then
+      n_food_supply_level = QDLookup("dn_food", "tkey_market", "fi_habitation=" & l_habitation, cd_HAVE_MEAL_AT_TAVERN_SUPPLY_LEVEL_HAB_WITHOUT_MARKET)
+      If n_food_supply_level > cd_HAVE_MEAL_AT_TAVERN_MIN_FOOD_SUPPLY * Random_Variation(cd_HAVE_MEAL_AT_TAVERN_MIN_FOOD_SUPPLY_RND_VAR, Rnd) Then
+        d_money_available = Money_Owned_By(gob_payer)
+        d_price = Report_Round(cd_HAVE_MEAL_AT_TAVERN_PRICE_FACTOR * n_food_needed * Food_Standard_Price() / n_food_supply_level, cd_HAVE_MEAL_AT_TAVERN_PRICE_EXACTNESS) 'use a rounded price
+        If IsNothing(rs_tavern) Then  'no specific tavern present
+          b_can_have_meal = (l_persons <= cd_HAVE_MEAL_AT_TAVERN_MAX_VISITORS_STD * Random_Variation(cd_HAVE_MEAL_AT_TAVERN_MAX_VISITORS_STD_RND_VAR, Rnd)) 'non-specific tavern limited to this maximum
+        Else
+          'try to select a tavern
+          Random_Recordmove rs_tavern, Bell_Rnd(cd_HAVE_MEAL_AT_TAVERN_TAVERN_SELECT_PEAK, Rnd)
+          Do
+            If l_persons <= rs_tavern!dl_maximum_visitors * Random_Variation(cd_HAVE_MEAL_AT_TAVERN_MAX_VISITORS_RND_VAR, Rnd) And d_money_available >= l_persons * Nz(rs_tavern!dn_entry_fee, 0) + d_price Then
+              d_price = d_price + l_persons * Nz(rs_tavern!dn_entry_fee, 0)
+              Exit Do
+            End If
+            rs_tavern.MoveNext
+          Loop Until rs_tavern.EOF
+          If rs_tavern.EOF Then
+            If Not b_has_min_inhabitants Then 'no specific tavern available in small town
+              b_can_have_meal = False
+            ElseIf l_persons > cd_HAVE_MEAL_AT_TAVERN_MAX_VISITORS_STD * Random_Variation(cd_HAVE_MEAL_AT_TAVERN_MAX_VISITORS_STD_RND_VAR, Rnd) Then 'non-specific tavern limited to this maximum
+              b_can_have_meal = False
+            End If
+            Set rs_tavern = Nothing 'to mark that no specific tavern was found
+          End If
+        End If
+        If b_can_have_meal And d_money_available >= d_price Then
+          If Get_Money_From(gob_payer, d_price, txt_dummy) Then
+            If IsNothing(rs_tavern) Then
+              CurrentDb.Execute "UPDATE tkey_market SET dd_trade_account=" & Str(d_price + QDLookup("dd_trade_account", "tkey_market", "fi_habitation=" & l_habitation, 0)) & " WHERE fi_habitation=" & l_habitation 'give money to trade account
+              Add_Text_to_Report l_report, Fill_Template_TXT_3(Get_Text(cl_TEXT_EFFECTS_OF_SUPPLY_HAVE_MEAL_AT_TAVERN_UNNAMED), Name_Of(gob_eating), Number_Description_Text_List(d_price, gci_GENDER_MALE, gci_CASE_ACCUSATIVE, Money_Name(gcs_ENGLISH, d_price <> 1)), Cvt_Number_to_Text_List(IIf(l_persons = 1, 1, 2)))
+            Else
+              d_profit = Nz(rs_tavern!dn_entry_fee, 0) + (d_price - Nz(rs_tavern!dn_entry_fee, 0)) * (cd_HAVE_MEAL_AT_TAVERN_PRICE_FACTOR - 1) / cd_HAVE_MEAL_AT_TAVERN_PRICE_FACTOR
+              Give_Money_To Cvt_Gobject(gci_BUILDING, rs_tavern!id_building), d_profit
+              CurrentDb.Execute "UPDATE tkey_market SET dd_trade_account=" & Str((d_price - d_profit) + QDLookup("dd_trade_account", "tkey_market", "fi_habitation=" & l_habitation, 0)) & " WHERE fi_habitation=" & l_habitation 'give money to trade account
+              Add_Text_to_Report l_report, Fill_Template_TXT_4(Get_Text(cl_TEXT_EFFECTS_OF_SUPPLY_HAVE_MEAL_AT_TAVERN_NAMED), Name_Of(gob_eating), Number_Description_Text_List(d_price, gci_GENDER_MALE, gci_CASE_ACCUSATIVE, Money_Name(gcs_ENGLISH, d_price <> 1)), Name_Of(Cvt_Gobject(gci_BUILDING, rs_tavern!id_building)), Cvt_Number_to_Text_List(IIf(l_persons = 1, 1, 2)))
+            End If
+            CurrentDb.Execute "UPDATE tkey_market SET dn_food=" & Str((l_inhabitants * n_food_supply_level - n_food_needed) / l_inhabitants) & " WHERE fi_habitation=" & l_habitation  'rough recalibration of supply level to avoid misuse by multiple applications
+            n_food_needed = 0 'no more food need for today
+            Effects_Of_Supply_Have_Meal_At_Tavern = True
+          End If
+        End If
+      End If
+    End If
+    Set rs_tavern = Nothing
+  End If
+  
+Effects_Of_Supply_Have_Meal_At_Tavern_Exit:
+  Exit Function
+
+Effects_Of_Supply_Have_Meal_At_Tavern_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply_Have_Meal_At_Tavern", , , err.Number
+  Resume Effects_Of_Supply_Have_Meal_At_Tavern_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Effects_Of_Supply_Have_Meal_At_Tavern_Rural>
+'
+' in: <l_report>          report to store result
+'     <gob_eating>        game object in need of food
+'     <gob_payer>         game object paying (i.e. in case of soldier unit: its group)
+'     <gob_area>          the area that the eating game object is currently in
+'     <l_persons>         number of persons in game object
+'     <n_food_needed>     total amount of food needed
+'
+' out: a Boolean value, TRUE if the game object's need was satisfied
+'
+' purpose: same as Effects_Of_Supply_Have_Meal_At_Tavern() except that it is used
+'          when character or group is in the countryside (i.e. an area)
+'
+' history:  28.08.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Effects_Of_Supply_Have_Meal_At_Tavern_Rural(l_report As Long, gob_eating As Game_Object, gob_payer As Game_Object, gob_area As Game_Object, l_persons As Long, ByRef n_food_needed As Single, ByRef d_days As Double) As Boolean
+On Local Error GoTo Effects_Of_Supply_Have_Meal_At_Tavern_Rural_Err
+
+Dim rs_tavern As DAO.Recordset
+Dim gob_tavern As Game_Object
+Dim txt_gob_eating As Text_List
+Dim txt_tavern As Text_List
+Dim pos_food_stored As Possession
+Dim d_price As Double
+Dim d_money_available As Double
+
+  Set rs_tavern = Sim_DB.OpenRecordset("SELECT tkey_building.*, tfix_building_type.dl_maximum_visitors " & _
+    "FROM tfix_building_type INNER JOIN tkey_building ON tfix_building_type.id_building_type " & _
+    "= tkey_building.fi_building_type WHERE (((tkey_building.fi_map) = " & gob_area.id & ") AND ((tkey_building.fi_x_coord) = " & gob_area.id2 & ") AND ((tkey_building.fi_y_coord) = " & gob_area.id3 & ") AND ((tkey_building.db_working) <> False) " & _
+    "AND ((tfix_building_type.db_serve_food) <> False) AND ((tfix_building_type.db_public) " & _
+    "<> False)) ORDER BY tkey_building.dn_reputation DESC;", dbOpenSnapshot)
+  If Not rs_tavern.EOF Then
+    d_money_available = Money_Owned_By(gob_payer)
+    d_price = Report_Round(cd_HAVE_MEAL_AT_TAVERN_PRICE_FACTOR * n_food_needed * Food_Standard_Price(), cd_HAVE_MEAL_AT_TAVERN_PRICE_EXACTNESS)  'use a rounded price
+    'try to select a tavern
+    Random_Recordmove rs_tavern, Bell_Rnd(cd_HAVE_MEAL_AT_TAVERN_TAVERN_SELECT_PEAK, Rnd)
+    Do
+      gob_tavern = Cvt_Gobject(gci_BUILDING, rs_tavern!id_building)
+      If Find_Main(0, gob_eating, gob_tavern, d_days) Then 'don't add result of searching to report
+        pos_food_stored = Possession_In_POL(gcl_ITEM_FOOD, Get_Possession_List(gob_tavern, True))
+        If pos_food_stored.amount > 0 And pos_food_stored.condition > 0 _
+            And l_persons <= rs_tavern!dl_maximum_visitors * Random_Variation(cd_HAVE_MEAL_AT_TAVERN_MAX_VISITORS_RND_VAR, Rnd) _
+            And d_money_available >= l_persons * Nz(rs_tavern!dn_entry_fee, 0) + d_price Then
+          d_price = d_price + l_persons * Nz(rs_tavern!dn_entry_fee, 0)
+          Exit Do
+        End If
+      End If
+      rs_tavern.MoveNext
+    Loop Until rs_tavern.EOF
+    If Not rs_tavern.EOF Then
+      If Get_Money_From(gob_payer, d_price, txt_dummy) Then
+        Give_Money_To gob_tavern, d_price
+        Get_Item_From gob_tavern, pos_food_stored.item, Minimum(n_food_needed, pos_food_stored.amount * pos_food_stored.condition)
+        n_food_needed = n_food_needed - Minimum(n_food_needed, pos_food_stored.amount * pos_food_stored.condition) 'no more food need for today
+        Add_Text_to_Report l_report, Fill_Template_TXT_4(Get_Text(cl_TEXT_EFFECTS_OF_SUPPLY_HAVE_MEAL_AT_TAVERN_NAMED), Name_Of(gob_eating), Number_Description_Text_List(d_price, gci_GENDER_MALE, gci_CASE_ACCUSATIVE, Money_Name(gcs_ENGLISH, d_price <> 1)), Name_Of(Cvt_Gobject(gci_BUILDING, rs_tavern!id_building)), Cvt_Number_to_Text_List(IIf(l_persons = 1, 1, 2)))
+        Effects_Of_Supply_Have_Meal_At_Tavern_Rural = True
+      End If
+    End If
+  End If
+  
+Effects_Of_Supply_Have_Meal_At_Tavern_Rural_Exit:
+  Set rs_tavern = Nothing
+  Exit Function
+
+Effects_Of_Supply_Have_Meal_At_Tavern_Rural_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply_Have_Meal_At_Tavern_Rural", , , err.Number
+  Resume Effects_Of_Supply_Have_Meal_At_Tavern_Rural_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Effects_Of_Population_Supply_Kernel>
+'
+' in: <gob_location>
+'     <rs_gob_location>
+'     <l_position>
+'     <reports()>
+'
+' out: --
+'
+' purpose: determine the effects of supply on habitation and estates
+'
+' history:  15.05.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Effects_Of_Population_Supply_Kernel(gob_location As Game_Object, ByRef rc_gob_location As RecordClone, l_position As Long, reports() As supply_reports)
+On Local Error GoTo Effects_Of_Population_Supply_Kernel_Err
+
+Dim txt_report As Text_List
+Dim d_arms_supply As Double
+Dim d_food_supply As Double
+Dim d_luxury_supply As Double
+Dim d_manufactured_supply As Double
+Dim d_raw_materials_supply As Double
+Dim l_report_id As Long
+Dim b_report As Boolean
+Dim i_indicator As Integer '1=habitation, 2=estate
+
+Dim rs_market As DAO.Recordset
+
+  If Rnd < 1 / cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY Then 'do only every 5 days on average
+    Select Case gob_location.type
+    Case gci_ESTATE
+      d_arms_supply = RecordClone_Read(rc_gob_location, "dn_arms")
+      d_food_supply = RecordClone_Read(rc_gob_location, "dn_food")
+      d_luxury_supply = RecordClone_Read(rc_gob_location, "dn_luxury_goods")
+      d_manufactured_supply = RecordClone_Read(rc_gob_location, "dn_manufactured_goods")
+      d_raw_materials_supply = RecordClone_Read(rc_gob_location, "dn_raw_materials")
+    Case gci_HABITATION
+      Set rs_market = Sim_DB.OpenRecordset("SELECT * FROM tkey_market WHERE fi_habitation=" & gob_location.id, dbOpenDynaset)
+      If Not rs_market.EOF Then
+        d_arms_supply = rs_market!dn_arms
+        d_food_supply = rs_market!dn_food
+        d_luxury_supply = rs_market!dn_luxury_goods
+        d_manufactured_supply = rs_market!dn_manufactured_goods
+        d_raw_materials_supply = rs_market!dn_raw_materials
+      Else 'market missing therefore use some estimated values for habitations without trade
+        d_arms_supply = cn_HABITATION_WITHOUT_MARKET_DEFAULT_SUPPLY_LEVEL + Random_Roll * (1 - cn_HABITATION_WITHOUT_MARKET_DEFAULT_SUPPLY_LEVEL)
+        d_food_supply = cn_HABITATION_WITHOUT_MARKET_DEFAULT_SUPPLY_LEVEL + Random_Roll * (1 - cn_HABITATION_WITHOUT_MARKET_DEFAULT_SUPPLY_LEVEL)
+        d_luxury_supply = 0
+        d_manufactured_supply = cn_HABITATION_WITHOUT_MARKET_DEFAULT_SUPPLY_LEVEL
+        d_raw_materials_supply = cn_HABITATION_WITHOUT_MARKET_DEFAULT_SUPPLY_LEVEL + Random_Roll * (1 - cn_HABITATION_WITHOUT_MARKET_DEFAULT_SUPPLY_LEVEL)
+      End If
+      rs_market.Close
+      '-- do effects of each category --
+      b_report = False
+      i_indicator = IIf(gob_location.type = gci_HABITATION, 1, 2)
+      'food
+      If d_food_supply < gcd_FULL_SUPPLY_LEVEL Then
+        Effects_Of_Population_Supply_Low_Food gob_location, rc_gob_location, d_food_supply
+        b_report = True
+        If l_position > 0 Then txt_report = Concat_Texts(txt_report, Get_Text(Random_Select(Rnd, cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_FOOD1, cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_FOOD2)))
+      End If
+      'arms
+      If d_arms_supply < gcd_FULL_SUPPLY_LEVEL Then
+        Effects_Of_Population_Supply_Low_Arms gob_location, rc_gob_location, d_arms_supply
+        b_report = True
+        If l_position > 0 Then txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_ARMS), i_indicator, i_indicator))
+      End If
+      'manufactured
+      If d_manufactured_supply < gcd_FULL_SUPPLY_LEVEL Then
+        Effects_Of_Population_Supply_Low_Manufactured_or_Raw_Materials gob_location, rc_gob_location, d_manufactured_supply
+        b_report = True
+        If l_position > 0 Then txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_MANUFACTURED), i_indicator, i_indicator))
+      End If
+      'raw materials
+      If d_raw_materials_supply < gcd_FULL_SUPPLY_LEVEL Then
+        Effects_Of_Population_Supply_Low_Manufactured_or_Raw_Materials gob_location, rc_gob_location, d_raw_materials_supply
+        b_report = True
+        If l_position > 0 Then txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_RAW_MATERIALS), i_indicator, i_indicator))
+      End If
+      'luxury
+      If d_luxury_supply < gcd_FULL_SUPPLY_LEVEL Then
+        Effects_Of_Population_Supply_Low_Luxury gob_location, rc_gob_location, d_luxury_supply
+        b_report = True
+        If l_position > 0 Then txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_LACK_LUXURY), i_indicator, i_indicator))
+      End If
+      If b_report And l_position > 0 Then
+        'report (mention each each category affected)
+        txt_report = Concat_Texts(Fill_Template_TXT_1(Get_Text(cl_TEXT_EFFECTS_OF_POPULATION_SUPPLY_INTRO), Name_Of(gob_location)), txt_report) 'introductory sentence for habitation or estate
+        l_report_id = 0 'cause generation of new report if necessary
+        Effects_Of_Supply_Create_Report l_report_id, gob_location, l_position, reports
+        Add_Text_to_Report l_report_id, txt_report
+      End If
+      
+    End Select
+  
+  End If
+  
+Effects_Of_Population_Supply_Kernel_Exit:
+  Exit Sub
+
+Effects_Of_Population_Supply_Kernel_Err:
+Stop
+Resume
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Population_Supply_Kernel", , , err.Number
+  Resume Effects_Of_Population_Supply_Kernel_Exit
+
+End Sub
+
+Private Sub Effects_Of_Population_Supply_Low_Arms(gob_location As Game_Object, ByRef rc_gob_location As RecordClone, d_supply_level As Double)
+
+Dim rs_pop_group As DAO.Recordset
+Dim l_amount As Long
+Dim i_population_gob_type As Integer
+
+  Select Case gob_location.type
+  Case gci_HABITATION
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT tkey_urban_pop_group.*, id_urban_pop_group AS id FROM tkey_urban_pop_group WHERE fi_habitation=" & gob_location.id, dbOpenDynaset)
+    i_population_gob_type = gci_URBAN_POP_GROUP
+  Case gci_ESTATE
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT tkey_rural_pop_group.*, fi_estate AS id FROM tkey_rural_pop_group WHERE fi_estate=" & gob_location.id, dbOpenDynaset)
+    i_population_gob_type = gci_RURAL_POP_GROUP
+  End Select
+  Do While Not rs_pop_group.EOF
+    'lose morale
+    Effects_Of_Population_Supply_Lower_Morale Cvt_Gobject(i_population_gob_type, rs_pop_group!id), rs_pop_group!dn_morale, d_supply_level, cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_MORALE_LOSS_FEAR, cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY
+    If gob_location.type = gci_HABITATION Then
+      'lose fighter population
+      l_amount = Nz(DSum("dl_number_of_individuals", "trel_urban_pop_subgroup", "fi_urban_pop_group=" & rs_pop_group!id & " AND fi_profession_category=" & gci_PROFESSION_CATEGORY_FIGHTER), 0)
+      If l_amount > 0 Then
+        l_amount = Random_Round(Effects_Of_Population_Supply_Degraded_Value_Old(CDbl(l_amount), 0, d_supply_level, cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_FIGHTER_EMIGRATION, cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY), Rnd)
+        Effects_Of_Population_Supply_Emigration_From_Habitation gob_location.id, rs_pop_group!id, rs_pop_group!fi_people, gci_PROFESSION_CATEGORY_FIGHTER, l_amount
+      End If
+      'lose militia value
+      Effects_Of_Population_Supply_Degraded_Value gob_location, "dn_militia", RecordClone_Read(rc_gob_location, "dn_militia"), 0, d_supply_level, cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_MILITIA_DETERIORATION, cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY
+    End If
+    rs_pop_group.MoveNext
+  Loop
+  
+End Sub
+
+Private Sub Effects_Of_Population_Supply_Low_Food(gob_location As Game_Object, ByRef rc_gob_location As RecordClone, d_supply_level As Double)
+
+Dim rs_pop_group As DAO.Recordset
+Dim l_old_amount As Long
+Dim l_new_amount As Long
+Dim gob_pop_group As Game_Object
+
+  Select Case gob_location.type
+  Case gci_HABITATION
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT tkey_urban_pop_group.*, id_urban_pop_group AS id FROM tkey_urban_pop_group WHERE fi_habitation=" & gob_location.id, dbOpenDynaset)
+    gob_pop_group.type = gci_URBAN_POP_GROUP
+  Case gci_ESTATE
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT tkey_rural_pop_group.*, fi_estate AS id FROM tkey_rural_pop_group WHERE fi_estate=" & gob_location.id, dbOpenDynaset)
+    gob_pop_group.type = gci_RURAL_POP_GROUP
+  End Select
+  Do While Not rs_pop_group.EOF
+    gob_pop_group.id = rs_pop_group!id
+    'lose morale
+    Effects_Of_Population_Supply_Lower_Morale gob_pop_group, rs_pop_group!dn_morale, d_supply_level, cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_MORALE_LOSS_STARVATION, cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY
+    'lose population
+    If gob_location.type = gci_HABITATION Then
+      l_old_amount = Nz(DSum("dl_number_of_individuals", "trel_urban_pop_subgroup", "fi_urban_pop_group=" & rs_pop_group!id), 0)
+    Else 'estate
+      l_old_amount = Nz(DSum("dl_number_of_individuals", "trel_rural_pop_subgroup", "fi_estate=" & rs_pop_group!id), 0)
+    End If
+    If l_old_amount > 0 Then
+      l_new_amount = Random_Round(Effects_Of_Population_Supply_Degraded_Value_Old(CDbl(l_old_amount), 0, d_supply_level, cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_POPULATION_STARVATION, cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY), Rnd)
+      If gob_location.type = gci_HABITATION Then
+        Effects_Of_Population_Supply_Emigration_From_Habitation gob_location.id, rs_pop_group!id, rs_pop_group!fi_people, 0, l_new_amount, cd_EFFECTS_OF_SUPPLY_POPULATION_STARVE_PORTION, cd_EFFECTS_OF_SUPPLY_POPULATION_STARVE_PORTION
+      Else 'estate
+        Effects_Of_Population_Supply_Emigration_From_Estate gob_location.id, rs_pop_group!fi_people, 0, l_new_amount, cd_EFFECTS_OF_SUPPLY_POPULATION_STARVE_PORTION, cd_EFFECTS_OF_SUPPLY_POPULATION_STARVE_PORTION
+      End If
+    End If
+    rs_pop_group.MoveNext
+  Loop
+  
+End Sub
+
+Private Sub Effects_Of_Population_Supply_Low_Luxury(gob_location As Game_Object, ByRef rc_gob_location As RecordClone, d_supply_level As Double)
+
+Dim rs_pop_group As DAO.Recordset
+Dim l_amount As Long
+
+  Select Case gob_location.type
+  Case gci_HABITATION
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT tkey_urban_pop_group.*, id_urban_pop_group AS id FROM tkey_urban_pop_group WHERE fi_habitation=" & gob_location.id, dbOpenDynaset)
+  Case gci_ESTATE
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT tkey_rural_pop_group.*, fi_estate AS id FROM tkey_rural_pop_group WHERE fi_estate=" & gob_location.id, dbOpenDynaset)
+  End Select
+  Do While Not rs_pop_group.EOF
+    'lose morale
+    If gob_location.type = gci_HABITATION Then
+      'lose merchant & noble population
+      l_amount = Nz(DSum("dl_number_of_individuals", "trel_urban_pop_subgroup", "fi_urban_pop_group=" & rs_pop_group!id & " AND fi_profession_category=" & gci_PROFESSION_CATEGORY_NOBLE), 0)
+      If l_amount > 0 Then
+        l_amount = Random_Round(Effects_Of_Population_Supply_Degraded_Value_Old(CDbl(l_amount), 0, d_supply_level, cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_NOBLE_EMIGRATION, cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY), Rnd)
+        Effects_Of_Population_Supply_Emigration_From_Habitation gob_location.id, rs_pop_group!id, rs_pop_group!fi_people, gci_PROFESSION_CATEGORY_NOBLE, l_amount
+      End If
+    Else 'estate
+      l_amount = Nz(DSum("dl_number_of_individuals", "trel_urban_pop_subgroup", "fi_urban_pop_group=" & rs_pop_group!id & " AND fi_profession_category=" & gci_PROFESSION_CATEGORY_MERCHANT_SEAFARER), 0)
+      If l_amount > 0 Then
+        l_amount = Random_Round(Effects_Of_Population_Supply_Degraded_Value_Old(CDbl(l_amount), 0, d_supply_level, cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_MERCHANT_EMIGRATION, cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY), Rnd)
+        Effects_Of_Population_Supply_Emigration_From_Habitation gob_location.id, rs_pop_group!id, rs_pop_group!fi_people, gci_PROFESSION_CATEGORY_MERCHANT_SEAFARER, l_amount
+      End If
+    End If
+    rs_pop_group.MoveNext
+  Loop
+  
+End Sub
+
+Private Sub Effects_Of_Population_Supply_Low_Manufactured_or_Raw_Materials(gob As Game_Object, ByRef rc_gob_location As RecordClone, d_supply_level As Double)
+
+  Effects_Of_Population_Supply_Degraded_Value gob, "dd_infrastructure", RecordClone_Read(rc_gob_location, "dd_infrastructure"), gcn_BASIC_INFRASTRUCTURE_FACTOR, d_supply_level, cn_EFFECTS_OF_SUPPLY_POPULATION_PERIOD_INFRASTRUCTURE_DETERIORATION, cl_EFFECTS_OF_SUPPLY_POPULATION_UPDATE_FREQUENCY
+
+End Sub
+
+Private Sub Effects_Of_Population_Supply_Lower_Morale(gob As Game_Object, d_morale As Double, d_supply_level As Double, d_half_degradation_period As Double, d_days_past As Double)
+
+  Effects_Of_Population_Supply_Degraded_Value gob, "dn_morale", d_morale, 0, d_supply_level, d_half_degradation_period, d_days_past
+  
+End Sub
+
+'*****************************************************************************
+' name: <Effects_Of_Population_Supply_Emigration_From_Habitation>
+'
+' in: <l_habitation>
+'     <l_urban_pop_group>
+'     <l_people>
+'     <i_subgroup_class>
+'     <l_new_amount>
+'
+'     the following are optional:
+'     <d_disappear_factor>
+'     <d_relative_loss>
+'
+' out: --
+'
+' purpose:
+'
+' history:  02.08.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Effects_Of_Population_Supply_Emigration_From_Habitation(l_habitation As Long, l_urban_pop_group As Long, l_people As Long, ByVal i_subgroup_class As Integer, l_new_amount As Long, Optional d_disappear_factor As Double = 1, Optional d_relative_loss As Double = -1)
+On Local Error GoTo Effects_Of_Population_Supply_Emigration_From_Habitation_Err
+
+Dim rs_pop_subgroup_origin As DAO.Recordset
+Dim rs_pop_subgroup As DAO.Recordset
+Dim rs_pop_group As DAO.Recordset
+Dim l_amount_emigrated As Long
+Dim l_amount_to_add As Long
+Dim s_sql As String
+
+  If i_subgroup_class = 0 Then
+    s_sql = "SELECT * FROM trel_urban_pop_subgroup WHERE fi_urban_pop_group=" & l_urban_pop_group
+  Else
+    s_sql = "SELECT * FROM trel_urban_pop_subgroup WHERE fi_urban_pop_group=" & l_urban_pop_group & " AND fi_profession_category=" & i_subgroup_class
+  End If
+  Set rs_pop_subgroup_origin = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Do While Not rs_pop_subgroup_origin.EOF
+    i_subgroup_class = rs_pop_subgroup_origin!fi_profession_category
+    If d_relative_loss >= 0 Then  'use only relative loss if given instead of using l_new_amount
+      l_amount_emigrated = Random_Round(rs_pop_subgroup_origin!dl_number_of_individuals * d_relative_loss, Rnd)
+    Else
+      l_amount_emigrated = rs_pop_subgroup_origin!dl_number_of_individuals - l_new_amount
+    End If
+    If l_amount_emigrated > 0 Then
+      'remove emigrated population
+      If l_amount_emigrated >= rs_pop_subgroup_origin!dl_number_of_individuals Then 'all gone
+        Sim_DB.Execute "DELETE * FROM trel_urban_pop_subgroup WHERE fi_urban_pop_group=" & l_urban_pop_group & " AND fi_profession_category=" & i_subgroup_class, dbFailOnError
+      Else
+        Sim_DB.Execute "UPDATE trel_urban_pop_subgroup SET dl_number_of_individuals=" & (rs_pop_subgroup_origin!dl_number_of_individuals - l_amount_emigrated) & " WHERE fi_urban_pop_group=" & l_urban_pop_group & " AND fi_profession_category=" & i_subgroup_class, dbFailOnError
+      End If
+      
+      'add emigrated to other populations
+      l_amount_emigrated = Random_Round(l_amount_emigrated * d_disappear_factor, Rnd) 'a portion of the emigrated just disappear (may have simply died instead)
+      If l_amount_emigrated > 0 Then
+        Set rs_pop_group = Sim_DB.OpenRecordset("SELECT tkey_urban_pop_group.fi_habitation, tkey_urban_pop_group.id_urban_pop_group FROM tkey_urban_pop_group WHERE (((tkey_urban_pop_group.fi_people) " & _
+          "= " & l_people & ") And ((tkey_urban_pop_group.fi_habitation) <> " & l_habitation & ")) ORDER BY Sin(tkey_urban_pop_group.fi_habitation*" & Random_Integer(Rnd, 1, 100) & ");", dbOpenSnapshot)
+        Do While Not rs_pop_group.EOF And l_amount_emigrated > 0
+          l_amount_to_add = Minimum(cl_EFFECTS_OF_SUPPLY_POPULATION_EMIGRATION_PAKET * Random_Variation(cl_EFFECTS_OF_SUPPLY_POPULATION_EMIGRATION_PAKET_RND_VAR, Random_Roll), l_amount_emigrated)
+          If l_amount_to_add > 0 Then
+            l_amount_emigrated = l_amount_emigrated - l_amount_to_add
+            Set rs_pop_subgroup = Sim_DB.OpenRecordset("SELECT * FROM trel_urban_pop_subgroup WHERE fi_urban_pop_group=" & rs_pop_group!id_urban_pop_group & " AND fi_profession_category=" & i_subgroup_class, dbOpenDynaset)
+            If rs_pop_subgroup.EOF Then
+              rs_pop_subgroup.AddNew
+              rs_pop_subgroup!fi_urban_pop_group = rs_pop_group!id_urban_pop_group
+              rs_pop_subgroup!fi_profession_category = i_subgroup_class
+              rs_pop_subgroup!dl_number_of_individuals = l_amount_to_add
+              rs_pop_subgroup.Update
+            Else
+              rs_pop_subgroup.Edit
+              rs_pop_subgroup!dl_number_of_individuals = rs_pop_subgroup!dl_number_of_individuals + l_amount_to_add
+              rs_pop_subgroup.Update
+            End If
+            rs_pop_subgroup.Close
+          End If
+          rs_pop_group.MoveNext
+          If rs_pop_group.EOF And l_amount_emigrated > 0 Then rs_pop_group.MoveFirst
+        Loop
+        rs_pop_group.Close
+      End If
+    End If
+    rs_pop_subgroup_origin.MoveNext
+  Loop
+  rs_pop_subgroup_origin.Close
+  
+Effects_Of_Population_Supply_Emigration_From_Habitation_Exit:
+  Exit Sub
+
+Effects_Of_Population_Supply_Emigration_From_Habitation_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Population_Supply_Emigration_From_Habitation", , , err.Number
+  Resume Effects_Of_Population_Supply_Emigration_From_Habitation_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Effects_Of_Population_Supply_Emigration_From_Estate>
+'
+' in: <l_estate>
+'     <l_people>
+'     <i_subgroup_class>
+'     <l_new_amount>
+'
+'     the following are optional:
+'     <d_disappear_factor>
+'     <d_relative_loss>
+'
+' out: --
+'
+' purpose:
+'
+' history:  02.08.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Effects_Of_Population_Supply_Emigration_From_Estate(l_estate As Long, l_people As Long, ByVal i_subgroup_class As Integer, l_new_amount As Long, Optional d_disappear_factor As Double = 1, Optional d_relative_loss As Double = -1)
+On Local Error GoTo Effects_Of_Population_Supply_Emigration_From_Estate_Err
+
+Dim rs_pop_subgroup_origin As DAO.Recordset
+Dim rs_pop_subgroup As DAO.Recordset
+Dim rs_pop_group As DAO.Recordset
+Dim l_amount_emigrated As Long
+Dim l_amount_to_add As Long
+Dim s_sql As String
+
+  If i_subgroup_class = 0 Then
+    s_sql = "SELECT * FROM trel_rural_pop_subgroup WHERE fi_estate=" & l_estate
+  Else
+    s_sql = "SELECT * FROM trel_rural_pop_subgroup WHERE fi_estate=" & l_estate & " AND fi_social_class=" & i_subgroup_class
+  End If
+  Set rs_pop_subgroup_origin = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Do While Not rs_pop_subgroup_origin.EOF
+    i_subgroup_class = rs_pop_subgroup_origin!fi_social_class
+    If d_relative_loss >= 0 Then 'use only relative loss if given instead of using l_new_amount
+      l_amount_emigrated = Random_Round(rs_pop_subgroup!dl_number_of_individuals * d_relative_loss, Rnd)
+    Else
+      l_amount_emigrated = rs_pop_subgroup!dl_number_of_individuals - l_new_amount
+    End If
+    If l_amount_emigrated > 0 Then
+      'remove emigrated population
+      If l_amount_emigrated >= rs_pop_subgroup!dl_number_of_individuals Then 'all gone
+        Sim_DB.Execute "DELETE * FROM trel_rural_pop_subgroup WHERE fi_estate=" & l_estate & " AND fi_social_class=" & i_subgroup_class, dbFailOnError
+      Else
+        Sim_DB.Execute "UPDATE trel_rural_pop_subgroup SET dl_number_of_individuals=" & (rs_pop_subgroup_origin!dl_number_of_individuals - l_amount_emigrated) & " WHERE fi_estate=" & l_estate & " AND fi_social_class=" & i_subgroup_class, dbFailOnError
+      End If
+      
+      'add emigrated to other populations
+      l_amount_emigrated = Random_Round(l_amount_emigrated * d_disappear_factor, Rnd) 'a portion of the emigrated just disappear (may have simply died instead)
+      If l_amount_emigrated > 0 Then
+        Set rs_pop_group = Sim_DB.OpenRecordset("SELECT tkey_rural_pop_group.fi_estate FROM tkey_rural_pop_group WHERE (((tkey_rural_pop_group.fi_people) " & _
+          "= " & l_people & ") And ((tkey_rural_pop_group.fi_estate) <> " & l_estate & ")) ORDER BY Sin(tkey_rural_pop_group.fi_estate*" & Random_Integer(Rnd, 1, 100) & ");", dbOpenSnapshot)
+        Do While Not rs_pop_group.EOF And l_amount_emigrated > 0
+          l_amount_to_add = Minimum(cl_EFFECTS_OF_SUPPLY_POPULATION_EMIGRATION_PAKET * Random_Variation(cl_EFFECTS_OF_SUPPLY_POPULATION_EMIGRATION_PAKET_RND_VAR, Random_Roll), l_amount_emigrated)
+          If l_amount_to_add > 0 Then
+            l_amount_emigrated = l_amount_emigrated - l_amount_to_add
+            Set rs_pop_subgroup = Sim_DB.OpenRecordset("SELECT * FROM trel_rural_pop_subgroup WHERE fi_estate=" & rs_pop_group!fi_estate & " AND fi_social_class=" & i_subgroup_class, dbOpenDynaset)
+            If rs_pop_group.EOF Then
+              rs_pop_subgroup.AddNew
+              rs_pop_subgroup!dl_number_of_individuals = l_amount_to_add
+              rs_pop_subgroup.Update
+            Else
+              rs_pop_subgroup.Edit
+              rs_pop_subgroup!dl_number_of_individuals = rs_pop_subgroup!dl_number_of_individuals + l_amount_to_add
+              rs_pop_subgroup.Update
+            End If
+            rs_pop_subgroup.Close
+          End If
+          rs_pop_group.MoveNext
+          If rs_pop_group.EOF And l_amount_emigrated > 0 Then rs_pop_group.MoveFirst
+        Loop
+        rs_pop_group.Close
+      End If
+    End If
+    rs_pop_subgroup_origin.MoveNext
+  Loop
+  rs_pop_subgroup_origin.Close
+  
+Effects_Of_Population_Supply_Emigration_From_Estate_Exit:
+  Exit Sub
+
+Effects_Of_Population_Supply_Emigration_From_Estate_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Population_Supply_Emigration_From_Estate", , , err.Number
+  Resume Effects_Of_Population_Supply_Emigration_From_Estate_Exit
+
+End Sub
+
+Public Sub Effects_Of_Population_Supply_Degraded_Value(gob As Game_Object, s_field As String, d_previous_value As Double, d_minimum_value As Double, d_supply_level As Double, d_half_degradation_period As Double, d_days_past As Double)
+
+  Dim d_new_value As Double
+
+  d_new_value = ((d_previous_value - d_minimum_value) * 0.5 ^ (Minimum(gcd_FULL_SUPPLY_LEVEL, gcd_FULL_SUPPLY_LEVEL - d_supply_level) * d_days_past / d_half_degradation_period)) + d_minimum_value
+  Select Case gob.type
+'# TO DO : remove these cases since they are not possible
+    Case gci_HABITATION
+      'Sim_DB.Execute "UPDATE tkey_habitation SET " & s_field & "=" & Str(d_new_value) & " WHERE id_habitation=" & gob.id
+    Case gci_ESTATE
+      'Sim_DB.Execute "UPDATE tkey_estate SET " & s_field & "=" & Str(d_new_value) & " WHERE id_estate=" & gob.id
+    Case gci_RURAL_POP_GROUP
+      Sim_DB.Execute "UPDATE tkey_rural_pop_group SET " & s_field & "=" & Str(d_new_value) & " WHERE fi_estate=" & gob.id
+    Case gci_URBAN_POP_GROUP
+      Sim_DB.Execute "UPDATE tkey_urban_pop_group SET " & s_field & "=" & Str(d_new_value) & " WHERE id_urban_pop_group=" & gob.id
+    Case Else
+      Simulation_Warning "Unsupported gob-type " & Gobject_Type_Name(gob.type), "mism_day_end: Effects_Of_Population_Supply_Degraded_Value"
+  End Select
+  
+End Sub
+
+Public Function Effects_Of_Population_Supply_Degraded_Value_Old(d_previous_value As Double, d_minimum_value As Double, d_supply_level As Double, d_half_degradation_period As Double, d_days_past As Double) As Double
+
+  Effects_Of_Population_Supply_Degraded_Value_Old = ((d_previous_value - d_minimum_value) * 0.5 ^ (Minimum(gcd_FULL_SUPPLY_LEVEL, gcd_FULL_SUPPLY_LEVEL - d_supply_level) * d_days_past / d_half_degradation_period)) + d_minimum_value
+  
+End Function
+
+'*****************************************************************************
+' name: <Effects_Of_Supply>
+'
+' in: <b_include_NPC_characters>      if True, NPC characters will also be affected by supply
+'     <b_include_NPC_soldier_units>   if True, NPC soldier units will also be affected by supply
+'     <b_include_NPC_estates>         if True, NPC estates will also be affected by supply
+'     <b_include_NPC_habitations>     if True, NPC habitations will also be affected by supply
+'
+' out: --
+'
+' purpose: used to simulate effects of supply of food and special supplies for
+'          characters, soldier units, estates and habitations owned by players
+'          NOTE: currently, NPC objects currently are *not* affected by supply,
+'          this may be changed later in the game
+'
+' history:  14.11.2000 Alexis - created
+'           21.04.2001 Alexis - reduced total number of reports
+'           08.05.2003 Channing - added supply for estates and habitations & NPC parameters
+'
+'*****************************************************************************
+Public Sub Effects_Of_Supply(b_include_NPC_characters As Boolean, b_include_NPC_soldier_units As Boolean, b_include_NPC_estates As Boolean, b_include_NPC_habitations As Boolean)
+On Local Error GoTo Effects_Of_Supply_Err
+  
+  Dim i As Integer
+  Dim rs As DAO.Recordset
+    Dim rc As RecordClone
+  Dim s_sql As String
+  Dim s_sql_insert As String
+  Dim i_gob_type As Integer
+  Dim supply_reports() As supply_reports
+  ' regard also np characters and soldier units which are under a command of
+  ' any player.
+  
+  ReDim supply_reports(0 To 0)  ' start at index 1
+  
+  ' used for 5 cases:
+  ' 1) characters
+  ' 2) characters in groups
+  ' 3) characters in subgroups
+  ' 4) soldier units
+  ' 5) soldier units in subgroups
+  For i = 1 To 7
+    s_sql_insert = ""
+    Select Case i
+      Case 1
+        i_gob_type = gci_CHARACTER
+        If b_include_NPC_characters Then GoSub Create_NPC_Insert
+        s_sql = "SELECT id_character as id,dd_current_freshness,dd_current_health,fi_race,dn_time_left,tkey_character.cf_ordering_game_position FROM " & _
+                "tkey_character WHERE (cf_ordering_game=" & Current_Game() & s_sql_insert & ")AND(id_character>0)AND(dd_current_health>0)AND(tkey_character.fi_soul_in_group=0) " & _
+                "ORDER BY id_character"
+      Case 2
+        i_gob_type = gci_CHARACTER
+        If b_include_NPC_characters Then GoSub Create_NPC_Insert
+        s_sql = "SELECT tkey_character.id_character AS id, tkey_character.dd_current_freshness, tkey_character.dd_current_health,tkey_character.fi_race,dn_time_left,tkey_character.cf_ordering_game_position " & _
+                "FROM tkey_character INNER JOIN tkey_group ON tkey_character.fi_soul_in_group = tkey_group.id_group " & _
+                "WHERE (((tkey_character.id_character)>0)AND(dd_current_health>0) AND ((tkey_group.cf_ordering_game)=" & Current_Game() & s_sql_insert & "))AND(tkey_group.id_group>0)AND(tkey_group.fi_parent_group=0) " & _
+                "ORDER BY id_character"
+      Case 3
+        i_gob_type = gci_CHARACTER
+        If b_include_NPC_characters Then GoSub Create_NPC_Insert
+        s_sql = "SELECT tkey_character.id_character AS id, tkey_character.dd_current_freshness, tkey_character.dd_current_health,tkey_character.fi_race,dn_time_left,tkey_character.cf_ordering_game_position " & _
+                "FROM (tkey_character INNER JOIN tkey_group ON tkey_character.fi_soul_in_group = tkey_group.id_group) INNER JOIN tkey_group AS tkey_group_1 ON tkey_group.fi_parent_group = tkey_group_1.id_group " & _
+                "WHERE (((tkey_character.id_character)>0) AND (dd_current_health>0)AND ((tkey_group.id_group)>0) AND ((tkey_group.fi_parent_group)>0) AND ((tkey_group_1.cf_ordering_game)=" & Current_Game() & s_sql_insert & ")) " & _
+                "ORDER BY id_character"
+      Case 4
+        i_gob_type = gci_SOLDIER_UNIT
+        If b_include_NPC_soldier_units Then GoSub Create_NPC_Insert
+        s_sql = "SELECT tkey_soldier_unit.id_soldier_unit AS id, tkey_soldier_unit.dn_freshness AS dd_current_freshness, tkey_soldier_unit.dn_unwounded AS dd_current_health, tkey_soldier_type.fi_race,dn_time_left,tkey_group.cf_ordering_game_position " & _
+                "FROM tkey_soldier_type INNER JOIN (tkey_group INNER JOIN tkey_soldier_unit ON tkey_group.id_group = tkey_soldier_unit.fi_group) ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type " & _
+                "WHERE (((tkey_soldier_unit.id_soldier_unit)>0) AND ((tkey_group.cf_ordering_game)=" & Current_Game() & s_sql_insert & ") AND ((tkey_group.fi_parent_group)=0)) " & _
+                "ORDER BY tkey_soldier_unit.id_soldier_unit"
+      Case 5
+        i_gob_type = gci_SOLDIER_UNIT
+        If b_include_NPC_soldier_units Then
+          s_sql_insert = " OR (tkey_group_1.cf_ordering_game=0 AND tkey_group_1.cf_physical_game=" & Current_Game() & ")"
+        End If
+        s_sql = "SELECT tkey_soldier_unit.id_soldier_unit AS id, tkey_soldier_unit.dn_freshness AS dd_current_freshness, tkey_soldier_unit.dn_unwounded AS dd_current_health, tkey_soldier_type.fi_race,dn_time_left,tkey_group.cf_ordering_game_position " & _
+                "FROM tkey_soldier_type INNER JOIN ((tkey_group INNER JOIN tkey_group AS tkey_group_1 ON tkey_group.fi_parent_group = tkey_group_1.id_group) INNER JOIN tkey_soldier_unit ON tkey_group.id_group = tkey_soldier_unit.fi_group) ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type " & _
+                "WHERE (((tkey_soldier_unit.id_soldier_unit)>0) AND ((tkey_group.fi_parent_group)>0) AND ((tkey_group_1.cf_ordering_game)=" & Current_Game() & s_sql_insert & ")) " & _
+                "ORDER BY tkey_soldier_unit.id_soldier_unit"
+      Case 6
+        i_gob_type = gci_ESTATE
+        If b_include_NPC_estates Then GoSub Create_NPC_Insert
+        s_sql = "SELECT tkey_estate.* FROM tkey_estate WHERE tkey_estate.cf_ordering_game=" & Current_Game() & s_sql_insert
+      Case 7
+        i_gob_type = gci_HABITATION
+        If b_include_NPC_habitations Then GoSub Create_NPC_Insert
+        s_sql = "SELECT tkey_habitation.* FROM tkey_habitation WHERE tkey_habitation.cf_ordering_game=" & Current_Game() & s_sql_insert
+    End Select
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset)
+    RecordClone_Init rs, rc
+    rs.Close
+    Set rs = Nothing
+    If Not Value_In_Set(i_gob_type, gci_ESTATE, gci_HABITATION) Then
+      Do Until RecordClone_EOF(rc)
+        Effects_Of_Supply_Kernel Cvt_Gobject(i_gob_type, RecordClone_Read(rc, "id")), rc, RecordClone_Read(rc, "fi_race"), RecordClone_Read(rc, "cf_ordering_game_position"), supply_reports()
+        RecordClone_MoveNext rc
+      Loop
+    Else 'do for habitations and estates
+      Do Until RecordClone_EOF(rc)
+        Effects_Of_Population_Supply_Kernel Cvt_Gobject(i_gob_type, RecordClone_Read(rc, IIf(i_gob_type = gci_HABITATION, "id_habitation", "id_estate"))), rc, RecordClone_Read(rc, "cf_ordering_game_position"), supply_reports()
+        RecordClone_MoveNext rc
+      Loop
+    End If
+  Next
+
+Effects_Of_Supply_Exit:
+  Set rs = Nothing
+  Exit Sub
+
+Create_NPC_Insert:
+  s_sql_insert = " OR (cf_ordering_game=0 AND cf_physical_game=" & Current_Game() & ")"
+  Return
+
+Effects_Of_Supply_Err:
+  Simulation_Warning Error, "msim_day_end: Effects_Of_Supply", , , err.Number
+  Resume Effects_Of_Supply_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Store_Game_Position_Belonging_To>
+'
+' in: <b_suppress_ownerless_error> whether or not to suppress the "ownerless..."
+'                                  error message generated by calling Game_Position_Of()
+'
+' out: --
+'
+' purpose: go through all game objects to be reported and store the game position
+'          they belong to into a special field dedicated to this purpose
+'
+' history:  10.04.2000 Channing - created
+'           15.11.2000 Alexis - changed
+'           15.11.2000 Channing - added game_position type
+'           15.11.2000 Channing - added update of cf_ordering_game for building and group SQLs
+'           17.01.2001 Alexis - speed up and debugged the building part
+'           12.03.2001 Alexis - debugged
+'           01.04.2001 Alexis - made dynamical
+'           05.08.2001 Channing - restricted main characters to current scenario
+'           21.08.2001 Alexis - ordering_game_position for habitations
+'           12.02.2002 Alexis - ordering_game_position for estates
+'
+'*****************************************************************************
+Public Sub Store_Game_Position_Belonging_To(b_suppress_ownerless_error As Boolean)
+On Local Error GoTo Store_Game_Position_Belonging_To_Err
+
+Dim i As Integer
+  
+  ' clear
+  Sim_DB.Execute "UPDATE tkey_character SET cf_ordering_game_position=0"
+  Sim_DB.Execute "UPDATE tkey_building SET cf_ordering_game_position=0"
+  Sim_DB.Execute "UPDATE tkey_group SET cf_ordering_game_position=0"
+  Sim_DB.Execute "UPDATE tkey_title SET cf_ordering_game_position=0"
+  Sim_DB.Execute "UPDATE tkey_estate SET cf_ordering_game_position=0"
+  
+  ' main characters
+  Sim_DB.Execute "UPDATE tkey_character INNER JOIN tkey_Mystic_Realms_position ON tkey_character.id_character = tkey_Mystic_Realms_position.fi_main_character " & _
+                 "SET tkey_character.cf_ordering_game_position = tkey_Mystic_Realms_position.id_position " & _
+                 "WHERE (((tkey_character.id_character)>0) AND ((tkey_Mystic_Realms_position.fi_game) In (SELECT fi_game FROM trel_Mystic_Realms_module_in_scenario WHERE fi_scenario=" & Current_Scenario() & ")));"
+
+  ' other characters
+  For i = 1 To gci_MAX_CHARACTER_CONTROL_TREE_DEPTH
+    Sim_DB.Execute "UPDATE tkey_character LEFT JOIN tkey_character as controlling_character ON controlling_character.id_character = tkey_character.fi_controlling_character " & _
+                   "SET tkey_character.cf_ordering_game_position = controlling_character.cf_ordering_game_position " & _
+                   "WHERE (controlling_character.id_character>0)AND(controlling_character.cf_ordering_game_position>0)AND(tkey_character.id_character>0)"
+  Next
+
+  ' titles
+  Sim_DB.Execute "UPDATE tkey_title INNER JOIN tkey_character ON tkey_character.id_character = tkey_title.fi_title_holder " & _
+                 "SET tkey_title.cf_ordering_game_position=tkey_character.cf_ordering_game_position " & _
+                 "WHERE (tkey_title.id_title>0)AND(tkey_character.id_character>0)AND(tkey_character.cf_ordering_game_position>0)"
+
+  ' estates (owned by titles)
+  Sim_DB.Execute "UPDATE tkey_estate INNER JOIN tkey_title ON tkey_title.id_title = tkey_estate.fi_current_ruler " & _
+                 "SET tkey_estate.cf_ordering_game_position=tkey_title.cf_ordering_game_position " & _
+                 "WHERE (tkey_estate.id_estate>0)AND(tkey_title.id_title>0)AND(tkey_title.cf_ordering_game_position>0)"
+  
+  ' habitations owned by titles
+  Sim_DB.Execute "UPDATE tkey_habitation INNER JOIN tkey_title ON tkey_title.id_title = tkey_habitation.fi_current_ruler " & _
+                 "SET tkey_habitation.cf_ordering_game_position=tkey_title.cf_ordering_game_position " & _
+                 "WHERE (tkey_habitation.id_habitation>0)AND(tkey_title.id_title>0)AND(tkey_title.cf_ordering_game_position>0)"
+  
+  ' groups
+  Sim_DB.Execute "UPDATE tkey_group INNER JOIN tkey_character ON tkey_character.id_character = tkey_group.fi_leading_character " & _
+                 "SET tkey_group.cf_ordering_game_position=tkey_character.cf_ordering_game_position " & _
+                 "WHERE (tkey_group.id_group>0)AND(tkey_character.id_character>0)AND(tkey_character.cf_ordering_game_position>0)"
+
+  ' buildings owned by characters
+  Sim_DB.Execute "UPDATE tkey_building INNER JOIN tkey_character ON tkey_character.id_character = tkey_building.fi_personal_possession " & _
+                 "SET tkey_building.cf_ordering_game_position=tkey_character.cf_ordering_game_position " & _
+                 "WHERE (tkey_building.id_building>0)AND(tkey_character.id_character>0)AND(tkey_character.cf_ordering_game_position>0)"
+
+  ' buildings owned by titles
+  Sim_DB.Execute "UPDATE tkey_building INNER JOIN tkey_title ON tkey_title.id_title = tkey_building.fi_titular_possession " & _
+                 "SET tkey_building.cf_ordering_game_position=tkey_title.cf_ordering_game_position " & _
+                 "WHERE (tkey_building.id_building>0)AND(tkey_title.id_title>0)AND(tkey_title.cf_ordering_game_position>0)"
+    
+Store_Game_Position_Belonging_To_Exit:
+  Exit Sub
+
+Store_Game_Position_Belonging_To_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Store_Game_Position_Belonging_To", , , err.Number
+  Resume Store_Game_Position_Belonging_To_Exit
+End Sub
+'*****************************************************************************
+' name: <Store_Physical_Game_Belonging>
+'
+' purpose: sets the field of cf_physical_game in all tables
+'
+' history:  19.11.2000 Alexis - created
+'           30.11.2000 Alexis - implemented
+'
+'*****************************************************************************
+Private Sub Store_Physical_Game_Belonging()
+On Local Error GoTo Store_Physical_Game_Belonging_Err
+  ' do dynamically from area up to characters:
+  
+  ' clear for buildings, dungeons, groups and characters
+  Sim_DB.Execute "UPDATE tkey_character SET cf_physical_game=0"
+  Sim_DB.Execute "UPDATE tkey_building SET cf_physical_game=0"
+  Sim_DB.Execute "UPDATE tkey_dungeon SET cf_physical_game=0"
+  Sim_DB.Execute "UPDATE tkey_group SET cf_physical_game=0"
+  
+  ' habitations and estates are automatically on the game with their map...no further stuff to do
+  
+  ' do for buildings on areas
+  Sim_DB.Execute "UPDATE tkey_building  INNER JOIN tkey_map ON tkey_building.fi_map = tkey_map.id_map " & _
+                 "SET tkey_building.cf_physical_game = tkey_map.fi_game " & _
+                 "WHERE (((tkey_building.fi_map)>0));"
+  ' do for buildings in estates
+  Sim_DB.Execute "UPDATE (tkey_estate INNER JOIN tkey_building ON tkey_estate.id_estate = tkey_building.fi_estate) INNER JOIN tkey_map ON tkey_estate.fi_map = tkey_map.id_map " & _
+                 "SET tkey_building.cf_physical_game = tkey_map.fi_game " & _
+                 "WHERE (((tkey_building.fi_estate)>0));"
+  ' do for buildings in habitations
+  Sim_DB.Execute "UPDATE (tkey_building INNER JOIN tkey_habitation ON tkey_building.fi_habitation = tkey_habitation.id_habitation) INNER JOIN tkey_map ON tkey_habitation.fi_map = tkey_map.id_map " & _
+                 "SET tkey_building.cf_physical_game = tkey_map.fi_game " & _
+                 "WHERE (((tkey_building.fi_habitation)>0));"
+  
+  ' do for dungeons in areas
+  Sim_DB.Execute "UPDATE tkey_dungeon INNER JOIN tkey_map ON tkey_dungeon.fi_map = tkey_map.id_map " & _
+                 "SET tkey_dungeon.cf_physical_game = [tkey_map].[fi_game] " & _
+                 "WHERE (((tkey_dungeon.fi_map)>0));"
+  ' do for dungeons in buildings
+  Sim_DB.Execute "UPDATE tkey_building INNER JOIN tkey_dungeon ON tkey_building.id_building = tkey_dungeon.fi_building " & _
+                 "SET tkey_dungeon.cf_physical_game = [tkey_building].[cf_physical_game] " & _
+                 "WHERE (((tkey_dungeon.fi_building)>0));"
+  ' do for dungeons in habitations
+  Sim_DB.Execute "UPDATE (tkey_dungeon INNER JOIN tkey_habitation ON tkey_dungeon.fi_habitation = tkey_habitation.id_habitation) INNER JOIN tkey_map ON tkey_habitation.fi_map = tkey_map.id_map " & _
+                 "SET tkey_dungeon.cf_physical_game = [tkey_map].[fi_game] " & _
+                 "WHERE (((tkey_dungeon.fi_habitation)>0));"
+  
+  ' do for groups in areas
+  Sim_DB.Execute "UPDATE tkey_group INNER JOIN tkey_map ON tkey_group.fi_map = tkey_map.id_map " & _
+                 "SET tkey_group.cf_physical_game = [tkey_map].[fi_game] " & _
+                 "WHERE (((tkey_group.fi_map)>0));"
+  ' do for groups in dungeons
+  Sim_DB.Execute "UPDATE tkey_group INNER JOIN tkey_dungeon ON tkey_group.fi_dungeon = tkey_dungeon.id_dungeon " & _
+                 "SET tkey_group.cf_physical_game = [tkey_dungeon].[cf_physical_game] " & _
+                 "WHERE (((tkey_group.fi_dungeon)>0));"
+  ' do for groups in habitations
+  Sim_DB.Execute "UPDATE (tkey_group INNER JOIN tkey_habitation ON tkey_group.fi_habitation = tkey_habitation.id_habitation) INNER JOIN tkey_map ON tkey_habitation.fi_map = tkey_map.id_map " & _
+                 "SET tkey_group.cf_physical_game = [tkey_map].[fi_game] " & _
+                 "WHERE (((tkey_group.fi_habitation)>0));"
+  ' do for groups in buildings
+  Sim_DB.Execute "UPDATE tkey_building INNER JOIN tkey_group ON tkey_building.id_building = tkey_group.fi_building " & _
+                 "SET tkey_group.cf_physical_game = [tkey_building].[cf_physical_game] " & _
+                 "WHERE (((tkey_group.fi_building)>0));"
+  ' do for groups in groups
+  Sim_DB.Execute "UPDATE tkey_group INNER JOIN tkey_group AS tkey_group_1 ON tkey_group.fi_parent_group = tkey_group_1.id_group " & _
+                 "SET tkey_group.cf_physical_game = [tkey_group_1].[cf_physical_game] " & _
+                 "WHERE (((tkey_group.fi_parent_group)>0));"
+  
+  ' do for characters in areas
+  Sim_DB.Execute "UPDATE tkey_character INNER JOIN tkey_map ON tkey_character.fi_soul_map = tkey_map.id_map " & _
+                 "SET tkey_character.cf_physical_game = [tkey_map].[fi_game] " & _
+                 "WHERE (((tkey_character.fi_soul_map)>0));"
+  ' do for characters in buildings
+  Sim_DB.Execute "UPDATE tkey_character INNER JOIN tkey_building ON tkey_character.fi_soul_in_building = tkey_building.id_building " & _
+                 "SET tkey_character.cf_physical_game = [tkey_building].[cf_physical_game] " & _
+                 "WHERE (((tkey_character.fi_soul_in_building)>0));"
+  ' do for characters in habitations
+  Sim_DB.Execute "UPDATE (tkey_character INNER JOIN tkey_habitation ON tkey_character.fi_soul_in_habitation = tkey_habitation.id_habitation) INNER JOIN tkey_map ON tkey_habitation.fi_map = tkey_map.id_map " & _
+                 "SET tkey_character.cf_physical_game = [tkey_map].[fi_game] " & _
+                 "WHERE (((tkey_character.fi_soul_in_habitation)>0));"
+  ' do for characters in dungeons
+  Sim_DB.Execute "UPDATE tkey_character INNER JOIN tkey_dungeon ON tkey_character.fi_soul_in_dungeon = tkey_dungeon.id_dungeon " & _
+                 "SET tkey_character.cf_physical_game = [tkey_dungeon].[cf_physical_game] " & _
+                 "WHERE (((tkey_character.fi_soul_in_dungeon)>0));"
+  ' do for characters in groups
+  Sim_DB.Execute "UPDATE tkey_character INNER JOIN tkey_group ON tkey_character.fi_soul_in_group = tkey_group.id_group " & _
+                 "SET tkey_character.cf_physical_game = [tkey_group].[cf_physical_game] " & _
+                 "WHERE (((tkey_character.fi_soul_in_group)>0));"
+
+Store_Physical_Game_Belonging_Exit:
+Exit Sub
+
+Store_Physical_Game_Belonging_Err:
+  Simulation_Warning Error, "msim_day_end: Store_Physical_Game_Belonging", , , err.Number
+  Resume Store_Physical_Game_Belonging_Exit
+End Sub
+'*****************************************************************************
+' name: <Store_Game_Belonging>
+'
+' purpose: calculates all cf_ordering_game values
+'
+' history:  21.08.2001 Alexis   - created
+'           28.04.2003 Channing - set all to zero before start
+'
+'*****************************************************************************
+Private Sub Store_Game_Belonging()
+On Local Error GoTo Store_Game_Belonging_Err
+
+  ' clear
+  Sim_DB.Execute "UPDATE tkey_habitation SET cf_ordering_game=0"
+  Sim_DB.Execute "UPDATE tkey_estate SET cf_ordering_game=0"
+  Sim_DB.Execute "UPDATE tkey_group SET cf_ordering_game=0"
+  Sim_DB.Execute "UPDATE tkey_building SET cf_ordering_game=0"
+  Sim_DB.Execute "UPDATE tkey_character SET cf_ordering_game=0"
+  
+  ' habitations
+  Sim_DB.Execute "UPDATE tkey_habitation INNER JOIN tkey_Mystic_Realms_position ON tkey_Mystic_Realms_position.id_position=tkey_habitation.cf_ordering_game_position " & _
+                 "SET tkey_habitation.cf_ordering_game=tkey_Mystic_Realms_position.fi_game " & _
+                 "WHERE (tkey_habitation.cf_ordering_game_position>0)"
+
+  ' estates
+  Sim_DB.Execute "UPDATE tkey_estate INNER JOIN tkey_Mystic_Realms_position ON tkey_Mystic_Realms_position.id_position=tkey_estate.cf_ordering_game_position " & _
+                 "SET tkey_estate.cf_ordering_game=tkey_Mystic_Realms_position.fi_game " & _
+                 "WHERE (tkey_estate.cf_ordering_game_position>0)"
+  ' groups
+  Sim_DB.Execute "UPDATE tkey_group INNER JOIN tkey_Mystic_Realms_position ON tkey_Mystic_Realms_position.id_position=tkey_group.cf_ordering_game_position " & _
+                 "SET tkey_group.cf_ordering_game=tkey_Mystic_Realms_position.fi_game " & _
+                 "WHERE (tkey_group.cf_ordering_game_position>0)"
+
+  ' buildings
+  Sim_DB.Execute "UPDATE tkey_building INNER JOIN tkey_Mystic_Realms_position ON tkey_Mystic_Realms_position.id_position=tkey_building.cf_ordering_game_position " & _
+                 "SET tkey_building.cf_ordering_game=tkey_Mystic_Realms_position.fi_game " & _
+                 "WHERE (tkey_building.cf_ordering_game_position>0)"
+
+  ' characters
+  Sim_DB.Execute "UPDATE tkey_character INNER JOIN tkey_Mystic_Realms_position ON tkey_Mystic_Realms_position.id_position=tkey_character.cf_ordering_game_position " & _
+                 "SET tkey_character.cf_ordering_game=tkey_Mystic_Realms_position.fi_game " & _
+                 "WHERE (tkey_character.cf_ordering_game_position>0)"
+  
+Store_Game_Belonging_Exit:
+  Exit Sub
+
+Store_Game_Belonging_Err:
+  Simulation_Warning Error, "msim_day_end: Store_Game_Belonging", , , err.Number
+  Resume Store_Game_Belonging_Exit
+End Sub
+
+Public Sub Recalculate_Positional_Fields()
+'just holds the calling of these 3 routines together:
+
+  Store_Game_Position_Belonging_To True
+  Store_Physical_Game_Belonging
+  Store_Game_Belonging
+
+End Sub
+
+Private Sub Set_Speed_Status()
+
+  'set all moving groups not in tdta_movement to standstill
+  Sim_DB.Execute "UPDATE tkey_group SET tkey_group.db_currently_moving = False " & _
+                 "WHERE (((tkey_group.db_currently_moving)<>False) AND ((tkey_group.id_group) Not In (SELECT fi_group FROM tdta_movement)));", dbFailOnError
+  
+  'set all moving non-soul-separated characters to standstill
+  Sim_DB.Execute "UPDATE tkey_character SET tkey_character.db_currently_moving = False, tkey_character.db_soul_currently_moving = False " & _
+                 "WHERE (((tkey_character.db_currently_moving)<>False) AND ((tkey_character.id_character) Not In (SELECT fi_character FROM tdta_movement)) AND ((tkey_character.db_separated_soul)=False));", dbFailOnError
+  
+  'set all moving soul-separated characters to standstill
+  Sim_DB.Execute "UPDATE tkey_character SET tkey_character.db_soul_currently_moving = False " & _
+                 "WHERE (((tkey_character.db_soul_currently_moving)<>False) AND ((tkey_character.id_character) Not In (SELECT fi_character FROM tdta_movement)) AND ((tkey_character.db_separated_soul)<>False));", dbFailOnError
+                 
+  'set movement data of all subgroups of a moving group
+  Sim_DB.Execute "UPDATE (tkey_group AS tkey_group_1 INNER JOIN tdta_movement ON tkey_group_1.id_group = tdta_movement.fi_group) INNER JOIN tkey_group ON tkey_group_1.fi_parent_group = tkey_group.id_group SET tkey_group.db_currently_moving = tkey_group_1.db_currently_moving, tkey_group.dy_move_direction = tkey_group_1.dy_move_direction, tkey_group.di_speed_selected = tkey_group_1.di_speed_selected WHERE (((tkey_group.id_group)>0) AND ((tkey_group_1.id_group)>0));", dbFailOnError
+  
+  'set movement data of all non-soul-separated characters of a moving group
+  Sim_DB.Execute "UPDATE (tkey_group INNER JOIN tdta_movement ON tkey_group.id_group = tdta_movement.fi_group) INNER JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_group SET tkey_character.db_currently_moving = [tkey_group].[db_currently_moving], tkey_character.dy_move_direction = [tkey_group].[dy_move_direction], tkey_character.di_speed_selected = [tkey_group].[di_speed_selected], tkey_character.db_soul_currently_moving = [tkey_group].[db_currently_moving], tkey_character.dy_soul_move_direction = [tkey_group].[dy_move_direction], tkey_character.di_soul_speed_selected = [tkey_group].[di_speed_selected] " & _
+                 "WHERE (((tkey_group.id_group)>0) AND ((tkey_character.id_character)>0) AND ((tkey_character.db_separated_soul)=False));", dbFailOnError
+  
+  
+  'set movement data of all soul-separated characters of a moving group
+  Sim_DB.Execute "UPDATE tkey_character INNER JOIN (tkey_group INNER JOIN tdta_movement ON tkey_group.id_group = tdta_movement.fi_group) ON tkey_character.fi_soul_in_group = tkey_group.id_group SET tkey_character.db_soul_currently_moving = [tkey_group].[db_currently_moving], tkey_character.dy_soul_move_direction = [tkey_group].[dy_move_direction], tkey_character.di_soul_speed_selected = [tkey_group].[di_speed_selected] " & _
+                 "WHERE (((tkey_group.id_group)>0) AND ((tkey_character.id_character)>0) AND ((tkey_character.db_separated_soul)<>False));", dbFailOnError
+  
+End Sub
+
+'*****************************************************************************
+' name: <Delete_Unused_Player_Directories>
+'
+' in: <l_scenario>
+'     <i_game>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.05.2003 Channing - created
+'
+'*****************************************************************************
+Public Sub Delete_Unused_Player_Directories(l_scenario As Long, i_game As Integer)
+On Local Error GoTo Delete_Unused_Player_Directories_Err
+
+Dim s_positions_directory As String
+Dim s_dir As String
+Dim i_ptr As Integer
+Dim l_position_number As Long
+  
+  s_positions_directory = Directory_Player_Positions_Root(l_scenario, i_game, True)
+  s_dir = Dir(s_positions_directory & "*.*", vbDirectory)
+  Do While s_dir <> ""
+    If s_dir <> "." And s_dir <> ".." Then
+      For i_ptr = 1 To Len(s_dir)
+        If Mid(s_dir, i_ptr, 1) Like "#" Then
+          Exit For
+        End If
+      Next
+      l_position_number = Val(Mid(s_dir, i_ptr))
+      If l_position_number > 0 Then
+        'check if this position exists
+        If IsNull(QDLookup("id_position", "tkey_Mystic_Realms_position", "id_position=" & l_position_number & " AND fi_game=" & i_game)) Then
+          'and delete it if not
+          Delete_Directory_Tree s_positions_directory & s_dir
+          Simulation_Remark "Deleted directory '" & s_positions_directory & s_dir & "' since the position #" & l_position_number & " does not exist anymore.", "msim_day_end: Delete_Unused_Player_Directories"
+        End If
+      End If
+    End If
+    s_dir = Dir()
+  Loop
+  
+Delete_Unused_Player_Directories_Exit:
+  Exit Sub
+
+Delete_Unused_Player_Directories_Err:
+  Simulation_Warning Error, "msim_day_end: Delete_Unused_Player_Directories", , , err.Number
+  Resume Delete_Unused_Player_Directories_Exit
+  
+End Sub
+

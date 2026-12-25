@@ -1,0 +1,84 @@
+Attribute VB_Name = "mstd_global_variables"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_global_variables
+'
+' PURPOSE: global variables for use with the simulation
+'
+' HISTORY: 19.07.1997 Channing - created
+'          15.07.2000 Alexis - added gi_Order_Returned_Result
+'          18.07.2000 Alexis - gs_GOB_Order_Executing
+'          21.07.2000 Alexis - modified gb_Execute_Order_Mode to gi_Execute_Order_Mode
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- universal settings --
+Global gi_Scenario As Integer      'the id number of the current scenario, i.e. as determined by the database
+Global gi_Game As Integer          'the id number of the current game being simulated
+
+Global gl_Module_Date As Long      'the module date of the current game as number of days running
+Global gi_Module_Month As Integer  'the month the current game is in
+Global gi_Module_Day_Of_Month As Integer 'the current day of the month
+Global gi_Module_Season As Integer 'the current (sub-)season
+
+Global gn_Current_Chaos_Level As Single 'the current chaos level being used for Random_Roll
+
+Global gs_Current_DBDir As String  'the path of the current database
+Global gb_Debug_Output As Boolean  'if true, then simulation warnings will be outputted to debug window
+Global gb_Debug_Output_to_Status_Bar 'if true, then simulation errors will be outputted to the status bar
+Global gb_Stop_on_Errors As Boolean 'if true, then execution of the simulation will be halted when an error occurs
+
+'--- global variables for player currently being compiled or played ---
+'-- player verification process --
+Global gb_Player_Verified As Boolean      'if TRUE, then the current player has been successfully verified
+Global gb_Compile_Later As Boolean        'if TRUE, then the current move file will be processed later
+Global gb_Newer_Move_File_Exists As Boolean 'if TRUE, then the current move file is obsolete because a newer one exists
+
+'-- current position being compiled or executed --
+Global gl_Position_Being_Played As Long   'the id of the position being currently processed
+Global gl_Default_Date As Long            'the default date for order execution compilation
+Global gs_Position_Language As String     'the language for reports to player chosen
+Global gi_Players_Default_Map As Integer  'the default map the current player will use if none other given
+
+'-- variables for player compilation process and accounting --
+Global gl_Player_Being_Accounted As Long  'the account number of the current player being accounted
+Global gd_Player_Order_Count As Double    'sums up the order line costs for billing the current player account
+Global gt_Move_File_Date As Date          'gives the date the current move file was received (may vary from actual file date!)
+Global gl_Compilation_Postponement_Date As Long 'gives the module date until which the move has been postponed
+
+'-- order execution parameters --
+Global gi_Execute_Order_Mode As Integer   ' execute/compile/get coords of order, refer to gci_ORDER_EXECUTION_*
+Global gb_Order_Executed_OK As Boolean    'if TRUE, then order has been sucessfully executed, i.e. no system error
+
+'-- order get executor paramters --
+Global gs_GOB_Order_Executing As String  ' stores the result of a "get executor" call of an order
+
+'-- order compilation results --
+Global gs_Order_Code As String            'the resulting main order of the current order line
+Global gl_Order_Execution_Date As Long    'the resulting date when main order shall be executed
+Global gl_Order_Retries As Long           'the resulting number of retries
+Global gl_Order_Repeats As Long           'the resulting number of repeats
+Global gb_Order_Syntax_OK As Boolean      'if TRUE, then syntax of current order is OK
+Global gb_Order_Code_Entered As Boolean   'if TRUE, then a player order routine was entered
+Global gb_Nonexpression_Order_Entered As Boolean 'if TRUE, then a non-expression order has been entered, if FALSE, then not yet
+Global txt_Syntax_Error As Text_List      'if a syntax error occurs this is the resulting syntax error text from the player order routine
+Global gb_Order_Urgency As Boolean        'if used during runtime, then this is the default urgency, otherwise it is the value to be stored in tdta_order_to_be_executed
+Global gi_Order_First_Runtime_Param As Integer 'stores the index of the first variable found that is probably a runtime parameter
+Global gl_Order_Default_Retries As Long   'store the default number of retries
+Global gi_Order_Returned_Result As Integer  ' stores the gci_EXE_FINISHED_* from the routines
+  
+  ' secondary vars
+  Global gi_Order_Returned_Error_Code As Integer      ' stores gci_EXE_USER_ERROR_* constants in case of gi_Order_Returned_Result=user_Error
+  Global gob_Order_Returned_Executor As Game_Object  ' returns the evaluated executing GOB
+  
+
+'-- printing to HTML files using Aureleon Printer --
+Global gb_Aureleon_with_Frames As Boolean
+
+'-- Dummy Variables --
+Global txt_dummy As Text_List
+Global pol_dummy As Possession_List
+
+

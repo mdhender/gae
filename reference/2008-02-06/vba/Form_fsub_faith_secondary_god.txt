@@ -1,0 +1,14 @@
+Attribute VB_Name = "Form_fsub_faith_secondary_god"
+Attribute VB_Base = "0{936AC4E4-0468-4283-AF96-E4E7E751BB4D}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_character.Requery
+End Sub
+

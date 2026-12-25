@@ -1,0 +1,394 @@
+Attribute VB_Name = "msim_duty"
+Option Compare Database
+Option Explicit
+
+Const ci_RELIEVE_DUTY_ANY_DUTY = -1
+Const cd_RELIEVE_DUTY_MINIMUM_ABLENESS = 0.01
+Const cd_RELIEVE_DUTY_MINIMUM_AGE = 5
+
+Const cd_ASSIGN_DUTY_MINIMUM_ABLENESS = 0.05
+Const cd_ASSIGN_DUTY_MINIMUM_AGE = 5
+
+Const cl_TEXT_ASSIGN_DUTY_CHARACTER_CANNOT_DO_DUTY = 9605
+Const cl_TEXT_ASSIGN_DUTY_GROUP_CANNOT_DO_DUTY = 9606
+Const cl_TEXT_ASSIGN_DUTY_START = 9609
+Const cl_TEXT_ASSIGN_DUTY_TARGET_CHARACTER = 9610
+Const cl_TEXT_ASSIGN_DUTY_CHARACTER_CANNOT_BE_TARGET = 9611
+Const cl_TEXT_ASSIGN_DUTY_TARGET_GROUP = 9612
+Const cl_TEXT_ASSIGN_DUTY_GROUP_CANNOT_BE_TARGET = 9613
+Const cl_TEXT_ASSIGN_DUTY_TARGET_BUILDING = 9614
+Const cl_TEXT_ASSIGN_DUTY_BUILDING_CANNOT_BE_TARGET = 9615
+Const cl_TEXT_ASSIGN_DUTY_TARGET_HABITATION = 9616
+Const cl_TEXT_ASSIGN_DUTY_HABITATION_CANNOT_BE_TARGET = 9617
+Const cl_TEXT_ASSIGN_DUTY_TARGET_AREA = 9588
+Const cl_TEXT_ASSIGN_DUTY_AREA_CANNOT_BE_TARGET = 9587
+Const cl_TEXT_ASSIGN_DUTY_DIFFERENT_LOCATION = 9586
+Const cl_TEXT_ASSIGN_DUTY_SAME_LOCATION = 9585
+
+Const cl_TEXT_RELIEVE_DUTY_NO_DUTY = 9584
+Const cl_TEXT_RELIEVE_DUTY_DUTY_RELIEVED = 9583
+Const cl_TEXT_RELIEVE_DUTY_WRONG_DUTY = 9018
+
+'*****************************************************************************
+' name: <Assign_Duty>
+'
+' in: <l_report_id> the report's id
+'     <gob_ordered> the group or character that gets a new duty
+'     <gob_target> the target of the duty (allowed types depends on the duty, refer to tfix_duty_type)
+'     <l_duty_type> the duty to be executed
+'     <d_days> the time availible to execute this action (quite short)
+'
+'     the following are optional:
+'     <b_follow_target> if TRUE, the character or group tries to follow the target if it moves
+'     <b_anchors_soul_to_target> if TRUE, the soul of the target gob, not the body is the real target
+'
+' out: a Integer value, the success of this action
+'
+' purpose: to give duties to characters or groups
+'
+' history:  04.04.2001 Björn - created
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, group
+' target(s):             depends on duty (character, building, group, area, habitation)
+' execution space:       both inside and outside spirit space
+' execution location:    anywhere
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/ -
+' while enslaved:        YES/ -
+' while inhospitalized:  YES/ -
+' while imprisoned:      NO/ -
+' need material body:    NO
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              legal
+' danger:                not dangerous (i.g. guarding dangerous?)
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           character or group gives up his/her/its old duty and now does a new one
+'
+'*********************************************************************
+Public Function Assign_Duty(l_report_id As Long, gob_ordered As Game_Object, gob_target As Game_Object, l_duty_type As Long, d_days As Double, Optional b_follow_target As Boolean = False, Optional b_anchors_soul_to_target As Boolean = False) As Integer
+On Local Error GoTo Assign_Duty_Err
+
+Dim txt_date As Text_List
+Dim txt_ordered As Text_List
+Dim txt_target As Text_List
+Dim txt_personal_pronoun As Text_List
+Dim txt_duty As Text_List
+Dim rs_duty As DAO.Recordset
+Dim gob_ordered_location As Game_Object
+Dim gob_target_location As Game_Object
+Dim i_gender As Integer
+
+  If l_duty_type = gci_DUTY_TYPE_NOT_A_DUTY_TYPE Then
+    Simulation_Warning "Illegal duty type gci_DUTY_TYPE_NOT_A_DUTY given as new duty", "msim_duty: Assign_Duty"
+    Assign_Duty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_ordered, gob_target, Empty_Game_Object, d_days, _
+         Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE), _
+         Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_SAME_AS_OTHER, gci_CHECK_DOESNT_MATTER), _
+         Array(gci_CHARACTER, gci_GROUP), Array(gci_CHARACTER, gci_GROUP, gci_BUILDING, gci_HABITATION, gci_ESTATE), , , , cd_ASSIGN_DUTY_MINIMUM_ABLENESS, cd_ASSIGN_DUTY_MINIMUM_AGE, , , , , "<#1> was assigned a duty", "<#1> eine Pflicht auferlegt wurde") Then
+    Assign_Duty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If gob_ordered.type = gci_GROUP Then
+    txt_ordered = Group_Name(gob_ordered.id)
+    txt_ordered = Cvt_Text_List("the " & txt_ordered.text, "die " & txt_ordered.text_german)
+    txt_personal_pronoun = Cvt_Text_List("the group", "die Gruppe")
+  Else
+    i_gender = Get_Gramatical_Gender(gob_ordered, gcs_GERMAN) 'same in english and german
+    txt_ordered = Name_Of(gob_ordered)
+    txt_personal_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+  End If
+  txt_date = Date_Text
+  txt_target = Name_Of(gob_target)
+  
+  Set rs_duty = Sim_DB.OpenRecordset("SELECT * FROM tfix_duty_type WHERE id_duty_type = " & l_duty_type, dbOpenSnapshot)
+  
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ASSIGN_DUTY_START), _
+    Array(txt_date.text, txt_ordered.text, rs_duty!ds_duty_name), _
+    Array(txt_date.text_german, txt_ordered.text_german, rs_duty!ds_duty_name_german))
+  
+  ' may ordered gob do duty?
+  If gob_ordered.type = gci_CHARACTER Then
+    If Not rs_duty!db_character_on_duty Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ASSIGN_DUTY_CHARACTER_CANNOT_DO_DUTY), _
+        Array(), _
+        Array(txt_personal_pronoun.text_german))
+      Assign_Duty = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  Else
+    If Not rs_duty!db_group_on_duty Then
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ASSIGN_DUTY_GROUP_CANNOT_DO_DUTY)
+      Assign_Duty = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+  
+  Select Case gob_target.type
+    Case gci_CHARACTER
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ASSIGN_DUTY_TARGET_CHARACTER), _
+        Array(txt_target.text), _
+        Array(txt_target.text_german))
+      If Not CBool(rs_duty!db_target_character) Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ASSIGN_DUTY_CHARACTER_CANNOT_BE_TARGET)
+        Assign_Duty = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+    Case gci_GROUP
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ASSIGN_DUTY_TARGET_GROUP), _
+        Array(txt_target.text), _
+        Array(txt_target.text_german))
+      If Not CBool(rs_duty!db_target_group) Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ASSIGN_DUTY_GROUP_CANNOT_BE_TARGET)
+        Assign_Duty = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+    Case gci_BUILDING
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ASSIGN_DUTY_TARGET_BUILDING), _
+        Array(txt_target.text), _
+        Array(txt_target.text_german))
+      If Not CBool(rs_duty!db_target_group) Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ASSIGN_DUTY_BUILDING_CANNOT_BE_TARGET)
+        Assign_Duty = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+    Case gci_HABITATION
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ASSIGN_DUTY_TARGET_HABITATION), _
+        Array(txt_target.text), _
+        Array(txt_target.text_german))
+      If Not CBool(rs_duty!db_target_group) Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ASSIGN_DUTY_HABITATION_CANNOT_BE_TARGET)
+        Assign_Duty = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+    Case gci_AREA
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ASSIGN_DUTY_TARGET_AREA), _
+        Array(txt_target.text), _
+        Array(txt_target.text_german))
+      If Not CBool(rs_duty!db_target_group) Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_ASSIGN_DUTY_AREA_CANNOT_BE_TARGET)
+        Assign_Duty = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+    Case Else
+      Simulation_Warning "wrong game object type given as gob_target", "msim_duty: Assign_Duty"
+      Assign_Duty = gci_EXE_USER_ERROR
+      Exit Function
+  End Select
+  
+  gob_target_location = gob_target
+  gob_target_location = Location_Of_Until(gob_target_location, gci_AREA)
+  gob_ordered_location = gob_ordered
+  gob_ordered_location = Location_Of_Until(gob_ordered_location, gci_AREA)
+
+  If Not Change_Duty(gob_ordered, gob_target, l_duty_type, b_follow_target, b_anchors_soul_to_target) Then
+    Simulation_Warning "changing of duty was unsuccessful", "msim_duty: assign_duty"
+    Assign_Duty = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  End If
+  
+  If Not Is_Same_Area(gob_target_location, gob_ordered_location) Then
+    ' target is at different location
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ASSIGN_DUTY_DIFFERENT_LOCATION), _
+      Array(txt_ordered.text), _
+      Array(txt_ordered.text_german))
+  Else
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ASSIGN_DUTY_SAME_LOCATION), _
+      Array(txt_ordered.text, txt_personal_pronoun.text), _
+      Array(txt_ordered.text_german, txt_personal_pronoun.text_german))
+  End If
+  Assign_Duty = gci_EXE_FINISHED_SUCCESSFUL
+    
+Assign_Duty_Exit:
+  Exit Function
+
+Assign_Duty_Err:
+  Simulation_Warning Error, "msim_duty: Assign_Duty", , , err.Number
+  Resume Assign_Duty_Exit
+
+End Function
+
+Public Function Change_Duty(gob_ordered As Game_Object, gob_target As Game_Object, l_duty_type As Long, b_follow_target As Boolean, b_anchors_soul_to_target As Boolean) As Boolean
+Dim rs As DAO.Recordset
+
+  Change_Duty = False
+  If gob_ordered.type = gci_CHARACTER Then
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_character_duty WHERE fi_character = " & gob_ordered.id, dbOpenDynaset, dbSeeChanges)
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_group_duty WHERE fi_group = " & gob_ordered.id, dbOpenDynaset, dbSeeChanges)
+  End If
+  rs.Edit
+  If rs.EOF Then
+    rs.AddNew
+    If gob_ordered.type = gci_CHARACTER Then
+      rs!fi_character = gob_ordered.id
+    Else
+      rs!fi_group = gob_ordered.id
+    End If
+  End If
+  rs!fi_target_character = 0
+  rs!fi_target_building = 0
+  rs!fi_target_habitation = 0
+  rs!fi_target_group = 0
+  rs!fi_map = 0
+  rs!fi_x_coord = 0
+  rs!fi_y_coord = 0
+  rs!fi_duty_type = l_duty_type
+  rs!db_follow_target = b_follow_target
+  rs!db_anchors_soul_to_target = b_anchors_soul_to_target
+  Select Case gob_target.type
+    Case gci_CHARACTER
+      rs!fi_target_character = gob_target.id
+    Case gci_BUILDING
+      rs!fi_target_building = gob_target.id
+    Case gci_HABITATION
+      rs!fi_target_habitation = gob_target.id
+    Case gci_GROUP
+      rs!fi_target_group = gob_target.id
+    Case gci_AREA
+      rs!fi_map = gob_target.id
+      rs!fi_x_coord = gob_target.id2
+      rs!fi_y_coord = gob_target.id3
+  End Select
+  rs.Update
+  rs.Close
+  Change_Duty = True
+  
+End Function
+
+'*****************************************************************************
+' name: <Relieve_Duty>
+'
+' in: <l_report_id> the report id
+'     <gob_ordered> the chararacter or group that gives up his/her/its current duty
+'     <d_days> the  time to execute this action
+'
+'     the following are optional:
+'     <l_duty_type> the duty to be given up
+'
+' out: an Integer value, the success of this action
+'
+' purpose: to use a character or group for non duty tasks
+'
+' history:  04.04.2001 Björn - created
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, group
+' target(s):             none
+' execution space:       both inside and outside spirit space
+' execution location:    anywhere
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/ -
+' while enslaved:        YES/ -
+' while inhospitalized:  YES/ -
+' while imprisoned:      YES/ -
+' need material body:    NO
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              legal
+' danger:                not dangerous
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           character or group gives up his/her/its current
+'
+'*********************************************************************
+Public Function Relieve_Duty(l_report_id As Long, gob_ordered As Game_Object, d_days As Double, Optional l_duty_type As Long = ci_RELIEVE_DUTY_ANY_DUTY) As Integer
+On Local Error GoTo Relieve_Duty_Err
+
+Dim rs As DAO.Recordset
+Dim txt_date As Text_List
+Dim txt_ordered As Text_List
+Dim txt_personal_pronoun As Text_List
+Dim txt As Text_List
+Dim i_gender As Integer
+  
+  If Not GOB_Exists(gob_ordered) Then
+    Simulation_Warning "give game object does not exist", "msim_duty: Relieve_Duty"
+    Relieve_Duty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+          
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_ordered, Empty_Game_Object, Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER), _
+                                          Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP), , , , , cd_RELIEVE_DUTY_MINIMUM_ABLENESS, cd_RELIEVE_DUTY_MINIMUM_AGE, , , , , "<#1> was relieved from a duty", "<#1> von einer Pflicht entlassen wurde") Then
+    Relieve_Duty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  txt_date = Date_Text
+  Relieve_Duty = gci_EXE_SYSTEM_ERROR
+  If gob_ordered.type = gci_CHARACTER Then
+    txt_ordered = Name_Of(gob_ordered)
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_character_duty WHERE fi_character = " & gob_ordered.id, dbOpenDynaset, dbSeeChanges)
+    txt_personal_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+  Else
+    txt_ordered = Group_Name(gob_ordered.id)
+    txt_ordered = Cvt_Text_List("the " & txt_ordered.text, "die " & txt_ordered.text_german)
+    i_gender = Get_Gramatical_Gender(gob_ordered, gcs_GERMAN)
+    txt_personal_pronoun = Cvt_Text_List("the group", "man")
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_group_duty WHERE fi_group = " & gob_ordered.id, dbOpenDynaset, dbSeeChanges)
+  End If
+  
+  If rs.EOF Or rs!fi_duty_type = gci_DUTY_TYPE_NOT_A_DUTY_TYPE Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_RELIEVE_DUTY_NO_DUTY), _
+      Array(txt_date.text, txt_ordered.text), _
+      Array(txt_date.text_german, txt_ordered.text_german))
+    Relieve_Duty = gci_EXE_USER_ERROR
+    Exit Function
+  ElseIf rs!fi_duty_type <> l_duty_type And l_duty_type <> ci_RELIEVE_DUTY_ANY_DUTY Then
+    txt = Name_Of(Cvt_Gobject(gci_DUTY, l_duty_type))
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_RELIEVE_DUTY_WRONG_DUTY), _
+      Array(txt_date.text, txt_ordered.text, txt.text), _
+      Array(txt_date.text_german, txt_ordered.text_german, txt.text_german))
+    Relieve_Duty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  rs.Edit
+  rs!fi_duty_type = 0
+  rs!fi_target_character = 0
+  rs!fi_target_building = 0
+  rs!fi_target_habitation = 0
+  rs!fi_target_group = 0
+  rs!fi_map = 0
+  rs!fi_x_coord = 0
+  rs!fi_y_coord = 0
+  rs!db_follow_target = False
+  rs!db_anchors_soul_to_target = False
+  rs.Update
+  rs.Close
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_RELIEVE_DUTY_DUTY_RELIEVED), _
+    Array(txt_date.text, txt_ordered.text, txt_personal_pronoun.text), _
+    Array(txt_date.text_german, txt_ordered.text_german, txt_personal_pronoun.text_german))
+  Relieve_Duty = gci_EXE_FINISHED_SUCCESSFUL
+    
+Relieve_Duty_Exit:
+  Exit Function
+
+Relieve_Duty_Err:
+  Simulation_Warning Error, "msim_duty: Relieve_Duty", , , err.Number
+  Resume Relieve_Duty_Exit
+End Function

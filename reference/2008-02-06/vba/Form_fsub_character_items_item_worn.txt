@@ -1,0 +1,51 @@
+Attribute VB_Name = "Form_fsub_character_items_item_worn"
+Attribute VB_Base = "0{485CAA62-237B-4655-8F23-EAA3BE199F93}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim i_row As Integer
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+    Me.Parent![lst_items_worn].Requery
+    Me.Parent![lst_items_worn] = i_row
+
+Exit_Form_AfterUpdate:
+    Exit Sub
+Err_Form_AfterUpdate:
+    Warning Error, "Form_fsub_character_items_possession: Form_AfterUpdate"
+    Resume Exit_Form_AfterUpdate
+End Sub
+
+Private Sub Form_Current()
+
+  i_row = Me.Parent![lst_items_worn]
+  
+End Sub
+
+Private Sub fra_dress_choice_AfterUpdate()
+
+  Set_Dress_Choice
+  
+End Sub
+
+Private Sub Set_Dress_Choice()
+
+Dim l_body_zone As Long
+
+  If IsNull(Me!cbo_fi_item) Then Exit Sub
+  
+  If Me!fra_dress_choice = 1 Then
+    l_body_zone = QDLookup("fi_body_zone", "tkey_item", "[id_item]=" & Me!cbo_fi_item)
+  Else
+    l_body_zone = QDLookup("fi_alternative_body_zone", "tkey_item", "[id_item]=" & Me!cbo_fi_item)
+  End If
+  Me!fi_body_zone = l_body_zone
+  
+End Sub

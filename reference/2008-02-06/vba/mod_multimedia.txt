@@ -1,0 +1,119 @@
+Attribute VB_Name = "mod_multimedia"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_multimedia
+'
+' PURPOSE: contains various routines for multimedia output
+'
+' HISTORY: 28.08.2001 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'****************** Imported Code Start *********************'
+Const pcsSYNC = 0      ' wait until sound is finished playing
+Const pcsASYNC = 1     ' don't wait for finish
+Const pcsNODEFAULT = 2 ' play no default sound if sound doesn't exist
+Const pcsLOOP = 8      ' play sound in an infinite loop (until next apiPlaySound)
+Const pcsNOSTOP = 16   ' don't interrupt a playing sound
+
+'Sound APIs
+Private Declare Function apiPlaySound Lib "Winmm.dll" Alias "sndPlaySoundA" _
+    (ByVal lpszSoundName As String, ByVal uFlags As Long) As Long
+
+'AVI APIs
+Private Declare Function apimciSendString Lib "Winmm.dll" Alias "mciSendStringA" _
+    (ByVal lpstrCommand As String, ByVal lpstrReturnString As String, _
+    ByVal uReturnLength As Long, ByVal hwndCallback As Long) As Long
+
+Private Declare Function apimciGetErrorString Lib "Winmm.dll" _
+    Alias "mciGetErrorStringA" (ByVal dwError As Long, _
+    ByVal lpstrBuffer As String, ByVal uLength As Long) As Long
+
+Private Function fPlayStuff(ByVal strFileName As String, _
+            Optional intPlayMode As Integer) As Long
+'MUST pass a filename _with_ extension
+'Supports Wav, AVI, MID type files
+Dim lngRet As Long
+Dim strTemp As String
+
+    Select Case LCase(fGetFileExt(strFileName))
+        Case "wav":
+            If Not IsMissing(intPlayMode) Then
+                lngRet = apiPlaySound(strFileName, intPlayMode)
+            Else
+                MsgBox "Must specify play mode."
+                Exit Function
+            End If
+        Case "avi", "mid":
+            strTemp = String$(256, 0)
+            lngRet = apimciSendString("play " & strFileName, strTemp, 255, 0)
+    End Select
+    fPlayStuff = lngRet
+End Function
+
+Private Function fStopStuff(ByVal strFileName As String)
+'Stops a multimedia playback
+Dim lngRet As Long
+Dim strTemp As String
+    Select Case LCase(fGetFileExt(strFileName))
+        Case "Wav":
+            lngRet = apiPlaySound(0, pcsASYNC)
+        Case "avi", "mid":
+            strTemp = String$(256, 0)
+            lngRet = apimciSendString("stop " & strFileName, strTemp, 255, 0)
+    End Select
+    fStopStuff = lngRet
+End Function
+
+Private Function fGetFileExt(ByVal strFullPath As String) As String
+Dim intPos As Integer, intLen As Integer
+    intLen = Len(strFullPath)
+    If intLen Then
+        For intPos = intLen To 1 Step -1
+            'Find the last \
+            If Mid$(strFullPath, intPos, 1) = "." Then
+                fGetFileExt = Mid$(strFullPath, intPos + 1)
+                Exit Function
+            End If
+        Next intPos
+    End If
+End Function
+
+Private Function fGetError(ByVal lngErrNum As Long) As String
+    ' Translate the error code to a string
+    Dim lngx As Long
+    Dim strErr As String
+
+    strErr = String$(256, 0)
+    lngx = apimciGetErrorString(lngErrNum, strErr, 255)
+    strErr = Left$(strErr, Len(strErr) - 1)
+    fGetError = strErr
+End Function
+
+'*****************************************************************************
+' name: <Play_Random_Sound>
+'
+' in: <v_sounds> a list of sound file names without extension
+'
+' out: --
+'
+' purpose: play randomly selected sounds
+'
+' history:  22.04.2000 Channing - created
+'
+'*****************************************************************************
+Public Sub Play_Random_Sound(ParamArray v_sounds())
+On Local Error GoTo Play_Random_Sound_Err
+
+  fPlayStuff Current_DBPath(True) & v_sounds(Random_Integer(Rnd, LBound(v_sounds), UBound(v_sounds))) & ".wav", pcsASYNC
+
+Play_Random_Sound_Exit:
+  Exit Sub
+
+Play_Random_Sound_Err:
+  Warning Error, "mod_multimedia: Play_Random_Sound"
+  Resume Play_Random_Sound_Exit
+
+End Sub

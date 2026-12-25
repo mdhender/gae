@@ -1,0 +1,602 @@
+Attribute VB_Name = "morg_player_accounting"
+'------------------------------------------------------------------------
+'
+' MODULE: morg_player_accounting
+'
+' PURPOSE: general/standardized routines for handling player accounts
+'
+' HISTORY: 06.03.2000 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global Const gci_KONTOBEWEGUNGSTYP_NO_ACCOUNTING_TYPE = 0
+Global Const gci_KONTOBEWEGUNGSTYP_PAYMENT = 1
+Global Const gci_KONTOBEWEGUNGSTYP_MOVE_COST = 2
+Global Const gci_KONTOBEWEGUNGSTYP_REPORT_COST = 3
+Global Const gci_KONTOBEWEGUNGSTYP_COST_FOR_GAMEMASTER_ACTION = 4
+Global Const gci_KONTOBEWEGUNGSTYP_OTHER_COSTS = 5
+Global Const gci_KONTOBEWEGUNGSTYP_BONUS = 6
+
+Const cs_ACCOUNT_REPORT_VALUE_FORMAT = gcs_CURRENCY_FORMAT 'currency format used by gamemaster's country
+Const cs_ACCOUNT_REPORT_VALUE_FORMAT_USD = gcs_CURRENCY_FORMAT_USD
+
+'-- player verification messages --
+Const cl_TEXT_PLAYER_VERIFICATION_PLAYER_ALLOWED = 506
+Const cl_TEXT_PLAYER_VERIFICATION_ACCOUNT_TOOLOW_MOVE = 507
+Const cl_TEXT_PLAYER_VERIFICATION_HOLIDAY_END = 512
+Const cl_TEXT_PLAYER_VERIFICATION_ACCOUNT_TOOLOW_REPORT = 516
+Const cl_TEXT_ACCOUNT_REPORT = 522
+
+Public Function Account_Can_Play_Position(i_game As Integer, l_position As Long, l_account As Long, Optional ByRef s_reason As String, Optional ByRef b_holiday_substitute_player As Boolean) As Boolean
+
+Dim rs_position As DAO.Recordset
+Dim rs_account As DAO.Recordset
+Dim l_holiday_substitute_player As Long
+Dim b_holiday_substitute_deactivated As Boolean
+
+  Account_Can_Play_Position = False 'default value
+  b_holiday_substitute_player = False 'default value
+  s_reason = "" 'default value
+  
+  If l_position = 0 Then
+    Simulation_Warning "Invalid position number given.", "morg_player_accounting: Account_Can_Play_Position"
+    Exit Function
+  End If
+  
+  If l_account = 0 Then
+    Simulation_Warning "Invalid account number given.", "morg_player_accounting: Account_Can_Play_Position"
+    Exit Function
+  End If
+  
+  Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE " & _
+    "id_position=" & l_position & ";", dbOpenSnapshot)
+  
+  Set rs_account = Sim_DB.OpenRecordset("SELECT * FROM tkey_Spielteilnehmer WHERE " & _
+    "(((tkey_Spielteilnehmer.id_Spielteilnehmer)=" & rs_position!fi_Spielteilnehmer & "));", dbOpenSnapshot)
+    
+  Account_Can_Play_Position = True 'change default value
+  If l_account <> rs_position!fi_Spielteilnehmer Then 'other player than proper player
+    l_holiday_substitute_player = Holiday_Substitute_Player(rs_account, rs_position, b_holiday_substitute_deactivated)
+    If l_account = l_holiday_substitute_player Then
+      b_holiday_substitute_player = True
+    Else
+      '-- for sending return e-mail --
+      If b_holiday_substitute_deactivated Then
+        'holiday substitute not currently activated
+        s_reason = Fill_Template_Text(cl_TEXT_PLAYER_VERIFICATION_HOLIDAY_END, Player_Position_Language(rs_position), l_account, l_position)
+      Else
+        'invalid player for this position
+        s_reason = Fill_Template_Text(cl_TEXT_PLAYER_VERIFICATION_PLAYER_ALLOWED, Player_Position_Language(rs_position), l_account, l_position)
+      End If
+      Simulation_Warning "Player account #" & l_account & " is not allowed to play position #" & l_position & " anymore!", "morg_player_accounting: Account_Can_Play_Position"
+      Account_Can_Play_Position = False
+    End If
+  Else
+    Account_Can_Play_Position = True
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Holiday_Substitute_Player>
+'
+' in: <rs_account>  the player's account record
+'     <rs_position> the player's game position record
+'
+'     the following are optional:
+'     <b_currently_deactivated> returns TRUE if holiday substitute given but
+'                               not currently on holiday and substitute player not permanently activated,
+'                               FALSE otherwise
+'
+' out: a Long value, returns 0 if no holiday substitute given or currently deactivated,
+'      otherwise the id of the active substitute player position
+'
+' purpose: used in player move compilation and report generation,
+'          needed to determine if carbon copies of e-mails shall be delivered
+'
+' history:  06.03.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Holiday_Substitute_Player(rs_account As DAO.Recordset, rs_position As DAO.Recordset, Optional ByRef b_currently_deactivated As Boolean) As Long
+On Local Error GoTo Holiday_Substitute_Player_Err
+
+  Holiday_Substitute_Player = 0 'default value, to be interpreted as no substitute player
+  b_currently_deactivated = False 'default value
+  If rs_position!fi_Urlaubsvertretung > 0 Then
+    If (CBool(rs_account!db_immer_Urlaubsvertretung_zulassen) Or (Date >= Nz(rs_account!dt_Urlaubsbeginn, 0) And Date <= Nz(rs_account!dt_Urlaubsende, 0))) Then
+      Holiday_Substitute_Player = rs_position!fi_Urlaubsvertretung
+    Else
+      b_currently_deactivated = True
+    End If
+  End If
+  
+Holiday_Substitute_Player_Exit:
+  Exit Function
+
+Holiday_Substitute_Player_Err:
+  Simulation_Warning Error, "morg_player_accounting: Holiday_Substitute_Player", , , err.Number
+  Resume Holiday_Substitute_Player_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Account_Level_OK>
+'
+' in: <rs_account>
+'
+' out: a Boolean value, TRUE if account can be billed further,
+'      if FALSE then account may not be billed any further
+'
+' purpose: used in compilation of moves and report generation
+'
+' history:  06.03.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Account_Level_OK(rs_account As DAO.Recordset) As Boolean
+On Local Error GoTo Account_Level_OK_Err
+  
+  Account_Level_OK = (rs_account!dc_Aktueller_Kontostand >= rs_account!dc_Kreditrahmen)
+
+Account_Level_OK_Exit:
+  Exit Function
+
+Account_Level_OK_Err:
+  Simulation_Warning Error, "morg_player_accounting: Account_Level_OK", , , err.Number
+  Resume Account_Level_OK_Exit
+
+End Function
+
+Public Function Check_Account_during_Compilation(rs_account As DAO.Recordset, rs_position As DAO.Recordset) As Boolean
+
+  If Account_Level_OK(rs_account) Then
+    Check_Account_during_Compilation = True
+    '-- if account too low warning was set sometime previously then clear it now --
+    Clear_Flag_Low_Account_Warning_Sent rs_position
+  Else
+    Check_Account_during_Compilation = False
+    Simulation_Warning "Balance for player account #" & rs_account!id_Spielteilnehmer & " is at " & Format_Number(rs_account!dc_Aktueller_Kontostand, gcs_ENGLISH, gcs_CURRENCY_FORMAT) & " and is therefore below minimum account level of " & Format_Number(rs_account!dc_Kreditrahmen, gcs_ENGLISH, gcs_CURRENCY_FORMAT) & "! Move compilation was postponed.", "morg_player_accounting: Check_Account_during_Compilation"
+    Send_Account_Level_Warning_to_Player rs_account, rs_position, cl_TEXT_PLAYER_VERIFICATION_ACCOUNT_TOOLOW_MOVE
+  End If
+  
+End Function
+
+Public Function Check_Account_during_Report_Generation(rs_account As DAO.Recordset, rs_position As DAO.Recordset) As Boolean
+
+  If Account_Level_OK(rs_account) Then
+    Check_Account_during_Report_Generation = True
+    '-- if account too low warning was set sometime previously then clear it now --
+    Clear_Flag_Low_Account_Warning_Sent rs_position
+  Else
+    Check_Account_during_Report_Generation = False
+    Simulation_Warning "Balance for player account #" & rs_account!id_Spielteilnehmer & " is at " & Format_Number(rs_account!dc_Aktueller_Kontostand, gcs_ENGLISH, gcs_CURRENCY_FORMAT) & " and is therefore below minimum account level of " & Format_Number(rs_account!dc_Kreditrahmen, gcs_ENGLISH, gcs_CURRENCY_FORMAT) & "! Report generation was postponed.", "morg_player_accounting: Check_Account_during_Report_Generation"
+    Send_Account_Level_Warning_to_Player rs_account, rs_position, cl_TEXT_PLAYER_VERIFICATION_ACCOUNT_TOOLOW_REPORT
+  End If
+
+End Function
+
+Private Sub Clear_Flag_Low_Account_Warning_Sent(rs_position As DAO.Recordset)
+
+  If rs_position!db_low_account_warning_sent Then
+    rs_position.Edit
+    rs_position!db_low_account_warning_sent = False
+    rs_position.Update
+  End If
+  
+End Sub
+'*****************************************************************************
+' name: <Is_Free_Move>
+'
+' in: <i_game>        the game being considered free
+'     <rs_position>   the game position being played
+'
+' the following are optional:
+'     <b_count_free_beginning_moves> whether to include free beginning moves or not
+'
+' out: a Boolean value, TRUE current player move does not cost anything,
+'      if FALSE then it will be charged
+'
+' purpose: decide whether to bill a move or not,
+'          used in compilation of moves and report generation
+'
+' history:  06.03.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Is_Free_Move(i_game As Integer, rs_position As DAO.Recordset, Optional b_count_free_beginning_moves As Boolean = True) As Boolean
+On Local Error GoTo Is_Free_Move_Err
+
+  If Is_Free_Game(i_game, rs_position!fi_Spielteilnehmer) Then
+    Is_Free_Move = True
+  Else
+    If rs_position!db_free_mode Then
+      Is_Free_Move = True
+    Else
+      If b_count_free_beginning_moves Then
+        Is_Free_Move = (rs_position!dl_number_of_moves_sent_in < QDLookup("dl_free_beginning_moves", "tkey_Mystic_Realms_game", "[id_game]=" & i_game))
+      Else
+        Is_Free_Move = False
+      End If
+    End If
+  End If
+  
+Is_Free_Move_Exit:
+  Exit Function
+
+Is_Free_Move_Err:
+  Simulation_Warning Error, "morg_player_accounting: Is_Free_Move", , , err.Number
+  Resume Is_Free_Move_Exit
+
+End Function
+'*****************************************************************************
+' name: <Is_Free_Report>
+'
+' in: <i_game>        the game being considered free
+'     <rs_position>   the game position being played
+'
+' out: a Boolean value, TRUE current player report does not cost anything,
+'      if FALSE then it will be charged
+'
+' purpose: decide whether to bill a report or not,
+'          used in compilation of moves and report generation
+'
+' history:  06.03.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Is_Free_Report(i_game As Integer, rs_position As DAO.Recordset) As Boolean
+On Local Error GoTo Is_Free_Report_Err
+
+  If Is_Free_Game(i_game, rs_position!fi_Spielteilnehmer) Then
+    Is_Free_Report = True
+  Else
+    If rs_position!db_free_mode Then
+      Is_Free_Report = True
+    Else
+      'notice here that a report is free unless the number of moves *exceeds* the beginning free moves
+      Is_Free_Report = (rs_position!dl_number_of_moves_sent_in <= QDLookup("dl_free_beginning_moves", "tkey_Mystic_Realms_game", "[id_game]=" & i_game))
+    End If
+  End If
+  
+Is_Free_Report_Exit:
+  Exit Function
+
+Is_Free_Report_Err:
+  Simulation_Warning Error, "morg_player_accounting: Is_Free_Report", , , err.Number
+  Resume Is_Free_Report_Exit
+
+End Function
+
+Private Function Is_Free_Game(i_game As Integer, Optional l_account As Long = 0) As Boolean
+
+  Is_Free_Game = False 'default value
+  
+  If QDLookup("db_test_mode", "tkey_Mystic_Realms_game", "id_game=" & i_game, False) Then
+    Is_Free_Game = True
+  ElseIf l_account > 0 Then
+    If QDLookup("db_Testspieler", "tkey_Spielteilnehmer", "id_Spielteilnehmer=" & l_account, False) Then
+      Is_Free_Game = True
+    End If
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Send_Account_Level_Warning_to_Player>
+'
+' in: <rs_account>
+'     <rs_position>
+'
+' out: --
+'
+' purpose: send a standardized message to a player warning him of low account level
+'
+' history:  06.03.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub Send_Account_Level_Warning_to_Player(rs_account As DAO.Recordset, rs_position As DAO.Recordset, l_template_text As Long)
+On Local Error GoTo Send_Account_Level_Warning_to_Player_Err
+
+Dim s_currency_format As String
+Dim d_currency_conversion As Double
+Dim v_template_fill As Variant
+
+  '-- check flag if account too low warning has already been sent out, and if not then send out warning unless there is no e-mail address--
+  If Not rs_position!db_low_account_warning_sent Then
+    '-- send return e-mail --
+    If rs_account!db_benutzt_USD Then
+      s_currency_format = gcs_CURRENCY_FORMAT_USD
+      d_currency_conversion = USD_Rate(Now)
+    Else
+      s_currency_format = gcs_CURRENCY_FORMAT
+      d_currency_conversion = 1
+    End If
+    v_template_fill = Array(rs_account!id_Spielteilnehmer, Format_Number(rs_account!dc_Aktueller_Kontostand / d_currency_conversion, Player_Position_Language(rs_position), s_currency_format), Format_Number(rs_account!dc_Kreditrahmen / d_currency_conversion, Player_Position_Language(rs_position), s_currency_format))
+    Send_Player_Message_Txt rs_position, rs_account, Fill_Template_Text_List(Get_Text(l_template_text), v_template_fill, v_template_fill), True
+    rs_position.Edit
+    rs_position!db_low_account_warning_sent = True
+    rs_position.Update
+  End If
+
+Send_Account_Level_Warning_to_Player_Exit:
+  Exit Sub
+
+Send_Account_Level_Warning_to_Player_Err:
+  Simulation_Warning Error, "morg_player_accounting: Send_Account_Level_Warning_to_Player", , , err.Number
+  Resume Send_Account_Level_Warning_to_Player_Exit
+
+End Sub
+
+Public Function Player_Position_Language(rs_position As DAO.Recordset) As String
+
+  If rs_position!db_alternative_language Then
+    Player_Position_Language = gcs_GERMAN
+  Else
+    Player_Position_Language = gcs_ENGLISH
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Bill_Position>
+'
+' in: <rs_position>         recordset of player's game position
+'     <i_account_item_type> the type of transaction/account movement being done
+'     <c_money_amount>      the amount of money being billed
+'
+'     the following are optional:
+'     <s_remark>            add this remark to the account transation archive
+'
+' out: a Boolean value, True if there was something to bill, False if nothing was billed (i.e. no need to create an account report
+'
+' purpose: use this to charge player's turns, add bonuses etc.
+'
+' history:  05.05.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Bill_Position(rs_position As DAO.Recordset, i_account_item_type As Integer, ByVal c_money_amount As Currency, Optional s_remark As String = "") As Boolean
+On Local Error GoTo Bill_Position_Err
+
+Dim b_is_free As Boolean
+
+  Select Case i_account_item_type
+  Case gci_KONTOBEWEGUNGSTYP_MOVE_COST, gci_KONTOBEWEGUNGSTYP_COST_FOR_GAMEMASTER_ACTION
+    b_is_free = Is_Free_Move(Current_Game, rs_position)
+  Case gci_KONTOBEWEGUNGSTYP_REPORT_COST
+    b_is_free = Is_Free_Report(Current_Game, rs_position)
+  Case gci_KONTOBEWEGUNGSTYP_OTHER_COSTS
+    b_is_free = Is_Free_Report(Current_Game, rs_position) Or Is_Free_Move(Current_Game, rs_position)
+  End Select
+  
+  c_money_amount = Abs(c_money_amount) * Nz(QDLookup("dn_factor", "tfix_Kontobewegungstyp", "id_Kontobewegungstyp=" & i_account_item_type), 1) 'to make sure amount has the right sign
+  
+  If Not b_is_free Or c_money_amount > 0 Then 'do not reduce player's account level if free game
+    If Change_Account(rs_position!fi_Spielteilnehmer, i_account_item_type, c_money_amount, s_remark, rs_position!id_position) Then
+      Bill_Position = True
+    Else
+      Simulation_Remark "Player account #" & rs_position!fi_Spielteilnehmer & " was not billed with " & c_money_amount & ".", "morg_player_accounting: bill_Position"
+      Bill_Position = False
+    End If
+  Else
+    Bill_Position = False 'there was nothing to bill
+  End If
+
+Bill_Position_Exit:
+  Exit Function
+
+Bill_Position_Err:
+  Simulation_Warning Error, "morg_player_accounting: Bill_Position", , , err.Number
+  Resume Bill_Position_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Change_Account>
+'
+' in: <l_player_account>    the player's account number
+'     <i_account_item_type> the type of transaction/account item
+'     <c_money_amount>      the correct and final amount of money as added to account level
+'                           (note: use negative numbers to reduce a player's account level)
+'
+'     the following are optional:
+'     <s_remark>            add this remark to the account transation archive
+'     <l_position>          the player position id may be given if the transaction is for a certain game position
+'
+' out: a Boolean value, True if the account change was successful
+'
+' purpose: change a player's account level and add a transaction record
+'
+' history:  05.05.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Change_Account(l_player_account As Long, i_account_item_type As Integer, c_money_amount As Currency, Optional s_remark As String = "", Optional l_position As Long = 0) As Boolean
+On Local Error GoTo Change_Account_Err
+
+Dim rs_account As DAO.Recordset
+Dim rs_account_movement As DAO.Recordset
+
+  Change_Account = False 'default
+  Set rs_account_movement = Sim_DB.OpenRecordset("tdta_Kontobewegungsarchiv", dbOpenDynaset, dbAppendOnly)
+  '-- add account movement record --
+  rs_account_movement.AddNew
+  rs_account_movement!fi_Bewegungstyp = CByte(i_account_item_type)
+  rs_account_movement!fi_Spielteilnehmer = l_player_account
+  rs_account_movement!dc_Zahlung = c_money_amount
+  If s_remark <> "" Then
+    rs_account_movement!ds_Anmerkung = Left(s_remark, rs_account!ds_Anmerkung.Size)
+  End If
+  If l_position > 0 Then
+    rs_account_movement!fi_position = l_position
+  End If
+  
+  Set rs_account = Sim_DB.OpenRecordset("SELECT * FROM qsel_Spielteilnehmer WHERE id_Spielteilnehmer=" & l_player_account, dbOpenDynaset, dbSeeChanges)
+  If rs_account.EOF Then
+    Simulation_Warning "Could not find account #" & l_player_account & " for billing move costs of " & Format_Number(rs_account_movement!dc_Zahlung, gcs_ENGLISH, gcs_CURRENCY_FORMAT), "morg_player_accounting: Compile_Moves"
+  Else
+    '-- change actual account level --
+    rs_account.Edit
+    rs_account!dc_Aktueller_Kontostand = rs_account!dc_Aktueller_Kontostand + c_money_amount
+    rs_account_movement!dc_Neuer_Kontostand = rs_account!dc_Aktueller_Kontostand
+    rs_account.Update
+  End If
+  rs_account.Close
+  
+  rs_account_movement.Update
+  rs_account_movement.Close
+  Change_Account = True
+
+Change_Account_Exit:
+  Exit Function
+
+Change_Account_Err:
+  Simulation_Warning Error, "morg_player_accounting: Change_Account", , , err.Number
+  Resume Change_Account_Exit
+
+End Function
+
+Public Function Account_Report_Text(rs_position As DAO.Recordset, Optional b_set_transactions_as_read As Boolean = False) As String
+
+Dim rs_account As DAO.Recordset
+
+Dim s_language As String
+
+Dim rs_transaction As DAO.Recordset
+Dim s_transaction_table As String
+Dim b_using_USD As Boolean
+Dim s_currency_format As String
+Dim s_date_format As String
+
+  Account_Report_Text = "" 'default
+  
+  Set rs_account = Sim_DB.OpenRecordset("SELECT * FROM qsel_Spielteilnehmer WHERE id_Spielteilnehmer=" & rs_position!fi_Spielteilnehmer, dbOpenSnapshot)
+  If rs_account.EOF Then
+    Simulation_Warning "Could not find account #" & rs_position!fi_Spielteilnehmer & " account report text.", "morg_player_accounting: Account_Report_Text"
+  Else
+    s_language = Player_Position_Language(rs_position)
+    b_using_USD = rs_account!db_benutzt_USD 'store in variable for faster reference
+    s_date_format = Position_Date_Format(rs_account!id_Spielteilnehmer)
+    If b_using_USD Then
+      s_currency_format = cs_ACCOUNT_REPORT_VALUE_FORMAT_USD
+    Else
+      s_currency_format = cs_ACCOUNT_REPORT_VALUE_FORMAT
+    End If
+    If s_language = gcs_GERMAN Then
+      If b_using_USD Then
+        Set rs_transaction = Sim_DB.OpenRecordset("SELECT Format(tdta_Kontobewegungsarchiv.dt_Datum,'" & s_date_format & "') AS [Datum], tfix_Kontobewegungstyp.ds_Kontobewegungstyp_name_german " & _
+          "AS [Bewegungsart], Format_Number(Currency_into_USD(tdta_Kontobewegungsarchiv.dc_Zahlung),'" & gcs_GERMAN & "','" & s_currency_format & "') AS [Wert], Format_Number(Currency_into_USD(tdta_Kontobewegungsarchiv.dc_Neuer_Kontostand),'" & gcs_GERMAN & "','" & s_currency_format & "') " & _
+          "AS [neuer Stand], tdta_Kontobewegungsarchiv.ds_Anmerkung AS [Anmerkung] FROM " & _
+          "tfix_Kontobewegungstyp INNER JOIN tdta_Kontobewegungsarchiv ON tfix_Kontobewegungstyp.id_Kontobewegungstyp " & _
+          "= tdta_Kontobewegungsarchiv.fi_Bewegungstyp WHERE " & _
+          "(tdta_Kontobewegungsarchiv.fi_position=" & rs_position!id_position & " " & _
+          "Or tdta_Kontobewegungsarchiv.fi_position Is Null) AND tdta_Kontobewegungsarchiv.db_berichtet=False " & _
+          "AND tdta_Kontobewegungsarchiv.fi_Spielteilnehmer=" & rs_account!id_Spielteilnehmer & " ORDER BY tdta_Kontobewegungsarchiv.dt_Datum DESC;", dbOpenSnapshot)
+      Else
+        Set rs_transaction = Sim_DB.OpenRecordset("SELECT Format(tdta_Kontobewegungsarchiv.dt_Datum,'" & s_date_format & "') AS [Datum], tfix_Kontobewegungstyp.ds_Kontobewegungstyp_name_german " & _
+          "AS [Bewegungsart], Format_Number(tdta_Kontobewegungsarchiv.dc_Zahlung,'" & gcs_GERMAN & "','" & s_currency_format & "') AS [Wert], Format_Number(tdta_Kontobewegungsarchiv.dc_Neuer_Kontostand,'" & gcs_GERMAN & "','" & s_currency_format & "') " & _
+          "AS [neuer Stand], tdta_Kontobewegungsarchiv.ds_Anmerkung AS [Anmerkung] FROM " & _
+          "tfix_Kontobewegungstyp INNER JOIN tdta_Kontobewegungsarchiv ON tfix_Kontobewegungstyp.id_Kontobewegungstyp " & _
+          "= tdta_Kontobewegungsarchiv.fi_Bewegungstyp WHERE " & _
+          "(tdta_Kontobewegungsarchiv.fi_position=" & rs_position!id_position & " " & _
+          "Or tdta_Kontobewegungsarchiv.fi_position Is Null) AND tdta_Kontobewegungsarchiv.db_berichtet=False " & _
+          "AND tdta_Kontobewegungsarchiv.fi_Spielteilnehmer=" & rs_account!id_Spielteilnehmer & " ORDER BY tdta_Kontobewegungsarchiv.dt_Datum DESC;", dbOpenSnapshot)
+      End If
+    Else
+      If b_using_USD Then
+        Set rs_transaction = Sim_DB.OpenRecordset("SELECT Format(tdta_Kontobewegungsarchiv.dt_Datum,'" & s_date_format & "') AS [date], tfix_Kontobewegungstyp.ds_Kontobewegungstyp_name " & _
+          "AS [transaction type], Format_Number(Currency_into_USD(tdta_Kontobewegungsarchiv.dc_Zahlung),'" & gcs_ENGLISH & "','" & s_currency_format & "') AS [amount], Format_Number(Currency_into_USD(tdta_Kontobewegungsarchiv.dc_Neuer_Kontostand),'" & gcs_ENGLISH & "','" & s_currency_format & "') " & _
+          "AS [new account level], tdta_Kontobewegungsarchiv.ds_Anmerkung AS [remark] FROM " & _
+          "tfix_Kontobewegungstyp INNER JOIN tdta_Kontobewegungsarchiv ON tfix_Kontobewegungstyp.id_Kontobewegungstyp " & _
+          "= tdta_Kontobewegungsarchiv.fi_Bewegungstyp WHERE " & _
+          "(tdta_Kontobewegungsarchiv.fi_position=" & rs_position!id_position & " " & _
+          "Or tdta_Kontobewegungsarchiv.fi_position Is Null) AND tdta_Kontobewegungsarchiv.db_berichtet=False " & _
+          "AND tdta_Kontobewegungsarchiv.fi_Spielteilnehmer=" & rs_account!id_Spielteilnehmer & " ORDER BY tdta_Kontobewegungsarchiv.dt_Datum DESC;", dbOpenSnapshot)
+      Else
+        Set rs_transaction = Sim_DB.OpenRecordset("SELECT Format(tdta_Kontobewegungsarchiv.dt_Datum,'" & s_date_format & "') AS [date], tfix_Kontobewegungstyp.ds_Kontobewegungstyp_name " & _
+          "AS [transaction type], Format_Number(tdta_Kontobewegungsarchiv.dc_Zahlung,'" & gcs_ENGLISH & "','" & s_currency_format & "') AS [amount], Format_Number(tdta_Kontobewegungsarchiv.dc_Neuer_Kontostand,'" & gcs_ENGLISH & "','" & s_currency_format & "') " & _
+          "AS [new account level], tdta_Kontobewegungsarchiv.ds_Anmerkung AS [remark] FROM " & _
+          "tfix_Kontobewegungstyp INNER JOIN tdta_Kontobewegungsarchiv ON tfix_Kontobewegungstyp.id_Kontobewegungstyp " & _
+          "= tdta_Kontobewegungsarchiv.fi_Bewegungstyp WHERE " & _
+          "(tdta_Kontobewegungsarchiv.fi_position=" & rs_position!id_position & " " & _
+          "Or tdta_Kontobewegungsarchiv.fi_position Is Null) AND tdta_Kontobewegungsarchiv.db_berichtet=False " & _
+          "AND tdta_Kontobewegungsarchiv.fi_Spielteilnehmer=" & rs_account!id_Spielteilnehmer & " ORDER BY tdta_Kontobewegungsarchiv.dt_Datum DESC;", dbOpenSnapshot)
+        End If
+    End If
+    If rs_transaction.EOF Then
+      s_transaction_table = IIf(s_language = gcs_GERMAN, "- keine Umsätze -", "- no transactions -")
+    Else
+      s_transaction_table = Generate_Text_Table(rs_transaction, s_language, True, True, True)
+    End If
+    
+    'fill templates
+    If b_using_USD Then
+      Account_Report_Text = Fill_Template_Text(cl_TEXT_ACCOUNT_REPORT, s_language, rs_account!id_Spielteilnehmer, _
+                              Format_Number(Currency_into_USD(rs_account!dc_Aktueller_Kontostand), s_language, s_currency_format), _
+                              Format_Number(Currency_into_USD(rs_account!dc_Kreditrahmen), s_language, s_currency_format), _
+                              rs_position!id_position, rs_position!fi_game, s_transaction_table, _
+                              Format(Now, IIf(s_language = gcs_GERMAN, s_date_format, s_date_format)))
+    Else
+      Account_Report_Text = Fill_Template_Text(cl_TEXT_ACCOUNT_REPORT, s_language, rs_account!id_Spielteilnehmer, _
+                              Format_Number(rs_account!dc_Aktueller_Kontostand, s_language, s_currency_format), _
+                              Format_Number(rs_account!dc_Kreditrahmen, s_language, s_currency_format), _
+                              rs_position!id_position, rs_position!fi_game, s_transaction_table, _
+                              Format(Now, IIf(s_language = gcs_GERMAN, s_date_format, s_date_format)))
+    End If
+                          
+    If b_set_transactions_as_read Then
+      Sim_DB.Execute "UPDATE tdta_Kontobewegungsarchiv SET tdta_Kontobewegungsarchiv.db_berichtet = True " & _
+                     "WHERE (((tdta_Kontobewegungsarchiv.db_berichtet)=False) AND " & _
+                     "((tdta_Kontobewegungsarchiv.fi_position)=" & rs_position!id_position & " Or " & _
+                     "(tdta_Kontobewegungsarchiv.fi_position) Is Null) AND ((tdta_Kontobewegungsarchiv.fi_Spielteilnehmer)=" & rs_account!id_Spielteilnehmer & "));", dbFailOnError
+    End If
+  End If
+  rs_account.Close
+
+End Function
+
+Public Function Currency_into_USD(c_amount As Currency, Optional ByVal t_date As Date = 0) As Currency
+
+  If t_date = 0 Then t_date = Now
+  Currency_into_USD = c_amount / USD_Rate(t_date)
+  
+End Function
+
+Public Function USD_into_Currency(c_amount_USD As Currency, Optional ByVal t_date As Date = 0) As Currency
+
+  If t_date = 0 Then t_date = Now
+  USD_into_Currency = c_amount_USD * USD_Rate(t_date)
+  
+End Function
+
+Public Function USD_Rate(t_date As Date) As Double
+
+Static t_date_prev As Date
+Static d_rate_prev As Double
+Dim rs As DAO.Recordset
+
+  If DateDiff("d", t_date, t_date_prev) <> 0 Or d_rate_prev = 0 Then
+    t_date_prev = t_date
+    Set rs = Sim_DB.OpenRecordset("SELECT TOP 1 tdta_USD_rate.dd_USD_rate FROM tdta_USD_rate WHERE (tdta_USD_rate.dt_date_begin <= DateValue('" & t_date & "')) ORDER BY tdta_USD_rate.dt_date_begin DESC;", dbOpenSnapshot)
+    If Not rs.EOF Then
+      d_rate_prev = rs!dd_USD_rate
+    Else
+      d_rate_prev = 1 'rate used when there is an error
+    End If
+  End If
+  USD_Rate = d_rate_prev
+  
+End Function
+
+Public Function Position_Date_Format(l_account As Long) As String
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT tfix_Laender.ds_date_format FROM tfix_Laender INNER JOIN (tkey_Adressen INNER " & _
+    "JOIN tkey_Spielteilnehmer ON tkey_Adressen.id_Adress_Nr = tkey_Spielteilnehmer.fi_Adresse) " & _
+    "ON tfix_Laender.id_land = tkey_Adressen.fi_Land WHERE (((tkey_Spielteilnehmer.id_Spielteilnehmer)=" & l_account & "));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    Position_Date_Format = rs!ds_date_format
+  Else
+    Position_Date_Format = "yyyy-mm-dd" 'default date format (ISO 8601)
+  End If
+  rs.Close
+  
+End Function

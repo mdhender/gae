@@ -1,0 +1,408 @@
+Attribute VB_Name = "mstd_current_game_status"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_current_game_status
+'
+' PURPOSE: contains functions that show the various current statuses of the game
+'          (e.g. game id, date, etc.)
+'
+' HISTORY: 29.08.1998 Channing - created
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          07.08.2000 Alexis - debugged Current_Players_Language
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Dim db_sim As DAO.Database
+
+'*****************************************************************************
+' name: <Current_Scenario>
+'
+' in: -
+'
+' out: the scenario id of the scenario currently selected
+'
+' purpose: return a proper id even if the global variable has been reset
+'
+' history: 08.09.1996 Channing - made comment header
+'          28.11.1996 Channing - inserted if-condition
+'
+'*****************************************************************************
+Public Function Current_Scenario() As Integer
+On Local Error GoTo Current_Scenario_Err
+
+  If gi_Scenario <= 0 Then Get_Scenario
+  Current_Scenario = gi_Scenario
+  
+Current_Scenario_Exit:
+  Exit Function
+
+Current_Scenario_Err:
+  Warning Error, "mstd_current_game_status: Current_Scenario"
+  Resume Current_Scenario_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Get_Scenario>
+'
+' in: -
+'
+' out: - (stores the id of the current scenario in gi_Scenario
+'         "0" if none found or invalid choice)
+'
+' purpose: tries to find the current scenario and sets the string for the database path
+'
+' history: 15.08.1996 Channing - created
+'          28.11.1996 Channing - inserted line that calculates database path
+'
+'*****************************************************************************
+Public Sub Get_Scenario()
+On Local Error GoTo Get_Scenario_Err
+
+Dim rs_scenario As DAO.Recordset    'contains the table of scenarios
+Dim rs_parameters As DAO.Recordset  'contains the data-holding database parameters
+Dim i_answer As Integer         'answer variable
+Dim s_message As String         'additional warning message
+Dim s_entry As String           'user entry for inputbox for scenario
+
+  Set rs_parameters = Sim_DB.OpenRecordset("tfix_database_parameters", dbOpenSnapshot)
+  Set rs_scenario = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_scenario WHERE id_scenario=" & rs_parameters!fi_scenario, dbOpenSnapshot)
+
+  If rs_scenario.EOF Then
+    'error if no record with id of parameter record in table of scenarios
+    i_answer = s_message = "No scenario record found for scenario #" & rs_parameters!fi_scenario & vbCrLf & _
+                      "as given by database parameters." & vbCrLf
+    gi_Scenario = 0
+  Else
+    ' check if the database file names match
+    If rs_parameters!ds_database_name = rs_scenario!ds_database_name Or rs_parameters!ds_database_name = rs_scenario!ds_original_database_name Then
+      gi_Scenario = rs_scenario!id_scenario 'scenario successfully found
+      GoTo Get_Scenario_Exit
+    Else
+      s_message = "File names (DB parameters: " & UCase(rs_parameters!ds_database_name) & "; " & gcs_COMPANY_DATABASE & ": " & _
+                UCase(rs_scenario!ds_database_name) & ") do not match." & vbCrLf
+    End If
+  End If
+
+  '-- no matching scenario was found, possibly use listbox to select --
+  i_answer = MsgBox(s_message & "No matching scenario has been found!" & vbCrLf & "Do you want to select the scenario?", gci_QUERY_MSGBOX + vbDefaultButton2, gcs_SIM_MSGBOX_TITLE)
+  If i_answer = gci_ID_YES Then
+    DoCmd.OpenForm "fmnu_scenario_select", , , , , acDialog
+  Else
+    If Not rs_scenario.EOF Then
+      gi_Scenario = rs_scenario!id_scenario
+    ElseIf Not rs_parameters!fi_scenario Then
+      gi_Scenario = rs_scenario!id_scenario
+    Else
+      gi_Scenario = 0
+    End If
+  End If
+
+Get_Scenario_Exit:
+  Set rs_parameters = Nothing
+  Set rs_scenario = Nothing
+  Exit Sub
+
+Get_Scenario_Err:
+  Warning Error, "mstd_current_game_status: Get_Scenario"
+  Resume Get_Scenario_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Current_Game>
+'
+' in: -
+'
+' out: returns the game id of the game currently being simulated
+'
+' purpose: get a proper game id even if the global variable has been erased
+'
+' history: 30.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Current_Game() As Integer
+On Local Error GoTo Current_Game_Err
+  
+Dim i_choice As Integer
+
+  If gi_Game <= 0 Then
+    i_choice = MsgBox("There is no game currently selected." & vbCrLf & "Do you want to select a game?", vbQuestion + vbYesNo, gcs_PROGRAMNAME)
+    If i_choice = vbYes Then
+      Get_Game
+    Else
+      Current_Game = 0
+      Exit Function
+    End If
+  End If
+  Current_Game = gi_Game
+
+Current_Game_Exit:
+  Exit Function
+
+Current_Game_Err:
+  Warning Error, "mstd_current_game_status: Current_Game"
+  Resume Current_Game_Exit
+End Function
+
+'*****************************************************************************
+' name: <Get_Game>
+'
+' in: the following are optional:
+'     <i_default_game_id> use this game id if there is no current game selected
+'
+' out: -
+'
+' purpose: get the id of the current game
+'
+' history: 30.04.1998 Channing - created
+'
+'*****************************************************************************
+Public Sub Get_Game(Optional i_default_game_id As Integer = 0)
+On Local Error GoTo Get_Game_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim s As String
+Dim i_default_choice As Integer
+Dim i_choice As Integer
+Dim b_choice_OK As Integer
+
+  s_sql = "SELECT trel_Mystic_Realms_module_in_scenario.fi_game, tkey_Mystic_Realms_module.ds_module_name, tkey_Mystic_Realms_scenario.ds_scenario_name " & _
+      "FROM tkey_Mystic_Realms_scenario INNER JOIN (tkey_Mystic_Realms_module INNER JOIN trel_Mystic_Realms_module_in_scenario ON tkey_Mystic_Realms_module.id_module = trel_Mystic_Realms_module_in_scenario.fi_module) ON tkey_Mystic_Realms_scenario.id_scenario = trel_Mystic_Realms_module_in_scenario.fi_scenario " & _
+      "WHERE (((tkey_Mystic_Realms_scenario.id_scenario)=" & Current_Scenario & ")) ORDER BY trel_Mystic_Realms_module_in_scenario.fi_game;"
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If rs.EOF Then
+    Warning "No games recorded.", "mstd_current_game_status: Get_Game"
+  Else
+    i_default_choice = rs!fi_game
+    s = "Enter the game number to be selected:" & vbCrLf & vbCrLf
+    Do
+      s = s & rs!fi_game & " - " & rs!ds_module_name & "(" & rs!ds_scenario_name & ")" & vbCrLf
+      rs.MoveNext
+    Loop Until rs.EOF
+    Do
+      If i_default_game_id > 0 Then
+        i_choice = i_default_game_id
+      Else
+        i_choice = CInt(InputBox(s, gcs_PROGRAMNAME, i_default_choice))
+      End If
+      'check choice
+      b_choice_OK = False
+      rs.MoveFirst
+      Do
+       If i_choice = rs!fi_game Then b_choice_OK = True
+       rs.MoveNext
+      Loop Until rs.EOF Or b_choice_OK
+    Loop Until i_choice = 0 Or b_choice_OK
+  End If
+  rs.Close
+  
+  gi_Game = i_choice
+
+Get_Game_Exit:
+  Exit Sub
+
+Get_Game_Err:
+  Warning Error, "mstd_current_game_status: Get_Game"
+  Resume Get_Game_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Current_Date>
+'
+' in: -
+'
+' the following are optional:
+' <d_days_into_past> give the number of days into the past (equals parameter d_days or d_days_left)
+'                    the routine will then return the past date, i.e. current date - days into past
+'                    note: negative numbers will have no effect, give a positive number for a date in the past
+' <b_set_global_var> will set the global module date if it has no proper value
+' <i_game>           use if the current date of a game is needed that may not be the current one
+'
+' out: return the (scenario) date of the game currently being simulated
+'
+' purpose: acquire a proper date even if the global variable has been set to 0
+'          and calculate past dates relative to current date
+'
+' history: 17.05.1998 Channing - created
+'          26.05.1999 Channing - added d_days_left parameter and its functionality
+'          14.03.2001 Channing - return value is now of type Long
+'          22.06.2002 Channing - sets i_game to a proper value if =0
+'
+'*****************************************************************************
+Public Function Current_Date(Optional d_days_into_past As Double = 0, Optional b_set_global_var As Boolean = True, Optional ByVal i_game = 0) As Long
+On Local Error GoTo Current_Date_Err
+  
+Dim l_date As Long
+
+  If gl_Module_Date <= 0 Or (i_game > 0 And i_game <> gi_Game) Then
+    If i_game = 0 Then i_game = Current_Game
+    l_date = Null_to_Zero(QDLookup("dl_current_module_date", "tkey_Mystic_Realms_game", "id_game=" & i_game))
+    If b_set_global_var Then gl_Module_Date = l_date
+  Else
+    l_date = gl_Module_Date
+  End If
+  
+  If d_days_into_past > 0 Then
+    Current_Date = l_date - (Int(d_days_into_past) - IIf(Frac(d_days_into_past) = 0, 1, 0))
+  Else
+    Current_Date = l_date
+  End If
+  
+Current_Date_Exit:
+  Exit Function
+
+Current_Date_Err:
+  Warning Error, "mstd_current_game_status: Current_Date"
+  Resume Current_Date_Exit
+End Function
+
+'*****************************************************************************
+' name: <Current_Season>
+'
+' in: --
+'
+'     the following are optional:
+'     <d_days_into_past> give the number of days into the past (equals parameter d_days or d_days_left)
+'                        the routine will then return the past date, i.e. current date - days into past
+'                        note: negative numbers will have no effect, give a positive number for a date in the past
+'
+' out: a Integer value, the id of the current season
+'
+' purpose: get the season id without worrying if the global variable is set or not
+'
+' history:  07.04.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Current_Season(Optional d_days_into_past As Double = 0) As Integer
+On Local Error GoTo Current_Season_Err
+
+  If d_days_into_past > 0 Then
+    Current_Season = Get_Season(CLng(Current_Date() - d_days_into_past))
+  Else
+    If gi_Module_Season = 0 Then
+      gi_Module_Season = Get_Season(Current_Date())
+    End If
+    Current_Season = gi_Module_Season
+  End If
+  
+Current_Season_Exit:
+  Exit Function
+
+Current_Season_Err:
+  Simulation_Warning Error, "mstd_current_game_status: Current_Season", , , err.Number
+  Resume Current_Season_Exit
+
+End Function
+'*****************************************************************************
+' name: <Sim_DB>
+'
+' in: --
+'
+'     the following are optional:
+'     <s_database_pathname> gives the pathname of the database
+'
+' out: a Database value, returns the current simulation database being used
+'
+' purpose:
+'
+' history:  27.02.2000 Channing - created
+'           21.07.2000 Channing - now using CurrentDB
+'
+'*****************************************************************************
+Public Function Sim_DB(Optional s_database_pathname As String = "") As DAO.Database
+On Local Error GoTo Sim_DB_Err
+
+  If IsNothing(db_sim) Then
+    Set db_sim = CurrentDb     '=OpenDatabase(IIf(s_database_pathname <> "", s_database_pathname, cs_DEFAULT_SIMULATION_DATABASE_PATHNAME))
+  End If
+  Set Sim_DB = db_sim
+
+Sim_DB_Exit:
+  Exit Function
+
+Sim_DB_Err:
+  Simulation_Warning Error, "mstd_current_game_status: Sim_DB", , , err.Number
+  Resume Sim_DB_Exit
+
+End Function
+'*****************************************************************************
+' name: <Set_Sim_DB>
+'
+' in: <db_new>
+'
+' purpose: sets the variable of db_sim to another value
+'
+' history:  02.05.2002 Alexis - created
+'
+'*****************************************************************************
+Public Sub Set_Sim_DB(db_new As Database)
+On Local Error GoTo Set_Sim_DB_Err
+
+  Set db_sim = db_new
+
+Set_Sim_DB_Exit:
+  Exit Sub
+
+Set_Sim_DB_Err:
+  Simulation_Warning Error, "mstd_current_game_status: Set_Sim_DB", , , err.Number
+  Resume Set_Sim_DB_Exit
+End Sub
+'*****************************************************************************
+' name: <Get_Sim_DB>
+'
+' out: a Database value,
+'
+' history:  02.05.2002 Alexis - created
+'
+'*****************************************************************************
+Public Function Get_Sim_DB() As Database
+On Local Error GoTo Get_Sim_DB_Err
+  
+  Set Get_Sim_DB = db_sim
+
+Get_Sim_DB_Exit:
+  Exit Function
+
+Get_Sim_DB_Err:
+  Simulation_Warning Error, "mstd_current_game_status: Get_Sim_DB", , , err.Number
+  Resume Get_Sim_DB_Exit
+End Function
+
+'*****************************************************************************
+' name: <Reset_Current_Game_Settings>
+'
+' in: <b_keep_current_scenario> if True, then the global variable gi_Scenario will remain intact
+'
+' out: --
+'
+' purpose: set all global variables to, necessary for switching games
+'
+' history:  21.11.2000 Channing - created
+'
+'*****************************************************************************
+Public Sub Reset_Current_Game_Settings(b_keep_current_scenario As Boolean)
+On Local Error GoTo Reset_Current_Game_Settings_Err
+
+  If Not b_keep_current_scenario Then
+    gi_Scenario = 0
+  End If
+  gi_Game = 0
+  gl_Module_Date = 0
+  gi_Module_Month = 0
+  gi_Module_Day_Of_Month = 0
+  gi_Module_Season = 0
+
+Reset_Current_Game_Settings_Exit:
+  Exit Sub
+
+Reset_Current_Game_Settings_Err:
+  Simulation_Warning Error, "mstd_current_game_status: Reset_Current_Game_Settings", , , err.Number
+  Resume Reset_Current_Game_Settings_Exit
+
+End Sub

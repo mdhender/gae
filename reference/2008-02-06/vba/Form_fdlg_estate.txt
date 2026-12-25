@@ -1,0 +1,543 @@
+Attribute VB_Name = "Form_fdlg_estate"
+Attribute VB_Base = "0{9F881B92-6264-4E99-819C-783ED18B7CC7}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cl_GENERATE_SIZE_STANDARD = 2000
+Const ci_DIGITS = 4 'number of relevant post-decimal digits
+
+Private Sub chk_force_update_AfterUpdate()
+
+  If CBool(Me!chk_force_update) Then
+    'also update all population groups
+    Me!chk_db_force_update_population = True
+  End If
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+
+  DoCmd.ApplyFilter , "[id_estate]>=" & l_lower_bound & " AND " & "[id_estate]<=" & l_upper_bound
+
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "fdlg_estate: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+    
+End Sub
+
+Private Sub cmd_calc_food_base_Click()
+
+Const cn_ESTATE_FOOD_BASE_VARIATION = 0.05 'random variation of initial food base & special produce base
+Const cn_ESTATE_VALUE_PER_PRODUCTIVITY = gcn_SUBSISTENCE_INCOME * 1.1 'how much in money's worth a single person in an estate can produce of special products in a single day
+
+  Rec_Save
+  Me!txt_dd_food_base = Potential_Food_Base(Me!txt_id_estate)
+  If Null_to_Zero(Me!txt_dn_special_produce_percentage) > 0 Then
+    If QDLookup("db_agricultural_product", "tkey_item", "id_item=" & Me!cbo_fi_special_produce, False) Then
+      Me!txt_dd_special_produce_base = Round(Me!txt_dn_special_produce_percentage * Me!txt_dd_food_base * Random_Variation(cn_ESTATE_FOOD_BASE_VARIATION, Rnd) * QDLookup("dn_food_supply_value", "tkey_item", "id_item=" & gcl_ITEM_FOOD) / QDLookup("dn_food_supply_value", "tkey_item", "id_item=" & Me!cbo_fi_special_produce), ci_DIGITS)
+    Else
+      Me!txt_dd_special_produce_base = Round(Me!txt_dn_special_produce_percentage * Estate_Productivity(Me!txt_id_estate) * cn_ESTATE_VALUE_PER_PRODUCTIVITY * Random_Variation(cn_ESTATE_FOOD_BASE_VARIATION, Rnd) / QDLookup("dn_price", "tkey_item", "id_item=" & Me!cbo_fi_special_produce, 1), ci_DIGITS)
+    End If
+    Me!txt_dd_food_base = Round((1 - Me!txt_dn_special_produce_percentage) * Me!txt_dd_food_base, ci_DIGITS)
+  End If
+  
+End Sub
+
+Private Sub cmd_calc_food_storage_Click()
+
+  Me!txt_dd_food_storage = Round(Get_Estate_Food_Storage(Me!txt_id_estate, Nz(Me!txt_dn_tax_rate, 0.1)), ci_DIGITS)
+  
+End Sub
+
+Private Sub cmd_close_Click()
+
+  DoCmd.Close acForm, "fmnu_hab_est_new_building" 'close possibly opened menu-forms
+  DoCmd.Close
+
+End Sub
+
+Private Sub cmd_del_ailment_Click()
+On Local Error GoTo Err_cmd_sub_ailment_Click
+
+Dim rs As DAO.Recordset
+Dim id As Long
+
+  Set rs = Sim_DB.OpenRecordset("trel_rural_pop_group_x_ailment", dbOpenDynaset, dbSeeChanges)
+  
+  rs.FindFirst "[fi_rural_pop_group]=" & [txt_id_estate] & " And [fi_ailment]=" & lst_ailment
+  If Not rs.NoMatch Then
+      rs.Delete
+  End If
+  rs.Close
+  
+  Me!lst_ailment.Requery
+  Me!lst_ailment = Me!lst_ailment.ItemData(0)
+    
+Exit_cmd_sub_ailment_Click:
+    Exit Sub
+Err_cmd_sub_ailment_Click:
+    Warning Error, "Form_fsub_habitation_population: cmd_sub_ailment_Click"
+    Resume Exit_cmd_sub_ailment_Click
+End Sub
+
+Private Sub cmd_del_building_Click()
+On Local Error GoTo cmd_sub_Click_Err
+  
+Dim rs As DAO.Recordset
+Dim ctl As Control
+
+  Set rs = Sim_DB.OpenRecordset("tkey_building")
+  Set ctl = Me!lst_buildings
+  
+  ' -- goto the distinct row --
+  rs.index = "PrimaryKey"
+  rs.Seek "=", ctl
+  If Not rs.NoMatch Then
+    rs.Edit
+    rs!fi_estate = 0
+    rs!fi_habitation = 0
+    rs!fi_map = 1
+    rs!fi_x_coord = 1
+    rs!fi_y_coord = 1
+    rs.Update
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_sub_Click_Exit:
+  Exit Sub
+cmd_sub_Click_Err:
+  Warning Error, "Form_fsub_habitation_l_o_buildings: cmd_sub_Click"
+  Resume cmd_sub_Click_Exit
+End Sub
+
+Private Sub cmd_del_dislike_Click()
+On Local Error GoTo Err_cmd_sub_dislike_Click
+
+Dim rs As DAO.Recordset
+Dim id As Long
+
+  Set rs = Sim_DB.OpenRecordset("trel_rural_pop_group_dislike", dbOpenDynaset, dbSeeChanges)
+  
+  rs.FindFirst "[fi_rural_pop_group]=" & [txt_id_estate] & " And [fi_character]=" & lst_dislike
+  If Not rs.NoMatch Then
+      rs.Delete
+  End If
+  rs.Close
+  
+  Me!lst_dislike.Requery
+  Me!lst_dislike = Me!lst_dislike.ItemData(0)
+    
+Exit_cmd_sub_dislike_Click:
+    Exit Sub
+Err_cmd_sub_dislike_Click:
+    Warning Error, "Form_fsub_habitation_population: cmd_sub_dislike_Click"
+    Resume Exit_cmd_sub_dislike_Click
+End Sub
+
+Private Sub cmd_del_item_Click()
+On Local Error GoTo Err_cmd_sub_item_Click
+
+Dim rs As DAO.Recordset
+Dim id As Long
+
+  Set rs = Sim_DB.OpenRecordset("trel_rural_pop_group_x_item", dbOpenDynaset, dbSeeChanges)
+  
+  rs.FindFirst "[fi_rural_pop_group]=" & [txt_id_estate] & " And [fi_item]=" & lst_item
+  If Not rs.NoMatch Then
+      rs.Delete
+  End If
+  rs.Close
+  
+  Me!lst_item.Requery
+  Me!lst_item = Me!lst_item.ItemData(0)
+    
+    
+Exit_cmd_sub_item_Click:
+    Exit Sub
+Err_cmd_sub_item_Click:
+    Warning Error, "Form_fsub_habitation_population: cmd_sub_item_Click"
+    Resume Exit_cmd_sub_item_Click
+End Sub
+
+Private Sub cmd_del_subgroup_Click()
+On Local Error GoTo Err_cmd_sub_subgroup_Click
+
+Dim rs As DAO.Recordset
+Dim id As Long
+
+  Set rs = Sim_DB.OpenRecordset("trel_rural_pop_subgroup", dbOpenDynaset, dbSeeChanges)
+  
+  rs.FindFirst "[fi_estate]=" & [txt_id_estate] & " And [fi_social_class]=" & lst_subgroup
+  If Not rs.NoMatch Then
+      rs.Delete
+  End If
+  rs.Close
+  
+  Me!lst_subgroup.Requery
+  Me!lst_subgroup = Me!lst_subgroup.ItemData(0)
+    
+Exit_cmd_sub_subgroup_Click:
+    Exit Sub
+Err_cmd_sub_subgroup_Click:
+    Warning Error, "Form_fsub_habitation_population: cmd_sub_subgroup_Click"
+    Resume Exit_cmd_sub_subgroup_Click
+End Sub
+
+Private Sub cmd_edit_building_Click()
+
+  DoCmd.OpenForm "fdlg_building", acNormal, , "[id_building]=" & Me!lst_buildings, acFormEdit, acWindowNormal
+
+End Sub
+
+Private Sub cmd_generate_building_Click()
+ 
+  gob_Generate_Building_Location = Cvt_Gobject(gci_ESTATE, Me!txt_id_estate)
+  DoCmd.OpenForm "fmnu_generate_building"
+
+End Sub
+
+Private Sub cmd_generate_size_Click()
+
+Dim l_size As Long
+Dim i_answer As Integer
+
+Dim rs_profession As DAO.Recordset
+Dim rs_subgroup As DAO.Recordset
+Dim s_sql As String
+
+  l_size = InputBox("Enter total number of inhabitants:", gcs_PROGRAMNAME, cl_GENERATE_SIZE_STANDARD)
+  
+  'size must be greater 0
+  If l_size <= 0 Then
+    MsgBox "An estate should have a minimum size of 1.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+
+  'generate population subgroups
+  Rec_Save 'save existing data
+  If Estate_Population_Generation(Me!txt_id_estate, l_size, Me!cbo_fi_people, Me!cbo_fi_race, Me!cbo_fi_faith, Me!cbo_fi_tillage_type) Then
+    cmd_no_of_villages_Click
+    Me.Requery
+  End If
+
+End Sub
+
+Private Sub cmd_new_ailment_Click()
+On Local Error GoTo Err_cmd_add_ailment_Click
+
+Dim rs As DAO.Recordset
+Dim id As Long
+  
+  Set rs = Sim_DB.OpenRecordset("trel_rural_pop_group_x_ailment")
+  
+  rs.AddNew
+  rs![fi_rural_pop_group] = [txt_id_estate]
+  rs![fi_ailment] = 0
+  rs.Update
+  rs.Close
+  
+  Me![lst_ailment].Requery
+  Me![lst_ailment] = 0
+    
+Exit_cmd_add_ailment_Click:
+    Exit Sub
+Err_cmd_add_ailment_Click:
+    Warning Error, "Form_fsub_habitation_population: cmd_add_ailment_Click"
+    Resume Exit_cmd_add_ailment_Click
+End Sub
+
+Private Sub cmd_new_building_Click()
+On Local Error GoTo Err_cmd_add_Click
+
+    DoCmd.OpenForm "fmnu_hab_est_new_building", , , , , , "estate"
+    Me!lst_buildings.Requery
+
+Exit_cmd_add_Click:
+    Exit Sub
+Err_cmd_add_Click:
+    Warning Error, "Form_fsub_habitation_l_o_buildings: cmd_add_Click"
+    Resume Exit_cmd_add_Click
+End Sub
+
+Private Sub cmd_new_dislike_Click()
+On Local Error GoTo Err_cmd_add_dislike_Click
+
+Dim rs As DAO.Recordset
+Dim id As Long
+
+  Set rs = Sim_DB.OpenRecordset("trel_rural_pop_group_dislike")
+  
+  rs.AddNew
+  rs![fi_rural_pop_group] = [txt_id_estate]
+  rs![fi_character] = 0
+  rs.Update
+  rs.Close
+  
+  Me![lst_dislike].Requery
+  Me![lst_dislike] = 0
+    
+Exit_cmd_add_dislike_Click:
+    Exit Sub
+Err_cmd_add_dislike_Click:
+    Warning Error, "Form_fsub_habitation_population: cmd_add_dislike_Click"
+    Resume Exit_cmd_add_dislike_Click
+End Sub
+
+Private Sub cmd_new_item_Click()
+On Local Error GoTo Err_cmd_add_item_Click
+
+Dim rs As DAO.Recordset
+Dim id As Long
+  
+  Set rs = Sim_DB.OpenRecordset("trel_rural_pop_group_x_item")
+  
+  rs.AddNew
+  rs![fi_rural_pop_group] = [txt_id_estate]
+  rs![fi_item] = 0
+  rs.Update
+  rs.Close
+  
+  Me![lst_item].Requery
+  Me![lst_item] = 0
+    
+Exit_cmd_add_item_Click:
+    Exit Sub
+Err_cmd_add_item_Click:
+    Warning Error, "Form_fsub_habitation_population: cmd_add_item_Click"
+    Resume Exit_cmd_add_item_Click
+End Sub
+
+Private Sub cmd_new_subgroup_Click()
+On Local Error GoTo Err_cmd_add_subgroup_Click
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_rural_pop_subgroup")
+  
+  rs.AddNew
+  rs![fi_estate] = [txt_id_estate]
+  rs![fi_social_class] = 0
+  rs.Update
+  rs.Close
+  
+  Me![lst_subgroup].Requery
+  Me![lst_subgroup] = 1
+    
+Exit_cmd_add_subgroup_Click:
+    Exit Sub
+Err_cmd_add_subgroup_Click:
+    Warning Error, "Form_fsub_habitation_population: cmd_add_subgroup_Click"
+    Resume Exit_cmd_add_subgroup_Click
+End Sub
+
+Private Sub cmd_no_of_villages_Click()
+
+  Me!txt_dy_number_of_villages = Estate_Random_No_of_Villages(Null_to_Zero(Me!txt_dn_size) * Area_Size(Cvt_Gobject(gci_AREA, Null_to_Zero(Me!cbo_fi_map), Null_to_Zero(Me!txt_fi_x_coord), Null_to_Zero(Me!txt_fi_y_coord))), Null_to_Zero(Me!txt_pop_group_size))
+  
+End Sub
+
+Private Sub cmd_passage_toll_Click()
+
+  Me!txt_dn_passage_toll = Estate_Passage_Toll_Calculation(Cvt_Gobject(gci_AREA, Null_to_Zero(Me!cbo_fi_map), Null_to_Zero(Me!txt_fi_x_coord), Null_to_Zero(Me!txt_fi_x_coord)), Null_to_Zero(Me!txt_dn_size))
+  
+End Sub
+
+Private Sub cmd_random_name_Click()
+
+Dim s_name As String
+
+    If Me!fi_people > 0 Then
+        s_name = Estate_Random_Name(Me!fi_people)
+        If s_name <> "" Then
+            Me!txt_ds_estate_name = s_name
+        End If
+    End If
+    
+End Sub
+
+Private Sub cmd_rename_Click()
+
+Dim s_new_name As String
+Dim s_old_name As String
+
+  s_new_name = InputBox("Enter new name for estate and all related objects:", gcs_PROGRAMNAME)
+  If Not IsNull(s_new_name) Then
+    s_old_name = Me!txt_ds_estate_name
+    If Not Null_to_Empty_String(s_old_name) = "" Then
+    
+      Me!txt_ds_estate_name = s_new_name
+      Sim_DB.Execute "UPDATE tkey_title SET tkey_title.ds_full_title_name = " & _
+        "Replace_Str([ds_full_title_name],'" & s_old_name & "','" & s_new_name & "'), tkey_title.ds_full_title_name_female = Replace_Str([ds_full_title_name],'" & s_old_name & "','" & s_new_name & "') " & _
+        "WHERE (((tkey_title.id_title)=" & Me!cbo_fi_current_ruler & "));"
+      
+      Sim_DB.Execute "UPDATE tkey_building SET tkey_building.ds_building_name = Replace_Str([ds_building_name],'" & s_old_name & "','" & s_new_name & "'), " & _
+        "tkey_building.ds_building_name_german = Replace_Str([ds_building_name_german],'" & s_old_name & "','" & s_new_name & "') " & _
+        "WHERE (((tkey_building.fi_estate)=" & Me!txt_id_estate & "));"
+          
+      Sim_DB.Execute "UPDATE tkey_building INNER JOIN tkey_group ON tkey_building.id_building = " & _
+        "tkey_group.fi_building SET tkey_group.ds_group_name = Replace_Str([ds_group_name],'" & s_old_name & "','" & s_new_name & "'), " & _
+        "tkey_group.ds_group_name_german = Replace_Str([ds_group_name_german],'" & s_old_name & "','" & s_new_name & "') " & _
+        "WHERE (((tkey_building.fi_estate)=" & Me!txt_id_estate & "));"
+        
+      Me.Refresh
+    End If
+  End If
+  
+End Sub
+
+'*****************************************************************************
+' name: <cmd_total_del_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose: remove falsely generated estates (with fmnu_generate_estates)
+'
+' history:  19.10.1999 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_total_del_Click()
+On Local Error GoTo cmd_total_del_Click_Err
+
+Dim l_estate As Long
+Dim rs_building As DAO.Recordset
+Dim rs_group As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim rs_title As DAO.Recordset
+
+  Warnings_Off
+  
+  If MsgBox("You are about to delete *everything* inside this estate." & vbCrLf & _
+    "Including all buildings, characters, groups, soldiers and titles!" & vbCrLf & _
+    "Are you sure you want to do this?", vbYesNo + vbDefaultButton1 + vbExclamation, gcs_PROGRAMNAME) = vbYes Then
+    
+    l_estate = Me!txt_id_estate
+    
+    Sim_DB.Execute "UPDATE tkey_estate SET tkey_estate.fi_ruler_residence = 0, tkey_estate.fi_current_ruler = 0, tkey_estate.fi_traditional_ruler = 0 " & _
+              "WHERE (((tkey_estate.id_estate)=" & l_estate & "));", dbFailOnError
+    Set rs_building = Sim_DB.OpenRecordset("SELECT id_building, fi_titular_possession, fi_personal_possession FROM tkey_building WHERE fi_estate=" & l_estate, dbOpenDynaset, dbSeeChanges)
+    While Not rs_building.EOF
+      rs_building.Edit
+      rs_building!fi_titular_possession = 0
+      rs_building!fi_personal_possession = 0
+      rs_building.Update
+      
+      Set rs_group = Sim_DB.OpenRecordset("SELECT id_group, fi_leading_character FROM tkey_group WHERE fi_building=" & rs_building!id_building, dbOpenDynaset, dbSeeChanges)
+      While Not rs_group.EOF
+        rs_group.Edit
+        rs_group!fi_leading_character = 1
+        rs_group.Update
+        
+        Sim_DB.Execute "DELETE * FROM tkey_soldier_unit WHERE fi_group=" & rs_group!id_group, dbFailOnError
+        
+        Set rs_character = Sim_DB.OpenRecordset("SELECT id_character, fi_title_of_choice FROM tkey_character " & _
+                  "WHERE (((tkey_character.fi_building)=" & rs_building!id_building & ")) OR (((tkey_character.fi_group)=" & rs_group!id_group & "));", dbOpenDynaset, dbSeeChanges)
+        While Not rs_character.EOF
+          rs_character.Edit
+          rs_character!fi_title_of_choice = 0
+          rs_character.Update
+          
+          Set rs_title = Sim_DB.OpenRecordset("SELECT id_title FROM tkey_title WHERE fi_title_holder=" & rs_character!id_character, dbOpenDynaset, dbSeeChanges)
+          While Not rs_title.EOF
+            rs_title.Delete
+            rs_title.MoveNext
+          Wend
+          rs_title.Close
+          
+          rs_character.Delete
+          rs_character.MoveNext
+        Wend
+        rs_character.Close
+        
+        rs_group.Delete
+        rs_group.MoveNext
+      Wend
+      rs_group.Clone
+      
+      rs_building.Delete
+      rs_building.MoveNext
+    Wend
+    rs_building.Close
+    
+    DoCmd.RunCommand acCmdDeleteRecord
+    
+  End If
+  
+cmd_total_del_Click_Exit:
+  Warnings_On
+  Exit Sub
+
+cmd_total_del_Click_Err:
+  If err.Number = 3197 Then
+    Rec_Delete False
+  Else
+    Warning Error, " Form_fdlg_estate: cmd_total_del_Click"
+  End If
+  Resume cmd_total_del_Click_Exit
+
+End Sub
+
+Private Sub cmd_unapply_filter_Click()
+  DoCmd.ShowAllRecords
+End Sub
+
+Private Sub Form_Current()
+Dim ctl As Control
+
+  Set ctl = lst_ailment
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = lst_dislike
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = lst_item
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+  Set ctl = lst_subgroup
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+  Set ctl = lst_buildings
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  
+End Sub
+
+Private Sub lst_buildings_DblClick(Cancel As Integer)
+
+  cmd_edit_building_Click
+  
+End Sub

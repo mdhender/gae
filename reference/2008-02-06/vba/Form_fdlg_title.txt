@@ -1,0 +1,60 @@
+Attribute VB_Name = "Form_fdlg_title"
+Attribute VB_Base = "0{8D2D93FD-8B30-4190-99F8-5B8959D6D608}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub cmd_add_Click()
+
+  Rec_AddNew
+  b_new_record_added = True
+  
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+  
+  DoCmd.ApplyFilter , "[id_title]>=" & l_lower_bound & " AND " & "[id_title]<=" & l_upper_bound & IIf(CBool(Me.chk_only_prototype), " AND db_prototype<>False", "")
+
+End Sub
+
+Private Sub cmd_close_Click()
+On Local Error GoTo Err_cmd_close_Click
+
+    DoCmd.Close
+
+Exit_cmd_close_Click:
+    Exit Sub
+
+Err_cmd_close_Click:
+    MsgBox Error$
+    Resume Exit_cmd_close_Click
+    
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  If b_new_record_added Then
+    Refresh_All_Combo_Boxes "tkey_title"
+    b_new_record_added = False
+  End If
+
+End Sub
+

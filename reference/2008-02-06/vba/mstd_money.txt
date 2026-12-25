@@ -1,0 +1,140 @@
+Attribute VB_Name = "mstd_money"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_money
+'
+' PURPOSE: contains the routines for handling money
+'
+' HISTORY: 01.08.2001 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'*****************************************************************************
+' name: <Money_Owned_By>
+'
+' in: <gob>
+'
+' out: a Double value, stating the money owned by gob
+'
+' purpose: returns the money owned by gob
+'
+' history:  30.07.2001 Nan - created
+'           01.08.2001 Channing - some minor corrections
+'           04.09.2002 Björn - added estates
+'
+'*****************************************************************************
+Public Function Money_Owned_By(gob As Game_Object) As Double
+On Local Error GoTo Money_Owned_By_Err
+
+Dim b_flag As Boolean
+Dim l_id As Long
+Dim s_sql As String
+Dim s_sql2 As String
+Dim rs As DAO.Recordset
+
+  If Not Is_Proper_Game_Object(gob) And Not gob.type = gci_SIMULATION Then
+    Simulation_Warning "Improper game object given", "msim_economy: Money_Owned_By"
+    GoTo Money_Owned_By_Err
+  End If
+
+  Select Case gob.type
+  Case gci_CHARACTER, gci_GROUP, gci_BUILDING, gci_DUNGEON
+    Select Case gob.type
+      Case gci_CHARACTER
+        s_sql = "character"
+        s_sql2 = s_sql
+      Case gci_GROUP
+        s_sql = "group"
+        s_sql2 = s_sql
+      Case gci_BUILDING
+        s_sql = "building"
+        s_sql2 = s_sql
+      Case gci_DUNGEON
+        s_sql = "dungeon_level"
+        s_sql2 = "dungeon"
+    End Select
+    Set rs = Sim_DB.OpenRecordset("SELECT Sum([dn_money_value]*([dl_amount]+[dn_fraction])) AS sum_of_money " & _
+                            "FROM trel_" & s_sql & "_x_item INNER JOIN tkey_item ON trel_" & s_sql & "_x_item.fi_item = tkey_item.id_item " & _
+                            "WHERE (((tkey_item.db_money)<>False) AND ((trel_" & s_sql & "_x_item.fi_" & s_sql2 & ")=" & gob.id & ")); ", dbOpenSnapshot)
+    If rs.EOF Then
+      Money_Owned_By = 0
+    Else
+      Money_Owned_By = Nz(rs!sum_of_money, 0)
+    End If
+    rs.Close
+    
+  Case gci_HABITATION
+    'Money_Owned_By(Residence)
+    b_flag = False
+    l_id = QDLookup("fi_ruler_residence", "tkey_habitation", "id_habitation = " & gob.id, 0)
+    If l_id <> 0 Then
+      Money_Owned_By = Money_Owned_By + Money_Owned_By(Cvt_Gobject(gci_BUILDING, l_id))
+      b_flag = True
+    End If
+    'Money_Owned_By (Ruler)
+    l_id = QDLookup("fi_current_ruler", "tkey_habitation", "id_habitation = " & gob.id, 0)
+    If l_id <> 0 Then
+      l_id = QDLookup("fi_title_holder", "tkey_title", "id_title = " & l_id, 0)
+      If l_id <> 0 Then
+        Money_Owned_By = Money_Owned_By + Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_id))
+        b_flag = True
+      End If
+    End If
+    If Not b_flag Then Money_Owned_By = 0 'Safety measure
+    
+  Case gci_ESTATE
+    l_id = QDLookup("fi_ruler_residence", "tkey_estate", "id_estate = " & gob.id, 0)
+    If l_id <> 0 Then
+      Money_Owned_By = Money_Owned_By(Cvt_Gobject(gci_BUILDING, l_id))
+    End If
+    l_id = Owner_Of(gob, False, False).id
+    If l_id <> 0 Then
+      Money_Owned_By = Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_id)) + Money_Owned_By
+    End If
+    
+  Case Else
+    Simulation_Warning "Game objects of type " & Gobject_Type_Name(gob.type) & " do not possess money", "msim_economy: Money_Owned_By"
+  
+  End Select
+  
+Money_Owned_By_Exit:
+  Exit Function
+
+Money_Owned_By_Err:
+  Simulation_Warning Error, "mstd_money: Money_Owned_By", , , err.Number
+  Resume Money_Owned_By_Exit
+
+End Function
+
+Public Function Money_Gender_German() As Integer
+
+Static i_gender As Integer
+  
+  If i_gender = 0 Then
+    i_gender = QDLookup("fi_name_gender_german", "tkey_item", "id_item=" & gcl_ITEM_SHILLING)
+  End If
+  Money_Gender_German = i_gender
+  
+End Function
+
+Public Function Money_Name(s_language As String, b_plural As Boolean) As String
+
+Static txt_name As Text_List
+Static txt_name_plural As Text_List
+  
+  If b_plural Then
+    If Is_Empty_Text_List(txt_name_plural) Then
+      txt_name_plural = Name_Of(Cvt_Gobject(gci_ITEM, gcl_ITEM_SHILLING), True)
+    End If
+    Money_Name = Choose_Text(s_language, txt_name_plural)
+  Else 'singular
+    If Is_Empty_Text_List(txt_name) Then
+      txt_name = Name_Of(Cvt_Gobject(gci_ITEM, gcl_ITEM_SHILLING), False)
+    End If
+    Money_Name = Choose_Text(s_language, txt_name)
+  End If
+  
+End Function
+

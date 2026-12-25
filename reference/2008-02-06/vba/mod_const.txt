@@ -1,0 +1,52 @@
+Attribute VB_Name = "mod_const"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_const
+'
+' PURPOSE:
+'
+' HISTORY: 20.05.1996 Marc     - header created
+'                              - two new constants <gs_CURRENT_DIR> and <KB_ESC> added
+'          09.07.1996 Channing - personal map editor options
+'          04.08.1996 Daniel   - moving direction for recordset movement
+'          21.10.1996 Harry    - var's for ocx
+'          16.01.1999 Channing - constants for company database filename and default sql string format width
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'---- Mysticora DATABASES ----
+Global Const gcs_SETUP_DATABASE_DSN = "Myr_Setup" 'the DSN of the mySQL database containing setups (equals the database name too)
+Global Const gcs_SETUP_FRONTEND_DATABASE = "Myr_Setup_front.mdb" 'the database containg remap id tables for habitations, regions, etc.
+
+Global Const gcs_MOVES_DATABASE_DSN = "Myr_Moves" 'the DSN of the mySQL database for the web-form by which one can create moves
+Global Const gcs_WEBSERVER_NAME = "gollum" 'the computer name of the web-server
+'---- Mysticora DATABASES End ----
+
+Global Const ci_DEFAULT_FORMAT_SQL_STRING_WIDTH = 80 'the default format width for using the automatic SQL formatting into code
+
+' -- keycodes --
+Global Const gci_KB_ESC = 27
+
+' -- special effects constants --
+Global Const gci_AC_EFFECT_NORMAL = 0
+Global Const gci_AC_EFFECT_RAISED = 1
+Global Const gci_AC_EFFECT_SUNKEN = 2
+
+'-- scenario generation guidelines --
+Global Const gci_HABITATION_STD_SIZE = 4000
+Global Const gci_HABITATION_MIN_SIZE = 500
+
+'-- dot width of the total map views --
+Global Const gci_TOTAL_MAP_DOT_WIDTH = 10 * 2.4
+Global Const gci_TOTAL_MAP_GRID_STEP = 50
+Global Const gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW = 16 * 2.4
+Global Const gci_TOTAL_MAP_REPORT_SCALE_MODE = 1 'mode=twips
+
+'-- the standard number decimal places in the default value for the prompt of the id filter interval --
+Global Const gcl_FILTER_PROMPT_DEFAULT_INTERVAL = 499
+Global Const gcl_FILTER_PROMPT_DEFAULT_INTERVAL_FOR_TEXT = 999
+
+'-- generation of player report tables --
+Global Const gcs_REPORT_TABLE_NAME_PREFIX = "ttmp_rpt"

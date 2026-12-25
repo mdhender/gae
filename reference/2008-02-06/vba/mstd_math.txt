@@ -1,0 +1,1851 @@
+Attribute VB_Name = "mstd_math"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_math
+'
+' PURPOSE: contains mathematical functions or routines for use with the simulation
+'
+' HISTORY: 04.12.1996 Channing - created
+'          29.01.1997 Channing - moved vector routines to here
+'          22.02.1999 Alexis - created Set_Vector
+'          14.04.1999 Alexis - implemented some rough set operations
+'          19.05.1999 Alexis - created FracMod
+'          02.09.1999 Alexis - created Modify_Probability
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          01.04.2000 Alexis - inserted definition of epsilon
+'
+'------------------------------------------------------------------------
+
+Option Compare Database
+Option Explicit
+
+'-- vector handling --
+Const ci_MAX_VECTOR_SIZE = 100
+Global Const gci_VECTOR_FIRST_ELEMENT_INDEX = 1
+
+'-- use the prefix 'vec_' for variables of this type --
+Public Type Vector
+  E(gci_VECTOR_FIRST_ELEMENT_INDEX To ci_MAX_VECTOR_SIZE) As Double 'the elements of the vector
+  len As Integer                                                     'the length of the vector
+End Type
+
+'-- use the prefix 'vec_' for variables of this type --
+Public Type Vector2
+  E() As Double   'the elements of the vector
+  'len As Integer  'the length of the vector
+End Type
+
+Public Type Set_Of_Variants
+  elements() As Variant
+  non_empty As Boolean
+End Type
+
+'-- maximum for abs(chaos_level) to avoid overflow for random_roll function --
+Const cd_MAX_ABS_CHAOS = 0.999999
+
+Const cd_MIN_BELL_PEAK = 0.001
+Const cd_MAX_BELL_PEAK = 0.999
+
+'-- mathematical constants --
+Global Const gcd_PI = 3.14159265358979
+Global Const gcd_ROOT_OF_2 = 1.4142135623731
+Global Const gcd_EULER_NUMBER = 2.71828182845905
+Global Const gcd_EPSILON = 0.01                     ' used to remove smaller changes at floating point operations
+Global Const gcd_VERY_HIGH_NUMBER = 100000#         ' used for divisions by zero
+Global Const gcd_INFINITE = -1                      ' where an infinite number is needed but not negative numbers
+
+'For Bit operations
+Const gci_NO_BITS_SET As Integer = -1
+Const gci_RANDOM_BIT As Integer = -1
+
+'*****************************************************************************
+' name: <Bell_Rnd>
+'
+' in: <d_bell_peak> the bell peak (the resulting expectancy value), MUST be a number between 0 and 1
+'     <d_rnd>       the normal random number between 0 and 1
+'
+'     the following are optional:
+'     <d_bell_peak_strength> give a number >1 to determine the height of the bell peak
+'
+' out: the warped number between 0 and 1, the expectancy value will be near the bell peak
+'
+' purpose: warps a normally distributed random number to one that has a bell curve at a certain peak
+'
+' history: 25.09.1996 Channing - created
+'          15.09.1997 Channing - added constants and parameter <d_rnd>
+'          30.03.2000 Channing - bugfix
+'          21.04.2000 Channing - redone formula so that bell peak is the expectancy value
+'
+'*****************************************************************************
+Public Function Bell_Rnd(ByVal d_bell_peak As Double, d_rnd As Double, Optional d_bell_peak_strength As Double = 2) As Double
+On Local Error GoTo Bell_Rnd_Err
+
+Dim b_invert As Boolean
+Dim i As Integer
+
+  If d_bell_peak_strength < 1 Then
+    Simulation_Warning "Enter a bell peak strength >=1 only. Generating normal random value.", "mstd_math: Bell_Rnd"
+    Bell_Rnd = Rnd 'to avoid simulation problems give out a normal random number
+    Exit Function
+  End If
+  
+  d_bell_peak = Value_In_Bounds(d_bell_peak, cd_MIN_BELL_PEAK, cd_MAX_BELL_PEAK)
+  
+  If d_bell_peak < 0.5 Then
+    b_invert = True
+    d_bell_peak = (1 - d_bell_peak)
+  Else
+    b_invert = False
+  End If
+  
+  For i = 1 To Int(d_bell_peak_strength)
+    Bell_Rnd = Bell_Rnd + Rnd
+  Next
+  If Frac(d_bell_peak_strength) > 0 Then Bell_Rnd = Bell_Rnd + Rnd * Frac(d_bell_peak_strength)
+  Bell_Rnd = Bell_Rnd / d_bell_peak_strength
+  Bell_Rnd = Bell_Rnd ^ LogX(d_bell_peak, 0.5)
+  
+  If b_invert Then Bell_Rnd = (1 - Bell_Rnd)
+  
+Bell_Rnd_Exit:
+  Exit Function
+
+Bell_Rnd_Err:
+  Simulation_Warning Error, "mstd_math: Bell_Rnd", , , err.Number
+  Resume Bell_Rnd_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Round>
+'
+' in: <d_number> number to be rounded
+'
+'     the following is optional:
+'     <d_exactness>  the number of decimals, the default value is 0
+'
+' out: the rounded number
+'
+' purpose: round numbers to certain number of places beyond the decimal point
+'
+' history: 19.09.1996 Daniel   - created
+'          26.02.1997 Channing - renamed variables and made fractional exactness
+'          28.05.1999 Channing - uses Fix() instead of Int() so that negative numbers are rounded properly
+'
+'*****************************************************************************
+Public Function Round(ByVal d_number As Double, Optional ByVal d_exactness As Double = 0) As Double
+On Local Error GoTo Round_Err
+
+  d_number = d_number * 10# ^ d_exactness
+  
+  If Frac(d_number) >= 0.5 Then
+      d_number = Fix(d_number) + 1#
+  Else
+      d_number = Fix(d_number)
+  End If
+  
+  Round = d_number / 10# ^ d_exactness
+
+Round_Exit:
+  Exit Function
+
+Round_Err:
+  Simulation_Warning Error, "mstd_math: Round", , , err.Number
+  Resume Round_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Dist>
+'
+' purpose: calculates the exact distance between two coordinates
+'          with Euclidean norm
+'
+' history: 25.07.1996 Channing - created
+'          03.08.1996 Channing - made comment header
+'          30.09.1997 Channing - made all parameters variants
+'
+'*****************************************************************************
+Public Function Dist(v_x1 As Variant, v_y1 As Variant, v_x2 As Variant, v_y2 As Variant) As Double
+On Local Error GoTo Dist_Err
+
+  Dist = Sqr((v_x1 - v_x2) ^ 2# + (v_y1 - v_y2) ^ 2#)
+
+Dist_Exit:
+  Exit Function
+
+Dist_Err:
+  Simulation_Warning Error, "mstd_math: Dist", , , err.Number
+  Resume Dist_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Random_Round>
+'
+' in: <d_number> the number to be rounded either up or down to a whole number
+'     <d_rnd>    a random number between 0 and 1
+'
+'     the following is optional:
+'     <d_exactness>  the number of decimals behind decimal point to which to round to,
+'                    the default value is 0
+'
+' out: the next whole number either above or below the given number
+'
+' purpose: randomly rounds up or down, depending on the fractional part of a number
+'          e.g. the number 5.3 has a 30% chance of being rounded down
+'          and a 70% chance of being rounded up
+'
+' history: 27.07.1996 Channing - created
+'          15.09.1997 Channing - added parameter <d_rnd>
+'          20.02.2000 Channing - added parameter and functionality for <d_exactness>
+'
+'*****************************************************************************
+Public Function Random_Round(ByVal d_number As Double, d_rnd As Double, Optional ByVal d_exactness As Double = 0) As Double
+On Local Error GoTo Random_Round_Err
+
+  d_number = d_number * 10# ^ d_exactness
+  
+  If d_rnd < (d_number - Int(d_number)) Then
+    d_number = Int(d_number) + 1
+  Else
+    d_number = Int(d_number)
+  End If
+  
+  Random_Round = d_number / 10# ^ d_exactness
+
+Random_Round_Exit:
+  Exit Function
+
+Random_Round_Err:
+  Simulation_Warning Error, "mstd_math: Random_Round", , , err.Number
+  Resume Random_Round_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Minimum>
+'
+' in: any two variables
+' out: the lesser of the two variables
+'
+' history: 24.10.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Minimum(v_number1 As Variant, ParamArray v_numbers()) As Variant
+On Local Error GoTo Minimum_Err
+
+Dim i As Integer
+Dim i_min_element As Integer
+
+  If UBound(v_numbers) < 0 Then
+    Minimum = v_number1
+    Exit Function
+  Else
+    i_min_element = LBound(v_numbers)
+  End If
+  
+  For i = LBound(v_numbers) + 1 To UBound(v_numbers)
+    If v_numbers(i) < v_numbers(i_min_element) Then
+      i_min_element = i
+    End If
+  Next
+
+  If v_number1 > v_numbers(i_min_element) Then
+    Minimum = v_numbers(i_min_element)
+  Else
+    Minimum = v_number1
+  End If
+
+Minimum_Exit:
+  Exit Function
+
+Minimum_Err:
+  Simulation_Warning Error, "mstd_math: Minimum", , , err.Number
+  Resume Minimum_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Maximum>
+'
+' in: at least one variable
+'
+' out: the greatest of the variables
+'
+' history: 24.10.1996 Channing - created
+'          01.10.1997 Channing - made for more than 2 variables
+'
+'*****************************************************************************
+Public Function Maximum(v_number1 As Variant, ParamArray v_numbers()) As Variant
+On Local Error GoTo Maximum_Err
+  
+Dim i As Integer
+Dim i_max_element As Integer
+
+  If UBound(v_numbers) < 0 Then
+    Maximum = v_number1
+    Exit Function
+  Else
+    i_max_element = LBound(v_numbers)
+  End If
+  
+  For i = LBound(v_numbers) + 1 To UBound(v_numbers)
+    If v_numbers(i) > v_numbers(i_max_element) Then
+      i_max_element = i
+    End If
+  Next
+
+  If v_number1 < v_numbers(i_max_element) Then
+    Maximum = v_numbers(i_max_element)
+  Else
+    Maximum = v_number1
+  End If
+
+Maximum_Exit:
+  Exit Function
+
+Maximum_Err:
+  Simulation_Warning Error, "mstd_math: Maximum", , , err.Number
+  Resume Maximum_Exit
+    
+End Function
+
+'*****************************************************************************
+' name: <Sharp_Jump_Probability_Curve>
+'
+' in: <d_probability_variable>   - the x value for which a function value is needed
+'     <d_evenchance_Xval>        - the x value at which the function shall return 0.5 = 50%
+'     <d_highchance_Xval>        - the x value at which the function shall return <dd_highchance_probability>
+'     <d_highchance_probability> - the high probability to which the function shall jump
+'
+' out: returns a value between 0 and 1, used as a probability
+'
+' purpose: allows defintion of a function that "jumps" to a certain probability, almost like a single-step
+'          staircase function, but keeping continuity (even differentiation)
+'          note: the function is symmetric around the point (<dd_Evenchance_Xval>, 0.5)
+'
+' example: x     | Sharp_Jump_Probability_Curve(x, -0.5, 0, 0.9)
+'          ------+---------------------------------------------
+'          -2    | 3.43411903520884E-02
+'          -1    | 0.1
+'          -0.5  | 0.5      <--- center point of "sharp jump"
+'          0     | 0.9
+'          0.5   | 0.948735306213297
+'          1     | 0.965658809647912
+'          2     | 0.979344013164649
+'
+' history: 22.10.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Sharp_Jump_Probability_Curve(d_probability_variable As Double, d_evenchance_Xval As Double, d_highchance_Xval As Double, d_highchance_probability As Double) As Double
+On Local Error GoTo Sharp_Jump_Probability_Curve_Err
+
+  If d_evenchance_Xval = d_highchance_Xval Then
+    Simulation_Warning "Even chance and high chance may not be equal", "mstd_math: Sharp_Jump_Probability_Curve"
+  Else
+    Sharp_Jump_Probability_Curve = (Atn((d_probability_variable - d_evenchance_Xval) / (d_highchance_Xval - d_evenchance_Xval) * Tan(d_highchance_probability * gcd_PI + gcd_PI / 2#)) + gcd_PI / 2#) / gcd_PI
+  End If
+
+Sharp_Jump_Probability_Curve_Exit:
+  Exit Function
+
+Sharp_Jump_Probability_Curve_Err:
+  Simulation_Warning Error, "mstd_math: Sharp_Jump_Probability_Curve", , , err.Number
+  Resume Sharp_Jump_Probability_Curve_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Log10>
+'
+' in: <d_variable> the variable
+'
+' out: the logarithm to base 10
+'
+' history: 16.01.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Log10(d_variable As Double) As Double
+On Local Error GoTo Log10_Err
+
+  Log10 = Log(d_variable) / Log(10#)
+  
+Log10_Exit:
+  Exit Function
+
+Log10_Err:
+  Simulation_Warning Error, "mstd_math: Log10", , , err.Number
+  Resume Log10_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <LogX>
+'
+' in: <d_variable> the variable
+'
+' out: the logarithm to base X
+'
+' history: 22.05.1998 Channing - created
+'
+'*****************************************************************************
+Public Function LogX(d_variable As Double, d_base_X As Double) As Double
+On Local Error GoTo LogX_Err
+
+  LogX = Log(d_variable) / Log(d_base_X)
+  
+LogX_Exit:
+  Exit Function
+
+LogX_Err:
+  Simulation_Warning Error, "mstd_math: LogX", , , err.Number
+  Resume LogX_Exit
+
+End Function
+'*****************************************************************************
+' name: <Add_Vector>
+'
+' in: two vectors
+'
+' out: V1 contains the resulting vector
+'
+' purpose: do vector addition: V1 = V1 + V2
+'          V1 contains the resulting vector
+'
+' history: 25.07.1996 Channing - created
+'          03.08.1996 Channing - made comment header
+'
+'*****************************************************************************
+Public Sub Add_Vector(v1 As Vector, v2 As Vector)
+On Local Error GoTo Add_Vector_Err
+
+  Dim i As Integer
+
+  i = gci_VECTOR_FIRST_ELEMENT_INDEX
+ 
+  While i <= v1.len And i <= v2.len
+    v1.E(i) = v1.E(i) + v2.E(i)
+    i = i + 1
+  Wend
+
+Add_Vector_Exit:
+  Exit Sub
+
+Add_Vector_Err:
+  Simulation_Warning Error, "mstd_math: Add_Vector", , , err.Number
+  Resume Add_Vector_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Arith_Norm_Vector>
+'
+' in: a vector
+'
+' out: Vec contains the resulting vector
+'
+' purpose: arithmetic normalization of a vector,
+'          i.e. makes sum of elements equal to 1,
+'          Vec contains the resulting vector
+'
+' history: 25.07.1996 Channing - created
+'          03.08.1996 Channing - made comment header
+'
+'*****************************************************************************
+Public Sub Arith_Norm_Vector(vec As Vector)
+On Local Error GoTo Arith_Norm_Vector_Err
+
+  Dim i As Integer
+  Dim d_sum As Double
+
+  d_sum = 0
+  For i = gci_VECTOR_FIRST_ELEMENT_INDEX To vec.len
+    d_sum = d_sum + Abs(vec.E(i))   'calculate total sum of absolute values
+  Next i
+
+  If d_sum = 0 Then
+    For i = gci_VECTOR_FIRST_ELEMENT_INDEX To vec.len
+      vec.E(i) = 1 / vec.len   'set to equal parts if sum=0
+    Next i
+  Else
+    If d_sum <> 1 Then
+      For i = gci_VECTOR_FIRST_ELEMENT_INDEX To vec.len
+        vec.E(i) = Abs(vec.E(i)) / d_sum   'set to proportional part
+      Next i
+    End If
+  End If
+  
+Arith_Norm_Vector_Exit:
+  Exit Sub
+
+Arith_Norm_Vector_Err:
+  Simulation_Warning Error, "mstd_math: Norm_Vector", , , err.Number
+  Resume Arith_Norm_Vector_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Random_Select_by_Weights>
+'
+' in: <vec> vector of weights
+'
+'     the following is optional:
+'     <v_rnd> a random number between 0 and 1,
+'             if missing then then Rnd-Function is used
+'
+' out: index of the vector element selected
+'
+' purpose: make a weighted (i.e. NOT La-Place-distributed) random selection),
+'          already uses arithmetic normalization of a vector => no need to do it in preparation of calling
+'
+' history: 25.05.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Random_Select_by_Weights(vec As Vector, Optional v_rnd As Variant) As Integer
+On Local Error GoTo Random_Select_by_Weights_Err
+
+Dim i As Integer
+Dim d_choice As Double
+Dim d_sum As Double
+  
+  If vec.len <= 0 Then
+    Simulation_Warning "Illegal vector length given", "mstd_math: Random_Select_by_Weights", , , err.Number
+    Exit Function
+  End If
+  
+  Arith_Norm_Vector vec 'normalize vector
+  
+  If IsMissing(v_rnd) Then
+    d_choice = Rnd
+  Else
+    d_choice = CDbl(v_rnd)
+ End If
+  
+  d_sum = 0
+  i = gci_VECTOR_FIRST_ELEMENT_INDEX
+  Do While i <= vec.len
+    d_sum = d_sum + vec.E(i)
+    If d_choice < d_sum Then
+      Random_Select_by_Weights = i
+      Exit Do
+    End If
+    i = i + 1
+  Loop
+    
+Random_Select_by_Weights_Exit:
+  Exit Function
+
+Random_Select_by_Weights_Err:
+  Simulation_Warning Error, "mstd_math: Norm_Vector", , , err.Number
+  Resume Random_Select_by_Weights_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Copy_Vector>
+'
+' in: two vectors
+'
+' out: V1 contains the resulting vector
+'
+' purpose: copies a vector from V2 to V1
+'          V1 contains a new value, V2 remains unchanged
+'
+' history: 25.07.1996 Channing - created
+'          03.08.1996 Channing - made comment header
+'
+'*****************************************************************************
+Public Sub Copy_Vector(vec1 As Vector, vec2 As Vector)   'copies vector: V1 = V2
+On Local Error GoTo Copy_Vector_Err
+  
+  Dim i As Integer
+
+  vec1.len = vec2.len      'new vector has exactly the same length as V2
+
+  For i = gci_VECTOR_FIRST_ELEMENT_INDEX To vec2.len
+    vec1.E(i) = vec2.E(i)
+  Next i
+
+Copy_Vector_Exit:
+  Exit Sub
+
+Copy_Vector_Err:
+  Simulation_Warning Error, "mstd_math: Copy_Vector", , , err.Number
+  Resume Copy_Vector_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Mult_Vector>
+'
+' in: a factor d and a vector Vec
+'
+' out: Vec contains the resulting vector
+'
+' purpose: multiply vector with factor: V = d * V
+'          Vec contains the result
+'
+' history: 25.07.1996 Channing - created
+'          03.08.1996 Channing - made comment header
+'
+'*****************************************************************************
+Public Sub Mult_Vector(d As Double, vec As Vector)   'multiply vector with factor: V = d * V
+On Local Error GoTo Mult_Vector_Err
+
+  Dim i As Integer
+
+  For i = gci_VECTOR_FIRST_ELEMENT_INDEX To vec.len
+    vec.E(i) = d * vec.E(i)
+  Next i
+
+Mult_Vector_Exit:
+  Exit Sub
+
+Mult_Vector_Err:
+  Simulation_Warning Error, "mstd_math: Mult_Vector", , , err.Number
+  Resume Mult_Vector_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Frac>
+'
+' in: a number
+'
+' out: the post-decimal part of the number
+'
+' history: 11.07.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Frac(v_number As Variant) As Variant
+On Local Error GoTo Frac_Err
+
+  Frac = v_number - Fix(v_number)
+
+Frac_Exit:
+  Exit Function
+
+Frac_Err:
+  Simulation_Warning Error, "mstd_math: Frac", , , err.Number
+  Resume Frac_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Random_Reset>
+'
+' in: a seed number, optional
+'
+' purpose: reset the sequence of random number to a specific sequence
+'          Use this instead of Randomize to generate repeatable sequences of random numbers.
+'
+' history: 11.05.1997 Channing - created
+'
+'*****************************************************************************
+Public Sub Random_Reset(Optional v_seed As Variant)
+On Local Error GoTo Random_Reset_Err
+
+  Call Rnd(-1) 'is necessary to ensure that random sequence is reset to a repeatable sequence
+  If Not IsMissing(v_seed) Then
+    Randomize v_seed
+  Else
+    Randomize
+  End If
+  
+Random_Reset_Exit:
+  Exit Sub
+
+Random_Reset_Err:
+  Simulation_Warning Error, "mstd_math: Random_Reset", , , err.Number
+  Resume Random_Reset_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Max_Array_Element>
+'
+' in: <v_array()> an array
+'     <b_take_first_max> optional, if TRUE then if there are multiple maximums
+'                        then the one with the lowest index will be chosen;
+'                        if FALSE, then the highest index will be chosen
+'
+' out: the index of the maximum value in the array
+'
+' purpose: find the element in an array with the highest value
+'
+' history: 12.08.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Max_Array_Element(v_array() As Variant, Optional b_take_first_max As Boolean = True) As Integer
+On Local Error GoTo Max_Array_Element_Err
+
+Dim i As Integer
+
+  Max_Array_Element = LBound(v_array)
+  
+  For i = LBound(v_array) + 1 To UBound(v_array)
+    If b_take_first_max Then
+      If v_array(i) > v_array(Max_Array_Element) Then
+        Max_Array_Element = i
+      End If
+    Else
+      If v_array(i) >= v_array(Max_Array_Element) Then
+        Max_Array_Element = i
+      End If
+    End If
+  Next
+
+Max_Array_Element_Exit:
+  Exit Function
+
+Max_Array_Element_Err:
+  Simulation_Warning Error, "mstd_math: Max_Array_Element", , , err.Number
+  Resume Max_Array_Element_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Bitwise_And>
+'
+' in: <v_number1> a whole number
+'     <v_number2> another whole number
+'
+' out: a whole number where a bitwise AND comparison has been made
+'
+' purpose: use for SQL-statements, because there is no bitwise And-operator under SQL
+'          needed for e.g. physical attack and body locations where the ids can be bit combinations
+'
+' history: 25.08.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Bitwise_And(v_number1 As Variant, v_number2 As Variant) As Variant
+On Local Error GoTo Bitwise_And_Err
+
+  Bitwise_And = (v_number1 And v_number2)
+
+Bitwise_And_Exit:
+  Exit Function
+
+Bitwise_And_Err:
+  Simulation_Warning Error, "mstd_math: Bitwise_And", , , err.Number
+  Resume Bitwise_And_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Random_Roll>
+'
+' in: <v_chaos_level> the level of chaos to be considered for generating the random number
+'     if left away the global variable gn_Current_Chaos_Level will be used
+'     this variable gets set by the routine Set_Chaos_Level
+'
+' out: a random number between 0 and 1
+'
+' purpose: Use this function for simulation routines instead of Rnd when
+'          generating a valued random number (i.e. results near 0 and 1 are considered extreme).
+'
+' history: 17.09.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Random_Roll(Optional ByVal v_chaos_level As Variant) As Double
+On Local Error GoTo Random_Roll_Err
+
+Dim n_chaos_level As Single
+Dim d_rnd_widened As Double 'the Rnd result with definition range widened to the interval [-1;1]
+  
+  If IsMissing(v_chaos_level) Then
+    n_chaos_level = gn_Current_Chaos_Level
+  Else
+    n_chaos_level = CSng(v_chaos_level)
+  End If
+  
+  Select Case n_chaos_level
+  Case 0 'normal planes, neither chaotic nor orderly
+    Random_Roll = Rnd
+    
+  Case Is < -cd_MAX_ABS_CHAOS 'pure order, no randomness
+    Random_Roll = 0.5
+    
+  Case Is > cd_MAX_ABS_CHAOS
+    Select Case Rnd
+    Case 0.5: Random_Roll = 0.5
+    Case Is < 0.5: Random_Roll = 0
+    Case Is > 0.5: Random_Roll = 1
+    End Select
+    
+  Case Else
+    d_rnd_widened = Rnd * 2 - 1
+    Random_Roll = Sgn(d_rnd_widened) * (Abs(d_rnd_widened) ^ ((1 - Abs(n_chaos_level)) ^ Sgn(n_chaos_level))) / 2 + 0.5
+  
+  End Select
+  
+Random_Roll_Exit:
+  Exit Function
+
+Random_Roll_Err:
+  Simulation_Warning Error, "mstd_math: Random_Roll", , , err.Number
+  Resume Random_Roll_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Random_Boolean>
+'
+' in: <d_rnd>
+'
+' out: a Boolean value,
+'
+' purpose: to produce random booleans.
+'
+' history:  19.03.2003 Nan - created
+'
+'*****************************************************************************
+Public Function Random_Boolean(d_rnd As Double) As Boolean
+On Local Error GoTo Random_Boolean_Err
+
+  Random_Boolean = (Random_Integer(d_rnd, 0, 1) <> 1)
+
+Random_Boolean_Exit:
+  Exit Function
+
+Random_Boolean_Err:
+  Simulation_Warning Error, "mstd_math: Random_Boolean", , , err.Number
+  Resume Random_Boolean_Exit
+
+End Function
+
+
+'*****************************************************************************
+' name: <Random_Integer>
+'
+' in: <d_rnd>         a random number between 0 and 1
+'     <l_lower_bound> the lower limit
+'     <l_upper_bound> the upper limit
+'
+' out: a Long value, a whole number between (and including) the lower and upper bounds
+'
+' purpose: generate whole numbers randomly between a given upper and lower bound
+'
+' history:  28.05.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Random_Integer(d_rnd As Double, ByVal l_lower_bound As Long, ByVal l_upper_bound As Long) As Long
+On Local Error GoTo Random_Integer_Err
+
+  Random_Integer = Int((l_upper_bound - l_lower_bound + 1) * d_rnd + l_lower_bound)
+
+Random_Integer_Exit:
+  Exit Function
+
+Random_Integer_Err:
+  Simulation_Warning Error, "mstd_math: Random_Integer", , , err.Number
+  Resume Random_Integer_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Random_Variation>
+'
+' in: <d_variation> the level of variation
+'     <d_rnd>       a random number between 0 and 1
+'
+' out: a random number that averages out to 1
+'
+'     MIN/MAX RESULTS:
+'      variation is =     highest value =       lowest value =
+'     ------------------+--------------------+----------------
+'      between 0 and 1  |  1 + variation     |  1 - variation
+'      >1               |  variation         |  1 / variation
+'
+' purpose: generate a random number with an average value as 1,
+'          which can be used as a (on average) neutral factor in formulas;
+'
+'
+' history: 27.09.1997 Channing - created
+'          01.10.1997 Channing - added functionality for variations >1
+'
+'*****************************************************************************
+Public Function Random_Variation(d_variation As Double, d_rnd As Double) As Double
+On Local Error GoTo Random_Variation_Err
+
+  Select Case d_variation
+  Case 0 To 1
+    Random_Variation = 1 - d_variation + 2 * d_variation * d_rnd
+  Case Is > 1 'here the lowest factor is =1/variation and the highest is =variation
+    Random_Variation = (d_variation - 1 / d_variation) * d_rnd ^ d_variation + 1 / d_variation 'ensures that the expectancy value is consistent
+  Case Else
+    Simulation_Warning "Negative variation invalid, given", "mstd_math: Random_Variation"
+    Random_Variation = 1
+  End Select
+  
+Random_Variation_Exit:
+  Exit Function
+
+Random_Variation_Err:
+  Simulation_Warning Error, "mstd_math: Random_Variation", , , err.Number
+  Resume Random_Variation_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Count_Bits>
+'
+' in: <l_set_of_bits> is interpreted as a set of bits
+'
+' out: the number of bits set to 1
+'
+' purpose: whenever Long variables are used as sets,
+'          this provides the functionality to count the number of set members
+'
+' history: 22.01.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Count_Bits(l_set_of_bits As Long) As Integer
+On Local Error GoTo Count_Bits_Err
+
+Dim i As Integer
+
+  Count_Bits = 0
+  If l_set_of_bits <> 0 Then 'if statement improves performance for common case of empty set
+    For i = 0 To 30 'going only to 30 because 31 incurs error
+      If (2 ^ i And l_set_of_bits) <> 0 Then Count_Bits = Count_Bits + 1
+    Next
+    If l_set_of_bits < 0 Then Count_Bits = Count_Bits + 1 'uses fact that first bit is used as minus sign
+  End If
+  
+Count_Bits_Exit:
+  Exit Function
+
+Count_Bits_Err:
+  Simulation_Warning Error, "mstd_math: Count_Bits", , , err.Number
+  Resume Count_Bits_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Random_Select>
+'
+' in: <d_rnd>       a random number between 0 and 1
+'     <v_selection> a set of expressions
+'
+' out: a Variant value, one the expressions out of the Paramarray,
+'      as determined by the random number (i.e. makes a La-Place distributed selection over the set elements)
+'
+' purpose: randomly select an expression with equal probabilities (La-Place distributed)
+'          out of a set of expressions
+'
+' history:  16.03.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Random_Select(ByVal d_rnd As Double, ParamArray v_selection() As Variant) As Variant
+On Local Error GoTo Random_Select_Err
+
+  If d_rnd < 0 Or d_rnd > 1 Then
+    Simulation_Warning "Random number " & d_rnd & " given is not between 0 and 1. Using Rnd-function now instead", "mstd_math: Random_Select"
+    d_rnd = Rnd
+  End If
+  If UBound(v_selection) < 0 Then
+    Simulation_Warning "No list of selections given", "mstd_math: Random_Select"
+  Else
+    Random_Select = v_selection(Int(d_rnd * (UBound(v_selection) + 1)))
+  End If
+
+Random_Select_Exit:
+  Exit Function
+
+Random_Select_Err:
+  Simulation_Warning Error, "mstd_math: Random_Select", , , err.Number
+  Resume Random_Select_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Value_In_Set>
+'
+' in: <v_value> any expression
+'     <v_set>   a Paramarray of expressions
+'
+' out: a Boolean value, TRUE if the expression <v_value> is equal
+'      to at least one the expressions in the Paramarray
+'
+' purpose: simplified method of comparing an expression with a set of expressions
+'
+' history:  16.03.1998 Alexis - created
+'
+'*****************************************************************************
+Public Function Value_In_Set(v_value As Variant, ParamArray v_set()) As Boolean
+On Local Error GoTo Value_In_Set_Err
+Dim i As Integer
+  
+  Value_In_Set = False
+  For i = 0 To UBound(v_set)
+    If v_set(i) = v_value Then
+      Value_In_Set = True
+      Exit For
+    End If
+  Next
+  
+Value_In_Set_Exit:
+  Exit Function
+
+Value_In_Set_Err:
+  Simulation_Warning Error, "mstd_math: Value_In_Set", , , err.Number
+  Resume Value_In_Set_Exit
+End Function
+'*****************************************************************************
+' name: <Value_In_Variant_Set>
+'
+' in: <v_value>     any expression
+'     <v_set>       an array of other expressions
+'
+' out: a Boolean value, TRUE if the expression <v_value> is equal
+'      to at least one the expressions in the variant array
+'
+' purpose: simplified method of comparing an expression with a set of expressions
+'
+' history:  21.04.1999 Alexis - created
+'           14.01.2003 Channing - always returns False now if v_set is empty or missing
+'
+'*****************************************************************************
+Public Function Value_In_Variant_Set(v_value As Variant, v_set As Variant) As Boolean
+On Local Error GoTo Value_In_Variant_Set_Err
+
+Dim i As Integer
+
+  Value_In_Variant_Set = False
+  
+  If Not IsArray(v_set) Then
+    If Not IsEmpty(v_set) And Not IsMissing(v_set) Then
+      Value_In_Variant_Set = (v_value = v_set)
+    End If
+  Else
+    For i = LBound(v_set) To UBound(v_set)
+      If v_value = v_set(i) Then
+        Value_In_Variant_Set = True
+        Exit Function
+      End If
+    Next
+  End If
+
+Value_In_Variant_Set_Exit:
+  Exit Function
+
+Value_In_Variant_Set_Err:
+  Simulation_Warning Error, "mstd_math: Value_In_Variant_Set", , , err.Number
+  Resume Value_In_Variant_Set_Exit
+End Function
+'*****************************************************************************
+' name: <Value_In_Bounds>
+'
+' in: <v_value>       the value which maybe is to be changed
+'
+'     the following are optional:
+'     <v_lower_value> a lower bound
+'     <v_upper_value> an upper bound
+'
+' out: a Variant value, which doesn't exceed the given boundaries
+'
+' purpose: to avoid writing two lines of code in standard routines for checking if a value is in a correct
+'          range, this function can be called
+'
+' history:  18.10.1998 Alexis - created
+'           10.11.1998 Channing - moved to mstd_math
+'
+'*****************************************************************************
+Public Function Value_In_Bounds(v_value As Variant, Optional v_lower_value As Variant, Optional v_upper_value As Variant) As Variant
+On Local Error GoTo Value_In_Bounds_Err
+
+  Value_In_Bounds = v_value
+    
+  If Not IsMissing(v_lower_value) Then
+    If Value_In_Bounds < v_lower_value Then Value_In_Bounds = v_lower_value
+  End If
+
+  If Not IsMissing(v_upper_value) Then
+    If Value_In_Bounds > v_upper_value Then Value_In_Bounds = v_upper_value
+  End If
+
+Value_In_Bounds_Exit:
+  Exit Function
+
+Value_In_Bounds_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Value_In_Bounds", , , err.Number
+  Resume Value_In_Bounds_Exit
+End Function
+
+'*****************************************************************************
+' name: <Set_Vector>
+'
+' in: <v_values>  a paramarray with the values for the vector
+'
+' out: a Vector value, containg the above values
+'
+' purpose: to shorten the code, if setting a vector value
+'
+' history:  22.02.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Set_Vector(ParamArray v_values()) As Vector
+On Local Error GoTo Set_Vector_Err
+
+  Dim i As Integer
+
+  Set_Vector.len = UBound(v_values) + 1
+  
+  For i = 0 To UBound(v_values)
+    Set_Vector.E(i + 1) = v_values(i)
+  Next
+
+Set_Vector_Exit:
+  Exit Function
+
+Set_Vector_Err:
+  Simulation_Warning Error, "mstd_math: Set_Vector", , , err.Number
+  Resume Set_Vector_Exit
+End Function
+
+Public Function Vector_Get_Elem(vec As Vector2, i_index As Integer) As Double
+  Vector_Get_Elem = vec.E(i_index)
+End Function
+
+Public Sub Vector_Set_Elem(vec As Vector2, i_index As Integer, d_value_to_set As Double)
+  vec.E(i_index) = d_value_to_set
+End Sub
+
+Public Function Vector_Length(vec As Vector2) As Integer
+On Local Error GoTo err
+
+  Vector_Length = UBound(vec.E) - gci_VECTOR_FIRST_ELEMENT_INDEX + 1
+  
+err:
+  Vector_Length = 0
+
+End Function
+
+Public Function Vector_Set_Size(vec As Vector2, i_new_size As Integer)
+
+  ReDim Preserve vec.E(gci_VECTOR_FIRST_ELEMENT_INDEX To i_new_size)
+  
+End Function
+
+'*****************************************************************************
+' name: <Single_Elevation_Func>
+'
+' in: <n_x_var>                   where to evaluate the function
+'
+'     the following are optional:
+'     <n_high_value_of_function>  what shall be the highest value
+'     <n_position_of_high_value>  where shall be this value?
+'
+' out: a Single value, that can be used for anything
+'
+' purpose: this function shall only be used for x's >=0 and results in a function which rises at first
+'          then reaches a top and goes down to zero again.
+'
+' history:  15.03.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Single_Elevation_Func(n_x_var As Single, Optional n_high_value_of_function As Single = 1, Optional n_position_of_high_value As Single = 1) As Single
+On Local Error GoTo Single_Elevation_Func_Err
+      
+  Dim n_b As Single
+  Dim n_c As Single
+      
+  Single_Elevation_Func = 0
+  If n_x_var < 0 Then
+    Simulation_Warning "Too low x-value given", "mstd_math: Single_Elevation_Func"
+    Exit Function
+  End If
+      
+  ' the vars used to calculate the actual function
+  n_b = gcd_EULER_NUMBER ^ (1 / n_position_of_high_value)
+  n_c = n_high_value_of_function * (n_b ^ n_position_of_high_value) / n_position_of_high_value
+  
+  ' => the function gain_bonus(t)= C * t * B^(-t)
+  Single_Elevation_Func = n_c * n_x_var * (n_b ^ (-n_x_var))
+  
+Single_Elevation_Func_Exit:
+  Exit Function
+
+Single_Elevation_Func_Err:
+  Simulation_Warning Error, "mstd_math: Single_Elevation_Func", , , err.Number
+  Resume Single_Elevation_Func_Exit
+End Function
+'*****************************************************************************
+' name: <Set_Add_Element>
+'
+' in: <set_old>
+'     <v_element>
+'
+' out: a Set_Of_Variants value,
+'
+' purpose:
+'
+' history:  14.04.1999 Alexis - created
+'           15.04.1999 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Set_Add_Element(set_old_ As Set_Of_Variants, v_element As Variant) As Set_Of_Variants
+On Local Error GoTo Set_Add_Element_Err
+
+  Dim l As Long
+  Dim set_old As Set_Of_Variants
+  
+  set_old = set_old_
+  Set_Add_Element = set_old
+  
+  If set_old.non_empty Then
+    l = LBound(set_old.elements)
+    Do While l <= UBound(set_old.elements)
+      If set_old.elements(l) = v_element Then Exit Function
+      l = l + 1
+    Loop
+  End If
+  
+  If set_old.non_empty Then
+    ReDim Preserve set_old.elements(LBound(set_old.elements) To UBound(set_old.elements) + 1)
+  Else
+    ReDim set_old.elements(1 To 1)
+    set_old.non_empty = True
+  End If
+  
+  set_old.elements(UBound(set_old.elements)) = v_element
+  
+  Set_Add_Element = set_old
+  
+Set_Add_Element_Exit:
+  Exit Function
+
+Set_Add_Element_Err:
+  Simulation_Warning Error, "mstd_math: Set_Add_Element", , , err.Number
+  Resume Set_Add_Element_Exit
+End Function
+'*****************************************************************************
+' name: <Set_Is_Element_In>
+'
+' in: <set_this>
+'     <v_element>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  14.04.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Set_Is_Element_In(set_this As Set_Of_Variants, v_element As Variant) As Boolean
+On Local Error GoTo Set_Is_Element_In_Err
+
+  Dim l As Long
+
+  Set_Is_Element_In = False
+  
+  If set_this.non_empty Then
+    For l = LBound(set_this.elements) To UBound(set_this.elements)
+      If set_this.elements(l) = v_element Then
+        Set_Is_Element_In = True
+        Exit Function
+      End If
+    Next
+  End If
+
+Set_Is_Element_In_Exit:
+  Exit Function
+
+Set_Is_Element_In_Err:
+  Simulation_Warning Error, "mstd_math: Set_Is_Element_In", , , err.Number
+  Resume Set_Is_Element_In_Exit
+End Function
+'*****************************************************************************
+' name: <Set_In_Both>
+'
+' in: <set_one>
+'     <set_two>
+'
+' out: a Set_Of_Variants value,
+'
+' purpose:
+'
+' history:  14.04.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Set_In_Both(set_one As Set_Of_Variants, set_two As Set_Of_Variants) As Set_Of_Variants
+On Local Error GoTo Set_In_Both_Err
+
+  Dim l As Long
+  Dim set_new As Set_Of_Variants
+  
+  If Not set_one.non_empty Then Exit Function
+  
+  For l = LBound(set_one.elements) To UBound(set_one.elements)
+    If Set_Is_Element_In(set_two, set_one.elements(l)) Then
+      set_new = Set_Add_Element(set_new, set_one.elements(l))
+    End If
+  Next
+
+  Set_In_Both = set_new
+
+Set_In_Both_Exit:
+  Exit Function
+
+Set_In_Both_Err:
+  Simulation_Warning Error, "mstd_math: Set_In_Both", , , err.Number
+  Resume Set_In_Both_Exit
+End Function
+'*****************************************************************************
+' name: <Set_Union>
+'
+' in: <set_one>
+'     <set_two>
+'
+' out: a Set_Of_Variants value,
+'
+' purpose:
+'
+' history:  14.04.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Set_Union(set_one As Set_Of_Variants, set_two As Set_Of_Variants) As Set_Of_Variants
+On Local Error GoTo Set_Union_Err
+
+  Dim l As Long
+  Dim set_new As Set_Of_Variants
+  
+  set_new = set_one
+  
+  If Not set_two.non_empty Then Exit Function
+  
+  For l = LBound(set_two.elements) To UBound(set_two.elements)
+    set_new = Set_Add_Element(set_new, set_two.elements(l))
+  Next
+  
+  Set_Union = set_new
+
+Set_Union_Exit:
+  Exit Function
+
+Set_Union_Err:
+  Simulation_Warning Error, "mstd_math: Set_Union", , , err.Number
+  Resume Set_Union_Exit
+
+End Function
+'*****************************************************************************
+' name: <FracMod>
+'
+' in: <d1>, <d2>  two double values
+'
+' out: a Double value, the value: d1 mod d2
+'
+' purpose: performs a modulo operation on floating points
+'
+' history:  19.05.1999 Alexis - created
+'           15.10.2001 Channing - changed calculation & removed use of Report_Round()
+'
+'*****************************************************************************
+Public Function FracMod(d1 As Double, d2 As Double) As Double
+On Local Error GoTo FracMod_Err
+
+  'FracMod = d1 - Int(d1 / d2 + 0.0000001) * d2
+  'FracMod = Report_Round(FracMod, 9)
+  FracMod = Frac(d1 / Abs(d2)) * Abs(d2)
+  If FracMod < 0 Then FracMod = d2 + Abs(FracMod)
+
+FracMod_Exit:
+  Exit Function
+
+FracMod_Err:
+  Simulation_Warning Error, "mstd_math: FracMod", , , err.Number
+  Resume FracMod_Exit
+End Function
+'*****************************************************************************
+' name: <Round_To_Two>
+'
+' in: <d_number> number to be rounded
+'
+'     the following are optional:
+'     <d_exactness> the number of decimals, the default value is 0
+'
+' out: a Double value, the rounded number
+'
+' purpose: round numbers not only to the decimals
+'
+' history:  25.08.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Round_To_Two(ByVal d_number As Double, Optional ByVal d_exactness As Double = 0) As Double
+On Local Error GoTo Round_To_Two_Err
+  
+  Round_To_Two = Round(d_number * 5, d_exactness - 1) / 5
+  
+Round_To_Two_Exit:
+  Exit Function
+
+Round_To_Two_Err:
+  Simulation_Warning Error, "mstd_math: Round_To_Two", , , err.Number
+  Resume Round_To_Two_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Round_To_Five>
+'
+' in: <d_number> number to be rounded
+'
+'     the following are optional:
+'     <d_exactness> the number of decimals, the default value is 0
+'
+' out: a Double value, the rounded number
+'
+' purpose: round numbers not only to the decimals
+'
+' history:  25.08.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Round_To_Five(ByVal d_number As Double, Optional ByVal d_exactness As Double = 0) As Double
+On Local Error GoTo Round_To_Five_Err
+  
+  Round_To_Five = Round(d_number * 2, d_exactness - 1) / 2
+  
+Round_To_Five_Exit:
+  Exit Function
+
+Round_To_Five_Err:
+  Simulation_Warning Error, "mstd_math: Round_To_Five"
+  Resume Round_To_Five_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <ArcSin>
+'
+' in: <x>
+'
+' out: a Double value,
+'
+' history:  02.09.1999 Alexis - created
+'           11.11.2000 Channing - added error handling for values near +1 or -1
+'
+'*****************************************************************************
+Public Function ArcSin(x As Double) As Double
+On Local Error GoTo ArcSin_Err
+  
+  ArcSin = Atn(x / Sqr(-x * x + 1))
+
+ArcSin_Exit:
+  Exit Function
+
+ArcSin_Err:
+  If err.Number = 11 Then 'division by zero
+    ArcSin = x * gcd_PI / 2 'approximate result with f(x)=x (which is exact for x=1)
+  Else
+    Simulation_Warning Error, "mstd_math: ArcSin", , , err.Number
+  End If
+  Resume ArcSin_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Modify_Probability>
+'
+' in: <d_prob>          a probability (does not need to be 0-100%)
+'
+'     the following are optional:
+'     <d_exponent>      how the probability shall be changed:
+'                       x>1   : medium values are more likely
+'                       0<x<1 : extreme values are more likely
+'
+' out: a Double value, as the new probability
+'
+' purpose: used to change the outcome of a probability check in some situations
+'          Can be used to make extreme situations more likely, or make extreme
+'          situations extreme unlikely
+'
+' history:  02.09.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Modify_Probability(ByVal d_prob As Double, Optional d_exponent As Double = 1) As Double
+On Local Error GoTo Modify_Probability_Err
+  
+  d_prob = 2 * d_prob - 1
+  Modify_Probability = (Abs(d_prob) ^ d_exponent) * Sgn(d_prob)
+  Modify_Probability = Modify_Probability / 2 + 0.5
+
+Modify_Probability_Exit:
+  Exit Function
+Modify_Probability_Err:
+  Simulation_Warning Error, "mstd_math: Modify_Probability", , , err.Number
+  Resume Modify_Probability_Exit
+End Function
+'*****************************************************************************
+' name: <Save_Division>
+'
+' in: <v_number1>
+'     <v_number2>
+'
+'     the following are optional:
+'     <v_in_case_of_zero>
+'
+' out: a Variant value,
+'
+' purpose: used to avoid "division by zero" error
+'
+' history:  15.09.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Save_Division(v_number1, v_number2, Optional v_in_case_of_zero = 0) As Variant
+On Local Error GoTo Save_Division_Err
+
+  If Null_to_Zero(v_number2) = 0 Then
+    Save_Division = v_in_case_of_zero
+  Else
+    Save_Division = v_number1 / v_number2
+  End If
+
+Save_Division_Exit:
+  Exit Function
+
+Save_Division_Err:
+  Simulation_Warning Error, "mstd_math: Save_Division", , , err.Number
+  Resume Save_Division_Exit
+End Function
+
+'*****************************************************************************
+' name: <Value_In_Set_Of_Variant>
+'
+' in: <v_value> value being sought
+'     <sov>     the set being examined
+'
+' out: a Boolean value, True if value is an element in the set-of-variants
+'
+' purpose: used in msim_query_quest?
+'
+' history:  25.11.2000 Channing - moved here from module: msim_query_quest
+'
+'*****************************************************************************
+Public Function Value_In_Set_Of_Variant(v_value As Variant, sov As Set_Of_Variants) As Boolean
+On Local Error GoTo Value_In_Set_Of_Variant_Err
+Dim l As Long
+  
+  Value_In_Set_Of_Variant = False
+  If sov.non_empty Then
+    For l = LBound(sov.elements) To UBound(sov.elements)
+      If sov.elements(l) = v_value Then
+        Value_In_Set_Of_Variant = True
+        Exit Function
+      End If
+    Next l
+  Else
+    Value_In_Set_Of_Variant = False
+  End If
+  
+Value_In_Set_Of_Variant_Exit:
+  Exit Function
+
+Value_In_Set_Of_Variant_Err:
+  Simulation_Warning Error, "mstd_math: Value_In_Set_Of_Variant", , , err.Number
+  Resume Value_In_Set_Of_Variant_Exit
+  
+End Function
+'*****************************************************************************
+' name: <SinToRnd>
+'
+' in: <d>
+'
+' out: a Double value,
+'
+' purpose: used to create a "random" value from any number. To recieve good results, numbers should be
+'          BIG
+'
+' history:  07.12.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function SinToRnd(d As Double) As Double
+On Local Error GoTo SinToRnd_Err
+
+  SinToRnd = Sin(d) / 2 + 0.5
+  
+SinToRnd_Exit:
+  Exit Function
+
+SinToRnd_Err:
+  Simulation_Warning Error, "mstd_math: SinToRnd", , , err.Number
+  Resume SinToRnd_Exit
+End Function
+
+'*****************************************************************************
+' name: <Cvt_Draw_Line_Array_To_Steps>
+'
+' in: <v_coords> a variant array of coordinates as is returned by Draw_Line_Algorithm()
+'
+' out: a String value, the step directions to executed by a move commend
+'
+' purpose: generate step direction string for use with the move_to command
+'          example use: Cvt_Draw_Line_Array_To_Steps(Draw_Line_Algorithm(1,1,5,7))
+'
+' history:  03.08.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Cvt_Draw_Line_Array_To_Steps(v_coords As Variant) As String
+On Local Error GoTo Cvt_Draw_Line_Array_To_Steps_Err
+
+Dim l As Long
+
+  Cvt_Draw_Line_Array_To_Steps = "" 'default value
+  If UBound(v_coords) > LBound(v_coords) Then
+    For l = LBound(v_coords) To UBound(v_coords) - 1
+      Cvt_Draw_Line_Array_To_Steps = Cvt_Draw_Line_Array_To_Steps & Direction_Towards(Cvt_Gobject(gci_AREA, 1, v_coords(l, 0), v_coords(l, 1)), Cvt_Gobject(gci_AREA, 1, v_coords(l + 1, 0), v_coords(l + 1, 1))) 'map number is irrelevant so using 1
+    Next
+  End If
+  
+Cvt_Draw_Line_Array_To_Steps_Exit:
+  Exit Function
+
+Cvt_Draw_Line_Array_To_Steps_Err:
+  Simulation_Warning Error, "mstd_math: Cvt_Draw_Line_Array_To_Steps", , , err.Number
+  Resume Cvt_Draw_Line_Array_To_Steps_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Draw_Line_Algorithm>
+'
+' in: <x1>
+'     <y1>
+'     <x2>
+'     <y2>
+'
+' out: a Variant value, returns a two-dimensional array with the length of the first dimension
+'                       equalling the number of points
+'                       the second dimension contains the x and y value
+'                       both array dimensions start with 0 as their first index value
+'
+' purpose: algorithm by Tom Ootjers (gamedev.net) based on Bresenham's algorithm
+'          used for move_to-command
+'
+' history:  03.08.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Draw_Line_Algorithm(ByVal x1 As Long, ByVal y1 As Long, ByVal x2 As Long, ByVal y2 As Long) As Variant
+On Local Error GoTo Draw_Line_Algorithm_Err
+
+Dim v_result As Variant
+
+Dim deltax As Long
+Dim deltay As Long
+Dim x As Long
+Dim y As Long
+Dim xinc1 As Long
+Dim yinc1 As Long
+Dim xinc2 As Long
+Dim yinc2 As Long
+Dim den As Long
+Dim num As Long
+Dim numadd As Long
+Dim numpixels As Long
+Dim curpixel As Long
+
+  deltax = Abs(x2 - x1)        ' The difference between the x's
+  deltay = Abs(y2 - y1)        ' The difference between the y's
+  x = x1                       ' Start x off at the first pixel
+  y = y1                       ' Start y off at the first pixel
+  
+  If (x2 >= x1) Then           ' The x-values are increasing
+    xinc1 = 1
+    xinc2 = 1
+  Else                         ' The x-values are decreasing
+    xinc1 = -1
+    xinc2 = -1
+  End If
+  
+  If (y2 >= y1) Then           ' The y-values are increasing
+    yinc1 = 1
+    yinc2 = 1
+  Else                         ' The y-values are decreasing
+    yinc1 = -1
+    yinc2 = -1
+  End If
+  
+  If (deltax >= deltay) Then  ' There is at least one x-value for every y-value
+    xinc1 = 0                 ' Don't change the x when numerator >= denominator
+    yinc2 = 0                 ' Don't change the y for every iteration
+    den = deltax
+    num = deltax / 2
+    numadd = deltay
+    numpixels = deltax        ' There are more x-values than y-values
+  Else                        ' There is at least one y-value for every x-value
+    xinc2 = 0                 ' Don't change the x for every iteration
+    yinc1 = 0                 ' Don't change the y when numerator >= denominator
+    den = deltay
+    num = deltay / 2
+    numadd = deltax
+    numpixels = deltay        ' There are more y-values than x-values
+  End If
+  
+  ReDim v_result(0 To numpixels, 0 To 1) As Long
+  
+  For curpixel = 0 To numpixels
+    v_result(curpixel, 0) = x     ' Draw the current pixel
+    v_result(curpixel, 1) = y     ' Draw the current pixel
+    num = num + numadd            ' Increase the numerator by the top of the fraction
+    If (num >= den) Then          ' Check if numerator >= denominator
+      num = num - den             ' Calculate the new numerator value
+      x = x + xinc1               ' Change the x as appropriate
+      y = y + yinc1               ' Change the y as appropriate
+    End If
+    x = x + xinc2               ' Change the x as appropriate
+    y = y + yinc2               ' Change the y as appropriate
+  Next
+  Draw_Line_Algorithm = v_result
+  
+Draw_Line_Algorithm_Exit:
+  Exit Function
+
+Draw_Line_Algorithm_Err:
+  Simulation_Warning Error, "mstd_math: Draw_Line_Algorithm", , , err.Number
+  Resume Draw_Line_Algorithm_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Bit_Count>
+'
+' in: <y_byte>
+' optional: <b_value> what bit value to look for, default value is true
+'
+' out: a Long value, stating amounts of b_value bits in y_byte
+'
+' purpose: to count b_value bits
+'
+' history:  09.04.2002 Nan - created
+'           17.04.2002 Nan - checked and moved from msim_chart
+'
+'*****************************************************************************
+Public Function Bit_Count(y_byte As Byte, Optional b_value As Boolean = True) As Long
+On Local Error GoTo Bit_Count_Err
+
+Dim i_counter As Integer
+
+Bit_Count = 0
+
+For i_counter = 0 To 7
+  If Not (Bit_Check(y_byte, i_counter) Xor b_value) Then Bit_Count = Bit_Count + 1
+Next
+
+Bit_Count_Exit:
+  Exit Function
+
+Bit_Count_Err:
+  Simulation_Warning Error, "msim_chart: Bit_Count", , , err.Number
+  Resume Bit_Count_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Bit_Select>
+'
+' in: <y_byte>
+' optional: <b_value> default value is true. determines what type of bit to look for.
+'           <i_position> what bit to look for. default value is no bit selected -> function chooses randomly
+'                        lowest value is 1!
+'           <i_exp> byref, returns exponent of bit found.
+'
+' out: an Integer value, states
+'
+' purpose: to find randomly chosen true bits in y_byte or a specified one (e.g. 2nd true bit).
+'
+' history:  14.04.2002 Nan - created
+'           17.04.2002 Nan - checked and moved from msim_chart
+'
+'*****************************************************************************
+Public Function Bit_Select(y_byte As Byte, Optional b_value As Boolean = True, Optional i_position As Integer = gci_RANDOM_BIT) As Integer
+On Local Error GoTo Bit_Select_Err
+
+Dim i_amount As Integer
+Dim i_counter As Integer
+
+'Init
+Bit_Select = gci_NO_BITS_SET
+i_amount = Bit_Count(y_byte, b_value) 'counts b_value bits
+If i_amount = 0 Then Exit Function
+
+'Break
+If Not (i_position = gci_RANDOM_BIT) And i_position > i_amount Then
+  Simulation_Warning "position > amount", "msim_chart: bit_select"
+  Exit Function
+End If
+If i_position = gci_RANDOM_BIT Then i_position = Random_Integer(Rnd, 1, i_amount)
+
+For i_counter = 1 To i_position 'each xth for step searches for the xth b_value bit
+  Bit_Select = Bit_Select + 1
+  While ((Bit_Check(y_byte, Bit_Select) Xor b_value) And Bit_Select < 8)
+    Bit_Select = Bit_Select + 1
+  Wend
+  If Bit_Select > 7 Then 'No b_value bit found. Should not happen, as the amount of true bits determines loop size
+    Simulation_Warning "Exponent to big: " & Bit_Select & ". Should never happen.", "msim_chart:Bit_Select"
+    Bit_Select = Bit_Select Mod 8
+  End If
+Next
+  
+Bit_Select_Exit:
+  Exit Function
+
+Bit_Select_Err:
+  Simulation_Warning Error, "msim_chart: Bit_Select", , , err.Number
+  Resume Bit_Select_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Bit_And>
+'
+' in: <y_byte>
+'     <i_exp>
+'
+' out: a Byte value, being with only one true bit
+'
+' purpose: simplifies code
+'
+' history:  17.05.2002 Nan - checked and moved from msim_chart
+'
+'*****************************************************************************
+Public Function Bit_And(y_byte As Byte, i_exp As Integer) As Byte
+On Local Error GoTo Bit_And_Err
+
+Bit_And = (2 ^ i_exp And y_byte)
+
+Bit_And_Exit:
+  Exit Function
+
+Bit_And_Err:
+  Simulation_Warning Error, "Nan_Usefuls: Bit_And", , , err.Number
+  Resume Bit_And_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Bit_Check>
+'
+' in: <y_byte>
+'     <i_exp>
+'
+' out: a Boolean value, stating whether bit in byte is set or not
+'
+' purpose: simplifies code
+'
+' history:  17.05.2002 Nan - created, checked and moved from msim_chart
+'
+'*****************************************************************************
+Public Function Bit_Check(y_byte As Byte, i_exp As Integer) As Boolean
+On Local Error GoTo Bit_Check_Err
+
+Bit_Check = (Bit_And(y_byte, i_exp) > 0)
+
+Bit_Check_Exit:
+  Exit Function
+
+Bit_Check_Err:
+  Simulation_Warning Error, "Nan_Usefuls: Bit_Check", , , err.Number
+  Resume Bit_Check_Exit
+
+End Function
+

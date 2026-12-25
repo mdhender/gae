@@ -1,0 +1,25 @@
+Attribute VB_Name = "Form_fmnu_eco_sim_test"
+Attribute VB_Base = "0{1AEE81C6-32B2-4DD0-87B0-84D2EADE2CD4}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Befehl114_Click()
+DoCmd.OpenQuery ("a_test_consumption_update")
+End Sub
+
+Private Sub Befehl51_Click()
+DoCmd.OpenForm ("fdlg_text")
+End Sub
+
+
+Private Sub Befehl53_Click()
+DoCmd.OpenTable ("tdta_simulation_log")
+End Sub
+
+Private Sub Befehl94_Click()
+DoCmd.OpenQuery ("a_test_item_list")
+End Sub

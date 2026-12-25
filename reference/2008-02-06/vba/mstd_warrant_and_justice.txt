@@ -1,0 +1,2876 @@
+Attribute VB_Name = "mstd_warrant_and_justice"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_warrant_and_justice
+'
+' PURPOSE: contains constants and functions for law and order
+'
+' HISTORY: 16.07.2000 Björn - created
+'
+'------------------------------------------------------------------------
+
+Option Compare Database
+Option Explicit
+
+Global Const gci_USAGE_NOT_IN_GAME = 0
+Global Const gci_USAGE_PASSIVE_NPC = 1
+Global Const gci_USAGE_ACTIVE_NPC = 2
+Global Const gci_USAGE_SIDE_PLAYER = 3
+Global Const gci_USAGE_MAIN_PLAYER = 4
+
+Global Const gci_JUGDE_TYPE_MERCIFUL = 1
+Global Const gci_JUDGE_TYPE_BALANCED = 2
+Global Const gci_JUDGE_TYPE_HARSH = 3
+Global Const gcs_JUDGE_TYPE_MERCIFUL = "merciful"
+Global Const gcs_JUDGE_TYPE_MERCIFUL_GERMAN = "barmherziger" ' gnädig, gemäßigt?
+Global Const gcs_JUDGE_TYPE_BALANCED = "balanced"
+Global Const gcs_JUDGE_TYPE_BALANCED_GERMAN = "objektiver" 'emotionslos, neutral?
+Global Const gcs_JUDGE_TYPE_HARSH = "harsh"
+Global Const gcs_JUDGE_TYPE_HARSH_GERMAN = "strenger"
+
+Global Const gcd_MINOR_OFFENCE_FACTOR = 1 / 3
+
+Global Const gcl_OFFENSES_MINOR_CARRY_DISEASE = 1
+Global Const gcl_OFFENSES_MINOR_BEING_MONSTER = 1
+Global Const gcl_OFFENSES_MINOR_HEAVILY_ARMED = 1
+Global Const gcl_OFFENSES_MINOR_BEING_FOREIGNER = 1
+Global Const gcl_OFFENSES_MINOR_UNWANTED_RACE = 1
+Global Const gcl_OFFENSES_MINOR_BEING_HEATHEN = 1
+Global Const gcl_OFFENSES_MINOR_CARRYING_WEAPONS = 1
+Global Const gcl_OFFENSES_MINOR_RESIST_GUARDIANS = 3
+Global Const gcl_OFFENSES_MINOR_ASSASSINATE = 0
+Global Const gcl_OFFENSES_MINOR_RESCUE = 2
+Global Const gcl_OFFENSES_MINOR_CAPTURE = 3
+Global Const gcl_OFFENSES_MINOR_SPY = 2
+Global Const gcl_OFFENSES_MINOR_KIDNAP = 0
+Global Const gcl_OFFENSES_MINOR_STEAL = 2
+Global Const gcl_OFFENSES_MINOR_ESCAPE = 2
+Global Const gcl_OFFENSES_MINOR_FORAGING = 2
+Global Const gcl_OFFENSES_MAJOR_CARRY_DISEASE = 0
+Global Const gcl_OFFENSES_MAJOR_BEING_MONSTER = 0
+Global Const gcl_OFFENSES_MAJOR_HEAVILY_ARMED = 0
+Global Const gcl_OFFENSES_MAJOR_BEING_FOREIGNER = 0
+Global Const gcl_OFFENSES_MAJOR_UNWANTED_RACE = 0
+Global Const gcl_OFFENSES_MAJOR_BEING_HEATHEN = 0
+Global Const gcl_OFFENSES_MAJOR_CARRYING_WEAPONS = 0
+Global Const gcl_OFFENSES_MAJOR_RESIST_GUARDIANS = 0
+Global Const gcl_OFFENSES_MAJOR_ASSASSINATE = 1
+Global Const gcl_OFFENSES_MAJOR_RESCUE = 0
+Global Const gcl_OFFENSES_MAJOR_CAPTURE = 0
+Global Const gcl_OFFENSES_MAJOR_SPY = 0
+Global Const gcl_OFFENSES_MAJOR_KIDNAP = 1
+Global Const gcl_OFFENSES_MAJOR_STEAL = 0
+Global Const gcl_OFFENSES_MAJOR_ESCAPE = 0
+Global Const gcl_OFFENSES_MAJOR_FORAGING = 0
+Global Const gcn_BOUNTY_FORAGING = 10
+Global Const gcn_BOUNTY_ESCAPE = 10
+Global Const gcn_BOUNTY_CARRY_DISEASE = 10
+Global Const gcn_BOUNTY_BEING_MONSTER = 10
+Global Const gcn_BOUNTY_HEAVILY_ARMED = 10
+Global Const gcn_BOUNTY_BEING_FOREIGNER = 10
+Global Const gcn_BOUNTY_UNWANTED_RACE = 10
+Global Const gcn_BOUNTY_BEING_HEATHEN = 10
+Global Const gcn_BOUNTY_CARRY_WEAPONS = 10
+Global Const gcn_BOUNTY_RESIST_GUARDIANS = 3
+Global Const gcn_BOUNTY_ASSASSINATE = 0
+Global Const gcn_BOUNTY_RESCUE = 2
+Global Const gcn_BOUNTY_CAPTURE = 3
+Global Const gcn_BOUNTY_SPY = 2
+Global Const gcn_BOUNTY_KIDNAP = 0
+Global Const gcn_BOUNTY_STEAL = 2
+
+
+Global Const gci_UBOUND_OF_EMPTY_ARRAY = -1
+
+Global Const gcl_PUNISHMENT_WARNING = 1
+Global Const gcl_PUNISHMENT_ACQUITTAL = 27
+
+Global Const gcd_WATCH_VALUE_FACTOR_FOR_MONSTER_CHECK = 2
+Global Const gcd_WATCH_VALUE_NUMERATOR_HEAVILY_ARMED = 1
+Global Const gcd_WATCH_VALUE_DEMONINATOR_HEAVILY_ARMED = 1
+Global Const gcd_WATCH_VALUE_FOR_CERTAIN_RACE_WRONG_RACE_FACTOR = 0
+
+
+' constants for the warrant_sum function which is used in criminal_appearence
+Global Const gci_WARRANT_SUM_COUNT_MINOR_OFFENCE_AS_ONE_THIRD_MAJOR_OFFENCE = 1
+Global Const gci_WARRANT_SUM_COUNT_ONLY_MAJOR_OFFENSES = 2
+Global Const gci_WARRANT_SUM_COUNT_ONLY_MINOR_OFFENSES = 3
+Global Const gci_WARRANT_SUM_COUNT_MINOR_OFFENCE_SAME_AS_MAJOR_OFFENCE = 5
+
+Global Const gcb_WARRANT_UNWANTED_RACE_IN_HAB_IS_MINOR_DEED = True
+Global Const gcb_WARRANT_UNWANTED_FAITH_IN_HAB_IS_MINOR_DEED = True
+Global Const gcd_WARRANT_UNWANTED_RACE_IN_HAB_STANDARD_BOUNTY = 5
+
+' constants used in criminal_appearence
+Const cd_CRIMINAL_APPEARANCE_CRIMINAL_PROFESSION_VALUE = 1.45
+Const cd_CRIMINAL_APPEARANCE_LABORER_IN_BONDAGE_PROFESSION_VALUE = 1.3
+Const cd_CRIMINAL_APPEARANCE_LABORER_PROFESSION_VALUE = 1.15
+Const cd_CRIMINAL_APPEARANCE_USUAL_PROFESSION_VALUE = 1
+Const cd_CRIMINAL_APPEARANCE_HIGHER_PROFESSION_VALUE = 0.85
+Const cd_CRIMINAL_APPEARANCE_NOBLE_PROFESSION_VALUE = 0.7
+Const cd_CRIMINAL_APPEARANCE_OTHER_PROFESSION_VALUE = 1
+Const cd_CRIMINAL_APPEARANCE_OTHER_PROFESSION_RANDOM_VARIATION = 0.2
+Const cd_CRIMINAL_APPEARANCE_BONDED_CLASS_VALUE = 1.3
+Const cd_CRIMINAL_APPEARANCE_COMMON_CLASS_VALUE = 1.15
+Const cd_CRIMINAL_APPEARANCE_MIDDLE_CLASS_VALUE = 1
+Const cd_CRIMINAL_APPEARANCE_PRIEST_CLASS_VALUE = 0.85
+Const cd_CRIMINAL_APPEARANCE_PRIVILEGED_CLASS_VALUE = 0.7
+Const cd_CRIMINAL_APPEARANCE_OTHER_CLASS_VALUE = 1
+Const cd_CRIMINAL_APPEARANCE_OTHER_SOCIAL_CLASS_RANDOM_VARIATION = 0.2
+Const cd_CRIMINAL_APPEARANCE_HAND_MISSING_VALUE = 2
+Const cd_CRIMINAL_APPEARANCE_HAND_NOT_MISSING_VALUE = 1
+Const cd_CRIMINAL_APPEARANCE_STEALING_SKILL_GETS_RELEVANT = 1
+Const cd_CRIMINAL_APPEARANCE_ASSASINATION_SKILL_GETS_RELEVANT = 1
+Const cd_CRIMINAL_APPEARANCE_WARRANTS_BONUS = 0.1
+Const cd_CRIMINAL_APPEARANCE_MORALITY_FACTOR_NUMERATOR = 10
+Const cd_CRIMINAL_APPEARANCE_MORALITY_FACTOR_DENOMINATOR_CONSTANT = 7
+Const cd_CRIMINAL_APPEARANCE_DISCIPLINE_FACTOR_NUMERATOR = 10
+Const cd_CRIMINAL_APPEARANCE_DISCIPLINE_FACTOR_DENOMINATOR_CONSTANT = 7
+Const cd_CRIMINAL_APPEARANCE_PRESTIGE_LOG10_ADD = 0.9
+Const cd_CRIMINAL_APPEARANCE_MINIMUM_LOG10 = 1
+
+Const cd_AUTO_JUDGE_CHANCE_TO_BE_JUDGED = 0.33
+Const cd_AUTO_JUDGE_MAXIMUM_MINOR_OFFENSES_JUDGED_AS_MINOR = 2
+
+Global Const gcd_CREATE_WARRANT_STANDARD_TIME = 0.08
+Global Const gcd_CREATE_WARRANT_STANDARD_BOUNTY_RV = 0.25
+Const cd_CREATE_WARRANT_STANDARD_TIME = 30 / gcn_MINUTES_PER_DAY
+Const cd_CREATE_WARRANT_TIME_VARIATION = 1
+Const cd_CREATE_WARRANT_ROUND = 1
+
+Const cd_APPOINT_JUDGE_MINIMUM_ABLENESS = 0.05
+Const cd_APPOINT_JUDGE_DAYS = 0.417  ' one hour
+Const cd_APPOINT_JUDGE_DAYS_VARIATION = 1
+Const cd_LAY_DOWN_JUDGEMENT_MINIMUM_ABLENESS = 0.1
+Const cd_LAY_DOWN_JUDGEMENT_MINIMUM_AGE = 3 ' standard value?
+
+Const cd_EXECUTE_JUSTICE_WATCH_PATROL_DAYS = 0.2
+
+Const cd_FIND_PUNISHMENT_DIFFERENCE_START_VALUE = 100000 ' high value
+Const cd_FIND_PUNISHMENT_SEVERITY_RANDOM_VARIATION = 0.3
+Const cd_FIND_PUNISHMENT_DISLIKE_BASIS = 1.3
+Const cd_FIND_PUNISHMENT_BONDED_CLASS_FACTOR = 1.75
+Const cd_FIND_PUNISHMENT_BONDED_CLASS_RV = 0.75
+Const cd_FIND_PUNISHMENT_COMMON_CLASS_FACTOR = 1.25
+Const cd_FIND_PUNISHMENT_COMMON_CLASS_RV = 0.5
+Const cd_FIND_PUNISHMENT_MIDDLE_CLASS_FACTOR = 1
+Const cd_FIND_PUNISHMENT_MIDDLE_CLASS_RV = 0.25
+Const cd_FIND_PUNISHMENT_PRIEST_CLASS_FAITH_IN_TOWN_FACTOR = 0.75
+Const cd_FIND_PUNISHMENT_PRIEST_CLASS_RV = 0.25
+Const cd_FIND_PUNISHMENT_PRIVILEGED_CLASS_FACTOR = 0.5
+Const cd_FIND_PUNISHMENT_PRIVILEGED_CLASS_RV = 0.25
+Const cd_FIND_PUNISHMENT_FOREIGN_FAITH_CONSTANT = 1
+Const cd_FIND_PUNISHMENT_FOREIGN_FAITH_DISLIKE_FACTOR = 0.05
+Const cd_FIND_PUNISHMENT_FOREIGN_FAITH_RV = 0.25
+Const cd_FIND_PUNISHMENT_PREVIOUS_OFFENSES_CONSTANT = 1
+Const cd_FIND_PUNISHMENT_FALSLY_OFFENSES_DIVISOR = 0.5
+Const cd_FIND_PUNISHMENT_BALANCED_JUDGE_FACTOR = 1
+Const cd_FIND_PUNISHMENT_JUDGE_TYPE_RV = 0.5
+Const cd_FIND_PUNISHMENT_HARSH_JUDGE_FACTOR = 2
+Const cd_FIND_PUNISHMENT_MERCIFUL_JUDGE_FACTOR = 0.5
+Const cd_FIND_PUNISHMENT_MINIMUM_PRESTIGE_FACTOR = 1
+Const cd_FIND_PUNISHMENT_PRESTIGE_CONSTANT = 1
+Const cd_FIND_PUNISHMENT_PRESTIGE_LOG10_CONSTANT = 1
+
+Const cl_EXECUTE_VERDICT_PERCENT_TO_INTEGER = 100
+Const cd_EXECUTE_VERDICT_100_PERCRENT = 1
+Const cd_EXECUTE_VERDICT_MAXIMUM_HEALTH_LOSS = 0.01
+Const cd_EXECUTE_VERDICT_MAXIMUM_FRESSNESS_LOSS = 0.01
+Const cd_EXECUTE_VERDICT_MINIMUM_FINE = 5
+
+Const cd_WATCH_PATROL_TRAVELLING_INCOGNITO_FACTOR = 2
+Const cd_WATCH_PATROL_NOT_TRAVELLING_INCOGNITO_FACTOR = 1
+Const cd_WATCH_PATROL_MINIMUM_ABLENESS = 0.05
+Const cd_WATCH_PATROL_MINIMUM_AGE = 10
+
+Const cd_WATCH_PATROL_ARREST_TIME_TO_ARREST = 0.2
+Const cd_WATCH_PATROL_DAYS_TO_ARREST = 0.2
+
+Global Const cd_THREAT_LEVEL_FACTOR_LET_CHARACTER_BE_ARRESTED = 3
+
+Const cd_QUERY_WARRANT_MINIMUM_ABLENESS = 0.1
+Const cd_QUERY_WARRANT_MINIMUM_AGE = 5
+
+Const cd_PERSONAL_JUDGE_MINIMUM_TIME = 0.08 ' about 2 hours
+Const cd_PERSONAL_JUDGE_TIME_VARIATION = 0.5
+Const cd_PERSONAL_JUDGE_MINIMUM_ABLENESS = 0.05
+Const cd_PERSONAL_JUDGE_MINIMUM_AGE = 10
+
+Const cl_TEXT_CREATE_WARRANT_CHARACTER_IS_NOT_RULER = 9590
+Const cl_TEXT_CREATE_WARRANT_WARRANT_CREATED = 9591
+Const cl_TEXT_CREATE_WARRANT_NO_TIME = 9592
+Const cl_TEXT_CREATE_WARRANT_OWN_WARRANT = 9593
+Const cl_TEXT_CREATE_WARRANT_NO_PLAYER_ORDER = 9594
+
+Const cl_TEXT_APPOINT_JUDGE_NOT_RULER = 9530
+Const cl_TEXT_APPOINT_JUDGE_WRONG_HAB = 9531
+Const cl_TEXT_APPOINT_JUDGE_SAME_TYPE = 9532
+Const cl_TEXT_APPOINT_JUDGE_NEW_JUDGE = 9533
+Const cl_TEXT_APPOINT_JUDGE_NO_TIME = 9534
+
+Const cl_TEXT_LAY_DOWN_JUDGEMENT_NOT_RULER = 9535
+Const cl_TEXT_LAY_DOWN_JUDGEMENT_WRONG_HAB = 9536
+Const cl_TEXT_LAY_DOWN_JUDGEMENT_ALREADY_AUTO_JUDGE = 9537
+Const cl_TEXT_LAY_DOWN_JUDGEMENT_NEW_AUTO_JUDGE = 9538
+Const cl_TEXT_LAY_DOWN_JUDGEMENT_ALREADY_PERSONAL_JUDGE = 9539
+Const cl_TEXT_LAY_DOWN_JUDGEMENT_NEW_PERSONAL_JUDGE = 9540
+
+Const cl_TEXT_AUTO_JUDGE_SENTENCED_NO_WARRANTS = 9550 ' free
+Const cl_TEXT_AUTO_JUDGE_SENTENCED_EXEMPTED_FROM_LAW = 9551
+Const cl_TEXT_AUTO_JUDGE_MINOR_OFFENSES_ARE_JUDGED = 9552
+Const cl_TEXT_AUTO_JUDGE_MAJOR_OFFENSES_ARE_JUDGED = 9553
+Const cl_TEXT_AUTO_JUDGE_NO_CONDEMNATIONS = 9554
+
+Const cl_TEXT_EXECUTE_VERDICT_START = 9559
+
+Const cl_TEXT_WATCH_PATROL_NOT_RULER = 9560
+Const cl_TEXT_WATCH_PATROL_ANARCHY_TOWN = 9561
+Const cl_TEXT_WATCH_PATROL_WATCH_VALUE_ZERO = 9562
+Const cl_TEXT_WATCH_PATROL_WATCH_VALUE_ZERO_NO_PLAYER_ORDER = 9563
+Const cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_IS_EJECTED_GROUP = 9564
+Const cl_TEXT_WATCH_PATROL_ARREST_SOLDIER_BRIBE_SUCCESS = 9565
+Const cl_TEXT_WATCH_PATROL_ARREST_SOLDIERS_ARRESTED = 9567
+Const cl_TEXT_WATCH_PATROL_SOLDIERS_ARRESTED_GROUP = 9566
+Const cl_TEXT_WATCH_PATROL_NO_LAWS = 9570
+Const cl_TEXT_WATCH_PATROL_NO_LAWS_PLAYER_REPORT = 9571
+Const cl_TEXT_WATCH_PATROL_NOONE_ARRESTED_PLAYER_REPORT = 9572 ' free
+Const cl_TEXT_WATCH_PATROL_NOONE_ARRESTED = 9573
+Const cl_TEXT_WATCH_PATROL_FIGHT_LOST = 9574
+Const cl_TEXT_WATCH_PATROL_INITIAL_TEXT_PLAYER_ORDER = 9575
+Const cl_TEXT_WATCH_PATROL_INITIAL_TEXT = 9576
+Const cl_TEXT_WATCH_PATROL_NO_GUARDS = 9577
+Const cl_TEXT_WATCH_PATROL_ARREST_GUARDS_REPORT = 9578
+Const cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_REPORT = 9579
+Const cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_FROM_GROUP_CHARACTER_REPORT = 9580
+Const cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_GROUP_REPORT = 9581
+Const cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_FROM_GROUP_GUARDS_REPORT = 9582
+
+Const cl_TEXT_PERSONAL_JUDGE_NO_LEGAL_CHARTER = 9599
+Const cl_TEXT_PERSONAL_JUDGE_DAYS = 9598
+Const cl_TEXT_PERSONAL_JUDGE_START = 9597
+Const cl_TEXT_PERSONAL_JUDGE_PRISONER_NOT_IN_PRISON = 9596
+Const cl_TEXT_PERSONAL_JUDGE_AILMENT_ALREADY_EXISTS = 9595
+Const cl_TEXT_PERSONAL_JUDGE_NO_POSSESSION = 9589
+
+Const cl_TEXT_QUERY_WARRANT_NOT_AT_BUILDING = 9549
+Const cl_TEXT_QUERY_WARRANT_NO_PUBLIC_BUILDING = 9548
+Const cl_TEXT_QUERY_WARRANT_NO_WARRANTS = 9547
+Const cl_TEXT_QUERY_WARRANT_WARRANTS = 9546
+Const cl_TEXT_QUERY_WARRANT_NO_SPECIAL_CHARACTER = 9545
+Const cl_TEXT_QUERY_WARRANT_NO_SPECIAL_WARRANT = 9544
+Const cl_TEXT_QUERY_WARRANT_SPECIAL_WARRANT = 9543
+
+Const cl_TEXT_CLAIM_BOUNTY_NOT_EXISTING_PRISONER = 9600
+Const cl_TEXT_CLAIM_BOUNTY_PRISONER_NOT_IN_GROUP = 9601
+Const cl_TEXT_CLAIM_BOUNTY_PRISONER_NOT_IMPRISONED = 9602
+Const cl_TEXT_CLAIM_BOUNTY_NOT_AT_BUILDING = 9603
+Const cl_TEXT_CLAIM_BOUNTY_NOT_RULER_RESIDENCE = 9604
+
+'*****************************************************************************
+' name: <Warrant_Exists>
+'
+' in: <l_character> a character
+'     <l_region> a region
+'
+' out: a Boolean value, TRUE if there is a warrant for given character in given region
+'
+' purpose: to check whether a character is a criminal or not
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Warrant_Exists(l_character As Long, l_region As Long) As Boolean
+On Local Error GoTo Warrant_Exists_Err
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_character FROM trel_warrant WHERE ((fi_character = " & l_character & ") And fi_region =" & l_region & ")", dbOpenSnapshot)
+  Warrant_Exists = Not rs.EOF
+
+Warrant_Exists_Exit:
+  Exit Function
+
+Warrant_Exists_Err:
+  Simulation_Warning Error, "msim_warrant_and_justice: Warrant_Exists", , , err.Number
+  Resume Warrant_Exists_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Warrant_Sum>
+'
+' in: <l_character> a character
+'
+'     the following are optional:
+'     <l_realm> the warrant must be in this realm
+'     <b_count_falsely_accused> if FALSE, then falsely accused warrant are not
+'                               counted, default is FALSE
+'     <b_count_previously_convicted_offenses> if TRUE, all previously convicted
+'                                             OFFENSES are also counted, default if FALSE
+'
+' out: a Double value, the number of warrants of given character
+'
+' purpose: to check how many warrants
+'
+' history:  16.07.2000 Björn - created
+'           25.07.2001 Björn - changed optional parameter
+'
+'*****************************************************************************
+Public Function Warrant_Sum(l_character As Long, Optional l_realm As Long = 0, Optional b_count_falsely_accused_OFFENSES As Boolean = False, Optional b_count_previously_convicted_offenses As Boolean = False) As Double
+On Local Error GoTo Warrant_Sum_Err
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_character, fi_region, dl_minor_offenses, dl_major_offenses, dl_falsely_accused_minor_offenses, dl_falsely_accused_major_offenses, dl_previously_convicted_minor_offenses, dl_previously_convicted_major_offenses FROM trel_warrant WHERE fi_character = " & l_character, dbOpenSnapshot)
+  Warrant_Sum = 0
+  Do Until rs.EOF
+    If l_realm > 0 Then
+      If Realm_Of(Cvt_Gobject(gci_REGION, rs!fi_region)).id = l_realm Then
+        Warrant_Sum = Warrant_Sum + gcd_MINOR_OFFENCE_FACTOR * rs!dl_minor_offenses + rs!dl_major_offenses
+        If b_count_falsely_accused_OFFENSES Then
+          Warrant_Sum = Warrant_Sum + gcd_MINOR_OFFENCE_FACTOR * rs!dl_falsely_accused_minor_offenses + rs!dl_falsely_accused_major_offenses
+        End If
+        If b_count_previously_convicted_offenses Then
+          Warrant_Sum = Warrant_Sum + gcd_MINOR_OFFENCE_FACTOR * rs!dl_previously_convicted_minor_offenses + rs!dl_previously_convicted_major_offenses
+        End If
+      End If
+    Else
+      Warrant_Sum = Warrant_Sum + gcd_MINOR_OFFENCE_FACTOR * rs!dl_minor_offenses + rs!dl_major_offenses
+      If b_count_falsely_accused_OFFENSES Then
+        Warrant_Sum = Warrant_Sum + gcd_MINOR_OFFENCE_FACTOR * rs!dl_falsely_accused_minor_offenses + rs!dl_falsely_accused_major_offenses
+      End If
+      If b_count_previously_convicted_offenses Then
+        Warrant_Sum = Warrant_Sum + gcd_MINOR_OFFENCE_FACTOR * rs!dl_previously_convicted_minor_offenses + rs!dl_previously_convicted_major_offenses
+      End If
+    End If
+    rs.MoveNext
+  Loop
+        
+Warrant_Sum_Exit:
+  Exit Function
+
+Warrant_Sum_Err:
+  Simulation_Warning Error, "msim_warrant_and_justice: Warrant_Sum", , , err.Number
+  Resume Warrant_Sum_Exit
+
+End Function
+
+'*********************************************************************
+' name: Create_Warrant
+'
+' in: <l_report_id>        the report's id
+'     <d_days>             the days to execute this action, value can be ignored if not a player order
+'     <l_region_ruler>     the character executing this action, value can be ignored if not a player order
+'     <gob_villain>        the villains, a character or a group
+'     <l_region>           the region for the warrant
+'     <l_minor_offenses>   the number of minor OFFENSES the crime is worth
+'     <l_major_offenses>   the number of major OFFENSES the crime is worth
+'     <txt_offence_description> the description of the offence (e.g. stealing a lollipop, das Stehlen eines Lollis [Akkusativ!]
+'     <n_bounty>           given bounty to capture offender
+'
+'     the following parameters are optional:
+'     <b_is_player_order>  if TRUE, it is a player order, default is TRUE
+'     <d_bounty_variation> varies the bounty for each character
+'
+' out: an integer, the success of the action
+'
+' purpose: creates or edits an entry in the table trel_warrant
+'
+' history:  10.05.1998 Alexis * created
+'           11.08.2000 Björn * made public and moved to mstd_warrant_and_justice
+'           05.07.2001 Björn * changed procedure as discussed in the justice document
+'
+'*********************************************************************
+Public Function Create_Warrant(l_report_id As Long, d_days As Double, l_region_ruler As Long, gob_villain As Game_Object, l_region As Long, l_minor_offenses As Long, l_major_offenses As Long, txt_offence_description As Text_List, n_bounty As Single, Optional b_players_order As Boolean = True, Optional ByVal d_bounty_variation As Double = 1) As Integer
+On Local Error GoTo Create_Warrant_Err
+
+Dim rs As DAO.Recordset
+Dim rs_description As DAO.Recordset
+Dim d_time As Double
+Dim gol_villains As Game_Object_List
+Dim txt_character As Text_List
+Dim txt_villian As Text_List
+Dim txt_date As Text_List
+Dim txt_region As Text_List
+Dim txt_added_text As Text_List
+Dim l As Long
+Dim i_gender As Integer
+      
+  Create_Warrant = gci_EXE_SYSTEM_ERROR
+  
+  'code begin...
+  gol_villains = Cvt_GObject_to_Person_List(gob_villain)
+  n_bounty = Round(n_bounty * Random_Variation(Rnd, d_bounty_variation), -Log10(CDbl(n_bounty) + cd_CREATE_WARRANT_ROUND))
+  txt_date = Date_Text
+  
+  If b_players_order Then
+    ' player's order
+    If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_region_ruler), gob_villain, Cvt_Gobject(gci_REGION, l_region), d_days, _
+                                    Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE), _
+                                    Cvt_Check_Parameter(), Array(gci_CHARACTER), , , False, , , , , , , , "setting up a warrant", "einen Steckbrief aufsetzen") Then
+      Create_Warrant = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    
+    If Is_Same_GObject(gob_villain, Cvt_Gobject(gci_CHARACTER, l_region_ruler)) Then
+      ' villian and region ruler are the same charater, so no warrant is created
+      i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_region_ruler), gcs_GERMAN) 'same in english and german?
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CREATE_WARRANT_OWN_WARRANT), _
+        Array(txt_date.text, txt_character.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE)), _
+        Array(txt_date.text_german, txt_character.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE)))), , , True
+      Create_Warrant = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+      
+    txt_region = Name_Of(Cvt_Gobject(gci_REGION, l_region))
+    txt_character = Name_Of(Cvt_Gobject(gci_CHARACTER, l_region_ruler))
+    If gob_villain.type = gci_CHARACTER Then
+      txt_villian = Name_Of(gob_villain)
+      txt_added_text = Cvt_Text_List("", "")
+    Else
+      txt_villian = Group_Name(gob_villain.id)
+      txt_villian = Cvt_Text_List("the " & txt_villian.text & ", or rather its leader and all members", "die " & txt_villian.text_german & ", bzw. für ihren Anführer und alle Mitglieder")
+      txt_added_text = Cvt_Text_List(" for each person", " pro person")
+    End If
+    
+    If Not Owning_Character(Cvt_Gobject(gci_REGION, l_region)) = l_region_ruler Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CREATE_WARRANT_CHARACTER_IS_NOT_RULER), _
+        Array(txt_date.text, txt_region.text, txt_character.text), _
+        Array(txt_date.text_german, txt_region.text_german, txt_character.text_german)), , , True
+      Create_Warrant = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    d_time = cd_CREATE_WARRANT_STANDARD_TIME * cd_CREATE_WARRANT_TIME_VARIATION
+    If d_days < d_time Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CREATE_WARRANT_NO_TIME), _
+        Array(txt_date.text, txt_character.text), _
+        Array(txt_date.text_german, txt_character.text_german)), , , True
+      Create_Warrant = gci_EXE_BEGUN_BUT_NOT_FINISHED
+      Exit Function
+    End If
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CREATE_WARRANT_WARRANT_CREATED), _
+      Array(txt_date.text, txt_character.text, txt_villian.text, txt_offence_description.text, txt_region.text, Number_Description(n_bounty, gcs_ENGLISH) & " " & Money_Name(gcs_ENGLISH, IIf(n_bounty = 1, False, True)), txt_added_text.text), _
+      Array(txt_date.text_german, txt_character.text_german, txt_villian.text_german, txt_offence_description.text_german, txt_region.text_german, Number_Description(n_bounty, gcs_GERMAN) & " " & Money_Name(gcs_GERMAN, IIf(n_bounty = 1, False, True)), txt_added_text.text_german)), , , True
+  Else
+    ' no player order
+    If Value_In_Set(QDLookup("fi_current_usage", "tkey_character", "id_character = " & l_region_ruler), gci_CURRENT_USAGE_SIDE_PLAYER, gci_CURRENT_USAGE_MAIN_PLAYER) Then
+      txt_region = Name_Of(Cvt_Gobject(gci_REGION, l_region))
+      If gob_villain.type = gci_CHARACTER Then
+        txt_villian = Name_Of(gob_villain)
+      Else
+        txt_villian = Group_Name(gob_villain.id)
+        txt_villian = Cvt_Text_List("the " & txt_villian.text & ", or rather its leader and all members", "die " & txt_villian.text_german & ", bzw. für ihren Anführer und alle Mitglieder")
+      End If
+      l_report_id = Create_Report(gci_REPORT_TYPE_HABITATION_EVENTS)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CREATE_WARRANT_NO_PLAYER_ORDER), _
+        Array(txt_date.text, txt_villian.text, txt_region.text, txt_offence_description.text, Number_Description(n_bounty, gcs_ENGLISH) & " " & Money_Name(gcs_ENGLISH, IIf(n_bounty = 1, False, True))), _
+        Array(txt_date.text_german, txt_villian.text_german, txt_region.text_german, txt_offence_description.text_german, Number_Description(n_bounty, gcs_GERMAN) & " " & Money_Name(gcs_GERMAN, IIf(n_bounty = 1, False, True)))), , , True
+      Link_Report Cvt_Gobject(gci_CHARACTER, l_region_ruler), l_report_id
+    End If
+  End If
+  
+  ' database update
+  For l = 0 To GObject_List_Size(gol_villains) - 1
+    ' warrant already exist?
+    If gol_villains.member(l).type = gci_CHARACTER Then
+      ' only characters get warrants
+      Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_warrant WHERE fi_region = " & l_region & " AND fi_character=" & gol_villains.member(l).id, dbOpenDynaset)
+      If rs.EOF Then
+        rs.AddNew
+        rs!fi_character = gol_villains.member(l).id
+        rs!fi_region = l_region
+        rs!dn_bounty = 0
+        rs!dl_falsely_accused_minor_offenses = 0
+        rs!dl_falsely_accused_major_offenses = 0
+        rs!dl_previously_convicted_minor_offenses = 0
+        rs!dl_previously_convicted_major_offenses = 0
+      Else
+        rs.Edit
+      End If
+      
+      If b_players_order Then
+        If Is_Falsely_Accused(gol_villains.member(l).id, l_region, l_minor_offenses, l_major_offenses) Then
+          rs!dl_falsely_accused_minor_offenses = rs!dl_falsely_accused_minor_offenses + l_minor_offenses
+          rs!dl_falsely_accused_major_offenses = rs!dl_falsely_accused_major_offenses + l_major_offenses
+        End If
+      End If
+      rs!dl_minor_offenses = rs!dl_minor_offenses + l_minor_offenses
+      rs!dl_major_offenses = rs!dl_major_offenses + l_major_offenses
+      rs!dn_bounty = rs!dn_bounty + n_bounty
+      rs.Update
+      rs.Close
+      
+      ' add offence description
+      Set rs_description = Sim_DB.OpenRecordset("SELECT * FROM trel_warrant_x_offense_description", dbOpenDynaset, dbAppendOnly + dbSeeChanges)
+      rs_description.AddNew
+      rs_description!fi_warrant_region = l_region
+      rs_description!fi_warrant_character = gol_villains.member(l).id
+      rs_description!ds_offense_description = txt_offence_description.text
+      rs_description!ds_offense_description_german = txt_offence_description.text_german
+      rs_description.Update
+      rs_description.Close
+    End If
+  Next
+  
+  If gob_villain.type = gci_GROUP Then
+    ' if villian is a group, the group leader gets an extra warrant if
+    ' he/she is not a member of the group
+    If Not QDLookup("fi_group", "tkey_character", "id_character = " & QDLookup("fi_leading_character", "tkey_group", "id_group = " & gob_villain.id), 0) = gob_villain.id Then
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_warrant WHERE fi_region = " & l_region & " AND fi_character=" & QDLookup("fi_leading_character", "tkey_group", "id_group = " & gob_villain.id), dbOpenDynaset)
+      If rs.EOF Then
+        rs.AddNew
+        rs!fi_character = QDLookup("fi_leading_character", "tkey_group", "id_group = " & gob_villain.id)
+        rs!fi_region = l_region
+        rs!dn_bounty = 0
+        rs!dl_falsely_accused_minor_offenses = 0
+        rs!dl_falsely_accused_major_offenses = 0
+        rs!dl_previously_convicted_minor_offenses = 0
+        rs!dl_previously_convicted_major_offenses = 0
+      Else
+        rs.Edit
+      End If
+      
+      If b_players_order Then
+        If Is_Falsely_Accused(QDLookup("fi_leading_character", "tkey_group", "id_group = " & gob_villain.id), l_region, l_minor_offenses, l_major_offenses) Then
+          rs!dl_falsely_accused_minor_offenses = rs!dl_falsely_accused_minor_offenses + l_minor_offenses
+          rs!dl_falsely_accused_major_offenses = rs!dl_falsely_accused_major_offenses + l_major_offenses
+        End If
+      End If
+      rs!dl_minor_offenses = rs!dl_minor_offenses + l_minor_offenses
+      rs!dl_major_offenses = rs!dl_major_offenses + l_major_offenses
+      rs!dn_bounty = rs!dn_bounty + n_bounty
+      rs.Update
+      rs.Close
+      
+      ' add offence description
+      Set rs_description = Sim_DB.OpenRecordset("SELECT * FROM trel_warrant_x_offense_description", dbOpenDynaset, dbAppendOnly)
+      rs_description.AddNew
+      rs_description!fi_warrant_region = l_region
+      rs_description!fi_warrant_character = gol_villains.member(l).id
+      rs_description!ds_offense_description = txt_offence_description.text
+      rs_description!ds_offense_description_german = txt_offence_description.text_german
+      rs_description.Update
+      rs_description.Close
+    End If
+  End If
+  
+  Create_Warrant = gci_EXE_FINISHED_SUCCESSFUL
+  
+Create_Warrant_Exit:
+  Exit Function
+  
+Create_Warrant_Err:
+  Simulation_Warning Error, "mstd_warrant_and_justice: Create_Warrant", , , err.Number
+  Resume Create_Warrant_Exit
+End Function
+
+Private Function Is_Falsely_Accused(l_character As Long, l_region As Long, l_minor_offenses As Long, l_major_offenses As Long) As Boolean
+Dim d_criminality_factor As Double
+Dim d_people_morality As Double
+
+  Is_Falsely_Accused = False
+  d_criminality_factor = Criminal_Appearance(Cvt_Gobject(gci_CHARACTER, l_character), l_region)
+  d_people_morality = Pop_Groups_Attribute(Pop_Groups_Of_Region(l_region), gcs_ATTRIBUTE_MORALITY)
+  If Personal_Luck(l_character) < Opposed_Skill_Test_Prob(d_people_morality, d_criminality_factor / (l_minor_offenses * gcd_MINOR_OFFENCE_FACTOR + l_major_offenses)) Then
+    Is_Falsely_Accused = True
+  End If
+  
+End Function
+
+Public Function Criminal_Appearance(gob_criminal As Game_Object, Optional l_region As Long = 0, Optional b_include_subgroups As Boolean = False) As Double
+Dim rs_character As DAO.Recordset
+Dim l As Long
+Dim i_profession As Integer
+Dim l_realm As Long
+Dim d_steal_skill As Double
+Dim d_assassination_skill As Double
+Dim d_social_class_value As Double
+Dim d_profession_value As Double
+Dim d_warrant_sum As Double
+Dim d_missing_hand_value As Double
+Dim d_morality As Double
+Dim d_discipline As Double
+Dim d_prestige As Double
+Dim b_hand_missing As Boolean
+Dim gol As Game_Object_List
+  
+  l_realm = Realm_Of(Cvt_Gobject(gci_REGION, l_region)).id
+  ' some character data
+  Select Case gob_criminal.type
+    Case gci_CHARACTER
+      Set rs_character = Sim_DB.OpenRecordset("SELECT fi_character_class, fi_social_class, db_traveling_incognito, dn_morality FROM tkey_character WHERE id_character =" & gob_criminal.id, dbOpenSnapshot)
+      ' the profession
+      i_profession = QDLookup("fi_profession_category", "tfix_character_class", "id_character_class =" & rs_character!fi_character_class)
+      Select Case i_profession
+        Case gci_PROFESSION_CATEGORY_CRIMINAL
+          d_profession_value = cd_CRIMINAL_APPEARANCE_CRIMINAL_PROFESSION_VALUE
+        Case gci_PROFESSION_CATEGORY_LABORER_IN_BONDAGE
+          d_profession_value = cd_CRIMINAL_APPEARANCE_LABORER_IN_BONDAGE_PROFESSION_VALUE
+        Case gci_PROFESSION_CATEGORY_LABORER
+          d_profession_value = cd_CRIMINAL_APPEARANCE_LABORER_PROFESSION_VALUE
+        Case gci_PROFESSION_CATEGORY_ARCANIST_SCHOLAR, gci_PROFESSION_CATEGORY_FIGHTER, gci_PROFESSION_CATEGORY_CRAFTSMAN, gci_PROFESSION_CATEGORY_MERCHANT_SEAFARER
+          d_profession_value = cd_CRIMINAL_APPEARANCE_USUAL_PROFESSION_VALUE
+        Case gci_PROFESSION_CATEGORY_CLERIC, gci_PROFESSION_CATEGORY_OFFICIAL
+          d_profession_value = cd_CRIMINAL_APPEARANCE_HIGHER_PROFESSION_VALUE
+        Case gci_PROFESSION_CATEGORY_NOBLE
+          d_profession_value = cd_CRIMINAL_APPEARANCE_NOBLE_PROFESSION_VALUE
+        Case Else
+          d_profession_value = cd_CRIMINAL_APPEARANCE_OTHER_PROFESSION_VALUE * Random_Variation(cd_CRIMINAL_APPEARANCE_OTHER_PROFESSION_RANDOM_VARIATION, Rnd)
+      End Select
+      ' the social class
+      Select Case rs_character!fi_social_class
+        Case gci_SOCIAL_CLASS_BONDED
+          d_social_class_value = cd_CRIMINAL_APPEARANCE_BONDED_CLASS_VALUE
+        Case gci_SOCIAL_CLASS_COMMON
+          d_social_class_value = cd_CRIMINAL_APPEARANCE_COMMON_CLASS_VALUE
+        Case gci_SOCIAL_CLASS_MIDDLE
+          d_social_class_value = cd_CRIMINAL_APPEARANCE_MIDDLE_CLASS_VALUE
+        Case gci_SOCIAL_CLASS_PRIEST
+          d_social_class_value = cd_CRIMINAL_APPEARANCE_PRIEST_CLASS_VALUE
+        Case gci_SOCIAL_CLASS_PRIVILEGED
+          d_social_class_value = cd_CRIMINAL_APPEARANCE_PRIVILEGED_CLASS_VALUE
+        Case Else
+          d_social_class_value = cd_CRIMINAL_APPEARANCE_OTHER_CLASS_VALUE * Random_Variation(cd_CRIMINAL_APPEARANCE_OTHER_SOCIAL_CLASS_RANDOM_VARIATION, Rnd)
+      End Select
+      ' the character skills
+      d_steal_skill = Skill_Level(gob_criminal.id, gci_SKILL_STEALING)
+      d_assassination_skill = Skill_Level(gob_criminal.id, gci_SKILL_ASSASSINATION)
+      b_hand_missing = (Has_Ailment(gob_criminal, gcl_AILMENT_MISSING_LEFT_HAND) Or Has_Ailment(gob_criminal, gcl_AILMENT_MISSING_RIGHT_HAND))
+      d_morality = Morality_Of(gob_criminal)
+      d_prestige = Prestige_Of(gob_criminal)
+      ' the character's warrants
+      d_warrant_sum = Warrant_Sum(gob_criminal.id, Realm_Of(Cvt_Gobject(gci_REGION, l_region)).id, , True)
+      ' the final calculation
+      Criminal_Appearance = (1 + Criminal_Ailments(gob_criminal.id, l_realm)) * d_social_class_value * d_profession_value * (1 + Maximum(0, d_steal_skill - cd_CRIMINAL_APPEARANCE_STEALING_SKILL_GETS_RELEVANT)) * (1 + Maximum(0, d_assassination_skill - cd_CRIMINAL_APPEARANCE_ASSASINATION_SKILL_GETS_RELEVANT)) * (1 + d_warrant_sum * cd_CRIMINAL_APPEARANCE_WARRANTS_BONUS) * (cd_CRIMINAL_APPEARANCE_MORALITY_FACTOR_NUMERATOR / (cd_CRIMINAL_APPEARANCE_MORALITY_FACTOR_DENOMINATOR_CONSTANT + d_morality))
+    Case gci_SOLDIER_UNIT
+      d_morality = Soldier_Unit_Attribute_Level(gob_criminal.id, gcs_ATTRIBUTE_MORALITY)
+      d_discipline = QDLookup("dn_discipline", "tkey_soldier_type", "id_soldier_type = " & QDLookup("fi_soldier_type", "tkey_soldier_unit", "id_soldier_unit = " & gob_criminal.id))
+      d_steal_skill = Soldier_Unit_Eff_Skill_Level(gob_criminal.id, gci_SKILL_STEALING)
+      d_assassination_skill = Soldier_Unit_Eff_Skill_Level(gob_criminal.id, gci_SKILL_ASSASSINATION)
+      Criminal_Appearance = (1 + Criminal_Ailments(gob_criminal.id, l_realm)) * (1 + Maximum(0, d_steal_skill - cd_CRIMINAL_APPEARANCE_STEALING_SKILL_GETS_RELEVANT)) * (1 + Maximum(0, d_assassination_skill - cd_CRIMINAL_APPEARANCE_ASSASINATION_SKILL_GETS_RELEVANT)) * (cd_CRIMINAL_APPEARANCE_MORALITY_FACTOR_NUMERATOR / (cd_CRIMINAL_APPEARANCE_MORALITY_FACTOR_DENOMINATOR_CONSTANT + d_morality)) / (Log10(Maximum(d_prestige, cd_CRIMINAL_APPEARANCE_MINIMUM_LOG10)) + cd_CRIMINAL_APPEARANCE_PRESTIGE_LOG10_ADD)
+    Case gci_GROUP
+      gol = Cvt_GObject_to_Person_List(gob_criminal, b_include_subgroups)
+      Criminal_Appearance = 0
+      For l = LBound(gol.member) To UBound(gol.member)
+        Criminal_Appearance = Criminal_Appearance + Criminal_Appearance(gol.member(l), l_region)
+      Next l
+      Criminal_Appearance = Criminal_Appearance / Sqr(GObject_List_Person_Count(gol))
+    Case Else
+      Simulation_Warning "gobject of this type is not handled in this routine", "Criminal_Appearance"
+      Criminal_Appearance = 0
+  End Select
+  
+  End Function
+
+Public Function Criminal_Ailments(l_character As Long, Optional l_realm As Long = 0) As Integer
+Dim rs_punishment As DAO.Recordset
+  
+  Criminal_Ailments = 0
+  If l_realm = 0 Then
+    Set rs_punishment = Sim_DB.OpenRecordset("SELECT DISTINCTROW fi_ailment FROM tfix_punishment WHERE fi_ailment > 0 ", dbOpenSnapshot)
+  Else
+    Set rs_punishment = Sim_DB.OpenRecordset("SELECT DISTINCTROW tfix_punishment.fi_ailment FROM trel_realm_x_punishment INNER JOIN tfix_punishment ON trel_realm_x_punishment.fi_punishment = tfix_punishment.id_punishment WHERE tfix_punishment.fi_ailment > 0 And trel_realm_x_punishment.fi_realm = " & l_realm, dbOpenSnapshot)
+  End If
+  
+  While Not rs_punishment.EOF
+    If Has_Ailment(Cvt_Gobject(gci_CHARACTER, l_character), rs_punishment!fi_ailment) Then
+      Criminal_Ailments = Criminal_Ailments + 1
+    End If
+    rs_punishment.MoveNext
+  Wend
+  
+End Function
+
+Public Function Watch_Patrol(l_report_id As Long, d_days As Double, l_ruler As Long, l_habitation As Long, b_player_order As Boolean) As Integer
+Dim rs_habitation As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim rs_soldiers As DAO.Recordset
+Dim rs_count As DAO.Recordset
+Dim txt_accusing_text As Text_List
+Dim txt_name As Text_List
+Dim txt_date As Text_List
+Dim txt_habitation As Text_List
+Dim gol_guards As Game_Object_List
+Dim n_bounty As Single
+Dim l As Long
+Dim l_old_soldier_unit As Long
+Dim l_new_soldier_unit As Long
+Dim l_characters_in_hab As Long
+Dim l_soldiers_in_hab As Long
+Dim l_random As Long
+Dim l_characters_checked As Long
+Dim l_soldier_units_checked As Long
+Dim l_major_report As Long
+Dim l_minor_offenses As Long
+Dim l_major_offenses As Long
+Dim l_arrested As Long
+Dim b_characters() As Boolean
+Dim b_soldier_units() As Boolean
+Dim b_guards_fresh As Boolean
+Dim b_ok As Boolean
+Dim b_guards As Boolean
+Dim b_fight_lost As Boolean
+  
+  ' start values
+  Watch_Patrol = gci_EXE_SYSTEM_ERROR
+  b_guards = True
+  
+  ' recordset of the habitation
+  Set rs_habitation = Sim_DB.OpenRecordset("SELECT fi_unwanted_race, db_watch_for_monsters, id_habitation, cf_watch_value, db_watch_for_diseased, db_watch_for_potential_criminals, db_watch_for_heavily_armed, db_watch_for_heathens, db_watch_for_foreigners, db_watch_for_certain_race, db_watch_for_known_criminals, db_ban_wearing_weapons FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenSnapshot)
+    
+  If b_player_order Then
+    ' if it is a player order, some checks must be done
+    
+    If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_ruler), Cvt_Gobject(gci_HABITATION, l_habitation), Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_ruler), gci_AREA, gci_HABITATION), d_days, Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE), _
+                                            Cvt_Check_Parameter(), Array(gci_CHARACTER), Array(gci_HABITATION), Array(gci_HABITATION), False, , cd_WATCH_PATROL_MINIMUM_ABLENESS, cd_WATCH_PATROL_MINIMUM_AGE, , , , , "ordering a watch patrol", "ein Rollkommando losschicken") Then
+      ' usual checks not passed
+      Watch_Patrol = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+        
+    ' names
+    txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_ruler))
+    txt_date = Date_Text
+    txt_habitation = Name_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+        
+    If l_ruler <> Owner_Of(Cvt_Gobject(gci_TITLE, QDLookup("fi_current_ruler", "tkey_habitation", "id_habitation = " & l_habitation))).id Then
+      ' ordered character is not habitation ruler
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_NOT_RULER), _
+        Array(txt_date.text, txt_name.text, txt_habitation.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_habitation.text_german))
+      Watch_Patrol = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+      
+    If Government_Of_Habitation(l_habitation) = gci_GOVERNMENT_TYPE_ANARCHY Then
+      ' anarchy town, no watch patrol can be called
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ANARCHY_TOWN), _
+        Array(txt_date.text, txt_name.text, txt_habitation.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_habitation.text_german))
+      Watch_Patrol = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    
+  Else
+    ' no player order
+    txt_date = Date_Text
+    txt_habitation = Name_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+  End If
+  
+  If Not rs_habitation!cf_watch_value > 0 Then
+    ' watch value is zero
+    If b_player_order Then
+      ' player report
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_WATCH_VALUE_ZERO), _
+        Array(txt_date.text, txt_name.text, txt_habitation.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_habitation.text_german))
+      Watch_Patrol = gci_EXE_FINISHED_UNSUCCESSFUL
+    Else
+      If Not l_report_id = 0 Then
+        ' execute justice report
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_WATCH_VALUE_ZERO_NO_PLAYER_ORDER), _
+          Array(txt_date.text, txt_habitation.text), _
+          Array(txt_date.text_german, txt_habitation.text_german))
+      End If
+    End If
+    Exit Function
+  End If
+  
+  If (rs_habitation!db_watch_for_diseased Or rs_habitation!db_watch_for_monsters Or rs_habitation!db_watch_for_potential_criminals Or rs_habitation!db_watch_for_heavily_armed Or rs_habitation!db_watch_for_heathens Or rs_habitation!db_watch_for_foreigners Or rs_habitation!db_watch_for_certain_race Or rs_habitation!db_watch_for_known_criminals Or rs_habitation!db_ban_wearing_weapons) Then
+    ' there are laws to be checked
+    
+    If b_player_order Then
+      ' initial report for players
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_INITIAL_TEXT_PLAYER_ORDER), _
+        Array(txt_date.text, txt_name.text, txt_habitation.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_habitation.text_german))
+    Else
+      If l_report_id = 0 Then
+        ' initial report for execute justice
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_INITIAL_TEXT), _
+          Array(txt_date.text, txt_habitation.text), _
+          Array(txt_date.text_german, txt_habitation.text_german))
+      End If
+    End If
+    
+    ' recordset of all characters directly in the habitation, in public buildings or in groups in habitation
+    Set rs_character = Sim_DB.OpenRecordset("SELECT tkey_character.id_character FROM (tfix_building_type INNER JOIN (((tkey_character INNER JOIN tkey_building ON tkey_character.fi_building = tkey_building.id_building) INNER JOIN tkey_habitation ON tkey_character.fi_habitation = tkey_habitation.id_habitation) INNER JOIN tkey_habitation AS tkey_habitation_1 ON tkey_building.fi_habitation = tkey_habitation_1.id_habitation) ON tfix_building_type.id_building_type = tkey_building.fi_building_type) INNER JOIN tkey_group ON (tkey_group.fi_habitation = tkey_habitation.id_habitation) AND (tkey_character.fi_group = tkey_group.id_group) " & _
+                       "WHERE (((tkey_habitation.id_habitation)= " & rs_habitation!id_habitation & ")) OR (((tfix_building_type.db_public)=true) AND ((tkey_building.fi_habitation)= " & rs_habitation!id_habitation & ")) OR (((tkey_group.fi_habitation)= " & rs_habitation!id_habitation & "))", dbOpenSnapshot)
+    ' recordset of all soldier units in a group in the habitation or in a public building
+    Set rs_soldiers = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.id_soldier_unit FROM ((tkey_soldier_unit INNER JOIN tkey_group ON tkey_soldier_unit.fi_group = tkey_group.id_group) INNER JOIN tkey_building ON tkey_group.fi_building = tkey_building.id_building) INNER JOIN tfix_building_type ON tkey_building.fi_building_type = tfix_building_type.id_building_type " & _
+                      "WHERE (((tkey_building.fi_habitation)= " & rs_habitation!id_habitation & ") AND ((tfix_building_type.db_public)=True)) OR (((tkey_group.fi_habitation)= " & rs_habitation!id_habitation & "))", dbOpenSnapshot)
+        
+    If Not rs_character.EOF Then
+      ' count characters in habitation
+      Set rs_count = rs_character.Clone
+      l_characters_in_hab = rs_count.AbsolutePosition
+      rs_count.MoveLast
+      l_characters_in_hab = rs_count.AbsolutePosition - l_characters_in_hab + 1
+    Else
+      l_characters_in_hab = 0
+    End If
+        
+    If Not rs_soldiers.EOF Then
+      ' count soldier units in habitation
+      Set rs_count = rs_soldiers.Clone
+      l_soldiers_in_hab = rs_count.AbsolutePosition
+      rs_count.MoveLast
+      l_soldiers_in_hab = rs_count.AbsolutePosition - l_soldiers_in_hab + 1
+    Else
+      l_soldiers_in_hab = 0
+    End If
+        
+    If Not l_soldiers_in_hab + l_characters_in_hab = 0 Then
+      ' there are characters or soldiers in the town
+      l_arrested = 0
+      
+      ' create a list to randomly choose soldiers or characters
+      If l_soldiers_in_hab > 0 Then
+        ReDim b_soldier_units(0 To l_soldiers_in_hab - 1)
+        For l = 0 To l_soldiers_in_hab - 1
+          b_soldier_units(l) = False
+        Next l
+      End If
+      If l_characters_in_hab > 0 Then
+        ReDim b_characters(0 To l_characters_in_hab - 1)
+        For l = 0 To l_characters_in_hab - 1
+          b_soldier_units(l) = False
+        Next l
+      End If
+          
+      For l = 1 To l_characters_in_hab + l_soldiers_in_hab
+        ' randomly choose a character or soldier unit
+        Do
+          b_ok = False
+          l_random = Random_Integer(Rnd, 0, l_characters_in_hab + l_soldiers_in_hab - 1)
+          If l_random > l_soldiers_in_hab - 1 Then
+            If Not b_characters(l_random - l_soldiers_in_hab) Then
+              b_ok = True
+            End If
+          Else
+            If Not b_soldier_units(l_random) Then
+              b_ok = True
+            End If
+          End If
+        Loop Until b_ok
+        
+        If l_random > l_soldiers_in_hab - 1 Then
+          ' character is checked
+          rs_character.Move (l_random - l_soldiers_in_hab - rs_character.AbsolutePosition)
+          If Check_Character(rs_character!id_character, txt_accusing_text, rs_habitation, l_minor_offenses, l_major_offenses, n_bounty) Then
+            Watch_Patrol_Arrest l_report_id, Cvt_Gobject(gci_CHARACTER, rs_character!id_character), l_habitation, l_minor_offenses, l_major_offenses, txt_accusing_text, n_bounty, gol_guards, b_guards, txt_date, txt_habitation, b_fight_lost, l_arrested, b_player_order
+          End If
+        Else
+          ' soldier unit is checked
+          rs_soldiers.Move (l_random - rs_soldiers.AbsolutePosition)
+          If Check_Soldiers(rs_soldiers!id_soldier_unit, txt_accusing_text, rs_habitation, l_minor_offenses, l_major_offenses, n_bounty) Then
+            Watch_Patrol_Arrest l_report_id, Cvt_Gobject(gci_SOLDIER_UNIT, rs_soldiers!id_soldier_unit), l_habitation, l_minor_offenses, l_major_offenses, txt_accusing_text, n_bounty, gol_guards, b_guards, txt_date, txt_habitation, b_fight_lost, l_arrested, b_player_order
+          End If
+        End If
+        
+        If Not b_guards Then
+          ' Watch_Patrol was called, but the town had too few guards
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_WATCH_PATROL_NO_GUARDS)
+          Exit For
+        End If
+        
+        If b_fight_lost Then
+          ' Watch_Patrol was called, but guards lost one fight, so they will stop the patrol
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_WATCH_PATROL_FIGHT_LOST)
+          Exit For
+        End If
+      
+      Next l
+      
+      If l_arrested = 0 And b_guards And Not b_fight_lost Then
+        ' noone has been arrested, but there were guards and they didn't loose a fight
+        If b_player_order Then
+          ' player report
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_WATCH_PATROL_NOONE_ARRESTED)
+          Watch_Patrol = gci_EXE_FINISHED_SUCCESSFUL
+        Else
+          If Not l_report_id = 0 Then
+            ' execute justice report
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_WATCH_PATROL_NOONE_ARRESTED)
+          End If
+        End If
+      End If
+      
+    Else
+      ' no characters or soldiers in the town
+      If b_player_order Then
+        ' player report
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_NOONE_ARRESTED_PLAYER_REPORT), _
+          Array(txt_date.text, txt_name.text, txt_habitation.text), _
+          Array(txt_date.text_german, txt_name.text_german, txt_habitation.text_german))
+        Watch_Patrol = gci_EXE_FINISHED_SUCCESSFUL
+      Else
+        If Not l_report_id = 0 Then
+          ' execute justice report
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_NOONE_ARRESTED), _
+            Array(txt_date.text, txt_habitation.text), _
+            Array(txt_date.text_german, txt_habitation.text_german))
+        End If
+      End If
+    End If
+  Else
+    ' no laws to be checked
+    If b_player_order Then
+      ' player report
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_NO_LAWS_PLAYER_REPORT), _
+        Array(txt_date.text, txt_name.text, txt_habitation.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_habitation.text_german))
+      Watch_Patrol = gci_EXE_USER_ERROR
+    Else
+      If Not l_report_id = 0 Then
+        ' execute justice report
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_NO_LAWS), _
+          Array(txt_date.text, txt_habitation.text), _
+          Array(txt_date.text_german, txt_habitation.text_german))
+      End If
+    End If
+  End If
+  
+End Function
+
+Public Function Check_Character(l_character As Long, ByRef txt_accusing As Text_List, rs_habitation As DAO.Recordset, l_minor_offenses As Long, l_major_offenses As Long, n_bounty As Single) As Boolean
+'# TO DO: need better comment header explaining what this routine does!!! #
+
+Dim d_ailment_threat As Double
+Dim d_stealth_skill As Double
+Dim d_criminal_appearence As Double
+Dim d_equipment_threat As Double
+Dim d_closest_people_difference As Double
+Dim v_accusing_string() As Variant
+Dim v_accusing_string_german() As Variant
+Dim v_people_list As Variant
+Dim v_faith_list As Variant
+Dim l As Long
+Dim l_faith As Long
+Dim l_race As Long
+Dim l_group As Long
+Dim l_people As Long
+Dim pol_monsters As Possession_List
+Dim pol_dummy1 As Possession_List
+Dim pol_dummy2 As Possession_List
+Dim b_owns_monster As Long
+Dim b_legal As Boolean
+Dim gol_hiding As Game_Object_List
+
+  l_minor_offenses = 0
+  l_major_offenses = 0
+  Check_Character = False
+  
+  If rs_habitation!db_watch_for_diseased Then
+    ' diseased people are checked
+    d_ailment_threat = Ailments_Threat_Of_GOB(Cvt_Gobject(gci_CHARACTER, l_character))
+    If d_ailment_threat > gcd_GUARDS_WATCH_FOR_MINIMUM_AILMENT_THREAT Then
+      ' character' ailments are big threat
+      If Not Personal_Luck(l_character) < Opposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_STEALTH), rs_habitation!cf_watch_value * (d_ailment_threat - 1) * Random_Variation(1, Rnd)) Then
+        ' character cannot hide
+        Check_Character = True
+        ReDim v_accusing_string(0 To 0)
+        ReDim v_accusing_string_german(0 To 0)
+        v_accusing_string(0) = "carrying a disease"
+        v_accusing_string_german(0) = "das Tragen einer Krankheit"
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_CARRY_DISEASE
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_CARRY_DISEASE
+        n_bounty = n_bounty + gcn_BOUNTY_CARRY_DISEASE
+      End If
+    End If
+  End If
+  
+  If rs_habitation!db_watch_for_monsters Then
+    ' monsters are checked
+    If Is_Monster(Cvt_Gobject(gci_CHARACTER, l_character)) Then
+      ' character is monster
+      If Not Personal_Luck(l_character) < Opposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_STEALTH), rs_habitation!watch_value * gcd_WATCH_VALUE_FACTOR_FOR_MONSTER_CHECK) Then
+        ' character cannot hide
+        Check_Character = True
+        If IsArray(v_accusing_string) Then
+          ' first case
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being a monster in " & rs_habitation!ds_habitation_name
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "die Anwesenheit in " & rs_habitation!ds_habitation_name & " als Monster"
+        Else
+          ' later case
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being a monster in " & rs_habitation!ds_habitation_name
+          v_accusing_string_german(0) = "die Anwesenheit in " & rs_habitation!ds_habitation_name & " als Monster"
+        End If
+        l_minor_offenses = gcl_OFFENSES_MINOR_BEING_MONSTER
+        l_major_offenses = gcl_OFFENSES_MAJOR_BEING_MONSTER
+        n_bounty = n_bounty + gcn_BOUNTY_BEING_MONSTER
+      End If
+    End If
+    pol_monsters = Get_Monster_Possession(Cvt_Gobject(gci_CHARACTER, l_character))
+    If pol_monsters.non_empty Then
+      ' character owns monster
+      l_group = QDLookup("fi_group", "tkey_character", "id_character = " & l_character)
+      If l_group > 0 Then
+        gol_hiding = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group))
+      Else
+        gol_hiding = Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, l_character))
+      End If
+      If Not Hide_Items(gol_hiding, pol_monsters, pol_dummy1, pol_dummy2, rs_habitation!cf_watch_value) Then
+        ' character cannot hide monster
+        If IsArray(v_accusing_string) Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "owning a monster"
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "den Besitz von Monstern"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "owning a monster"
+          v_accusing_string_german(0) = "den Besitz von Monstern"
+        End If
+        
+      End If
+    End If
+  End If
+        
+  If rs_habitation!db_watch_for_potential_criminals Then
+    ' potential criminals are checked
+    d_criminal_appearence = Criminal_Appearance(Cvt_Gobject(gci_CHARACTER, l_character), Region_Of(Cvt_Gobject(gci_HABITATION, rs_habitation!id_habitation)).id)
+    If d_criminal_appearence > 1 Then
+      ' character appears to be criminal
+      If Not Personal_Luck(l_character < Opposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_STEALTH), rs_habitation!cf_watch_value * d_criminal_appearence)) Then
+        ' character cannot hide its appearance
+        Check_Character = True
+        If IsArray(v_accusing_string) Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being a potential criminal"
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "Verdächtiges Auftreten"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being a potential criminal"
+          v_accusing_string_german(0) = "Verdächtiges Auftreten"
+        End If
+      End If
+    End If
+  End If
+  
+  If rs_habitation!db_watch_for_heavily_armed Then
+    ' heavily armed persons are checked
+    d_equipment_threat = Equipment_Threat(Equipment_Of(Cvt_Gobject(gci_CHARACTER, l_character)))
+    If d_equipment_threat > 0 Then
+      'character is heavily armed
+      If Not Personal_Luck(l_character) > (gcd_WATCH_VALUE_NUMERATOR_HEAVILY_ARMED / (gcd_WATCH_VALUE_DEMONINATOR_HEAVILY_ARMED + d_equipment_threat + rs_habitation!cf_watch_value)) Then
+        ' character cannot hide its weapons
+        Check_Character = True
+        If IsArray(v_accusing_string) Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being heavily armed"
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "das Tragen schwerer Bewaffnung"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being heavily armed"
+          v_accusing_string_german(0) = "das Tragen schwerer Bewaffnung"
+        End If
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_HEAVILY_ARMED
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_HEAVILY_ARMED
+        n_bounty = n_bounty + gcn_BOUNTY_HEAVILY_ARMED
+      End If
+    End If
+  End If
+  
+  ' guards watch for foreigners
+  If rs_habitation!db_watch_for_foreigners Then
+    Create_People_List_Of_Habitation rs_habitation!id_habitation, v_people_list
+    l_people = Get_People(Cvt_Gobject(gci_CHARACTER, l_character))
+    b_legal = False
+    ' loop through all peoples
+    If Not IsEmpty(v_people_list) Then
+      For l = LBound(v_people_list) To UBound(v_people_list)
+        If l_people = v_people_list(l) Then
+          b_legal = True
+          Exit For
+        End If
+      Next l
+    End If
+    If Not b_legal Then
+      ' character does not belong to a people represented in habitation
+      d_closest_people_difference = People_Difference(l_people, CLng(v_people_list(LBound(v_people_list))))
+      ' the closest people difference is searched
+      For l = LBound(v_people_list) + 1 To UBound(v_people_list)
+        d_closest_people_difference = Minimum(d_closest_people_difference, People_Difference(l_people, CLng(v_people_list(l))))
+      Next l
+      ' maybe the guards will not recognize the difference
+      If Not Personal_Luck(l_character) < Opposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_STEALTH), rs_habitation!watch_value * d_closest_people_difference) Then
+        Check_Character = True
+        If IsArray(v_accusing_string) Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being a foreigner in " & rs_habitation!ds_habitation_name
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "den Aufenthalt in " & rs_habitation!ds_habitation_name & " als Fremder"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being a foreigner in " & rs_habitation!ds_habitation_name
+          v_accusing_string_german(0) = "den Aufenthalt in " & rs_habitation!ds_habitation_name & " als Fremder"
+        End If
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_BEING_FOREIGNER
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_BEING_FOREIGNER
+        n_bounty = n_bounty + gcn_BOUNTY_BEING_FOREIGNER
+      End If
+    End If
+  End If
+  
+  If rs_habitation!fi_unwanted_race <> 0 Then
+    ' special race is unwanted
+    l_race = Get_Race(Cvt_Gobject(gci_CHARACTER, l_character))
+    If rs_habitation!fi_unwanted_race = l_race Then
+      If Not Personal_Luck(l_character) > Opposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_STEALTH), rs_habitation!cf_watch_value * gcd_WATCH_VALUE_FOR_CERTAIN_RACE_WRONG_RACE_FACTOR) Then
+        Check_Character = True
+        If IsArray(v_accusing_string) Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being a " & QDLookup("ds_race_name", "tkey_race", "id_race = " & l_race)
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "den Aufenthalt in " & rs_habitation!ds_habitation_name & " als " & QDLookup("ds_race_name_german", "tkey_race", "id_race = " & l_race)
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being a " & QDLookup("ds_race_name", "tkey_race", "id_race = " & l_race)
+          v_accusing_string_german(0) = "den Aufenthalt in " & rs_habitation!ds_habitation_name & " als " & QDLookup("ds_race_name_german", "tkey_race", "id_race = " & l_race)
+        End If
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_UNWANTED_RACE
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_UNWANTED_RACE
+        n_bounty = n_bounty + gcn_BOUNTY_UNWANTED_RACE
+      End If
+    End If
+  End If
+  
+  If rs_habitation!db_watch_for_heathens Then
+    ' heathens are checked
+    Create_Faith_List_Of_Hab rs_habitation!id_habitation, v_faith_list
+    l_faith = QDLookup("fi_faith", "tkey_character", "id_character = " & l_character)
+    b_legal = False
+    For l = LBound(v_faith_list) To UBound(v_faith_list)
+      If l_faith = (v_faith_list(l)) Then
+        b_legal = True
+        Exit For
+      End If
+    Next
+    If Not b_legal Then
+      ' character's faith is not represented in habitation
+      If Not Personal_Luck(l_character) < Opposed_Skill_Test_Prob(Eff_Skill_Level(l_character, gci_SKILL_STEALTH), rs_habitation!cf_watch_value * Faith_Difference(l_faith, v_faith_list, l_character)) Then
+        Check_Character = True
+        If IsArray(v_accusing_string) Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being a heathen"
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "das Anhängen an einen falschen Glauben"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being a heathen"
+          v_accusing_string_german(0) = "das Anhängen an einen falschen Glauben"
+        End If
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_BEING_HEATHEN
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_BEING_HEATHEN
+        n_bounty = n_bounty + gcn_BOUNTY_BEING_HEATHEN
+      End If
+    End If
+  End If
+  
+  ' habitation law bans weapon wearing
+  If rs_habitation!db_ban_wearing_weapons Then
+    d_equipment_threat = Equipment_Threat(Equipment_Of(Cvt_Gobject(gci_CHARACTER, l_character)))
+    If d_equipment_threat > 0 Then
+      'character is armed
+      If Not Personal_Luck(l_character) > (gcd_WATCH_VALUE_NUMERATOR_HEAVILY_ARMED / (gcd_WATCH_VALUE_DEMONINATOR_HEAVILY_ARMED + d_equipment_threat + rs_habitation!cf_watch_value)) Then
+        Check_Character = True
+        If IsArray(v_accusing_string) Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "carrying weapons"
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "das Tragen von Waffen"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "carrying weapons"
+          v_accusing_string_german(0) = "das Tragen von Waffen"
+        End If
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_CARRYING_WEAPONS
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_CARRYING_WEAPONS
+        n_bounty = n_bounty + gcn_BOUNTY_CARRY_WEAPONS
+      End If
+    End If
+  End If
+  If Check_Character Then
+    txt_accusing = Cvt_Text_List(Create_Enumeration_From_Variant(v_accusing_string).text, Create_Enumeration_From_Variant(v_accusing_string_german).text_german)
+  End If
+  
+End Function
+
+Public Function Check_Soldiers(l_soldier_unit As Long, txt_accusing_text As Text_List, rs_habitation As DAO.Recordset, l_minor_offenses As Long, l_major_offenses As Long, n_bounty As Single)
+'# TO DO: need better comment header explaining what this routine does!!! #
+
+Dim d_ailment_threat As Double
+Dim d_stealth_skill As Double
+Dim d_criminal_appearence As Double
+Dim d_equipment_threat As Double
+Dim d_closest_people_difference As Double
+Dim v_accusing_string() As Variant
+Dim v_accusing_string_german() As Variant
+Dim v_people_list As Variant
+Dim v_faith_list As Variant
+Dim l As Long
+Dim l_faith As Long
+Dim l_race As Long
+Dim l_group As Long
+Dim l_people As Long
+Dim pol_monsters As Possession_List
+Dim pol_dummy1 As Possession_List
+Dim pol_dummy2 As Possession_List
+Dim b_owns_monster As Long
+Dim b_legal As Boolean
+Dim b_first_accuse As Boolean
+Dim gol_hiding As Game_Object_List
+
+  l_minor_offenses = 0
+  l_major_offenses = 0
+  Check_Soldiers = False
+  b_first_accuse = True
+    
+  If rs_habitation!db_watch_for_diseased Then
+    ' diseased people are checked
+    d_ailment_threat = Ailments_Threat_Of_GOB(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit))
+    If d_ailment_threat > gcd_GUARDS_WATCH_FOR_MINIMUM_AILMENT_THREAT Then
+      ' soldiers' ailments are big threat
+      If Not Random_Roll < Opposed_Skill_Test_Prob(Soldier_Unit_Eff_Skill_Level(l_soldier_unit, gci_SKILL_STEALTH), rs_habitation!cf_watch_value * (d_ailment_threat - 1) * Random_Variation(1, Rnd)) Then
+        ' soldiers cannot hide
+        Check_Soldiers = True
+        ReDim v_accusing_string(0 To 0)
+        ReDim v_accusing_string_german(0 To 0)
+        v_accusing_string(0) = "carrying a disease"
+        v_accusing_string_german(0) = "eine Krankheit verbreitete"
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_CARRY_DISEASE
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_CARRY_DISEASE
+        n_bounty = n_bounty + gcn_BOUNTY_CARRY_DISEASE
+        b_first_accuse = False
+      End If
+    End If
+  End If
+  
+  If rs_habitation!db_watch_for_monsters Then
+    ' monsters are checked
+    If Is_Monster(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit)) Then
+      ' soliders are monster
+      If Not Random_Roll < Opposed_Skill_Test_Prob(Soldier_Unit_Eff_Skill_Level(l_soldier_unit, gci_SKILL_STEALTH), rs_habitation!watch_value * gcd_WATCH_VALUE_FACTOR_FOR_MONSTER_CHECK) Then
+        ' soldiers cannot hide
+        Check_Soldiers = True
+        If Not b_first_accuse Then
+          ' first case
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being a monster in " & rs_habitation!ds_habitation_name
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "die als Monster in " & rs_habitation!ds_habitation_name & " weilten"
+        Else
+          ' later case
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being a monster in " & rs_habitation!ds_habitation_name
+          v_accusing_string_german(0) = "die als Monster in " & rs_habitation!ds_habitation_name & " weilten"
+          b_first_accuse = False
+        End If
+        l_minor_offenses = gcl_OFFENSES_MINOR_BEING_MONSTER
+        l_major_offenses = gcl_OFFENSES_MAJOR_BEING_MONSTER
+        n_bounty = n_bounty + gcn_BOUNTY_BEING_MONSTER
+      End If
+    End If
+    pol_monsters = Get_Monster_Possession(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit))
+    If pol_monsters.non_empty Then
+      ' character owns monster
+      l_group = QDLookup("fi_group", "tkey_soldier_unit", "id_soldier_unit = " & l_soldier_unit)
+      gol_hiding = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group))
+      If Not Hide_Items(gol_hiding, pol_monsters, pol_dummy1, pol_dummy2, rs_habitation!cf_watch_value) Then
+        ' character cannot hide monster
+        If Not b_first_accuse Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "owning a monster"
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "Monster besaß"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "owning a monster"
+          v_accusing_string_german(0) = "Monster besaß"
+          b_first_accuse = False
+        End If
+      End If
+    End If
+  End If
+        
+  If rs_habitation!db_watch_for_potential_criminals Then
+    ' potential criminals are checked
+    d_criminal_appearence = Criminal_Appearance(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit), Region_Of(Cvt_Gobject(gci_HABITATION, rs_habitation!id_habitation)).id)
+    If d_criminal_appearence > 1 Then
+      ' soldiers appears to be criminal
+      If Not Random_Roll < Opposed_Skill_Test_Prob(Soldier_Unit_Eff_Skill_Level(l_soldier_unit, gci_SKILL_STEALTH), rs_habitation!cf_watch_value * d_criminal_appearence) Then
+        ' character cannot hide its appearance
+        Check_Soldiers = True
+        If Not b_first_accuse Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being a potential criminal"
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "verdächtig auftraten"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being a potential criminal"
+          v_accusing_string_german(0) = "verdächtig auftrat en"
+          b_first_accuse = False
+        End If
+      End If
+    End If
+  End If
+  
+  If rs_habitation!db_watch_for_heavily_armed Then
+    ' heavily armed persons are checked
+    d_equipment_threat = Equipment_Threat(Equipment_Of(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit)))
+    If d_equipment_threat > 0 Then
+      'character is heavily armed
+      If Not Random_Roll > (gcd_WATCH_VALUE_NUMERATOR_HEAVILY_ARMED / (gcd_WATCH_VALUE_DEMONINATOR_HEAVILY_ARMED + d_equipment_threat + rs_habitation!cf_watch_value)) Then
+        ' soldiers cannot hide its weapons
+        Check_Soldiers = True
+        If Not b_first_accuse Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being heavily armed"
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "schwere Bewaffnung trug"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being heavily armed"
+          v_accusing_string_german(0) = "schwere Bewaffnung trug"
+          b_first_accuse = False
+        End If
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_HEAVILY_ARMED
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_HEAVILY_ARMED
+        n_bounty = n_bounty + gcn_BOUNTY_HEAVILY_ARMED
+      End If
+    End If
+  End If
+  
+  ' guards watch for foreigners
+  If rs_habitation!db_watch_for_foreigners Then
+    Create_People_List_Of_Habitation rs_habitation!id_habitation, v_people_list
+    l_people = Get_People(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit))
+    b_legal = False
+    ' loop through all peoples
+    If Not IsEmpty(v_people_list) Then
+      For l = LBound(v_people_list) To UBound(v_people_list)
+        If l_people = v_people_list(l) Then
+          b_legal = True
+          Exit For
+        End If
+      Next l
+    End If
+    If Not b_legal Then
+      ' soldiers do not belong to a people represented in habitation
+      d_closest_people_difference = People_Difference(l_people, CLng(v_people_list(LBound(v_people_list))))
+      ' the closest people difference is searched
+      For l = LBound(v_people_list) + 1 To UBound(v_people_list)
+        d_closest_people_difference = Minimum(d_closest_people_difference, People_Difference(l_people, CLng(v_people_list(l))))
+      Next l
+      ' maybe the guards will not recognize the difference
+      If Not Random_Roll < Opposed_Skill_Test_Prob(Soldier_Unit_Eff_Skill_Level(l_soldier_unit, gci_SKILL_STEALTH), rs_habitation!watch_value * d_closest_people_difference) Then
+        Check_Soldiers = True
+        If Not b_first_accuse Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being a foreigner in " & rs_habitation!ds_habitation_name
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "sich als Fremde in " & rs_habitation!ds_habitation_name & " aufhielt"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being a foreigner in " & rs_habitation!ds_habitation_name
+          v_accusing_string_german(0) = "sich als Fremde in " & rs_habitation!ds_habitation_name & " aufhielt"
+          b_first_accuse = False
+        End If
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_BEING_FOREIGNER
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_BEING_FOREIGNER
+        n_bounty = n_bounty + gcn_BOUNTY_BEING_FOREIGNER
+      End If
+    End If
+  End If
+  
+  If rs_habitation!fi_unwanted_race <> 0 Then
+    ' special race is unwanted
+    l_race = Get_Race(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit))
+    If rs_habitation!fi_unwanted_race = l_race Then
+      If Not Random_Roll > Opposed_Skill_Test_Prob(Soldier_Unit_Eff_Skill_Level(l_soldier_unit, gci_SKILL_STEALTH), rs_habitation!cf_watch_value * gcd_WATCH_VALUE_FOR_CERTAIN_RACE_WRONG_RACE_FACTOR) Then
+        Check_Soldiers = True
+        If Not b_first_accuse Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "being " & QDLookup("ds_race_plural_name", "tkey_race", "id_race = " & l_race)
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "aus " & QDLookup("ds_race_name_plural_german", "tkey_race", "id_race = " & l_race) & " bestand"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "being " & QDLookup("ds_race_plural_name", "tkey_race", "id_race = " & l_race)
+          v_accusing_string_german(0) = "aus " & QDLookup("ds_race_name_plural_german", "tkey_race", "id_race = " & l_race) & " bestand"
+        End If
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_UNWANTED_RACE
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_UNWANTED_RACE
+        n_bounty = n_bounty + gcn_BOUNTY_UNWANTED_RACE
+        b_first_accuse = False
+      End If
+    End If
+  End If
+  
+  ' habitation law bans weapon wearing
+  If rs_habitation!db_ban_wearing_weapons Then
+    d_equipment_threat = Equipment_Threat(Equipment_Of(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit)))
+    If d_equipment_threat > 0 Then
+      'soldiers are armed
+      If Not Random_Roll > (gcd_WATCH_VALUE_NUMERATOR_HEAVILY_ARMED / (gcd_WATCH_VALUE_DEMONINATOR_HEAVILY_ARMED + d_equipment_threat + rs_habitation!cf_watch_value)) Then
+        Check_Soldiers = True
+        If Not b_first_accuse Then
+          ReDim v_accusing_string(0 To UBound(v_accusing_string) + 1)
+          ReDim v_accusing_string_german(0 To UBound(v_accusing_string_german) + 1)
+          v_accusing_string(UBound(v_accusing_string)) = "carrying weapons"
+          v_accusing_string_german(UBound(v_accusing_string_german)) = "Waffen trug"
+        Else
+          ReDim v_accusing_string(0 To 0)
+          ReDim v_accusing_string_german(0 To 0)
+          v_accusing_string(0) = "carrying weapons"
+          v_accusing_string_german(0) = "Waffen trug"
+          b_first_accuse = False
+        End If
+        l_minor_offenses = l_minor_offenses + gcl_OFFENSES_MINOR_CARRYING_WEAPONS
+        l_major_offenses = l_major_offenses + gcl_OFFENSES_MAJOR_CARRYING_WEAPONS
+        n_bounty = n_bounty + gcn_BOUNTY_CARRY_WEAPONS
+      End If
+    End If
+  End If
+  If Check_Soldiers Then
+    txt_accusing_text = Cvt_Text_List("leading a group " & Create_Enumeration_From_Variant(v_accusing_string).text, "das Anführen einer Gruppe, die " & Create_Enumeration_From_Variant(v_accusing_string_german).text_german)
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Execute_Justice>
+'
+' in: --
+'
+' out: --
+'
+' purpose: function can be called at the end of day - phase. It calls Watch_Patrol
+'          and Auto Judge
+'
+' history:  05.08.2001 Björn - created
+'
+'*****************************************************************************
+Public Function Execute_Justice()
+On Local Error GoTo Execute_Justice_Err
+Dim rs_habitation As DAO.Recordset
+Dim l_habitation_report As Long
+Dim l_ruler As Long
+Dim txt_habitation As Text_List
+
+  ' list of all habitations without anarchy government
+  Set rs_habitation = Sim_DB.OpenRecordset("SELECT id_habitation, db_auto_judge_minor, db_auto_judge_major, fi_ruler_residence, fi_local_judge_type, fi_current_ruler FROM tkey_habitation WHERE fi_government_type <> " & gci_GOVERNMENT_TYPE_ANARCHY, dbOpenSnapshot)
+  
+  While Not rs_habitation.EOF
+    ' loop through all habitations
+    
+    l_habitation_report = 0
+    If rs_habitation!fi_current_ruler <> 0 Then
+      l_ruler = Owner_Of(Cvt_Gobject(gci_TITLE, rs_habitation!fi_current_ruler)).id
+      If Is_Player_Character(l_ruler) Then
+        ' ruling character is player character, so a report is created
+        l_habitation_report = Create_Report(gci_REPORT_TYPE_HABITATION_EVENTS)
+        Link_Report Cvt_Gobject(gci_CHARACTER, l_ruler), l_habitation_report
+      End If
+    End If
+    
+    Call Watch_Patrol(l_habitation_report, cd_EXECUTE_JUSTICE_WATCH_PATROL_DAYS, 0, rs_habitation!id_habitation, False)
+    
+    If rs_habitation!fi_ruler_residence <> 0 Then
+      ' there is a ruler building, so auto judge may be called
+      If rs_habitation!db_auto_judge_minor Then
+        ' minor OFFENSES is judged
+        Auto_Judge l_habitation_report, rs_habitation!id_habitation, rs_habitation!fi_ruler_residence, rs_habitation!fi_local_judge_type, True
+      End If
+      If rs_habitation!db_auto_judge_major Then
+        ' minor OFFENSES is judged
+        Auto_Judge l_habitation_report, rs_habitation!id_habitation, rs_habitation!fi_ruler_residence, rs_habitation!fi_local_judge_type, False
+      End If
+    End If
+    
+    rs_habitation.MoveNext
+    
+  Wend
+   
+Execute_Justice_Exit:
+  Exit Function
+
+Execute_Justice_Err:
+  Simulation_Warning Error, "mstd_warrant_and_justice: Execute_Justice", , , err.Number
+  Resume Execute_Justice_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Appoint_Judge>
+'
+' in: <l_report_id>       the report id
+'     <d_days>            the days to execute this action
+'     <l_legal_charter>   the character having the right to change habitation's law
+'     <l_habitation>      the habitation
+'     <i_judge_type>      the type of the judge (refer to gci_JUDGE_TYPE_...)
+'
+' out: a Integer value, the success of the action
+'
+' purpose: to change the severity of the computer judge
+'
+' history:  22.10.2001 Björn - created
+'
+'*****************************************************************************
+Public Function Appoint_Judge(l_report_id As Long, d_days As Double, l_legal_charter As Long, l_habitation As Long, i_judge_type As Integer) As Integer
+On Local Error GoTo Appoint_Judge_Err
+Dim txt_date As Text_List
+Dim txt_ruler As Text_List
+Dim txt_judge As Text_List
+Dim txt_habitation As Text_List
+Dim rs_habitation As DAO.Recordset
+Dim gob_location As Game_Object
+Dim d_time As Double
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_legal_charter), Cvt_Gobject(gci_HABITATION, gob_location.id), Empty_Game_Object, d_days, Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), Array(gci_CHARACTER), Array(gci_HABITATION), Array(gci_HABITATION), False, , cd_APPOINT_JUDGE_MINIMUM_ABLENESS, , , , , , "appoint a new judge", "Einsetzen eines neuen Richters") Then
+    Appoint_Judge = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  gob_location = Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_legal_charter), gci_HABITATION, gci_AREA)
+  txt_ruler = Name_Of(Cvt_Gobject(gci_CHARACTER, l_legal_charter))
+  txt_date = Date_Text
+  txt_habitation = Name_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+  
+  If Not Is_Legal_Charter(l_legal_charter, l_habitation) Then
+    ' ordered character is not habitation ruler
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_JUDGE_NOT_RULER), _
+      Array(txt_date.text, txt_ruler.text, txt_habitation.text), _
+      Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german))
+    Appoint_Judge = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If Not Is_Same_GObject(gob_location, Cvt_Gobject(gci_HABITATION, l_habitation)) Then
+    ' ordered character is in wrong hab
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_JUDGE_WRONG_HAB), _
+      Array(txt_date.text, txt_ruler.text, txt_habitation.text), _
+      Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german))
+    Appoint_Judge = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  Select Case i_judge_type
+    Case gci_JUDGE_TYPE_BALANCED
+      txt_judge = Cvt_Text_List(gcs_JUDGE_TYPE_BALANCED, gcs_JUDGE_TYPE_BALANCED_GERMAN)
+    Case gci_JUDGE_TYPE_HARSH
+      txt_judge = Cvt_Text_List(gcs_JUDGE_TYPE_HARSH, gcs_JUDGE_TYPE_HARSH_GERMAN)
+    Case gci_JUGDE_TYPE_MERCIFUL
+      txt_judge = Cvt_Text_List(gcs_JUDGE_TYPE_MERCIFUL, gcs_JUDGE_TYPE_MERCIFUL_GERMAN)
+  End Select
+      
+  If i_judge_type = QDLookup("fi_local_judge_type", "tkey_habitation", "id_habitation = " & l_habitation) Then
+    ' judge is already chosen type
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_JUDGE_SAME_TYPE), _
+      Array(), _
+      Array(txt_date.text_german, txt_ruler.text_german, txt_judge.text_german, txt_habitation.text_german))
+    Appoint_Judge = gci_EXE_USER_ERROR
+    Exit Function
+  Else
+    d_time = cd_APPOINT_JUDGE_DAYS * Random_Variation(cd_APPOINT_JUDGE_DAYS_VARIATION, Rnd)
+    If d_days < d_time Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_JUDGE_NO_TIME), _
+        Array(), _
+        Array(txt_date.text_german, txt_ruler.text_german, txt_judge.text_german, txt_habitation.text_german))
+      Appoint_Judge = gci_EXE_BEGUN_BUT_NOT_FINISHED
+      Exit Function
+    End If
+    d_days = d_days - d_time
+    ' new judge is appointed
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_JUDGE_NEW_JUDGE), _
+      Array(), _
+      Array(txt_date.text_german, txt_ruler.text_german, txt_judge.text_german, txt_habitation.text_german))
+    Set rs_habitation = Sim_DB.OpenRecordset("SELECT fi_local_judge_type FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenDynaset)
+    rs_habitation.Edit
+    rs_habitation!fi_local_judge_type = i_judge_type
+    rs_habitation.Update
+    rs_habitation.Close
+    Appoint_Judge = gci_EXE_FINISHED_SUCCESSFUL
+    Exit Function
+  End If
+      
+    
+Appoint_Judge_Exit:
+  Exit Function
+
+Appoint_Judge_Err:
+  Simulation_Warning Error, "mstd_warrant_and_justice: Appoint_Judge", , , err.Number
+  Resume Appoint_Judge_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Lay_Down_Judgement>
+'
+' in: <l_report_id>        the report's id
+'     <d_days>             the days to execute this action
+'     <l_legal_charter>    the character who has the rights to change the laws in a habitation
+'     <l_habitation>       the habitation
+'     <b_auto_judge>       if TRUE, auto judge is set, otherwise the charater judges his/herself
+'     <b_minor_judgement>  if TRUE, minor OFFENSES are handled, otherwise major OFFENSES
+'
+' out: an integer value, the success of this action
+'
+' purpose: to change if the computer or the player judges OFFENSES
+'
+' history:  22.10.2001 Björn - created
+'
+'*****************************************************************************
+Public Function Lay_Down_Judgement(l_report_id As Long, d_days As Double, l_legal_charter As Long, l_habitation As Long, b_auto_judge As Boolean, b_minor_judgement As Boolean) As Integer
+On Local Error GoTo Lay_Down_Judgement_Err
+
+Dim txt_ruler As Text_List
+Dim txt_date As Text_List
+Dim txt_habitation As Text_List
+Dim gob_location As Game_Object
+Dim rs_habitation As DAO.Recordset
+Dim l_title_id As Long
+
+  If Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_legal_charter), Cvt_Gobject(gci_HABITATION, l_habitation), Empty_Game_Object, d_days, Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), Array(gci_CHARACTER), Array(gci_HABITATION), Array(gci_HABITATION), False, , cd_LAY_DOWN_JUDGEMENT_MINIMUM_ABLENESS, cd_LAY_DOWN_JUDGEMENT_MINIMUM_AGE, , , , , "changing the justice system", "die Kompetenzen der Justizbarkeit geändert werden sollte") Then
+    Lay_Down_Judgement = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  gob_location = Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_legal_charter), gci_HABITATION, gci_AREA)
+  txt_ruler = Name_Of(Cvt_Gobject(gci_CHARACTER, l_legal_charter))
+  txt_date = Date_Text
+  txt_habitation = Name_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+  
+  If Not Is_Legal_Charter(l_legal_charter, l_habitation) Then
+    ' ordered character is not habitation ruler
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_NOT_RULER), _
+      Array(txt_date.text, txt_ruler.text, txt_habitation.text), _
+      Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german))
+    Lay_Down_Judgement = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+    
+  If Not Is_Same_GObject(gob_location, Cvt_Gobject(gci_HABITATION, l_habitation)) Then
+    ' ordered character is in wrong hab
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_WRONG_HAB), _
+      Array(txt_date.text, txt_ruler.text, txt_habitation.text), _
+      Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german))
+    Lay_Down_Judgement = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If b_minor_judgement Then
+    ' minor OFFENSES
+    If b_auto_judge Then
+      If QDLookup("db_auto_judge_minor", "tkey_habitation", "id_habitation = " & l_habitation) Then
+        ' auto judge is already set
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_ALREADY_AUTO_JUDGE), _
+          Array(txt_date.text, txt_ruler.text, txt_habitation.text, "minor"), _
+          Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german, "kleinere"))
+        Lay_Down_Judgement = gci_EXE_USER_ERROR
+        Exit Function
+      Else
+        ' new auto judge
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_NEW_AUTO_JUDGE), _
+          Array(txt_date.text, txt_ruler.text, txt_habitation.text, "minor"), _
+          Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german, "kleinere"))
+        Lay_Down_Judgement = gci_EXE_FINISHED_SUCCESSFUL
+        Set rs_habitation = Sim_DB.OpenRecordset("SELECT db_auto_judge_minor FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenDynaset)
+        rs_habitation.Edit
+        rs_habitation!db_auto_judge_minor = True
+        rs_habitation.Update
+        rs_habitation.Close
+        Exit Function
+      End If
+    Else
+      If Not QDLookup("db_auto_judge_minor", "tkey_habitation", "id_habitation = " & l_habitation) Then
+        ' personal judge is already set
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_ALREADY_PERSONAL_JUDGE), _
+          Array(txt_date.text, txt_ruler.text, txt_habitation.text, "minor"), _
+          Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german, "kleinere"))
+        Lay_Down_Judgement = gci_EXE_USER_ERROR
+        Exit Function
+      Else
+        ' new personal judge
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_NEW_PERSONAL_JUDGE), _
+          Array(txt_date.text, txt_ruler.text, txt_habitation.text, "minor"), _
+          Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german, "kleinere"))
+        Lay_Down_Judgement = gci_EXE_FINISHED_SUCCESSFUL
+        Set rs_habitation = Sim_DB.OpenRecordset("SELECT db_auto_judge_minor FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenDynaset)
+        rs_habitation.Edit
+        rs_habitation!db_auto_judge_minor = False
+        rs_habitation.Update
+        rs_habitation.Close
+        Exit Function
+      End If
+    End If
+  Else
+    ' major OFFENSES
+    If b_auto_judge Then
+      If QDLookup("db_auto_judge_major", "tkey_habitation", "id_habitation = " & l_habitation) Then
+        ' auto judge is already set
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_ALREADY_AUTO_JUDGE), _
+          Array(txt_date.text, txt_ruler.text, txt_habitation.text, "major"), _
+          Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german, "größere"))
+        Lay_Down_Judgement = gci_EXE_USER_ERROR
+        Exit Function
+      Else
+        ' new auto judge
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_NEW_AUTO_JUDGE), _
+          Array(txt_date.text, txt_ruler.text, txt_habitation.text, "major"), _
+          Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german, "größere"))
+        Lay_Down_Judgement = gci_EXE_FINISHED_SUCCESSFUL
+        Set rs_habitation = Sim_DB.OpenRecordset("SELECT db_auto_judge_major FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenDynaset)
+        rs_habitation.Edit
+        rs_habitation!db_auto_judge_major = True
+        rs_habitation.Update
+        rs_habitation.Close
+        Exit Function
+      End If
+    Else
+      If Not QDLookup("db_auto_judge_major", "tkey_habitation", "id_habitation = " & l_habitation) Then
+        ' personal judge is already set
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_ALREADY_PERSONAL_JUDGE), _
+          Array(txt_date.text, txt_ruler.text, txt_habitation.text, "major"), _
+          Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german, "größere"))
+        Lay_Down_Judgement = gci_EXE_USER_ERROR
+        Exit Function
+      Else
+        ' new personal judge
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_LAY_DOWN_JUDGEMENT_NEW_PERSONAL_JUDGE), _
+          Array(txt_date.text, txt_ruler.text, txt_habitation.text, "major"), _
+          Array(txt_date.text_german, txt_ruler.text_german, txt_habitation.text_german, "größere"))
+        Lay_Down_Judgement = gci_EXE_FINISHED_SUCCESSFUL
+        Set rs_habitation = Sim_DB.OpenRecordset("SELECT db_auto_judge_major FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenDynaset)
+        rs_habitation.Edit
+        rs_habitation!db_auto_judge_major = False
+        rs_habitation.Update
+        rs_habitation.Close
+        Exit Function
+      End If
+    End If
+  End If
+
+Lay_Down_Judgement_Exit:
+  Exit Function
+
+Lay_Down_Judgement_Err:
+  Simulation_Warning Error, "mstd_warrant_and_justice: Lay_Down_Judgement", , , err.Number
+  Resume Lay_Down_Judgement_Exit
+  
+End Function
+
+Public Function Execute_Verdict(l_report_id As Long, l_sentenced As Long, l_punishment As Long, l_habitation As Long, l_region As Long, Optional l_judge_report As Long = 0)
+Dim txt_character As Text_List
+Dim txt_pronoun_nominative As Text_List
+Dim txt_pronoun_accusative As Text_List
+Dim txt_pronoun_dative As Text_List
+Dim txt_fined As Text_List
+Dim txt_days As Text_List
+Dim txt_date As Text_List
+Dim txt_habitation As Text_List
+Dim txt_offense As Text_List
+Dim rs_punishment As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim rs_character_x_ailment As DAO.Recordset
+Dim rs_habitation As DAO.Recordset
+Dim rs_character_banishment As DAO.Recordset
+Dim gob_fining As Game_Object
+Dim d_loss As Double
+Dim b_death As Boolean
+Dim i_gender As Integer
+Dim l_ruler_residence As Long
+  
+  Set rs_punishment = Sim_DB.OpenRecordset("SELECT * FROM tfix_punishment WHERE id_punishment = " & l_punishment, dbOpenSnapshot)
+  Set rs_character = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_sentenced, dbOpenDynaset)
+  
+  ' character is not imprisoned any more
+  rs_character.Edit
+  rs_character!db_imprisoned = False
+  rs_character.Update
+  
+  txt_character = Name_Of(Cvt_Gobject(gci_CHARACTER, l_sentenced))
+  i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_sentenced), gcs_GERMAN) 'same in english and german?
+  txt_pronoun_nominative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+  txt_pronoun_dative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE))
+  txt_pronoun_accusative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))
+  txt_date = Date_Text
+  txt_habitation = Name_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+  txt_offense = Warrant_Offenses_Description(l_sentenced, l_region)
+  
+  If l_report_id <> 0 Then
+    ' starting text
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_EXECUTE_VERDICT_START), _
+      Array(txt_date.text, txt_character.text, txt_habitation.text, txt_offense.text), _
+      Array(txt_date.text_german, txt_character.text_german, txt_habitation.text_german, txt_offense.text_german))
+  End If
+  
+  If CBool(rs_punishment!db_ordeal) And rs_punishment!fi_ordeal_skill <> 0 Then
+    ' ordeal punishment with ordeal skill
+    b_death = Personal_Luck(l_sentenced, Eff_Skill_Level(l_sentenced, rs_punishment!fi_ordeal_skill), False) <= rs_punishment!dn_death_probability
+  Else
+    b_death = (Personal_Luck(l_sentenced, , False) <= rs_punishment!dn_death_probability And rs_punishment!dn_death_probability > 0)
+  End If
+  
+  If b_death Then
+    ' death penalty
+    If l_report_id <> 0 Then
+      ' created report for the sentenced
+      If rs_punishment!dn_death_probabilty = 1 Then
+        ' usual text
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(rs_punishment!fi_event_text), _
+          Array(txt_character.text, txt_pronoun_nominative.text, txt_pronoun_accusative.text, txt_pronoun_dative.text), _
+          Array(txt_character.text_german, txt_pronoun_nominative.text_german, txt_pronoun_accusative.text_german, txt_pronoun_dative.text_german))
+        If l_judge_report <> 0 Then
+          Add_Text_to_Report l_judge_report, Fill_Template_Text_List(Get_Text(rs_punishment!fi_event_text), _
+            Array(txt_character.text, txt_pronoun_nominative.text, txt_pronoun_accusative.text, txt_pronoun_dative.text), _
+            Array(txt_character.text_german, txt_pronoun_nominative.text_german, txt_pronoun_accusative.text_german, txt_pronoun_dative.text_german))
+        End If
+      Else
+        ' death text
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(rs_habitation!fi_death_event_text), _
+          Array(txt_character.text, txt_pronoun_nominative.text, txt_pronoun_accusative.text, txt_pronoun_dative.text), _
+          Array(txt_character.text_german, txt_pronoun_nominative.text_german, txt_pronoun_accusative.text_german, txt_pronoun_dative.text_german))
+        If l_judge_report <> 0 Then
+          Add_Text_to_Report l_judge_report, Fill_Template_Text_List(Get_Text(rs_habitation!fi_death_event_text), _
+            Array(txt_character.text, txt_pronoun_nominative.text, txt_pronoun_accusative.text, txt_pronoun_dative.text), _
+            Array(txt_character.text_german, txt_pronoun_nominative.text_german, txt_pronoun_accusative.text_german, txt_pronoun_dative.text_german))
+        End If
+      End If
+    End If
+    
+    If Not Relocate_GObject(Cvt_Gobject(gci_CHARACTER, l_sentenced), Cvt_Gobject(gci_HABITATION, l_habitation)) Then
+      ' sentenced person's body is relocated into the town
+      Simulation_Warning "relocating unsuccessful", "mstd_warrant_and_justice: Execute Verdict"
+    End If
+    rs_character!dd_current_freshness = 0
+    rs_character!dd_current_health = 0
+  
+  Else
+    ' no death penalty
+    If rs_punishment!db_banish Then
+      ' banishment
+      If Not Relocate_GObject(Cvt_Gobject(gci_CHARACTER, l_sentenced), Location_Of(Cvt_Gobject(gci_HABITATION, l_habitation))) Then
+        ' sentenced person is send outside the habitation
+        Simulation_Warning "relocating unsuccessful", "mstd_warrant_and_justice: Execute Verdict"
+      End If
+      Set rs_character_banishment = Sim_DB.OpenRecordset("SELECT * FROM trel_character_banishment WHERE fi_character = " & l_sentenced & " AND fi_region = " & l_region, dbOpenDynaset)
+      If rs_character_banishment.EOF Then
+        rs_character_banishment.AddNew
+        rs_character_banishment!fi_character = l_sentenced
+        rs_character_banishment!fi_character = l_region
+      End If
+    Else
+      ' no banishment
+      If Not Relocate_GObject(Cvt_Gobject(gci_CHARACTER, l_sentenced), Cvt_Gobject(gci_HABITATION, l_habitation)) Then
+        ' sentenced person is relocated into the habitation again
+        Simulation_Warning "relocating unsuccessful", "mstd_warrant_and_justice: Execute Verdict"
+      End If
+    End If
+    
+    If rs_punishment!fi_stigmatic_deed Then
+      ' Committed_Deed
+    End If
+    
+    If rs_punishment!fi_ailment Then
+      ' ailment
+      If Not Apply_Ailment(l_sentenced, rs_punishment!fi_ailment) Then
+        Simulation_Warning "could not apply ailment", "mstd_warrant_and_justice: Execute_Verdict"
+      End If
+    End If
+    
+    If rs_punishment!db_confiscate_all_property Then
+      ' all property is conficated
+      Set rs_habitation = Sim_DB.OpenRecordset("SELECT fi_current_ruler, fi_ruler_residence FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenSnapshot)
+      If rs_habitation!fi_ruler_residence = 0 Then
+        ' conficated money goes to the ruler
+        If Not Confiscate_Property(Cvt_Gobject(gci_CHARACTER, l_sentenced), Owner_Of(Cvt_Gobject(gci_TITLE, rs_habitation!fi_current_ruler)), Region_Of(Cvt_Gobject(gci_HABITATION, l_habitation)).id) Then
+          Simulation_Warning "confiscating unsuccessful", "mstd_warrant_and_justice: Execute_Verdict"
+        End If
+      Else
+        ' confiscated money goes to the ruler's residence
+        If Not Confiscate_Property(Cvt_Gobject(gci_CHARACTER, l_sentenced), Cvt_Gobject(gci_BUILDING, rs_habitation!fi_ruler_residence), Region_Of(Cvt_Gobject(gci_HABITATION, l_habitation)).id) Then
+          Simulation_Warning "confiscating unsuccessful", "mstd_warrant_and_justice: Execute_Verdict"
+        End If
+      End If
+    End If
+    
+    If rs_punishment!dn_fine > 0 Then
+      ' fine
+      l_ruler_residence = QDLookup("fi_ruler_residence", "tkey_habitation", "id_habitation = " & l_habitation, 0)
+      If l_ruler_residence = 0 Then
+        gob_fining = Cvt_Gobject(gci_CHARACTER, Owning_Character(Cvt_Gobject(gci_HABITATION, l_habitation)))
+      Else
+        gob_fining = Cvt_Gobject(gci_BUILDING, l_ruler_residence)
+      End If
+      Fine_Character l_sentenced, gob_fining, Maximum(cd_EXECUTE_VERDICT_MINIMUM_FINE, Round(rs_punishment!dn_fine * Random_Variation(rs_punishment!dn_fine_random_variation, Rnd))), txt_fined, l_habitation
+    End If
+    
+    If rs_punishment!dn_maximum_health_loss > 0 Then
+      ' apply health loss
+      d_loss = Random_Integer(Rnd, rs_punishment!dn_minimum_health_loss * cl_EXECUTE_VERDICT_PERCENT_TO_INTEGER, rs_punishment!dn_maximum_health_loss * cl_EXECUTE_VERDICT_PERCENT_TO_INTEGER) / cl_EXECUTE_VERDICT_PERCENT_TO_INTEGER
+      rs_character.Edit
+      rs_character!dd_current_health = rs_character!dd_current_health * (Maximum(cd_EXECUTE_VERDICT_100_PERCRENT - d_loss, cd_EXECUTE_VERDICT_MAXIMUM_HEALTH_LOSS))
+      rs_character.Update
+    End If
+    
+    If rs_punishment!dn_maximum_freshness_loss > 0 Then
+      ' apply freshness loss
+      d_loss = Random_Integer(Rnd, rs_punishment!dn_minimum_freshness_loss * cl_EXECUTE_VERDICT_PERCENT_TO_INTEGER, rs_punishment!dn_maximum_freshness_loss * cl_EXECUTE_VERDICT_PERCENT_TO_INTEGER) / cl_EXECUTE_VERDICT_PERCENT_TO_INTEGER
+      rs_character.Edit
+      rs_character!dd_current_freshness = rs_character!dd_current_freshness * (Maximum(cd_EXECUTE_VERDICT_100_PERCRENT - d_loss, cd_EXECUTE_VERDICT_MAXIMUM_FRESSNESS_LOSS))
+      rs_character.Update
+    End If
+    
+    If l_report_id <> 0 Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(rs_punishment!fi_event_text), _
+        Array(txt_character.text, txt_pronoun_nominative.text, txt_pronoun_accusative.text, txt_pronoun_dative.text, txt_fined.text, txt_days.text), _
+        Array(txt_character.text_german, txt_pronoun_nominative.text_german, txt_pronoun_accusative.text_german, txt_pronoun_dative.text_german, txt_fined.text_german, txt_days.text_german))
+    End If
+    
+  End If
+
+End Function
+
+Public Function Confiscate_Property(gob_being_confiscated As Game_Object, gob_confiscating As Game_Object, l_region As Long, Optional b_include_character As Boolean = False, Optional b_include_soldiers As Boolean = False, Optional b_include_subgroups As Boolean = False) As Boolean
+Dim l As Long
+Dim pol As Possession_List
+Dim gol As Game_Object_List
+Dim rs_title As DAO.Recordset
+Dim rs_habitation As DAO.Recordset
+Dim rs_estate As DAO.Recordset
+Dim rs_clone As DAO.Recordset
+
+  Confiscate_Property = False
+  pol = Get_Possession_List(gob_being_confiscated)
+  Take_Away_Possession_List_From_GOB pol, gob_being_confiscated
+  Give_Possession_List_To_GOB pol, gob_confiscating
+  If gob_being_confiscated.type = gci_CHARACTER Then
+    Set rs_title = Sim_DB.OpenRecordset("SELECT * FROM tkey_title WHERE fi_title_holder = " & gob_being_confiscated.id, dbOpenDynaset)
+    While Not rs_title.EOF
+      Set rs_habitation = Sim_DB.OpenRecordset("SELECT id_habitation, fi_current_ruler FROM tkey_habitation WHERE fi_current_ruler = " & rs_title!id_title, dbOpenSnapshot)
+      While Not rs_habitation.EOF
+        If Region_Of(Cvt_Gobject(gci_HABITATION, rs_habitation!id_habitation)).id = l_region Then
+          ' Take_Away_Title
+        End If
+        rs_habitation.MoveNext
+      Wend
+      Set rs_estate = Sim_DB.OpenRecordset("SELECT id_estate, fi_current_ruler FROM tkey_estate WHERE fi_current_ruler = " & rs_title!id_title, dbOpenSnapshot)
+      While Not rs_estate.EOF
+        If Region_Of(Cvt_Gobject(gci_ESTATE, rs_estate!id_estate)).id = l_region Then
+          ' Take_Away_Title
+        End If
+        rs_estate.MoveNext
+      Wend
+      rs_title.MoveNext
+    Wend
+    Confiscate_Property = True
+  Else
+    ' group
+    If b_include_character Then
+      gol = Cvt_GObject_to_Person_List(gob_being_confiscated, False, , False)
+      If gol.non_empty Then
+        For l = LBound(gol.member) To UBound(gol.member)
+          If Not Confiscate_Property(gol.member(l), gob_confiscating, l_region) Then
+            Simulation_Warning "internal call of 'Confiscate_Property' procedure unsuccessful", "mstd_warrant_and_justice: Confiscate_Property"
+          End If
+        Next l
+      End If
+    End If
+    If b_include_subgroups Then
+      gol = Create_Subgroup_List(gob_being_confiscated.id)
+      If gol.non_empty Then
+        For l = LBound(gol.member) To UBound(gol.member)
+          If Not Confiscate_Property(gol.member(l), gob_confiscating, l_region, b_include_character, b_include_soldiers, b_include_subgroups) Then
+            Simulation_Warning "internal call of 'Confiscate_Property' procedure unsuccessful", "mstd_warrant_and_justice: Confiscate_Property"
+          End If
+        Next l
+      End If
+    End If
+    If b_include_soldiers Then
+      ' soldiers have no items, maybe disarming?
+    End If
+    
+    Confiscate_Property = True
+    
+  End If
+      
+    
+End Function
+
+Public Function Auto_Judge(l_habitation_report As Long, l_habitation As Long, l_ruler_building As Long, i_judge_type As Integer, b_minor As Boolean) As Boolean
+Dim rs_imprisoned As DAO.Recordset
+Dim rs_warrant As DAO.Recordset
+Dim i_gender As Integer
+Dim l_sentenced_report As Long
+Dim l_condemnations As Long
+Dim l_region As Long
+Dim l_ruler As Long
+Dim l_punishment As Long
+Dim l_text_counter As Long
+Dim txt_name As Text_List
+Dim txt_habitation As Text_List
+Dim txt_date As Text_List
+Dim txt_personal_pronoun As Text_List
+
+  txt_habitation = Name_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+  txt_date = Date_Text
+  l_region = Region_Of(Cvt_Gobject(gci_HABITATION, l_habitation)).id
+  l_condemnations = 0
+  l_text_counter = 0
+  l_ruler = Owning_Character(Cvt_Gobject(gci_HABITATION, l_habitation))
+  
+  If l_habitation_report <> 0 Then
+    ' report for habitation ruler
+    If b_minor Then
+      Add_Text_to_Report l_habitation_report, Fill_Template_Text_List(Get_Text(cl_TEXT_AUTO_JUDGE_MINOR_OFFENSES_ARE_JUDGED), _
+        Array(txt_date.text, txt_habitation.text), _
+        Array(txt_date.text_german, txt_habitation.text_german))
+    Else
+      Add_Text_to_Report l_habitation_report, Fill_Template_Text_List(Get_Text(cl_TEXT_AUTO_JUDGE_MAJOR_OFFENSES_ARE_JUDGED), _
+        Array(txt_date.text, txt_habitation.text), _
+        Array(txt_date.text_german, txt_habitation.text_german))
+    End If
+  End If
+  
+  If b_minor Then
+    ' all imprisoned characters with only minor OFFENSES (less than 3 [constant])
+    Set rs_imprisoned = Sim_DB.OpenRecordset("SELECT trel_warrant.dn_bounty, tkey_character.fi_faith, tkey_character.fi_social_class, tkey_habitation.fi_local_judge_type, tkey_character.id_character, trel_warrant.dl_minor_offenses, trel_warrant.dl_falsely_accused_minor_offenses, trel_warrant.dl_previously_convicted_minor_offenses, tkey_habitation.id_habitation " & _
+                                             "FROM (tkey_character INNER JOIN tkey_habitation ON tkey_character.fi_building = tkey_habitation.fi_ruler_residence) INNER JOIN trel_warrant ON tkey_character.id_character = trel_warrant.fi_character " & _
+                                             "WHERE tkey_character.db_imprisoned <> False AND trel_warrant.fi_region = " & l_region & " AND trel_warrant.dl_minor_offenses <= " & cd_AUTO_JUDGE_MAXIMUM_MINOR_OFFENSES_JUDGED_AS_MINOR & " AND trel_warrant.dl_major_offenses = 0 AND tkey_habitation.id_habitation = " & l_habitation, dbOpenSnapshot)
+  Else
+    ' all imprisoned characters with more than 2 minor OFFENSES or at least one major OFFENSES
+    Set rs_imprisoned = Sim_DB.OpenRecordset("SELECT trel_warrant.dn_bounty, tkey_character.fi_faith, tkey_character.fi_social_class, tkey_habitation.fi_local_judge_type, tkey_character.id_character, trel_warrant.dl_minor_offenses, trel_warrant.dl_falsely_accused_minor_offenses,trel_warrant.dl_major_offenses, trel_warrant.dl_falsely_accused_major_offenses,trel_warrant.dl_previously_convicted_major_offenses, trel_warrant.dl_previously_convicted_minor_offenses, tkey_habitation.id_habitation " & _
+                                             "FROM (tkey_character INNER JOIN tkey_habitation ON tkey_character.fi_building = tkey_habitation.fi_ruler_residence) INNER JOIN trel_warrant ON tkey_character.id_character = trel_warrant.fi_character " & _
+                                             "WHERE tkey_character.db_imprisoned <> False AND trel_warrant.fi_region = " & l_region & " AND (trel_warrant.dl_minor_offenses > " & cd_AUTO_JUDGE_MAXIMUM_MINOR_OFFENSES_JUDGED_AS_MINOR & " OR trel_warrant.dl_major_offenses > 0) AND tkey_habitation.id_habitation = " & l_habitation, dbOpenSnapshot)
+  End If
+  
+  While Not rs_imprisoned.EOF
+    ' loop through all imprisoned characters
+      
+    If Personal_Luck(rs_imprisoned!id_character, , False) < cd_AUTO_JUDGE_CHANCE_TO_BE_JUDGED Then
+      ' character is judged today
+      
+      If Is_Player_Character(rs_imprisoned!id_character) Then
+        ' imprisoned character is PC
+        l_sentenced_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS, Game_Position_Of(Cvt_Gobject(gci_CHARACTER, rs_imprisoned!id_character)))
+        Link_Report Cvt_Gobject(gci_CHARACTER, rs_imprisoned!id_character), l_sentenced_report
+        txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, rs_imprisoned!id_character))
+        i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, rs_imprisoned!id_character), gcs_GERMAN) 'same in english and german?
+        txt_personal_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+      Else
+        ' imprisoned character is NPC
+        l_sentenced_report = 0
+      End If
+      
+      txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, rs_imprisoned!id_character))
+      
+      If Exempt_From_Habitation_Law(Cvt_Gobject(gci_CHARACTER, rs_imprisoned!id_character), l_habitation, False, True) Then
+        ' character is exempted from habiation law, character will be freed though warrant are not deleted
+        If l_habitation_report <> 0 Then
+          Add_Text_to_Report l_habitation_report, Fill_Template_Text_List(Get_Text(cl_TEXT_AUTO_JUDGE_SENTENCED_EXEMPTED_FROM_LAW), _
+            Array(IIf(l_text_counter = 0, "First", "Then"), txt_name.text, txt_habitation.text, txt_personal_pronoun.text), _
+            Array(IIf(l_text_counter = 0, "Zunächst", "Danach"), txt_name.text_german, txt_habitation.text_german, txt_personal_pronoun.text_german))
+        End If
+        
+        l_text_counter = l_text_counter + 1
+        
+        If Not DSave("db_imprisoned", "tkey_character", 0, "id_character = " & rs_imprisoned!id_character) Then
+          ' Set imprisoned flag to false
+          Simulation_Warning "DSave unsuccessful", "mstd_warrant_and_justice: Auto_judge"
+        End If
+        
+        If Not Relocate_GObject(Cvt_Gobject(gci_CHARACTER, rs_imprisoned!id_character), Cvt_Gobject(gci_HABITATION, l_habitation)) Then
+          Simulation_Warning "relocating was unsuccessful", "mstd_warrant_and_justice: Auto_Judge"
+        End If
+      
+      Else
+        ' character is not exempted from habitation law, so verdict is executed
+        l_punishment = Find_Punishment(l_region, rs_imprisoned!dl_minor_offenses, rs_imprisoned!dl_major_offenses, i_judge_type, l_habitation, rs_imprisoned!id_character, rs_imprisoned!id_character, rs_imprisoned!fi_faith, rs_imprisoned!dl_previously_convicted_minor_offenses, rs_imprisoned!dl_falsely_accused_minor_offenses, rs_imprisoned!dl_previously_convicted_major_offenses, rs_imprisoned!dl_falsely_accused_major_offenses)
+        If l_punishment <> gcl_PUNISHMENT_ACQUITTAL Then
+          If l_habitation_report <> 0 Then
+            If l_condemnations = 0 Then
+              Add_Text_to_Report l_habitation_report, Cvt_Text_List("The following punishments were spoken out:", "Die folgenden Urteile wurden dabei ausgesprochen:")
+            End If
+            Add_Text_to_Report l_habitation_report, Cvt_Text_List(IIf(l_text_counter = 0, "First, ", "Then ") & txt_name.text & "was punished with " & QDLookup("ds_punishment_name", "tfix_punishment", "id_punishment = " & l_punishment) & ".", IIf(l_text_counter = 0, "Zunächst erhielt ", "Dann erhielt ") & txt_name.text_german & " die Strafe '" & QDLookup("ds_punishment_name_german", "tfix_punishment", "id_punishment = " & l_punishment) & "'.")
+            l_text_counter = l_text_counter + 1
+          End If
+          
+          Execute_Verdict l_sentenced_report, rs_imprisoned!id_character, l_punishment, l_habitation, l_region
+        
+          If Not Decrease_Warrant(rs_imprisoned!id_character, l_region, rs_imprisoned!dl_minor_offenses, rs_imprisoned!dl_major_offenses, rs_imprisoned!dl_falsely_accused_minor_offenses, rs_imprisoned!dl_falsely_accused_major_offenses, rs_imprisoned!dn_bounty) Then
+            Simulation_Warning "Decrease_Warrant unsuccessful", "mstd_warrant_and_justice: Auto_Judge"
+          End If
+          l_condemnations = l_condemnations + 1
+        Else
+          ' character gets acquittal
+          If l_habitation_report <> 0 Then
+            If l_condemnations = 0 Then
+              Add_Text_to_Report l_habitation_report, Cvt_Text_List("The following punishments were spoken out:", "Die folgenden Urteile wurden dabei ausgesprochen:")
+            End If
+            Add_Text_to_Report l_habitation_report, Cvt_Text_List(IIf(l_text_counter = 0, "First, ", "Then ") & txt_name.text & "got an acquittal.", IIf(l_text_counter = 0, "Zunächst wurde ", "Dann wurde ") & txt_name.text_german & " freigesprochen.")
+            l_text_counter = l_text_counter + 1
+          End If
+          If Not Decrease_Warrant(rs_imprisoned!id_character, l_region, rs_imprisoned!dl_minor_offenses, rs_imprisoned!dl_major_offenses, rs_imprisoned!dl_minor_offenses, rs_imprisoned!dl_major_offenses, rs_imprisoned!dn_bounty) Then
+            Simulation_Warning "Decrease_Warrant unsuccessful", "mstd_warrant_and_justice: Auto_Judge"
+          End If
+          l_condemnations = l_condemnations + 1
+        End If
+      End If
+    End If
+    rs_imprisoned.MoveNext
+  Wend
+  If l_condemnations = 0 And l_habitation_report <> 0 Then
+    ' no sentenced persons punished
+    Add_Text_to_Report l_habitation_report, Get_Text(cl_TEXT_AUTO_JUDGE_NO_CONDEMNATIONS)
+  End If
+      
+End Function
+
+Public Function Find_Punishment(l_region As Long, l_minor_offenses As Long, l_major_offenses As Long, i_judge_type As Integer, l_habitation As Long, l_character As Long, i_character_class As Integer, l_faith As Long, l_previous_minor_offenses As Long, l_falsly_minor_offenses As Long, l_previous_major_offenses As Long, l_falsly_major_offenses As Long) As Long
+Dim rs_punishment_realm As DAO.Recordset
+Dim rs_punishment As DAO.Recordset
+Dim rs_banishment As DAO.Recordset
+Dim l_appropriate_punishment As Long
+Dim b_appropriate As Boolean
+Dim n_difference As Single
+Dim n_punishment_severity As Single
+Dim n_severity As Single
+Dim d_dislike As Double
+
+  Set rs_punishment_realm = Sim_DB.OpenRecordset("SELECT * FROM trel_realm_x_punishment WHERE fi_realm = " & QDLookup("fi_realm", "tkey_region", "id_region = " & l_region), dbOpenSnapshot)
+  
+  ' calculate severity
+  n_severity = l_major_offenses + Sqr(l_minor_offenses) * gcd_MINOR_OFFENCE_FACTOR
+  d_dislike = Dislike_Level(Cvt_Gobject(gci_HABITATION, l_habitation), Cvt_Gobject(gci_CHARACTER, l_character), False)
+  n_severity = n_severity * cd_FIND_PUNISHMENT_DISLIKE_BASIS ^ d_dislike
+  Select Case i_character_class
+    Case gci_SOCIAL_CLASS_BONDED, gci_SOCIAL_CLASS_NOT_A_SOCIAL_CLASS
+      n_severity = n_severity * cd_FIND_PUNISHMENT_BONDED_CLASS_FACTOR * Random_Variation(Rnd, cd_FIND_PUNISHMENT_BONDED_CLASS_RV)
+    Case gci_SOCIAL_CLASS_COMMON
+      n_severity = n_severity * cd_FIND_PUNISHMENT_COMMON_CLASS_FACTOR * Random_Variation(Rnd, cd_FIND_PUNISHMENT_COMMON_CLASS_RV)
+    Case gci_SOCIAL_CLASS_MIDDLE
+      n_severity = n_severity * cd_FIND_PUNISHMENT_MIDDLE_CLASS_FACTOR * Random_Variation(Rnd, cd_FIND_PUNISHMENT_MIDDLE_CLASS_RV)
+    Case gci_SOCIAL_CLASS_PRIEST
+      If Faith_In_Habitation Then
+        n_severity = n_severity * cd_FIND_PUNISHMENT_PRIEST_CLASS_FAITH_IN_TOWN_FACTOR * Random_Variation(Rnd, cd_FIND_PUNISHMENT_PRIEST_CLASS_RV)
+      Else
+        n_severity = n_severity * (cd_FIND_PUNISHMENT_FOREIGN_FAITH_CONSTANT + Dislike_Level(Cvt_Gobject(gci_HABITATION, l_habitation), Cvt_Gobject(gci_FAITH, l_faith), False) * cd_FIND_PUNISHMENT_FOREIGN_FAITH_DISLIKE_FACTOR * cd_FIND_PUNISHMENT_FOREIGN_FAITH_RV)
+      End If
+    Case gci_SOCIAL_CLASS_PRIVILEGED
+      n_severity = n_severity * cd_FIND_PUNISHMENT_PRIVILEGED_CLASS_FACTOR * Random_Variation(Rnd, cd_FIND_PUNISHMENT_PRIVILEGED_CLASS_RV)
+    Case Else
+      n_severity = n_severity * cd_FIND_PUNISHMENT_BONDED_CLASS_FACTOR * Random_Variation(Rnd, cd_FIND_PUNISHMENT_BONDED_CLASS_RV)
+  End Select
+  n_severity = n_severity * (cd_FIND_PUNISHMENT_PREVIOUS_OFFENSES_CONSTANT + Sqr(l_previous_minor_offenses / cd_FIND_PUNISHMENT_FALSLY_OFFENSES_DIVISOR) + l_previous_major_offenses / cd_FIND_PUNISHMENT_FALSLY_OFFENSES_DIVISOR)
+  n_severity = n_severity * Criminal_Appearance(Cvt_Gobject(gci_CHARACTER, l_character), l_region)
+  Select Case i_judge_type
+    Case gci_JUDGE_TYPE_BALANCED
+      n_severity = n_severity * cd_FIND_PUNISHMENT_BALANCED_JUDGE_FACTOR * cd_FIND_PUNISHMENT_JUDGE_TYPE_RV
+    Case gci_JUDGE_TYPE_HARSH
+      n_severity = n_severity * cd_FIND_PUNISHMENT_HARSH_JUDGE_FACTOR * cd_FIND_PUNISHMENT_JUDGE_TYPE_RV
+    Case gci_JUGDE_TYPE_MERCIFUL
+      n_severity = n_severity * cd_FIND_PUNISHMENT_MERCIFUL_JUDGE_FACTOR * cd_FIND_PUNISHMENT_JUDGE_TYPE_RV
+  End Select
+  n_severity = n_severity * Maximum(cd_FIND_PUNISHMENT_MINIMUM_PRESTIGE_FACTOR, cd_FIND_PUNISHMENT_PRESTIGE_CONSTANT - Log10(Abs(Prestige_Of(Cvt_Gobject(gci_CHARACTER, l_character)) + cd_FIND_PUNISHMENT_PRESTIGE_LOG10_CONSTANT)))
+    
+  l_appropriate_punishment = gcl_PUNISHMENT_ACQUITTAL
+  If rs_punishment_realm.EOF Then
+    Simulation_Warning "no punishments in realm of region #" & l_region, "mstd_warrant_and_justice: Find_Punishment"
+  Else
+    ' start value
+    n_difference = cd_FIND_PUNISHMENT_DIFFERENCE_START_VALUE
+    b_appropriate = True
+    While Not rs_punishment_realm.EOF
+      Set rs_punishment = Sim_DB.OpenRecordset("SELECT db_confiscate_all_property, dn_severity, dn_fine, fi_ailment, db_banishment FROM tfix_punishment WHERE id_punishment = " & rs_punishment_realm!fi_punishment, dbOpenSnapshot)
+      If Abs(rs_punishment_realm!dn_severity_factor * rs_punishment!dn_severity - n_severity) < n_difference * Random_Variation(Rnd, cd_FIND_PUNISHMENT_SEVERITY_RANDOM_VARIATION) Then
+        ' if punishment has an ailment, check if character already has ailment
+        If rs_punishment!fi_ailment <> 0 Then
+          If Has_Ailment(Cvt_Gobject(gci_CHARACTER, l_character), rs_punishment!fi_ailment, True) Then
+            b_appropriate = QDLookup("db_allow_multiple_applications", "tfix_ailment", "fi_ailment = " & rs_punishment!fi_ailment)
+          End If
+        End If
+        
+        ' if punishment is banishment, check if character is already banished
+        If rs_punishment!db_banishment Then
+          Set rs_banishment = Sim_DB.OpenRecordset("SELECT * FROM trel_character_banishment WHERE fi_character = " & l_character & " AND fi_region = " & l_region, dbOpenSnapshot)
+          b_appropriate = rs_banishment.EOF
+        End If
+        
+        ' if punishment is fine or conficate then character must own something
+        If rs_punishment!db_confiscate_all_property Or rs_punishment!dn_fine > 0 Then
+          b_appropriate = Get_Possession_List(Cvt_Gobject(gci_CHARACTER, l_character)).non_empty
+        End If
+          
+        If b_appropriate Then
+          l_appropriate_punishment = rs_punishment_realm!fi_punishment
+          n_difference = Abs(rs_punishment!dn_severity * rs_punishment_realm!dn_severity_factor - n_severity)
+        End If
+      End If
+      
+      rs_punishment_realm.MoveNext
+    Wend
+  End If
+  Find_Punishment = l_appropriate_punishment
+  
+End Function
+
+Public Sub Fine_Character(l_being_fined As Long, gob_fining As Game_Object, n_fine As Single, txt_fined As Text_List, l_habitation As Long)
+Dim l As Long
+Dim d_money As Double
+Dim pol As Possession_List
+Dim pol_taken As Possession_List
+
+  d_money = Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_being_fined))
+  If d_money >= n_fine Then
+    ' character owns enough money
+    If Not Get_Money_From(Cvt_Gobject(gci_CHARACTER, l_being_fined), CDbl(n_fine), txt_dummy) Then
+      Simulation_Warning "money could not be taken from character #" & l_being_fined, "mstd_warrant_and_justice: Fine_Character"
+    End If
+    If Not Give_Money_To(gob_fining, CDbl(n_fine)) Then
+      Simulation_Warning "money could not be given", "mstd_warrant_and_justice: Fine_Character"
+    End If
+    txt_fined = Cvt_Text_List(Number_Description(n_fine, gcs_ENGLISH) & " " & Money_Name(gcs_ENGLISH, IIf(n_fine = 1, False, True)), Number_Description(n_fine, gcs_GERMAN) & " " & Money_Name(gcs_GERMAN, IIf(n_fine = 1, False, True)))
+  Else
+    If Not Get_Money_From(Cvt_Gobject(gci_CHARACTER, l_being_fined), d_money, txt_dummy) Then
+      Simulation_Warning "money could not be taken from character #" & l_being_fined, "mstd_warrant_and_justice: Fine_Character"
+    End If
+    If Not Give_Money_To(gob_fining, d_money) Then
+      Simulation_Warning "money could not be given", "mstd_warrant_and_justice: Fine_Character"
+    End If
+    n_fine = n_fine - CSng(d_money)
+    ' character does not own enough money
+    pol = Get_Possession_List(Cvt_Gobject(gci_CHARACTER, l_being_fined))
+    If Not Calculate_Value_Of_Possession_List(pol, Cvt_Gobject(gci_HABITATION, l_habitation), True, True) Then
+      ' everything is taken
+      Take_Away_Possession_List_From_GOB pol, Cvt_Gobject(gci_CHARACTER, l_being_fined)
+      Give_Possession_List_To_GOB pol, gob_fining
+      pol_taken = pol
+    Else
+      pol_taken = Empty_POL
+      pol = Randomize_Possession_List(pol)
+      For l = LBound(pol.slot) To UBound(pol.slot)
+        Add_to_Possession_List pol_taken, pol.slot(l).item, pol.slot(l).amount, CSng(pol.slot(l).condition)
+        If Calculate_Value_Of_Possession_List(pol_taken, Cvt_Gobject(gci_HABITATION, l_habitation), True, True) > n_fine Then
+          Take_Away_Possession_List_From_GOB pol_taken, Cvt_Gobject(gci_CHARACTER, l_being_fined)
+          Give_Possession_List_To_GOB pol_taken, gob_fining
+          Exit For
+        End If
+      Next l
+    End If
+    txt_fined = Create_Enumeration_from_POL(Combine_Possession_Lists(pol_taken, Cvt_Possession_List(gcl_ITEM_SHILLING, d_money, 1)))
+  End If
+  
+End Sub
+
+Public Function Randomize_Possession_List(pol As Possession_List) As Possession_List
+Dim l As Long
+Dim l_position As Long
+Dim v_position() As Variant
+
+  Randomize_Possession_List = Empty_POL
+  If Not pol.non_empty Then
+    For l = LBound(pol.slot) To UBound(pol.slot)
+      If l = LBound(pol.slot) Then
+        ReDim v_position(0 To 0)
+        v_position(0) = Random_Integer(Rnd, LBound(pol.slot), UBound(pol.slot))
+      Else
+        Do
+          l_position = Random_Integer(Rnd, LBound(pol.slot), UBound(pol.slot))
+        Loop Until Not Value_In_Variant_Set(l_position, v_position)
+        ReDim Preserve v_position(0 To UBound(v_position) + 1)
+        v_position(UBound(v_position)) = l_position
+      End If
+      Add_to_Possession_List Randomize_Possession_List, pol.slot(l_position).item, pol.slot(l_position).amount, CSng(pol.slot(l_position).condition)
+    Next l
+  End If
+
+End Function
+
+Public Function Watch_Patrol_Arrest(l_habitation_report As Long, gob_being_arrested As Game_Object, l_habitation As Long, l_minor_offenses As Long, l_major_offenses As Long, txt_offenses As Text_List, n_bounty As Single, gol_guards As Game_Object_List, b_guards As Boolean, txt_date As Text_List, txt_habitation As Text_List, b_fight_lost As Boolean, l_arrested As Long, b_player_order As Boolean)
+Dim i_gender As Integer
+Dim l_old_soldier_unit As Long
+Dim l_new_soldier_unit As Long
+Dim l_group As Long
+Dim l_group_report As Long
+Dim l_dummy As Long
+Dim l_ruler_building As Long
+Dim l_arrested_report As Long
+Dim gob_imprisoned_soldier_group As Game_Object
+Dim txt_soldier As Text_List
+Dim txt_group As Text_List
+Dim txt_character As Text_List
+Dim txt_result As Text_List
+Dim txt_target_result As Text_List
+Dim txt_pronoun As Text_List
+Dim txt_pronoun_acc As Text_List
+  
+  ' start values
+  b_guards = True
+  b_fight_lost = False
+  
+  gol_guards = Guard_Division(Guardians_Of(Cvt_Gobject(gci_HABITATION, l_habitation)), l_habitation, l_old_soldier_unit, l_new_soldier_unit)
+  If gol_guards.non_empty Then
+    ' too few guards for watch patrol
+    b_guards = False
+    Exit Function
+  End If
+   
+  ' warrants are created
+  If Not Create_Warrant(l_habitation_report, 0, 0, gob_being_arrested, Region_Of(Cvt_Gobject(gci_HABITATION, l_habitation)).id, l_minor_offenses, l_major_offenses, txt_offenses, n_bounty, False) = gci_EXE_FINISHED_SUCCESSFUL Then
+    Simulation_Warning "Create_Warrant unsuccessful", "mstd_warrant_and_justice: Watch_Patrol_Arrest)    "
+  End If
+  
+  l_group = QDLookup("fi_group", "tkey_character", "id_character = " & gob_being_arrested.id)
+   
+  If gob_being_arrested.type = gci_CHARACTER Then
+    ' character case
+    txt_character = Name_Of(gob_being_arrested)
+    
+    If l_group = 0 Then
+      ' lonely character
+      i_gender = Get_Gramatical_Gender(gob_being_arrested, gcs_GERMAN) 'same in english and german?
+      txt_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+      txt_pronoun_acc = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))
+      
+      If Not l_habitation_report = 0 Then
+        ' report for the guards
+        Add_Text_to_Report l_habitation_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ARREST_GUARDS_REPORT), _
+          Array(txt_character.text, txt_offenses.text, txt_pronoun.text), _
+          Array(txt_character.text_german, txt_offenses.text_german, txt_pronoun.text_german))
+      End If
+      
+      If Is_Player_Character(gob_being_arrested.id) Then
+        ' report for the arrested character
+        l_arrested_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+        Link_Report gob_being_arrested, l_arrested_report
+        Add_Text_to_Report l_arrested_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_REPORT), _
+          Array(txt_date.text, txt_habitation.text, txt_character.text, txt_offenses.text, txt_pronoun_acc.text), _
+          Array(txt_date.text_german, txt_habitation.text_german, txt_character.text_german, txt_offenses.text_german, txt_pronoun_acc.text_german))
+      Else
+        l_arrested_report = 0
+      End If
+      
+      If Arrest_Gol(l_habitation_report, gol_guards, Cvt_Text_List("guards of " & txt_habitation.text, "Wachen von " & txt_habitation.text_german), gob_being_arrested, cd_WATCH_PATROL_ARREST_TIME_TO_ARREST, , , , l_arrested_report) = gci_ARREST_GOL_RESULT_TARGET_WON_FIGHT Then
+        b_fight_lost = True
+      End If
+    
+    ElseIf Threat_Level_Of_GOL(gol_guards) > Threat_Level(Cvt_Gobject(gci_GROUP, l_group)) * cd_THREAT_LEVEL_FACTOR_LET_CHARACTER_BE_ARRESTED And Not GOL_Is_Single_Character(Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group)), l_dummy) And Not QDLookup("dn_max_leave_behind", "tkey_group", "id_group = " & l_group) < (1 / Group_Size_Alt(l_group)) Then
+      
+      ' character is a group member, but group lets character be arrested
+      txt_group = Group_Name(l_group)
+      
+      If Is_Player_Character(gob_being_arrested.id) Then
+        ' report for the arrested player
+        l_arrested_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+        Link_Report gob_being_arrested, l_arrested_report
+        Add_Text_to_Report l_arrested_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_FROM_GROUP_CHARACTER_REPORT), _
+          Array(txt_date.text, txt_habitation.text, txt_character.text, txt_offenses.text, txt_pronoun_acc.text, txt_group.text, txt_pronoun.text), _
+          Array(txt_date.text_german, txt_habitation.text_german, txt_character.text_german, txt_offenses.text_german, txt_pronoun_acc.text_german, txt_group.text_german, txt_pronoun.text_german))
+      Else
+        l_arrested_report = 0
+      End If
+      
+      If Is_Player_Character(QDLookup("fi_leading_character", "tkey_group", "id_group = " & l_group)) Then
+        ' report for the group
+        l_group_report = Create_Report(gci_REPORT_TYPE_GROUP_EVENTS)
+        Link_Report Cvt_Gobject(gci_GROUP, l_group), l_group_report
+        Add_Text_to_Report l_group_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_GROUP_REPORT), _
+          Array(txt_date.text, txt_group.text, txt_habitation.text, txt_character.text, txt_offenses.text), _
+          Array(txt_date.text_german, txt_group.text_german, txt_habitation.text_german, txt_character.text_german, txt_offenses.text_german))
+      Else
+        l_group_report = 0
+      End If
+      
+      If Not l_habitation_report = 0 Then
+        ' report for the guards
+        Add_Text_to_Report l_habitation_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_FROM_GROUP_GUARDS_REPORT), _
+          Array(txt_character.text, txt_group.text, txt_habitation.text), _
+          Array(txt_character.text_german, txt_group.text_german, txt_habitation.text_german))
+      End If
+      
+      If Not Remove_Character_From_Group(gob_being_arrested.id, l_group) Then
+        Simulation_Warning "removing character #" & gob_being_arrested.id & " from group # " & l_group, "mstd_warrant_and_justice: Watch_Patrol_Arrest"
+        Exit Function
+      End If
+      
+      If Arrest_Gol(l_habitation_report, gol_guards, Cvt_Text_List("guardians of " & txt_habitation.text, "Wachen von " & txt_habitation.text_german), gob_being_arrested, cd_WATCH_PATROL_DAYS_TO_ARREST) = gci_ARREST_GOL_RESULT_TARGET_WON_FIGHT Then
+        b_fight_lost = True
+      End If
+      
+    Else
+      ' whole group is arrested
+      txt_group = Group_Name(l_group)
+      If Is_Player_Character(QDLookup("fi_leading_character", "tkey_group", "id_group = " & l_group)) Then
+        l_group_report = Create_Report(gci_REPORT_TYPE_GROUP_EVENTS)
+        Link_Report Cvt_Gobject(gci_GROUP, l_group), l_group_report
+      Else
+        l_group_report = 0
+      End If
+      
+      If Not l_group_report = 0 Then
+        Add_Text_to_Report l_group_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_IS_EJECTED_GROUP), _
+          Array(), _
+          Array(txt_date.text_german, txt_character.text_german, txt_habitation.text_german, txt_group.text_german))
+      End If
+      
+      If Arrest_Gol(l_habitation_report, gol_guards, Cvt_Text_List("guardians of " & txt_habitation.text, "Wachen von " & txt_habitation.text_german), Cvt_Gobject(gci_GROUP, l_group), cd_WATCH_PATROL_DAYS_TO_ARREST) = gci_ARREST_GOL_RESULT_TARGET_WON_FIGHT Then
+        b_fight_lost = True
+      End If
+      
+    End If
+  
+  Else
+    ' soldier case
+    txt_soldier = Name_Of(gob_being_arrested)
+    l_group = QDLookup("fi_group", "tkey_soldier_unit", "id_soldier_unit = " & gob_being_arrested.id)
+    l_dummy = 0
+    
+    If Threat_Level_Of_GOL(gol_guards) > Threat_Level(Cvt_Gobject(gci_GROUP, l_group)) * cd_THREAT_LEVEL_FACTOR_LET_CHARACTER_BE_ARRESTED And Not GOL_Is_Single_Character(Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group)), l_dummy) And Not QDLookup("dn_max_leave_behind", "tkey_group", "id_group = " & l_group) < (1 / Group_Size_Alt(l_group)) Then
+      ' group lets soldiers be arrested
+      txt_group = Group_Name(l_group)
+      If Is_Player_Character(QDLookup("fi_leading_character", "tkey_group", "id_group = " & l_group)) Then
+        l_group_report = Create_Report(gci_REPORT_TYPE_GROUP_EVENTS)
+        Link_Report Cvt_Gobject(gci_GROUP, l_group), l_group_report
+      Else
+        l_group_report = 0
+      End If
+      
+      If Bribery_Attempt_GOL(Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group), False), Cvt_Gobject(gci_GROUP, l_group), Random_Select_From_GOL(gol_guards), gci_BRIBE_TO_OVERLOOK_ILLEGAL_DEED, gcd_USE_AS_MUCH_MONEY_AS_NEEDED, txt_result, txt_target_result) Then
+        ' bribery successful
+        If Not l_group_report = 0 Then
+          Add_Text_to_Report l_group_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ARREST_SOLDIER_BRIBE_SUCCESS), _
+            Array(), _
+            Array(txt_date.text_german, txt_group.text_german, txt_habitation.text_german, txt_soldier.text_german))
+        End If
+        If Not l_habitation_report = 0 Then
+          Add_Text_to_Report l_habitation_report, txt_result
+        End If
+      Else
+        ' bribery unsuccessful
+        gob_imprisoned_soldier_group = Create_GOB(gci_GROUP, Cvt_Text_List("imprisoned soldiers", "gefangene Soldaten"), Cvt_Gobject(gci_BUILDING, QDLookup("fi_ruler_residence", "tkey_habitation", "id_habitation = " & l_habitation)), Cvt_Gobject(gci_CHARACTER, Owning_Character(Cvt_Gobject(gci_HABITATION, l_habitation))))
+        If Not l_habitation_report = 0 Then
+          Add_Text_to_Report l_habitation_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ARREST_SOLDIERS_ARRESTED), _
+            Array(), _
+            Array())
+        End If
+        If Not l_group_report = 0 Then
+          Add_Text_to_Report l_group_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_SOLDIERS_ARRESTED_GROUP), _
+            Array(), _
+            Array(txt_date.text_german, txt_group.text_german, txt_habitation.text_german, txt_soldier.text_german))
+        End If
+        If Not Relocate_GObject(gob_being_arrested, gob_imprisoned_soldier_group) Then
+          Simulation_Warning "relocating of soldier group unsuccessful", "mstd_warrant_and_justice: Watch_Patrol_Arrest"
+        End If
+      End If
+      
+    Else
+      ' whole group is arrested
+      txt_group = Group_Name(l_group)
+      If Is_Player_Character(QDLookup("fi_leading_character", "tkey_group", "id_group = " & l_group)) Then
+        l_group_report = Create_Report(gci_REPORT_TYPE_GROUP_EVENTS)
+        Link_Report Cvt_Gobject(gci_GROUP, l_group), l_group_report
+      Else
+        l_group_report = 0
+      End If
+      If Not l_group_report = 0 Then
+        Add_Text_to_Report l_group_report, Fill_Template_Text_List(Get_Text(cl_TEXT_WATCH_PATROL_ARREST_CHARACTER_IS_EJECTED_GROUP), _
+          Array(), _
+          Array(txt_date.text_german, txt_character.text_german, txt_habitation.text_german, txt_group.text_german))
+      End If
+      If Arrest_Gol(l_habitation_report, gol_guards, Cvt_Text_List("guardians of " & txt_habitation.text, "Wachen von " & txt_habitation.text_german), Cvt_Gobject(gci_GROUP, l_group), cd_WATCH_PATROL_DAYS_TO_ARREST) = gci_ARREST_GOL_RESULT_TARGET_WON_FIGHT Then
+        b_fight_lost = True
+      End If
+    End If
+  End If
+  
+End Function
+
+Public Function Faith_In_Habitation()
+
+End Function
+
+Public Function Decrease_Warrant(l_character As Long, l_region As Long, l_minor_offenses As Long, l_major_offenses As Long, l_minor_false As Long, l_major_false As Long, n_bounty As Single) As Boolean
+Dim rs As DAO.Recordset
+
+  Decrease_Warrant = False
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_warrant WHERE fi_region = " & l_region & " AND fi_character = " & l_character, dbOpenDynaset)
+  rs.Edit
+  rs!dl_minor_offenses = rs!dl_minor_offenses - l_minor_offenses
+  rs!dl_major_offenses = rs!dl_major_offenses - l_major_offenses
+  rs!dn_bounty = rs!dn_bounty - n_bounty
+  rs!dl_falsely_accused_minor_offenses = rs!dl_falsely_accused_minor_offenses - l_minor_false
+  rs!dl_falsely_accused_major_offenses = rs!dl_falsely_accused_major_offenses - l_major_false
+  rs!dl_previously_convicted_minor_offenses = rs!dl_previously_convicted_minor_offenses + (l_minor_offenses - l_minor_false)
+  rs!dl_previously_convicted_major_offenses = rs!dl_previously_convicted_major_offenses + (l_major_offenses - l_minor_false)
+  rs.Update
+  rs.Close
+  Decrease_Warrant = True
+  
+End Function
+
+Public Function Warrant_Offenses_Description(l_character As Long, l_region As Long) As Text_List
+Dim rs_warrant As DAO.Recordset
+Dim v_description() As Variant
+Dim v_description_german() As Variant
+Dim l_counter As Long
+
+  Set rs_warrant = Sim_DB.OpenRecordset("SELECT ds_offense_description, ds_offense_description_german FROM trel_warrant_x_offense_description WHERE fi_warrant_region = " & l_region & " AND fi_warrant_character = " & l_character, dbOpenSnapshot)
+  If rs_warrant.EOF Then
+    Warrant_Offenses_Description = Cvt_Text_List("nothing", "gar nichts")
+  Else
+    l_counter = 0
+    Do
+      ReDim Preserve v_description(0 To l_counter)
+      ReDim Preserve v_description_german(0 To l_counter)
+      v_description(l_counter) = rs_warrant!ds_offense_description
+      v_description_german(l_counter) = rs_warrant!ds_offense_description_german
+      rs_warrant.MoveNext
+    Loop Until rs_warrant.EOF
+    Warrant_Offenses_Description.text = Create_Enumeration_From_Variant(v_description).text
+    Warrant_Offenses_Description.text_german = Create_Enumeration_From_Variant(v_description_german).text_german
+  End If
+    
+End Function
+
+Public Function Personal_Judge(l_report_id As Long, d_days As Double, l_judge_character As Long, l_habitation As Long, l_sentenced_character As Long, l_punishment As Long) As Integer
+Dim rs_habitation As DAO.Recordset
+Dim rs_punishment As DAO.Recordset
+Dim txt_date As Text_List
+Dim txt_judge_name As Text_List
+Dim txt_sentenced As Text_List
+Dim txt_ailment As Text_List
+Dim d_time As Double
+Dim b_death As Boolean
+Dim l_sentenced_report As Long
+Dim gob_sentenced_location As Game_Object
+Dim pol As Possession_List
+  
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_judge_character), Cvt_Gobject(gci_CHARACTER, l_sentenced_character), Cvt_Gobject(gci_HABITATION, l_habitation), d_days, _
+          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+          Cvt_Check_Parameter(gci_CHECK_MUST_BE_TRUE, gci_CHECK_DOESNT_MATTER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+          Array(gci_CHARACTER), Array(gci_CHARACTER), Array(gci_HABITATION), False, , cd_PERSONAL_JUDGE_MINIMUM_ABLENESS, cd_PERSONAL_JUDGE_MINIMUM_AGE, , , , , "judging a prisoner", "ein Gefangenen verurteilt werden sollte") Then
+    Personal_Judge = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  Set rs_habitation = Sim_DB.OpenRecordset("SELECT fi_ruler_residence, ds_habitation_name FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenSnapshot)
+  txt_date = Date_Text
+  txt_judge_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_judge_character))
+  
+  If Not Is_Legal_Charter(l_judge_character, l_habitation) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_PERSONAL_JUDGE_NO_LEGAL_CHARTER), _
+      Array(txt_date.text, txt_judge_name.text, rs_habitation!ds_habitation_name), _
+      Array(txt_date.text_german, txt_judge_name.text_german, rs_habitation!ds_habitation_name))
+    Personal_Judge = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  txt_sentenced = Name_Of(Cvt_Gobject(gci_CHARACTER, l_sentenced_character))
+  gob_sentenced_location = Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_sentenced_character), gci_BUILDING, gci_AREA)
+  If Not gob_sentenced_location.type = gci_BUILDING Or Not gob_sentenced_location.id = rs_habitation!fi_ruler_residence Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_PERSONAL_JUDGE_PRISONER_NOT_IN_PRISON), _
+      Array(txt_date.text, txt_judge_name.text, rs_habitation!ds_habitation_name, txt_sentenced.text), _
+      Array(txt_date.text_german, txt_judge_name.text_german, rs_habitation!ds_habitation_name, txt_sentenced.text_german))
+    Personal_Judge = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  Set rs_punishment = Sim_DB.OpenRecordset("SELECT fi_ailment, db_confiscate, db_confiscate_all_property, dn_fine, ds_punishment_name, ds_punishment_name_german FROM tfix_punishment WHERE id_punishment = " & l_punishment, dbOpenSnapshot)
+  
+  If rs_punishment!fi_ailment <> 0 Then
+    If Not QDLookup("db_allow_multiple_applications", "tfix_ailment", "id_ailment = " & rs_punishment!fi_ailment) And Has_Ailment(Cvt_Gobject(gci_CHARACTER, l_sentenced_character), rs_punishment!fi_ailment, True) Then
+      txt_ailment = Name_Of(Cvt_Gobject(gci_AILMENT, rs_punishment!fi_ailment))
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_PERSONAL_JUDGE_AILMENT_ALREADY_EXISTS), _
+        Array(txt_date.text, txt_judge_name.text, rs_habitation!ds_habitation_name, txt_ailment.text), _
+        Array(txt_date.text_german, txt_judge_name.text_german, rs_habitation!ds_habitation_name, txt_ailment.text_german))
+      Personal_Judge = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+  
+  If rs_punishment!db_confiscate_all_property Or rs_punishment!dn_fine > 0 Then
+    pol = Get_Possession_List(Cvt_Gobject(gci_CHARACTER, l_sentenced_character))
+    If Not pol.non_empty Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_PERSONAL_JUDGE_NO_POSSESSION), _
+        Array(txt_date.text, txt_judge_name.text, rs_habitation!ds_habitation_name, txt_sentenced.text, IIf(rs_punishment!db_confiscate_all_property, "confiscating of all property of the villian", "fining the villian")), _
+        Array(txt_date.text_german, txt_judge_name.text_german, rs_habitation!ds_habitation_name, txt_sentenced.text_german, IIf(rs_punishment!db_conficate_all_property, "das Konfizieren aller Gegenstände des Verbrechers", "ein Geldstrafe für den Verbrecher")))
+      Personal_Judge = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+  
+  d_time = cd_PERSONAL_JUDGE_TIME_VARIATION * Random_Variation(cd_PERSONAL_JUDGE_TIME_VARIATION, Rnd)
+  If d_time > d_days Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_PERSONAL_JUDGE_DAYS), _
+      Array(txt_date.text, txt_judge_name.text, rs_habitation!ds_habitation_name), _
+      Array(txt_date.text_german, txt_judge_name.text_german, rs_habitation!ds_habitation_name))
+    Personal_Judge = gci_EXE_BEGUN_BUT_NOT_FINISHED
+    Exit Function
+  Else
+    d_days = d_days - d_time
+  End If
+  
+  If Is_Player_Character(l_sentenced_character) Then
+    l_sentenced_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+  Else
+    l_sentenced_report = 0
+  End If
+  
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_PERSONAL_JUDGE_START), _
+    Array(txt_date.text, txt_judge_name.text, rs_habitation!ds_habitation_name, txt_sentenced.text), _
+    Array(txt_date.text_german, txt_judge_name.text_german, rs_habitation!ds_habitation_name, txt_sentenced.text_german))
+  Execute_Verdict l_sentenced_report, l_sentenced_character, l_punishment, l_habitation, Region_Of(Cvt_Gobject(gci_HABITATION, l_habitation)).id, l_report_id
+  
+  Personal_Judge = gci_EXE_FINISHED_SUCCESSFUL
+  
+End Function
+
+Public Function Query_Warrant(l_report_id As Long, gob_querying As Game_Object, l_building As Long, d_days As Double, Optional l_character As Long = 0) As Integer
+Dim gob_location As Game_Object
+Dim gob_building_location As Game_Object
+Dim txt_date As Text_List
+Dim txt_building As Text_List
+Dim txt_villian As Text_List
+Dim txt_villian_list As Text_List
+Dim txt_querying As Text_List
+Dim txt_offenses As Text_List
+Dim rs_warrant As DAO.Recordset
+Dim l_region As Long
+Dim l_villian_count As Long
+Dim v_character_name() As Variant
+Dim v_character_name_german() As Variant
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_querying, Cvt_Gobject(gci_BUILDING, l_building), Location_Of(gob_querying), d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                                          Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP), Array(gci_BUILDING), Array(gci_BUILDING, gci_HABITATION, gci_ESTATE, gci_AREA), True, , cd_QUERY_WARRANT_MINIMUM_ABLENESS, cd_QUERY_WARRANT_MINIMUM_AGE, , , , , "asking for a reward", "sich nach Steckbriefen erkundigt werden sollte") Then
+    Query_Warrant = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+                                          
+  gob_location = Location_Of_Until(gob_querying, gci_HABITATION, gci_ESTATE, gci_AREA, gci_DUNGEON)
+  gob_building_location = Location_Of(Cvt_Gobject(gci_BUILDING, l_building))
+  l_region = Region_Of(Cvt_Gobject(gci_BUILDING, l_building)).id
+  
+  txt_building = Name_Of(Cvt_Gobject(gci_BUILDING, l_building))
+  txt_date = Date_Text
+  If gob_querying.type = gci_CHARACTER Then
+    txt_querying = Name_Of(gob_querying)
+  Else
+    txt_querying = Group_Name(gob_querying.id)
+    txt_querying = Cvt_Text_List("the " & txt_querying.text, "die " & txt_querying.text_german)
+  End If
+  
+  If Not Is_Same_GObject(gob_location, gob_building_location) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_WARRANT_NOT_AT_BUILDING), _
+      Array(txt_date.text, txt_querying.text, txt_building.text), _
+      Array(txt_date.text_german, txt_querying.text_german, txt_building.text_german))
+    Query_Warrant = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+    
+  If Not Is_Public_Building(l_building) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_WARRANT_NO_PUBLIC_BUILDING), _
+      Array(txt_date.text, txt_querying.text, txt_building.text), _
+      Array(txt_date.text_german, txt_querying.text_german, txt_building.text_german))
+    Query_Warrant = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If l_character = 0 Then
+    ' all rewards
+    Set rs_warrant = Sim_DB.OpenRecordset("SELECT dn_bounty, fi_character FROM trel_warrant WHERE fi_region = " & l_region, dbOpenSnapshot)
+    l_villian_count = 0
+    If rs_warrant.EOF Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_WARRANT_NO_WARRANTS), _
+        Array(txt_date.text, txt_querying.text, txt_building.text), _
+        Array(txt_date.text_german, txt_querying.text_german, txt_building.text_german))
+      Query_Warrant = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    Else
+      l_villian_count = 0
+      While Not rs_warrant.EOF
+        ReDim Preserve v_character_name(0 To l_villian_count)
+        ReDim Preserve v_character_name_german(0 To l_villian_count)
+        txt_villian = Name_Of(Cvt_Gobject(gci_CHARACTER, rs_warrant!fi_character))
+        v_character_name(l_villian_count) = "for " & txt_villian.text & " with a reward of " & Number_Description(rs_warrant!dn_bounty, gcs_ENGLISH) & " " & Money_Name(gcs_ENGLISH, rs_warrant!dn_bounty <> 1)
+        v_character_name_german(l_villian_count) = txt_villian.text_german & ", mit einem Kopfgeld von " & Number_Description(rs_warrant!dn_bounty, gcs_GERMAN, "keinem", "einem") & " " & Money_Name(gcs_GERMAN, False)
+        l_villian_count = l_villian_count + 1
+        rs_warrant.MoveNext
+      Wend
+      txt_villian_list.text = Create_Enumeration_From_Variant(v_character_name).text
+      txt_villian_list.text_german = Create_Enumeration_From_Variant(v_character_name_german).text_german
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_WARRANT_WARRANTS), _
+        Array(txt_date.text, txt_querying.text, txt_building.text, IIf(l_villian_count = 1, "was a warrant", "were some warrants"), txt_villian_list.text), _
+        Array(txt_date.text_german, txt_querying.text_german, txt_building.text_german, IIf(l_villian_count = 1, "ein Steckbrief befand. Er war ausfestellt auf", "einige Steckbriefe befanden. Sie waren ausgestellt auf"), txt_villian_list.text_german))
+      Query_Warrant = gci_EXE_FINISHED_SUCCESSFUL
+      Exit Function
+    End If
+  Else
+    If Not GOB_Exists(Cvt_Gobject(gci_CHARACTER, l_character)) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_WARRANT_NO_SPECIAL_CHARACTER), _
+        Array(txt_date.text, txt_querying.text, l_character), _
+        Array(txt_date.text_german, txt_querying.text_german, l_character))
+      Query_Warrant = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    Set rs_warrant = Sim_DB.OpenRecordset("SELECT dn_bounty FROM trel_warrant WHERE fi_region = " & l_region & " AND fi_character = " & l_character, dbOpenSnapshot)
+    txt_villian = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+    If rs_warrant.EOF Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_WARRANT_NO_SPECIAL_WARRANT), _
+        Array(txt_date.text, txt_querying.text, txt_building.text, txt_villian.text), _
+        Array(txt_date.text_german, txt_querying.text_german, txt_building.text_german, txt_villian.text_german))
+      Query_Warrant = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    Else
+      txt_offenses = Warrant_Offenses_Description(l_character, l_region)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_WARRANT_SPECIAL_WARRANT), _
+        Array(txt_date.text, txt_querying.text, txt_building.text, txt_villian.text, Number_Description(rs_warrant!dn_bounty, gcs_ENGLISH, "no") & " " & Money_Name(gcs_ENGLISH, rs_warrant!dn_bounty <> 1), txt_offenses.text), _
+        Array(txt_date.text_german, txt_querying.text_german, txt_building.text_german, txt_villian.text_german, Number_Description(rs_warrant!dn_bounty, gcs_GERMAN, "keinen", "einen") & " " & Money_Name(gcs_GERMAN, False), txt_offenses.text_german))
+      Query_Warrant = gci_EXE_FINISHED_SUCCESSFUL
+      Exit Function
+    End If
+  End If
+    
+End Function
+
+Public Function Claim_Bounty(l_report_id As Long, d_days As Double, l_claming_group As Long, l_prisoner As Long, l_ruler_residence As Long, Optional b_give_character_if_no_bounty As Boolean = False) As Integer
+Dim gob_location As Game_Object
+Dim gob_building_location As Game_Object
+Dim gob_prisoner_location As Game_Object
+Dim l_region As Long
+Dim l_bounty As Long
+Dim l_ruler_money As Long
+Dim i_gender As Integer
+Dim txt_building As Text_List
+Dim txt_date As Text_List
+Dim txt_claiming As Text_List
+Dim txt_prisoner As Text_List
+Dim txt_prisoner_pronoun_acc As Text_List
+Dim rs_warrant As DAO.Recordset
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_GROUP, l_claming_group), Cvt_Gobject(gci_BUILDING, l_ruler_residence), Location_Of(Cvt_Gobject(gci_GROUP, l_claming_group)), d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                                          Cvt_Check_Parameter(, , , , , gci_CHECK_MUST_BE_FALSE), Array(gci_GROUP), Array(gci_BUILDING), Array(gci_BUILDING, gci_HABITATION, gci_ESTATE), True, , , , , , , , "claiming for a bounty", "ein Kopfgeld einfordern wollte") Then
+    Claim_Bounty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  txt_building = Name_Of(Cvt_Gobject(gci_BUILDING, l_ruler_residence))
+  txt_date = Date_Text
+  txt_claiming = Group_Name(l_claming_group)
+  txt_claiming = Cvt_Text_List("the " & txt_claiming.text, "die " & txt_claiming.text_german)
+  
+   If Not GOB_Exists(Cvt_Gobject(gci_CHARACTER, l_prisoner)) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_BOUNTY_NOT_EXISTING_PRISONER), _
+      Array(txt_date.text, txt_claiming.text, l_prisoner), _
+      Array(txt_date.text_german, txt_claiming.text_german, l_prisoner))
+    Claim_Bounty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  gob_prisoner_location = Location_Of(Cvt_Gobject(gci_CHARACTER, l_prisoner))
+  txt_prisoner = Name_Of(Cvt_Gobject(gci_CHARACTER, l_prisoner))
+  i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_prisoner), gcs_GERMAN) 'same in english and german?
+  txt_prisoner_pronoun_acc = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))
+  If Not Is_Same_GObject(gob_prisoner_location, Cvt_Gobject(gci_GROUP, l_claming_group)) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_BOUNTY_PRISONER_NOT_IN_GROUP), _
+      Array(txt_date.text, txt_claiming.text, txt_prisoner.text, txt_prisoner_pronoun_acc.text), _
+      Array(txt_date.text_german, txt_claiming.text_german, txt_prisoner.text_german, txt_prisoner_pronoun_acc.text_german))
+    Claim_Bounty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If Not QDLookup("db_imprisoned", "tkey_character", "id_character = " & l_prisoner) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_BOUNTY_PRISONER_NOT_IMPRISONED), _
+      Array(txt_date.text, txt_claiming.text, txt_prisoner.text_german), _
+      Array(txt_date.text_german, txt_claiming.text_german, txt_prisoner.text_german))
+    Claim_Bounty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+    
+  gob_location = Location_Of_Until(Cvt_Gobject(gci_BUILDING, l_ruler_residence), gci_HABITATION, gci_ESTATE)
+  gob_building_location = Location_Of(Cvt_Gobject(gci_BUILDING, l_ruler_residence))
+  l_region = Region_Of(Cvt_Gobject(gci_BUILDING, l_ruler_residence)).id
+  
+  If Not Is_Same_GObject(gob_location, gob_building_location) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_BOUNTY_NOT_AT_BUILDING), _
+      Array(txt_date.text, txt_claiming.text, txt_building.text), _
+      Array(txt_date.text_german, txt_claiming.text_german, txt_building.text_german))
+    Claim_Bounty = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If gob_location.type = gci_HABITATION Then
+    ' habitation
+    If Not QDLookup("fi_ruler_residence", "tkey_habitation", "id_habitation = " & gob_location.id) = l_ruler_residence Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_BOUNTY_NOT_RULER_RESIDENCE), _
+        Array(txt_date.text, txt_claiming.text, txt_building.text), _
+        Array(txt_date.text_german, txt_claiming.text_german, txt_building.text_german))
+      Claim_Bounty = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  Else
+    ' estate
+    If Not QDLookup("fi_ruler_residence", "tkey_estate", "id_estate = " & gob_location.id) = l_ruler_residence Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_BOUNTY_NOT_RULER_RESIDENCE), _
+        Array(txt_date.text, txt_claiming.text, txt_building.text), _
+        Array(txt_date.text_german, txt_claiming.text_german, txt_building.text_german))
+      Claim_Bounty = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+  
+  Set rs_warrant = Sim_DB.OpenRecordset("SELECT dn_bounty FROM trel_warrant WHERE fi_character = " & l_prisoner & " AND fi_region = " & Region_Of(gob_location).id, dbOpenSnapshot)
+  
+  'If rs_warrant.EOF Then
+  '  Add_Text_to_Report l_report_id, Fill
+  'l_bounty = 0
+  
+End Function
+
+'*****************************************************************************
+' name: <Is_Legal_Charter>
+'
+' in:  <l_character>  a character ID
+'      <l_habitation> a habitation ID
+'
+' out: a Boolean value, TRUE is the character is either the habitation's ruler or has the legal charter
+'
+' purpose: to check whether a habitation has a legal charter or not
+'
+' history:  02.06.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Is_Legal_Charter(l_character As Long, l_habitation As Long) As Boolean
+On Local Error GoTo Is_Legal_Charter_Err
+
+  Is_Legal_Charter = (Owning_Character(Cvt_Gobject(gci_TITLE, QDLookup("fi_legal_charter", "tkey_habitation", "id_habitation = " & l_habitation, 0))) = l_character) Or (Owning_Character(Cvt_Gobject(gci_TITLE, QDLookup("fi_current_ruler", "tkey_habitation", "id_habitation = " & l_habitation, 0))) = l_character) And Not l_character = 0
+  
+Is_Legal_Charter_Exit:
+  Exit Function
+
+Is_Legal_Charter_Err:
+  Simulation_Warning Error, "mstd_warrant_and_justice: Is_Legal_Charter", , , err.Number
+  Resume Is_Legal_Charter_Exit
+
+End Function

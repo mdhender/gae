@@ -1,0 +1,308 @@
+Attribute VB_Name = "Form_fmnu_generate_soldier_group"
+Attribute VB_Base = "0{E359A1F0-D378-41C0-87D2-51A1E6671C96}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cn_GENERATE_SOLDIER_GROUP_NUMBER_VARIATION = 0.5
+Const cn_GENERATE_SOLDIER_GROUP_LEVEL = 1.5
+Const cn_GENERATE_SOLDIER_GROUP_LEVEL_VARIATION = 1.5
+Const cn_GENERATE_SOLDIER_GROUP_DAILY_PAY = gcn_SUBSISTENCE_INCOME * 1.2
+Const cn_GENERATE_SOLDIER_GROUP_ADVANCED_PAYMENTS = 1
+
+Const cn_GROUP_SOLDIERS_CAPTAIN_MIN_LEVEL = 1 ' minimum character class level of captain characters generated for habitation guards
+Const cn_GROUP_SOLDIERS_CAPTAIN_MAX_LEVEL = 4 ' maximum character class level of captain characters generated for habitation guards
+Const cn_GROUP_SOLDIERS_CAPTAIN_AVG_LEVEL = 2 ' average character class level of captain characters generated for habitation guards
+
+Const ci_NO_GUARD_DUTY = 1
+Const ci_GUARD_LOCATION = 2
+Const ci_GUARD_CHARACTER = 3
+
+Const cl_TEMPORARY_EXISTING_CHARACTER = 1 'just used very temporarily during record creation!
+
+Private Sub cmd_generate_Click()
+
+Dim gob_group As Game_Object
+Dim gob_soldier_unit As Game_Object
+Dim gob_owner As Game_Object
+Dim gob_captain As Game_Object
+
+Dim txt_group_name As Text_List
+
+Dim l_soldier_amount As Long
+Dim l_soldier_amount_total As Long
+Dim l_pop_group As Long
+Dim l_soldier_unit_people As Long
+
+Dim rs_pop_group As DAO.Recordset
+
+Dim n_soldier_experience As Single
+Dim n_captain_class_level As Single
+
+Dim s_sql As String
+Dim s_message As String
+
+Dim b_owner_is_captain As Boolean
+    
+  If Null_to_Empty_String(Me!txt_free_id_start) = "" Then
+    Me!txt_free_id_start = InputBox("Enter value for free id search start:", gcs_PROGRAMNAME, 0)
+    If Null_to_Empty_String(Me!txt_free_id_start) = "" Then Exit Sub
+  End If
+    
+  Hourglass_On
+  
+  'determine owner
+  gob_owner = Owner_Of(gob_Generate_Soldier_Group_Location, False)
+  If gob_owner.type = gci_TITLE Then
+    gob_owner = Owner_Of(gob_owner, False)
+  End If
+  If gob_owner.type <> gci_CHARACTER Then
+    Warning "Location " & Print_GOB(gob_Generate_Soldier_Group_Location) & " has no owning character. Cannot assign an owner to group and captain.", "fmnu_generate_soldier_group: cmd_generate_Click"
+    gob_owner = Empty_Game_Object
+  End If
+  If gob_Generate_Character_Location.type = gci_AREA Or Not Is_Proper_Game_Object(gob_owner, False) Then
+    Select Case MsgBox("Shall group be owned by captain?", vbYesNoCancel + vbQuestion, gcs_PROGRAMNAME)
+    Case vbCancel
+      Hourglass_Off
+      Exit Sub
+    Case vbNo
+      If Not Is_Proper_Game_Object(gob_owner, False) Then
+        MsgBox "Need a proper of owner of this location: " & Me!txt_location & " in order to generate!", vbOKOnly + vbExclamation
+        Hourglass_Off
+        Exit Sub
+      End If
+    Case vbYes
+      b_owner_is_captain = True
+      Me!chk_create_captain.Value = True
+      gob_owner = Cvt_Gobject(gci_CHARACTER, cl_TEMPORARY_EXISTING_CHARACTER)
+    End Select
+  Else
+    b_owner_is_captain = False
+  End If
+  
+  'group for soldiers
+  txt_group_name = Cvt_Text_List(Null_to_Empty_String(Me!txt_group_name), Null_to_Empty_String(Me!txt_group_name_german))
+  gob_group = Create_GOB(gci_GROUP, txt_group_name, gob_Generate_Soldier_Group_Location, gob_owner, Me!txt_free_id_start, False)
+    
+  'generate a captain character
+  If Me!chk_create_captain.Value <> False Then
+    n_captain_class_level = cn_GROUP_SOLDIERS_CAPTAIN_MIN_LEVEL + Bell_Rnd((cn_GROUP_SOLDIERS_CAPTAIN_AVG_LEVEL - cn_GROUP_SOLDIERS_CAPTAIN_MIN_LEVEL) / (cn_GROUP_SOLDIERS_CAPTAIN_MAX_LEVEL - cn_GROUP_SOLDIERS_CAPTAIN_MIN_LEVEL), Rnd) * (cn_GROUP_SOLDIERS_CAPTAIN_MAX_LEVEL - cn_GROUP_SOLDIERS_CAPTAIN_MIN_LEVEL)
+    gob_captain = Cvt_Gobject(gci_CHARACTER, Generate_Character(Me!txt_free_id_start, gob_group, Me!cbo_people, gci_CLASS_CAPTAIN, n_captain_class_level, , , , , , IIf(gob_Generate_Building_Location.type = gci_HABITATION, gob_Generate_Building_Location.id, 0)))
+    DSave "fi_leading_character", "tkey_group", gob_captain.id, "id_group=" & gob_group.id 'set as leader/owner
+    If b_owner_is_captain Then
+      gob_owner = gob_captain
+      DSave "fi_leading_character", "tkey_group", gob_owner.id, "id_group=" & gob_group.id   'set leading character of group
+    Else
+      DSave "fi_controlling_character", "tkey_character", gob_owner.id, "id_character=" & gob_captain.id   'set controlling character of captain
+    End If
+  End If
+
+  'first type of soldiers
+  l_soldier_amount_total = 0
+  If Null_to_Zero(Me!cbo_soldier_type_a) > 0 And Me!txt_no_of_soldiers_a > 0 Then
+    If Me!chk_randomly_variate_no_of_soldiers.Value <> False Then
+      l_soldier_amount = CLng(Me!txt_no_of_soldiers_a * Random_Variation(cn_GENERATE_SOLDIER_GROUP_NUMBER_VARIATION, Rnd))
+    Else
+      l_soldier_amount = Me!txt_no_of_soldiers_a
+    End If
+    l_soldier_amount_total = l_soldier_amount
+    gob_soldier_unit = Create_GOB(gci_SOLDIER_UNIT, txt_dummy, gob_group, gob_owner, Me!txt_free_id_start, False, CDbl(l_soldier_amount))
+    n_soldier_experience = Maximum(1, Random_Variation(cn_GENERATE_SOLDIER_GROUP_LEVEL * cn_GENERATE_SOLDIER_GROUP_LEVEL_VARIATION, Rnd))
+    l_pop_group = 0 'default value
+    l_soldier_unit_people = Me!cbo_people 'default value
+    Select Case Location_Of_Until(gob_Generate_Soldier_Group_Location, gci_HABITATION, gci_ESTATE, gci_AREA).type
+    Case gci_HABITATION
+      Set rs_pop_group = Sim_DB.OpenRecordset("SELECT id_urban_pop_group, fi_people FROM tkey_urban_pop_group WHERE fi_people=" & l_soldier_unit_people & " AND fi_habitation=" & gob_Generate_Building_Location.id, dbOpenSnapshot)
+      If Not rs_pop_group.EOF Then
+        l_pop_group = rs_pop_group!id_urban_pop_group
+      End If
+      rs_pop_group.Close
+      s_sql = "fi_origin_urban_pop_group = " & l_pop_group & ", "
+    Case gci_ESTATE
+      Set rs_pop_group = Sim_DB.OpenRecordset("SELECT fi_estate, fi_people FROM tkey_rural_pop_group WHERE fi_people=" & l_soldier_unit_people & " AND fi_estate=" & gob_Generate_Building_Location.id, dbOpenSnapshot)
+      If Not rs_pop_group.EOF Then
+        l_pop_group = rs_pop_group!id_rural_pop_group
+      End If
+      rs_pop_group.Close
+      s_sql = "fi_origin_rural_pop_group = " & l_pop_group & ", "
+    Case Else
+      s_sql = ""
+    End Select
+    Sim_DB.Execute "UPDATE tkey_soldier_unit SET fi_soldier_type = " & Me!cbo_soldier_type_a & ", " & _
+      s_sql & _
+      "fi_origin_people = " & l_soldier_unit_people & ", " & _
+      "dn_experience_level = " & Str(n_soldier_experience) & ", " & _
+      "dd_experience_points = " & Str(Reciprocal_Learning_Curve(CDbl(n_soldier_experience))) & ", " & _
+      "dn_daily_pay = " & Str(cn_GENERATE_SOLDIER_GROUP_DAILY_PAY) & ", " & _
+      "dn_payments_made = " & Str(cn_GENERATE_SOLDIER_GROUP_ADVANCED_PAYMENTS) & _
+      " WHERE id_soldier_unit = " & gob_soldier_unit.id & ";", dbFailOnError
+  End If
+  
+  'second type of soldiers
+  If Null_to_Zero(Me!cbo_soldier_type_b) > 0 And Me!txt_no_of_soldiers_b > 0 Then
+    If Me!chk_randomly_variate_no_of_soldiers.Value <> False Then
+      l_soldier_amount = CLng(Me!txt_no_of_soldiers_b * Random_Variation(cn_GENERATE_SOLDIER_GROUP_NUMBER_VARIATION, Rnd))
+    Else
+      l_soldier_amount = Me!txt_no_of_soldiers_b
+    End If
+    l_soldier_amount_total = l_soldier_amount_total + l_soldier_amount
+    gob_soldier_unit = Create_GOB(gci_SOLDIER_UNIT, txt_dummy, gob_group, gob_owner, Me!txt_free_id_start, False, CLng(l_soldier_amount))
+    n_soldier_experience = Maximum(1, Random_Variation(cn_GENERATE_SOLDIER_GROUP_LEVEL * cn_GENERATE_SOLDIER_GROUP_LEVEL_VARIATION, Rnd))
+    l_pop_group = 0 'default value
+    l_soldier_unit_people = Me!cbo_people 'default value
+    Select Case gob_Generate_Building_Location.type
+    Case gci_HABITATION
+      Set rs_pop_group = Sim_DB.OpenRecordset("SELECT id_urban_pop_group, fi_people FROM tkey_urban_pop_group WHERE fi_habitation=" & gob_Generate_Building_Location.id, dbOpenSnapshot)
+      If Not rs_pop_group.EOF Then
+        Random_Recordmove rs_pop_group, Rnd
+        l_pop_group = rs_pop_group!id_urban_pop_group
+        l_soldier_unit_people = rs_pop_group!fi_people
+      End If
+      rs_pop_group.Close
+      s_sql = "fi_origin_urban_pop_group = " & l_pop_group & ", "
+    Case gci_ESTATE
+      Set rs_pop_group = Sim_DB.OpenRecordset("SELECT id_rural_pop_group, fi_people FROM tkey_rural_pop_group WHERE fi_estate=" & gob_Generate_Building_Location.id, dbOpenSnapshot)
+      If Not rs_pop_group.EOF Then
+        l_pop_group = rs_pop_group!id_rural_pop_group
+        l_soldier_unit_people = rs_pop_group!fi_people
+      End If
+      rs_pop_group.Close
+      s_sql = "fi_origin_rural_pop_group = " & l_pop_group & ", "
+    Case Else
+      s_sql = ""
+    End Select
+    Sim_DB.Execute "UPDATE tkey_soldier_unit SET fi_soldier_type = " & Me!cbo_soldier_type_b & ", " & _
+      s_sql & _
+      "fi_origin_people = " & l_soldier_unit_people & ", " & _
+      "dn_experience_level = " & Str(n_soldier_experience) & ", " & _
+      "dd_experience_points = " & Str(Reciprocal_Learning_Curve(CDbl(n_soldier_experience))) & ", " & _
+      "dn_daily_pay = " & Str(cn_GENERATE_SOLDIER_GROUP_DAILY_PAY) & ", " & _
+      "dn_payments_made = " & Str(cn_GENERATE_SOLDIER_GROUP_ADVANCED_PAYMENTS) & _
+      " WHERE id_soldier_unit = " & gob_soldier_unit.id & ";", dbFailOnError
+  End If
+  
+  'guard duty of group
+  s_sql = "" 'default value
+  Select Case Me!fra_guard_duty
+  Case ci_GUARD_LOCATION
+    If Value_In_Set(gob_Generate_Soldier_Group_Location.type, gci_HABITATION, gci_BUILDING, gci_GROUP) Then
+      If IsNull(QDLookup("fi_group", "tdta_group_duty", "fi_group=" & gob_group.id)) Then
+          s_sql = "INSERT INTO tdta_group_duty ( fi_group, fi_duty_type, fi_target_" & Gobject_Type_Name(gob_Generate_Soldier_Group_Location.type) & " ) " & _
+                  "SELECT " & gob_group.id & " AS Expr1, " & gci_DUTY_TYPE_GUARD & " AS Expr2, " & gob_Generate_Soldier_Group_Location.id & " AS Expr3;"
+      Else
+        s_sql = "UPDATE tdta_group_duty SET fi_duty_type = " & gci_DUTY_TYPE_GUARD & ", fi_target_" & Gobject_Type_Name(gob_Generate_Soldier_Group_Location.type) & " = " & gob_Generate_Soldier_Group_Location.id & _
+                " WHERE (((tdta_group_duty.fi_group)=" & gob_group.id & "));"
+      End If
+    End If
+  Case ci_GUARD_CHARACTER
+    If IsNull(QDLookup("fi_group", "tdta_group_duty", "fi_group=" & gob_group.id)) Then
+      s_sql = "INSERT INTO tdta_group_duty ( fi_group, fi_duty_type, fi_target_character ) " & _
+              "SELECT " & gob_group.id & " AS Expr1, " & gci_DUTY_TYPE_GUARD & " AS Expr2, " & gob_owner.id & " AS Expr3;"
+    Else
+      s_sql = "UPDATE tdta_group_duty SET fi_duty_type = " & gci_DUTY_TYPE_GUARD & ", fi_target_character = " & gob_owner.id & _
+              " WHERE (((tdta_group_duty.fi_group)=" & gob_group.id & "));"
+    End If
+  End Select
+  If s_sql <> "" Then Sim_DB.Execute s_sql, dbFailOnError
+  
+  'create message window
+  s_message = "Generated " & txt_group_name.text & " (#" & gob_group.id & ")"
+  If l_soldier_amount_total > 0 Then
+    s_message = s_message & vbCrLf & "with " & l_soldier_amount_total & " soldiers"
+  End If
+  If gob_captain.id > 0 Then
+    s_message = s_message & vbCrLf & "led by " & Name_Of(gob_captain).text & " (#" & gob_captain.id & ")"
+  End If
+  If Me!fra_guard_duty > ci_NO_GUARD_DUTY Then
+    s_message = s_message & vbCrLf & "guarding "
+    If Me!fra_guard_duty = ci_GUARD_LOCATION Then
+      s_message = s_message & "this location."
+    Else
+      s_message = s_message & "the location owner " & Name_Of(gob_owner).text & "."
+    End If
+  Else
+    s_message = s_message & "."
+  End If
+  Hourglass_Off
+  MsgBox s_message, vbOKOnly + vbInformation, gcs_PROGRAMNAME
+  
+  Select Case gob_Generate_Soldier_Group_Location.type
+  Case gci_BUILDING
+    Forms!fdlg_building!lst_groups.Requery
+  Case gci_HABITATION
+    Forms!fdlg_habitation!lst_groups.Requery
+  Case gci_GROUP
+    Forms!fdlg_group!lst_subgroup.Requery
+  Case gci_AREA
+    Forms!fdlg_map_editor!lst_group.Requery
+  End Select
+  
+  DoCmd.Minimize
+  
+End Sub
+
+Private Sub Form_Activate()
+
+  Initialize
+
+End Sub
+
+Private Sub Form_Deactivate()
+
+  gob_Generate_Soldier_Group_Location.type = gci_NO_GAME_OBJECT
+
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+
+  Cancel = Not Initialize()
+
+End Sub
+
+Private Function Initialize() As Boolean
+
+  If Not Is_Proper_Game_Object(gob_Generate_Soldier_Group_Location, False) Then
+    MsgBox "Open the soldier group generation form from within a form for a possible group location," & vbCrLf & _
+      "i.e. a building, dungeon, group or habitation.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Initialize = False
+  Else
+    If gl_Generate_Soldier_Group_Last_Free_Id > 0 Then Me!txt_free_id_start = gl_Generate_Soldier_Group_Last_Free_Id
+    Generate_Default_Name
+    Me!cbo_people = Character_Random_People(gob_Generate_Soldier_Group_Location)
+    Initialize = True
+  End If
+    
+End Function
+
+Private Sub Generate_Default_Name()
+
+Dim txt_location_name As Text_List
+
+  Select Case gob_Generate_Soldier_Group_Location.type
+  Case gci_AREA
+    txt_location_name = Name_Of(Region_Of(gob_Generate_Soldier_Group_Location))
+    Me!txt_group_name = "army from " & txt_location_name.text
+    Me!txt_group_name_german = "Heer aus " & txt_location_name.text_german
+  Case gci_GROUP
+    txt_location_name = Name_Of(gob_Generate_Soldier_Group_Location)
+    Me!txt_group_name = "division of " & txt_location_name.text
+    Me!txt_group_name_german = "Division von " & txt_location_name.text_german
+  Case Else
+    txt_location_name = Name_Of(gob_Generate_Soldier_Group_Location)
+    Me!txt_group_name = "Guards of " & txt_location_name.text
+    Me!txt_group_name_german = "Wachen von " & txt_location_name.text_german
+  End Select
+  
+  Me!txt_location = Report_GOB_Name(gob_Generate_Soldier_Group_Location, , True)
+  
+End Sub
+
+Private Sub txt_free_id_start_AfterUpdate()
+  
+  gl_Generate_Soldier_Group_Last_Free_Id = CLng(Null_to_Zero(Me!txt_free_id_start))
+
+End Sub

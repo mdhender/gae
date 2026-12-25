@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_deed_bring_item"
+Attribute VB_Base = "0{AB42E2FD-8165-48DD-88EC-40F784FC9046}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_fi_bring_item.Requery
+End Sub
+

@@ -1,0 +1,14 @@
+Attribute VB_Name = "Form_fsub_armor_defense_vs_physical_attack"
+Attribute VB_Base = "0{D24050DF-417B-4B9D-993A-910FF1E73CAC}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_defense_value.Requery
+End Sub
+

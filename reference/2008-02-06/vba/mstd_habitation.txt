@@ -1,0 +1,1277 @@
+Attribute VB_Name = "mstd_habitation"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_habitation
+'
+' PURPOSE: contains constants and functions for habitations
+'
+' HISTORY: 25.09.1997 Channing - created
+'          27.04.1999 Alexis - created Habitation_Print_Entry_Conditions, Habitation_Print_Market_Prices and Print_Population_Information
+'          18.05.1999 Alexis - created Habitations_Standard_Inhabitants_Size
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          24.08.2000 Alexis - created Habitation_Describe_Wealth
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- the minimum condition level a harbor building needs so that it is condsidered to be in order --
+Const cn_MIN_CONDITION_HARBOR_OK = "0.2" 'given as string so that it can be used in an SQL string
+
+' !!if changing this consts also change the one in the spy report header!!
+Const cd_MAXIMUM_MODIFIER_IN_ESTIMATING_PRODUCTS_PRICING = 2
+Const cd_MAXIMUM_MODIFIER_IN_ESTIMATING_INHABITANTS_IN_WHOLE_CITY = 3
+
+Const cd_DEFAULT_REPORT_EXACTNESS = 1
+
+' used to call Print_Population_Information
+Global Const gcl_POP_INFORMATION_RACE = 1
+Global Const gcl_POP_INFORMATION_PEOPLE = 2
+Global Const gcl_POP_INFORMATION_FAITH = 4
+Global Const gcl_POP_INFORMATION_MORAL = 8
+Global Const gcl_POP_INFORMATION_LOYALTY = 16
+Global Const gcl_POP_INFORMATION_SUPRESSED = 32
+Global Const gcl_POP_INFORMATION_ALL = 63
+
+' constants for the town_gate function  -> to mstd_habitation
+Const cd_TOWN_GATES_DIVIDE_SIZE = 3
+Const cd_TOWN_GATES_GATE_ALL_X_KILOMETERS = 1
+Const cd_TOWN_GATES_GATE_ALL_X_KILOMETERS_ON_RIVER = 4
+
+' used for Habitations_Standard_Inhabitants_Size
+  ' population groups with less members won't be regarded
+  Const cd_MINIMUM_PART_OF_INHABITANTS_TO_BE_RELEVANT = 5# / 100
+
+'-- text consts
+Const cl_TEXT_ESTIMATE_CITIES_TOTAL_INHABITANTS1 = 1959                   ' number of inhabitants
+Const cl_TEXT_ESTIMATE_CITIES_TOTAL_INHABITANTS2 = 1960
+Const cl_TEXT_ESTIMATE_ESTATES_TOTAL_INHABITANTS1 = 1961                  ' number of inhabitants
+Const cl_TEXT_ESTIMATE_ESTATES_TOTAL_INHABITANTS2 = 1962
+Const cl_TEXT_GUARDS_WILL_WATCH_FOR1 = 2032        ' a list, guards will watch for and a list, guards try to ban
+Const cl_TEXT_GUARDS_WILL_WATCH_FOR2 = 2033
+Const cl_TEXT_HABITATIONS_MARKET_INFO1 = 2049
+Const cl_TEXT_HABITATIONS_MARKET_INFO2 = 2050
+Const cl_TEXT_MARKETS_BUY_AND_SELL_PRICES1 = 2051
+Const cl_TEXT_MARKETS_BUY_AND_SELL_PRICES2 = 2052
+
+'*****************************************************************************
+' name: <Habitation_Has_Harbor>
+'
+' in: <l_habitation_id> the id of the habitation
+'
+'     the following are optional:
+'     <b_is_open> if TRUE, then the harbor must exist and be open
+'
+' out: a Boolean value, TRUE if there is a harbor in a habitation
+'
+' purpose: to check whether fleet may reach a habitation
+'
+' history:  ??.??.199? Channing - created
+'           01.03.2000 Björn - added b_is_open as optional parameter
+'
+'*****************************************************************************
+Public Function Habitation_Has_Harbor(l_habitation_id As Long, Optional b_is_open As Boolean = False) As Boolean
+On Local Error GoTo Habitation_Has_Harbor_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+  
+  s_sql = "SELECT tkey_building.id_building FROM tfix_building_type INNER JOIN tkey_building ON " & _
+          "tfix_building_type.id_building_type = tkey_building.fi_building_type " & _
+          "WHERE (((tkey_building.fi_habitation)=" & l_habitation_id & ") AND ((tfix_building_type.di_number_of_docks)>0) AND " & _
+          "((tkey_building.dn_condition)>" & cn_MIN_CONDITION_HARBOR_OK & ") AND (((tkey_building.db_on_coast)<>False) OR ((tkey_building.db_on_river_or_lake)<>False)));"
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If rs.EOF Then
+    Habitation_Has_Harbor = False
+  Else
+    Habitation_Has_Harbor = True
+    If b_is_open Then
+      Habitation_Has_Harbor = Harbor_Is_Open(l_habitation_id)
+    End If
+  End If
+  rs.Close
+  
+Habitation_Has_Harbor_Exit:
+  Exit Function
+
+Habitation_Has_Harbor_Err:
+  Simulation_Warning Error, "mstd_habitation: Habitation_Has_Harbor", , , err.Number
+  Resume Habitation_Has_Harbor_Exit
+End Function
+
+Public Function Exempt_From_Habitation_Law(gob_being_exempt As Game_Object, l_habitation As Long, Optional b_need_exempt_from_tolls As Boolean = True, Optional b_need_exempt_from_other_laws As Boolean = True) As Boolean
+
+Dim rs As DAO.Recordset
+Dim rs_exemption As DAO.Recordset
+Dim s_exempt_condition As String
+Dim gob_parent As Game_Object
+Dim l_game_position_of_habitation As Long
+Dim l_leading_character As Long
+
+  If Not b_need_exempt_from_tolls And Not b_need_exempt_from_other_laws Then
+    Simulation_Warning "Need to check exemption from either tolls or other laws", "mstd_habitation: Character_Exempt_From_Habitation_Law"
+    Exempt_From_Habitation_Law = False
+    Exit Function
+  End If
+  
+  Exempt_From_Habitation_Law = False 'default value
+    
+  Set rs_exemption = Sim_DB.OpenRecordset("trel_habitation_law_exemption", dbOpenSnapshot)
+  
+  s_exempt_condition = ""
+  If b_need_exempt_from_tolls And b_need_exempt_from_other_laws Then
+    s_exempt_condition = " And [db_exempt_from_tolls]<>False And [db_exempt_from_other_laws]<>False"
+  ElseIf b_need_exempt_from_tolls Then
+    s_exempt_condition = " And [db_exempt_from_tolls]<>False"
+  ElseIf b_need_exempt_from_other_laws Then
+    s_exempt_condition = " And [db_exempt_from_other_laws]<>False"
+  End If
+  
+  Select Case gob_being_exempt.type
+  Case gci_CHARACTER
+    '-- check if character belongs to the same game position as the habitation --
+    l_game_position_of_habitation = Game_Position_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+    If l_game_position_of_habitation > 0 Then
+      If l_game_position_of_habitation = Game_Position_Of(gob_being_exempt) Then
+        Exempt_From_Habitation_Law = True
+        Exit Function
+      End If
+    End If
+    
+    '-- check if character himself is exempt --
+    rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_character]=" & gob_being_exempt.id & s_exempt_condition
+    If Not rs_exemption.NoMatch Then
+      Exempt_From_Habitation_Law = True
+      Exit Function
+    End If
+    
+    '-- check if character belongs to an alliance listed in the exemptions --
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_character.* FROM tkey_character WHERE (tkey_character.id_character)=" & gob_being_exempt.id, dbOpenSnapshot)
+    If rs.EOF Then
+      Simulation_Warning "Unknown character #" & gob_being_exempt.id & " given", "mstd_habitation: Exempt_From_Habitation_Law"
+      Exit Function
+    End If
+    If rs!fi_primary_political_affiliation > 0 Then
+      rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_alliance]=" & rs!fi_primary_political_affiliation & s_exempt_condition
+      If Not rs_exemption.NoMatch Then
+        Exempt_From_Habitation_Law = True
+        Exit Function
+      End If
+    End If
+    If rs!fi_secondary_political_affiliation > 0 Then
+      rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_alliance]=" & rs!fi_secondary_political_affiliation & s_exempt_condition
+      If Not rs_exemption.NoMatch Then
+        Exempt_From_Habitation_Law = True
+        Exit Function
+      End If
+    End If
+    If rs!fi_pretential_political_affiliation > 0 Then
+      If Not IsNull(QDLookup("fi_alliance", "trel_character_false_allegiance_revealed", "[fi_character]=" & gob_being_exempt.id & " And [fi_alliance]=" & rs!fi_pretential_political_affiliation)) Then 'check for false allegiance revealed
+        rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_alliance]=" & rs!fi_pretential_political_affiliation & s_exempt_condition
+        If Not rs_exemption.NoMatch Then
+          Exempt_From_Habitation_Law = True
+          Exit Function
+        End If
+      End If
+    End If
+    rs.Close
+    
+    '-- check if character belongs to a group being exempt --
+    gob_parent = Location_Of(gob_being_exempt)
+    If gob_parent.type = gci_GROUP Then
+      '-- check if group belongs to game position --
+      If l_game_position_of_habitation > 0 Then
+        If l_game_position_of_habitation = Game_Position_Of(gob_parent) Then
+          Exempt_From_Habitation_Law = True
+          Exit Function
+        End If
+      End If
+    
+      '-- check if group itself is exempt --
+      rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_group]=" & gob_being_exempt.id & s_exempt_condition
+      If Not rs_exemption.NoMatch Then
+        Exempt_From_Habitation_Law = True
+        Exit Function
+      End If
+
+    End If
+            
+  Case gci_GROUP
+    '-- check if group belongs belongs to the same game position as the habitation --
+    l_game_position_of_habitation = Game_Position_Of(Cvt_Gobject(gci_HABITATION, l_habitation))
+    If l_game_position_of_habitation > 0 Then
+      If l_game_position_of_habitation = Game_Position_Of(gob_being_exempt) Then
+        Exempt_From_Habitation_Law = True
+        Exit Function
+      End If
+    End If
+    
+    '-- check if group itself is exempt --
+    rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_group]=" & gob_being_exempt.id & s_exempt_condition
+    If Not rs_exemption.NoMatch Then
+      Exempt_From_Habitation_Law = True
+      Exit Function
+    End If
+    
+    '-- check if leading character is exempt --
+    l_leading_character = QDLookup("fi_leading_character", "tkey_group", "[id_group]=" & gob_being_exempt.id, 0)
+    If l_leading_character > 0 Then
+      '-- check if character belongs to game position --
+      If l_game_position_of_habitation > 0 Then
+        If l_game_position_of_habitation = Game_Position_Of(Cvt_Gobject(gci_CHARACTER, l_leading_character)) Then
+          Exempt_From_Habitation_Law = True
+          Exit Function
+        End If
+      End If
+    
+      '-- check if character himself is exempt --
+      rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_character]=" & l_leading_character & s_exempt_condition
+      If Not rs_exemption.NoMatch Then
+        Exempt_From_Habitation_Law = True
+        Exit Function
+      End If
+
+      '-- check if character belongs to an alliance listed in the exemptions --
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_character.* FROM tkey_character WHERE (tkey_character.id_character)=" & l_leading_character, dbOpenSnapshot)
+      If rs.EOF Then
+        Simulation_Warning "Unknown character #" & gob_being_exempt.id & " given", "mstd_habitation: Exempt_From_Habitation_Law"
+        Exit Function
+      End If
+      If rs!fi_primary_political_affiliation > 0 Then
+        rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_alliance]=" & rs!fi_primary_political_affiliation & s_exempt_condition
+        If Not rs_exemption.NoMatch Then
+          Exempt_From_Habitation_Law = True
+          Exit Function
+        End If
+      End If
+      If rs!fi_secondary_political_affiliation > 0 Then
+        rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_alliance]=" & rs!fi_secondary_political_affiliation & s_exempt_condition
+        If Not rs_exemption.NoMatch Then
+          Exempt_From_Habitation_Law = True
+          Exit Function
+        End If
+      End If
+      If rs!fi_pretential_political_affiliation > 0 Then
+        If Not IsNull(QDLookup("fi_alliance", "trel_character_false_allegiance_revealed", "[fi_character]=" & gob_being_exempt.id & " And [fi_alliance]=" & rs!fi_pretential_political_affiliation)) Then 'check for false allegiance revealed
+          rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_alliance]=" & rs!fi_pretential_political_affiliation & s_exempt_condition
+          If Not rs_exemption.NoMatch Then
+            Exempt_From_Habitation_Law = True
+            Exit Function
+          End If
+        End If
+      End If
+      rs.Close
+
+    End If
+    
+  Case gci_ALLIANCE
+    rs_exemption.FindFirst "[fi_habitation]=" & l_habitation & " And [fi_alliance]=" & gob_being_exempt.id & s_exempt_condition
+    If Not rs_exemption.NoMatch Then
+      Exempt_From_Habitation_Law = True
+      Exit Function
+    End If
+    
+  Case gci_SOLDIER_UNIT
+  
+  Case Else
+    Simulation_Warning "Given game object type #" & gob_being_exempt.type & " cannot be exempt from habitation laws", "mstd_habitation: Exempt_From_Habitation_Law"
+    Exit Function
+    
+  End Select
+  
+End Function
+
+'*****************************************************************************
+' name: <Habitation_Ruler>
+'
+' in: <l_habitation>
+'
+' out: a Long value, the id of the ruling character, 0 if none
+'
+' purpose: find the character who is the current ruler of the habitation
+'
+' history:  01.01.2000 Alexis - created
+'           11.07.2000 Channing - generated function header
+'
+'*****************************************************************************
+Public Function Habitation_Ruler(l_habitation As Long) As Long
+On Local Error GoTo Habitation_Ruler_Err
+
+Dim l_ruler_title As Long
+
+  l_ruler_title = QDLookup("fi_current_ruler", "tkey_habitation", "id_habitation=" & l_habitation, 0)
+  Habitation_Ruler = QDLookup("fi_title_holder", "tkey_title", "id_title=" & l_ruler_title, 0)
+  
+Habitation_Ruler_Exit:
+  Exit Function
+
+Habitation_Ruler_Err:
+  Simulation_Warning Error, "mstd_habitation: Habitation_Ruler", , , err.Number
+  Resume Habitation_Ruler_Exit
+
+End Function
+'*****************************************************************************
+' name: <Habitation_Print_Entry_Conditions>
+'
+' in: <l_habitation>        the id of the habitation
+'
+'     the following are optional:
+'     <d_probability>       the probability that a condition is recognized correctly
+'     <v_unwanted_race>     maybe another unwanted race then written to the table
+'
+' out: a Text_List value, describing the entry condition of a habitation
+'
+' purpose: is used for spys and whether someone asks for this information
+'
+' history:  27.04.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Habitation_Print_Entry_Conditions(l_habitation As Long, Optional d_probability As Double = 1, Optional v_unwanted_race) As Text_List
+On Local Error GoTo Habitation_Print_Entry_Conditions_Err
+  
+  Dim rs_temp As DAO.Recordset
+  Dim rs As DAO.Recordset
+  
+  Dim l_unwanted_race As Long
+  
+  Dim i As Integer
+  
+  Dim v_name As Variant
+  Dim v_name_german As Variant
+  Dim v_field As Variant
+  
+  Dim txt_watch_for As Text_List
+  Dim txt_forbidden As Text_List
+  Dim i_maximal_amount As Integer
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_habitation WHERE id_habitation=" & l_habitation, dbOpenSnapshot)
+  If IsMissing(v_unwanted_race) Then
+    l_unwanted_race = Null_to_Zero(rs!fi_unwanted_race)
+  Else
+    l_unwanted_race = Null_to_Zero(v_unwanted_race)
+  End If
+    
+  ' watch-for's
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT TOP 1 ds_race_name_plural,ds_race_name_plural_german FROM tkey_race " & _
+                                 IIf(l_unwanted_race <> 0, " WHERE id_race=" & l_unwanted_race & " ", " WHERE id_race<>0 ") & _
+                                 Order_By_Random("id_race"), dbOpenSnapshot)
+  v_name = Array("known criminals", "diseased", "monsters", "potential criminals", "heavily armed", "heathens", "foreigners", rs_temp("ds_race_name_plural").Value)
+  v_name_german = Array("bekannte Kriminelle", "Kranke", "Monster", "Potentielle Kriminelle", "Schwerbewaffnete", "Heiden", "Fremde", rs_temp("ds_race_name_plural_german").Value)
+  rs_temp.Close
+  v_field = Array("db_watch_for_known_criminals", "db_watch_for_diseased", "db_watch_for_monsters", "db_watch_for_potential_criminals", "db_watch_for_heavily_armed", "db_watch_for_heathens", "db_watch_for_foreigners", "db_watch_for_certain_race")
+  txt_watch_for = Empty_Text_List
+  i_maximal_amount = 0    ' count things in list
+  For i = LBound(v_field) To UBound(v_field)
+    If Not (rs(v_field(i)) Xor (Personal_Luck() < d_probability)) Then
+      If i_maximal_amount = 1 Then
+        txt_watch_for = Concat_Texts(Cvt_Text_List(" and ", " und "), txt_watch_for)
+      ElseIf i_maximal_amount > 1 Then
+        txt_watch_for = Concat_Texts(Cvt_Text_List(", ", ", "), txt_watch_for)
+      End If
+      txt_watch_for = Concat_Texts(Cvt_Text_List(CStr(v_name(i)), CStr(v_name_german(i))), txt_watch_for)
+      i_maximal_amount = i_maximal_amount + 1
+    End If
+  Next
+  If Is_Empty_Text_List(txt_watch_for) Then
+    txt_watch_for = Cvt_Text_List("nobody", "niemand")
+  End If
+  ' the bans
+  v_name = Array("weapons", "beggars", "slavery", "intoxicants", "magic")
+  v_name_german = Array("Waffen", "Bettlern", "Sklaverei", "Rauschmitteln", "Magie")
+  v_field = Array("db_ban_wearing_weapons", "db_ban_begging", "db_ban_slavery", "db_ban_intoxicants", "db_ban_magic")
+  txt_forbidden = Empty_Text_List
+  i_maximal_amount = 0    ' count things in list
+  For i = LBound(v_field) To UBound(v_field)
+    If Not (rs(v_field(i)) Xor (Personal_Luck() < d_probability)) Then
+      If i_maximal_amount = 1 Then
+        txt_forbidden = Concat_Texts(Cvt_Text_List(" and ", " und "), txt_forbidden)
+      ElseIf i_maximal_amount > 1 Then
+        txt_forbidden = Concat_Texts(Cvt_Text_List(", ", ", "), txt_forbidden)
+      End If
+      txt_forbidden = Concat_Texts(Cvt_Text_List(CStr(v_name(i)), CStr(v_name_german(i))), txt_forbidden)
+      i_maximal_amount = i_maximal_amount + 1
+    End If
+  Next
+  If Is_Empty_Text_List(txt_forbidden) Then
+    txt_forbidden = Cvt_Text_List("nothing", "nichts")
+  End If
+  
+  rs.Close
+  
+  Habitation_Print_Entry_Conditions = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_GUARDS_WILL_WATCH_FOR1, cl_TEXT_GUARDS_WILL_WATCH_FOR2)), _
+                                      Array(txt_watch_for.text, txt_forbidden.text), Array(txt_watch_for.text_german, txt_forbidden.text_german))
+
+  
+Habitation_Print_Entry_Conditions_Exit:
+  Exit Function
+
+Habitation_Print_Entry_Conditions_Err:
+  Simulation_Warning Error, "mstd_habitation: Habitation_Print_Entry_Conditions", , , err.Number
+  Resume Habitation_Print_Entry_Conditions_Exit
+End Function
+'*****************************************************************************
+' name: <Habitation_Print_Market_Prices>
+'
+' in: <l_habitation>                  the habitation
+'
+'     the following are optional:
+'     <d_display_percentage>          how many items are to be displayed
+'     <d_variation_modifier>          how large shall the prices displayed vary?
+'     <d_report_exactness_bonus>      is there a need for an exacter report (or not so exact?)
+'
+'     <l_report_id>                   the report, which is to be set to non-proportional font
+'
+' out: a Text_List value, describing the market prices
+'
+' purpose: can be used to display some informations about the markets
+'
+' history:  27.04.1999 Alexis - created
+'           10.10.2001 Alexis - replaced condition win output with available amount
+'           21.09.2003 Channing - order market items by id now, show id after item name now,
+'                                 removed subtraction of trel_market_x_item.dd_minimum_limit from amount stored
+'
+'*****************************************************************************
+Public Function Habitation_Print_Market_Prices(l_habitation As Long, Optional d_display_percentage As Double = 1, Optional d_variation_modifier As Double = cd_MAXIMUM_MODIFIER_IN_ESTIMATING_PRODUCTS_PRICING, Optional d_report_exactness_bonus As Double = 0, Optional l_report_id As Long = 0) As Text_List
+On Local Error GoTo Habitation_Print_Market_Prices_Err
+  
+  Dim d_report_exactness As Double
+  Dim rs As DAO.Recordset
+  Dim b_at_least_one_information  As Boolean
+  Dim l_language  As Integer
+  Dim v_column_names As Variant
+  Dim s As String
+  Dim txt_temp As Text_List
+  
+  ' initial values
+
+  b_at_least_one_information = False
+  d_report_exactness = cd_DEFAULT_REPORT_EXACTNESS + d_report_exactness_bonus
+  Habitation_Print_Market_Prices = Empty_Text_List
+  
+  ' set report to non-proportional font
+  If l_report_id > 0 Then Change_Report_Font l_report_id
+  
+  ' fair good markets
+  For l_language = 0 To 1
+    ' create tables with randomly selected markets and modified availabilities
+    If l_language = 0 Then
+      v_column_names = Array("[Fair Good]", "[Fair Annual Frequency]", "Arms", "Food", "[Manufactured Goods]", "[Raw Materials]", "[Luxury Goods]")
+    Else
+      v_column_names = Array("Jahresmarktgut", "Jahresmarkthäufigkeit", "Waffen", "Nahrung", "Gebrauchsgüter", "Rohmaterialien", "Luxusgüter")
+    End If
+    s = "SELECT tkey_item.ds_item_name" & IIf(l_language = 0, "", gcs_GERMAN_POSTFIX) & " as " & v_column_names(0) & ", " & _
+           " Number_Description(tkey_market.dn_fair_annual_frequency,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "') as " & v_column_names(1) & "," & _
+           " DB_Levels_as_Standard_Text(Random_Variation(" & Str(d_variation_modifier) & ",rnd)*tkey_market.dn_arms," & gci_TEXT_LEVELS_BAD_TO_GOOD & ",0,2,5,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "') as " & v_column_names(2) & "," & _
+           " DB_Levels_as_Standard_Text(Random_Variation(" & Str(d_variation_modifier) & ",rnd)*tkey_market.dn_food," & gci_TEXT_LEVELS_BAD_TO_GOOD & ",0,2,5,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "') as " & v_column_names(3) & "," & _
+           " DB_Levels_as_Standard_Text(Random_Variation(" & Str(d_variation_modifier) & ",rnd)*tkey_market.dn_manufactured_goods," & gci_TEXT_LEVELS_BAD_TO_GOOD & ",0,2,5,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "') as " & v_column_names(4) & "," & _
+           " DB_Levels_as_Standard_Text(Random_Variation(" & Str(d_variation_modifier) & ",rnd)*tkey_market.dn_raw_materials," & gci_TEXT_LEVELS_BAD_TO_GOOD & ",0,2,5,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "') as " & v_column_names(5) & "," & _
+           " DB_Levels_as_Standard_Text(Random_Variation(" & Str(d_variation_modifier) & ",rnd)*tkey_market.dn_luxury_goods," & gci_TEXT_LEVELS_BAD_TO_GOOD & ",0,2,5,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "') as " & v_column_names(6) & " " & _
+           " FROM tkey_market LEFT JOIN tkey_item ON tkey_market.fi_fair_good = tkey_item.id_item " & _
+           " WHERE fi_habitation=" & l_habitation
+    Set rs = Sim_DB.OpenRecordset(s, dbOpenSnapshot)
+    If Not rs.EOF Then
+      s = Generate_Text_Table(rs, IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN))
+      b_at_least_one_information = True
+    Else
+      s = ""
+    End If
+    If s <> "" Then
+      If l_language = 0 Then txt_temp.text = vbCrLf & s & vbCrLf Else txt_temp.text_german = vbCrLf & s & vbCrLf
+    End If
+    rs.Close
+  Next
+  If b_at_least_one_information Then
+    Habitation_Print_Market_Prices = Concat_Texts(Get_Text(Random_Select(Rnd, cl_TEXT_HABITATIONS_MARKET_INFO1, cl_TEXT_HABITATIONS_MARKET_INFO2)), txt_temp)
+  End If
+  ' sale and buy prices at the markets
+  b_at_least_one_information = False
+  For l_language = 0 To 1
+    ' create tables with randomly selected markets and modified availabilities
+    If l_language = 0 Then
+      v_column_names = Array("Item", "[Available Amount]", "[Selling Price]", "[Buying Price]")
+    Else
+      v_column_names = Array("Gegenstand", "[Verfügbare Menge]", "Verkaufspreis", "Kaufspreis")
+    End If
+    s = "SELECT " & _
+            "(tkey_item.ds_item_name" & IIf(l_language = 0, "", gcs_GERMAN_POSTFIX) & " & ' (" & IIf(l_language = 0, gcs_GAME_OBJECT_ID_IDENTIFIER, gcs_GAME_OBJECT_ID_IDENTIFIER_GERMAN) & "' & tkey_item.id_item & ')')" & " AS " & v_column_names(0) & ", " & _
+            "Report_Round(Random_Variation(" & Str(d_variation_modifier) & ",SinToRnd(tkey_item.id_item*" & Random_Integer(Rnd, 1, 1000) & "))*Maximum(trel_market_x_item.dd_amount_stored,0)," & Str(d_report_exactness) & ") AS " & v_column_names(1) & "," & _
+            "Report_Round(Random_Variation(" & Str(d_variation_modifier) & ",SinToRnd(tkey_item.id_item*" & Random_Integer(Rnd, 1, 1000) & "))*trel_market_x_item.dd_sale_price," & Str(d_report_exactness) & ") AS " & v_column_names(2) & "," & _
+            "Report_Round(Random_Variation(" & Str(d_variation_modifier) & ",SinToRnd(tkey_item.id_item*" & Random_Integer(Rnd, 1, 1000) & "))*trel_market_x_item.dd_buy_price," & Str(d_report_exactness) & ") AS " & v_column_names(3) & " " & _
+            " FROM (tkey_market LEFT JOIN trel_market_x_item ON tkey_market.fi_habitation = trel_market_x_item.fi_market) LEFT JOIN tkey_item ON trel_market_x_item.fi_item = tkey_item.id_item " & _
+            " WHERE (tkey_market.fi_habitation = " & l_habitation & ") AND ((SinToRnd(tkey_item.id_item*" & Random_Integer(Rnd, 1, 1000) & ")<" & Str(d_display_percentage) & ") OR (tkey_item.id_item=" & gcl_ITEM_FOOD & ")) ORDER BY tkey_item.id_item"
+    Set rs = Sim_DB.OpenRecordset(s, dbOpenSnapshot)
+    If Not rs.EOF Then
+      s = Generate_Text_Table(rs, IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN))
+      b_at_least_one_information = True
+    Else
+      s = ""
+    End If
+    If s <> "" Then
+      If l_language = 0 Then txt_temp.text = vbCrLf & s & vbCrLf Else txt_temp.text_german = vbCrLf & s & vbCrLf
+    End If
+    rs.Close
+  Next
+  If b_at_least_one_information Then
+    Habitation_Print_Market_Prices = Concat_Texts(Habitation_Print_Market_Prices, Concat_Texts(Get_Text(Random_Select(Rnd, cl_TEXT_MARKETS_BUY_AND_SELL_PRICES1, cl_TEXT_MARKETS_BUY_AND_SELL_PRICES2)), txt_temp))
+  End If
+
+Habitation_Print_Market_Prices_Exit:
+  Exit Function
+
+Habitation_Print_Market_Prices_Err:
+  Simulation_Warning Error, "mstd_habitation: Habitation_Print_Market_Prices", , , err.Number
+  Resume Habitation_Print_Market_Prices_Exit
+End Function
+'*****************************************************************************
+' name: <Print_Population_Information>
+'
+' in: <gob_target>                    either a habitation or an estate
+'     <l_pop_informations>            a bit set of what shall be displayed
+'
+'     the following are optional:
+'     <d_display_percent>             a value of about how many of the groups shall be displayed
+'     <d_inhabitants_variation>       a variation of all values
+'     <d_report_exactness_bonus>      a change of exactness
+'
+' out: a Text_List value, describing the population of the habitation/estate
+'
+' purpose: can be used to create a text about the population of a game object
+'
+' history:  27.04.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Print_Population_Information(gob_target As Game_Object, l_pop_informations As Long, Optional d_display_percent As Double = 1, Optional d_inhabitants_variation As Double = cd_MAXIMUM_MODIFIER_IN_ESTIMATING_INHABITANTS_IN_WHOLE_CITY, Optional d_report_exactness_bonus As Double = 0) As Text_List
+On Local Error GoTo Print_Population_Information_Err
+  
+  Dim rs As DAO.Recordset
+  Dim d_report_exactness As Double
+  Dim l_sum As Long
+  Dim txt As Text_List
+  Dim l_language As Long
+  Dim i_percent As Integer                ' show how much of the records?
+  Dim b_got_infos As Boolean
+  Dim d_rnd As Double
+  Dim v_column_names As Variant
+  Dim s_sql As String
+  Dim s As String
+  
+  ' set initial values
+  d_report_exactness = cd_DEFAULT_REPORT_EXACTNESS + d_report_exactness_bonus
+  txt = Empty_Text_List
+  Print_Population_Information = Empty_Text_List
+  If l_pop_informations = 0 Then Exit Function
+  
+  If gob_target.type = gci_HABITATION Then  ' spy out total amount of people in habitation
+    l_sum = Report_Round(QDLookup("cf_inhabitants", "tkey_habitation", "id_habitation=" & gob_target.id, 0) * Random_Variation(d_inhabitants_variation, Rnd), d_report_exactness)
+    txt = Concat_Texts(Concat_Texts(txt, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_ESTIMATE_CITIES_TOTAL_INHABITANTS1, cl_TEXT_ESTIMATE_CITIES_TOTAL_INHABITANTS2)), Number_Description(l_sum, gcs_ENGLISH), Number_Description(l_sum, gcs_GERMAN))), Cvt_Text_List(vbCrLf, vbCrLf))
+  ElseIf gob_target.type = gci_ESTATE Then  ' spy out total amount of people in estate
+    l_sum = Report_Round(Null_to_Zero(DSum("dl_number_of_individuals", "trel_rural_pop_subgroup", "fi_estate=" & gob_target.id) * Random_Variation(d_inhabitants_variation, Rnd)), d_report_exactness)
+    txt = Concat_Texts(Concat_Texts(txt, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_ESTIMATE_ESTATES_TOTAL_INHABITANTS1, cl_TEXT_ESTIMATE_ESTATES_TOTAL_INHABITANTS2)), Number_Description(l_sum, gcs_ENGLISH), Number_Description(l_sum, gcs_GERMAN))), Cvt_Text_List(vbCrLf, vbCrLf))
+    ' mask out not supported bits
+    l_pop_informations = l_pop_informations And (Not gcl_POP_INFORMATION_SUPRESSED)
+  Else
+    Print_Population_Information = Empty_Text_List
+    Exit Function
+  End If
+  
+  ' spy out informations about pop groups
+  b_got_infos = False
+  d_rnd = Rnd
+  i_percent = Int(100 * d_display_percent)
+  
+  For l_language = 0 To 1
+    If l_language = 0 Then v_column_names = Array("Race", "Amount", "People", "Faith", "Moral", "Loyalty", "Supressed") Else v_column_names = Array("Rasse", "Anzahl", "Volk", "Glaube", "Moral", "[Loyalität]", "[Unterdrückt]")
+    
+    s_sql = "SELECT TOP " & i_percent & " PERCENT " & _
+            "(Report_Round(Sum(trel_urban_pop_subgroup.dl_number_of_individuals)*Random_Variation(" & Str$(d_inhabitants_variation) & ",Rnd)," & d_report_exactness & ")) AS " & v_column_names(1) & ", " & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_RACE) > 0, "tkey_race.ds_race_name_german as " & v_column_names(0) & ", ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_PEOPLE) > 0, "tkey_people.ds_people_name_german as " & v_column_names(2) & ", ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_FAITH) > 0, "tkey_faith.ds_faith_name_german as " & v_column_names(3) & ", ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_MORAL) > 0, "DB_Levels_as_Standard_Text(tkey_urban_pop_group.dn_morale,1,1,6,5,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "') as " & v_column_names(4) & ", ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_LOYALTY) > 0, "DB_Levels_as_Standard_Text(tkey_urban_pop_group.dn_loyalty,1,1,6,5,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "') as " & v_column_names(5) & ", ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_SUPRESSED) > 0, "tkey_urban_pop_group.db_suppressed as " & v_column_names(6) & ", ", "")
+    s_sql = Left$(s_sql, Len(s_sql) - 2)    ' cut of tailing ","
+    
+    If gob_target.type = gci_HABITATION Then
+      s_sql = s_sql & _
+              " FROM tkey_faith INNER JOIN (tkey_people INNER JOIN (tkey_race INNER JOIN (tkey_urban_pop_group " & _
+              "INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group) ON tkey_race.id_race = tkey_urban_pop_group.fi_race) ON (tkey_race.id_race = tkey_people.fi_dominant_race) AND (tkey_people.id_people = tkey_urban_pop_group.fi_people)) ON (tkey_faith.id_faith = tkey_urban_pop_group.fi_faith) AND (tkey_faith.id_faith = tkey_people.fi_traditionally_dominant_faith) AND (tkey_faith.id_faith = tkey_people.fi_dominant_faith) "
+    Else
+      s_sql = s_sql & _
+              " FROM ((tkey_faith INNER JOIN tkey_people ON (tkey_faith.id_faith = tkey_people.fi_traditionally_dominant_faith) AND (tkey_faith.id_faith = tkey_people.fi_dominant_faith)) INNER JOIN (tkey_rural_pop_group INNER JOIN tkey_race ON tkey_rural_pop_group.fi_race = tkey_race.id_race) ON (tkey_faith.id_faith = tkey_rural_pop_group.fi_faith) AND (tkey_people.id_people = tkey_rural_pop_group.fi_people)) INNER JOIN trel_rural_pop_subgroup ON tkey_rural_pop_group.fi_estate = trel_rural_pop_subgroup.fi_estate "
+    End If
+    s_sql = s_sql & _
+            "WHERE tkey_urban_pop_group.fi_habitation = " & gob_target.id & " GROUP BY tkey_urban_pop_group.fi_habitation,tkey_urban_pop_group.id_urban_pop_group, " & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_RACE) > 0, "tkey_race.ds_race_name_german, ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_PEOPLE) > 0, "tkey_people.ds_people_name_german, ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_FAITH) > 0, "tkey_faith.ds_faith_name_german, ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_MORAL) > 0, "DB_Levels_as_Standard_Text(tkey_urban_pop_group.dn_morale,1,1,6,5,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "'), ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_LOYALTY) > 0, "DB_Levels_as_Standard_Text(tkey_urban_pop_group.dn_loyalty,1,1,6,5,'" & IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN) & "'), ", "") & _
+            IIf((l_pop_informations And gcl_POP_INFORMATION_SUPRESSED) > 0, "tkey_urban_pop_group.db_suppressed, ", "")
+    
+    s_sql = Left$(s_sql, Len(s_sql) - 2)   ' cut of tailing ","
+    s_sql = s_sql & " " & Order_By_Random("tkey_urban_pop_group.id_urban_pop_group", d_rnd)
+    
+    If gob_target.type = gci_ESTATE Then
+      s_sql = Replace_Str(s_sql, "urban", "rural")
+      s_sql = Replace_Str(s_sql, "habitation", "estate")
+      s_sql = Replace_Str(s_sql, "id_rural_pop_group", "fi_estate")
+    End If
+    If l_language = 0 Then s_sql = Replace_Str(s_sql, "_name_german", "_name")
+    
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    If Not rs.EOF Then s = Generate_Text_Table(rs, IIf(l_language = 0, gcs_ENGLISH, gcs_GERMAN)): b_got_infos = True Else s = ""
+    If s <> "" Then
+      If l_language = 0 Then txt.text = txt.text & s & vbCrLf Else txt.text_german = txt.text_german & s & vbCrLf
+    End If
+    rs.Close
+  Next
+  ' return result
+  If b_got_infos Then Print_Population_Information = txt
+  
+Print_Population_Information_Exit:
+  Exit Function
+
+Print_Population_Information_Err:
+  Simulation_Warning Error, "mstd_habitation: Print_Population_Information", , , err.Number
+  Resume Print_Population_Information_Exit
+End Function
+
+'*****************************************************************************
+' name: <Habitations_Standard_Inhabitants_Size>
+'
+' in: <l_habitation>   an habitation
+'
+' out: a Double value, being 3 as normal size
+'
+' purpose: gets the average size of the inhabitants
+'
+' history:  18.05.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Habitations_Standard_Inhabitants_Size(l_habitation As Long) As Double
+On Local Error GoTo Habitations_Standard_Inhabitants_Size_Err
+
+  Dim rs As DAO.Recordset
+  
+  Dim l_total As Long
+  Dim l_count As Long
+  Dim d_sum As Double
+  
+  ' initial values
+  l_total = Habitation_Inhabitant_Totals(l_habitation)
+  Habitations_Standard_Inhabitants_Size = gci_MEDIUM_ATTRIBUTE
+  If l_total = 0 Then Exit Function
+  
+  ' sum size of inhabitants weighted with amount of members
+  l_count = 0
+  d_sum = 0
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_race.dn_size, Sum(trel_urban_pop_subgroup.dl_number_of_individuals) AS dl_amount  " & _
+                            "FROM ((tkey_habitation INNER JOIN tkey_urban_pop_group ON tkey_habitation.id_habitation = tkey_urban_pop_group.fi_habitation) INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group) INNER JOIN tkey_race ON tkey_urban_pop_group.fi_race = tkey_race.id_race " & _
+                            "WHERE (((tkey_habitation.id_habitation) = " & l_habitation & ")) GROUP BY tkey_race.dn_size;", dbOpenSnapshot)
+  Do Until rs.EOF
+    If rs!dl_amount >= cd_MINIMUM_PART_OF_INHABITANTS_TO_BE_RELEVANT * l_total Then
+      d_sum = d_sum + rs!dn_size * rs!dl_amount
+      l_count = l_count + rs!dl_amount
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+
+  ' check whether any were counted
+  If l_count > 0 Then Habitations_Standard_Inhabitants_Size = d_sum / l_count
+
+Habitations_Standard_Inhabitants_Size_Exit:
+  Exit Function
+
+Habitations_Standard_Inhabitants_Size_Err:
+  Simulation_Warning Error, "mstd_habitation: Habitations_Standard_Inhabitants_Size", , , err.Number
+  Resume Habitations_Standard_Inhabitants_Size_Exit
+End Function
+
+'*****************************************************************************
+' name: <Habitation_Average_Morale>
+'
+' in: <l_habitation>   a habitation
+'
+' out: a Single value, being 3 as normal morale
+'
+' purpose: gets the average morale of the inhabitants
+'
+' history:  06.05.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Habitation_Average_Morale(l_habitation As Long) As Single
+On Local Error GoTo Habitation_Average_Morale_Err
+
+Dim rs As DAO.Recordset
+Dim l_total As Long
+  
+  ' initial values
+  l_total = Habitation_Inhabitant_Totals(l_habitation)
+  Habitation_Average_Morale = gci_MEDIUM_ATTRIBUTE
+  If l_total = 0 Then Exit Function
+  
+  ' sum size of inhabitants weighted with amount of members
+  Set rs = Sim_DB.OpenRecordset("SELECT Sum(trel_urban_pop_subgroup.dl_number_of_individuals * tkey_urban_pop_group.dn_morale) AS sum_morale  " & _
+                            "FROM tkey_urban_pop_group INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group " & _
+                            "WHERE ((tkey_urban_pop_group.fi_habitation) = " & l_habitation & ");", dbOpenSnapshot)
+  If Not rs.EOF Then
+    Habitation_Average_Morale = Nz(rs!sum_morale, 0) / l_total
+  End If
+  rs.Close
+
+Habitation_Average_Morale_Exit:
+  Exit Function
+
+Habitation_Average_Morale_Err:
+  Simulation_Warning Error, "mstd_habitation: Habitation_Average_Morale", , , err.Number
+  Resume Habitation_Average_Morale_Exit
+End Function
+
+'*****************************************************************************
+' name: <Town_Gates>
+'
+' in: <l_habitation> a habitation
+'
+'     the following are optional:
+'     <b_count_harbor> if TRUE, the harbor is considered as a gate
+'
+' out: a Long value, the number of town gates of the given habitation
+'
+' purpose: to get the number of town gates, e.g. to split guards
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Town_Gates(l_habitation As Long, Optional b_count_harbor As Boolean = False) As Long
+On Local Error GoTo Town_Gates_Err
+
+Dim rs As DAO.Recordset
+Dim d_area_size As Double
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT dn_size, dn_shoreline_percentage, db_on_river_or_lake FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenSnapshot)
+  d_area_size = Area_Size(Location_Of_Until(Cvt_Gobject(gci_HABITATION, l_habitation), gci_AREA))
+  If Not CBool(rs!db_on_river_or_lake) Then
+    Town_Gates = Maximum(1, Int((Sqr((d_area_size * rs!dn_size) / cd_TOWN_GATES_DIVIDE_SIZE)) * rs!dn_shoreline_percentage / cd_TOWN_GATES_GATE_ALL_X_KILOMETERS))
+    If b_count_harbor Then
+      If Habitation_Has_Harbor(l_habitation, False) Then
+        Town_Gates = Town_Gates + 1
+      End If
+    End If
+  Else
+    ' town lies on a river or lake
+    Town_Gates = Minimum(2, Maximum(Sqr((d_area_size * rs!dn_size) / cd_TOWN_GATES_DIVIDE_SIZE) / cd_TOWN_GATES_GATE_ALL_X_KILOMETERS_ON_RIVER, 1))
+    If Habitation_Has_Harbor(l_habitation, False) Then
+      Town_Gates = Town_Gates + 1
+    End If
+  End If
+  
+Town_Gates_Exit:
+  Exit Function
+
+Town_Gates_Err:
+  Simulation_Warning Error, "mstd_habitation: Town_Gates", , , err.Number
+  Resume Town_Gates_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Habitation_Income_Per_Inhabitant>
+'
+' in: <l_habitation>
+'
+' out: a Double value,
+'
+' purpose:
+'
+' history:  24.08.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Habitation_Income_Per_Inhabitant(l_habitation As Long) As Double
+On Local Error GoTo Habitation_Income_Per_Inhabitant_Err
+  Dim rs As DAO.Recordset
+  
+  Habitation_Income_Per_Inhabitant = 0
+  
+  ' calculate income per inhabitant to determine, how rich they are
+  ' sum(income) / cf_inhabitants   -> compared ->  1
+  Set rs = Sim_DB.OpenRecordset("SELECT Sum(trel_urban_pop_subgroup.dn_income*trel_urban_pop_subgroup.dl_number_of_individuals)/(First(tkey_habitation.cf_inhabitants)+0.01) AS IncomePerInhabitant " & _
+                           " FROM (tkey_habitation INNER JOIN tkey_urban_pop_group ON tkey_habitation.id_habitation = tkey_urban_pop_group.fi_habitation) INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group " & _
+                           " GROUP BY tkey_habitation.id_habitation " & _
+                           " HAVING tkey_habitation.id_habitation=" & l_habitation, dbOpenSnapshot)
+  If Not rs.EOF Then
+    Habitation_Income_Per_Inhabitant = Nz(rs!IncomePerInhabitant, 0)
+  End If
+  rs.Close
+
+Habitation_Income_Per_Inhabitant_Exit:
+  Exit Function
+
+Habitation_Income_Per_Inhabitant_Err:
+  Simulation_Warning Error, "mstd_habitation: Habitation_Income_Per_Inhabitant", , , err.Number
+  Resume Habitation_Income_Per_Inhabitant_Exit
+End Function
+
+'*****************************************************************************
+' name: <Habitation_Describe_Wealth>
+'
+' in: <l_habitation>
+'
+' out: a Text_List value,
+'
+' purpose: returns as string describing how wealthy this town is
+'
+' history:  24.08.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Habitation_Describe_Wealth(l_habitation As Long) As Text_List
+On Local Error GoTo Habitation_Describe_Wealth_Err
+  
+  Habitation_Describe_Wealth = Levels_as_Text(Habitation_Income_Per_Inhabitant(l_habitation), Cvt_Text_List("poor", "arm"), Cvt_Text_List("not poor", "mittelständisch"), Cvt_Text_List("rich", "reich"), Cvt_Text_List("very", "sehr"), Cvt_Text_List("very", "sehr"), 0.5, 2)
+
+Habitation_Describe_Wealth_Exit:
+  Exit Function
+
+Habitation_Describe_Wealth_Err:
+  Simulation_Warning Error, "mstd_habitation: Habitation_Describe_Wealth", , , err.Number
+  Resume Habitation_Describe_Wealth_Exit
+End Function
+
+'*****************************************************************************
+' name: <Is_Island>
+'
+' in: <l_habitation> the id of the habitation
+'
+' out: a Boolean value, TRUE if the habitation is a true island (i.e. it has 100% shoreline
+'                       and lies not on a river or lake
+'
+' purpose: to check if it's possible to leave a town without ships
+'
+' history:  19.11.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Is_Island(l_habitation) As Boolean
+On Local Error GoTo Is_Island_Err
+Dim rs_habitation As DAO.Recordset
+  
+  Set rs_habitation = Sim_DB.OpenRecordset("SELECT dn_shoreline_percentage, db_on_river_or_lake FROM tkey_habitation WHERE id_habitation = " & l_habitation, dbOpenSnapshot)
+  Is_Island = ((rs_habitation!dn_shoreline_percentage = 1) And Not rs_habitation!db_on_river_or_lake)
+  
+Is_Island_Exit:
+  Exit Function
+
+Is_Island_Err:
+  Simulation_Warning Error, "mstd_habitation: Is_Island", , , err.Number
+  Resume Is_Island_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Habitation_Area>
+'
+' in: <l_habitation_id> the id of the habitation
+'
+' out: a Double value, area of the habitation in square meters
+'
+' purpose: calculate the area of a habitation in square meters
+'
+' history:  23.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Habitation_Area(l_habitation_id As Long) As Double
+On Local Error GoTo Habitation_Area_Err
+
+  Habitation_Area = QDLookup("dn_size", "tkey_habitation", "id_habitation=" & l_habitation_id) * Area_Size(Location_Of(Cvt_Gobject(gci_HABITATION, l_habitation_id))) * (gcn_METERS_PER_KM ^ 2)
+
+Habitation_Area_Exit:
+  Exit Function
+
+Habitation_Area_Err:
+  Simulation_Warning Error, "mstd_habitation: Habitation_Area", , , err.Number
+  Resume Habitation_Area_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Population_Of_Habitation>
+'
+' in: <l_habitation>
+'
+' out: a Long value, the total of pop group individuals
+'
+' purpose: count the population of habitation
+'
+' history:  21.11.2002 Channing - moved from msim_warrant_and_justice
+'
+'*****************************************************************************
+Public Function Population_Of_Habitation(l_habitation As Long) As Long
+On Local Error GoTo Population_Of_Habitation_Err
+Dim l As Long
+Dim gol As Game_Object_List
+
+  Population_Of_Habitation = 0
+  gol = Urban_Pop_Groups_Of_Habitation(l_habitation)
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      Population_Of_Habitation = Population_Of_Habitation + Pop_Group_Population(gol.member(l))
+    Next l
+  End If
+  
+Population_Of_Habitation_Exit:
+  Exit Function
+
+Population_Of_Habitation_Err:
+  Simulation_Warning Error, "mstd_habitation: Population_Of_Habitation", , , err.Number
+  Resume Population_Of_Habitation_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Pop_Group_Population>
+'
+' in: <gob_pop_group>
+'
+' out: a Long value, the number of individuals in a pop group
+'
+' purpose:
+'
+' history:  21.11.2002 Channing - moved from msim_warrant_and_justice
+'
+'*****************************************************************************
+Public Function Pop_Group_Population(gob_pop_group As Game_Object) As Long
+On Local Error GoTo Pop_Group_Population_Err
+Dim rs_pop_group As DAO.Recordset
+  
+  Pop_Group_Population = 0
+  
+  If Not GOB_Exists(gob_pop_group) Then
+    Simulation_Warning "given pop group does not exist", "Pop_Group_Population"
+    Exit Function
+  End If
+  
+  If gob_pop_group.type = gci_RURAL_POP_GROUP Then
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT SUM(dl_number_of_individuals) AS l_population FROM tkey_rural_pop_group INNER JOIN trel_rural_pop_subgroup ON tkey_rural_pop_group.fi_estate = trel_rural_pop_subgroup.fi_estate " & _
+                             "WHERE tkey_rural_pop_group.fi_estate = " & gob_pop_group.id, dbOpenSnapshot)
+  Else
+    Set rs_pop_group = Sim_DB.OpenRecordset("SELECT SUM(dl_number_of_individuals) AS l_population FROM tkey_urban_pop_group INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group " & _
+                             "WHERE tkey_urban_pop_group.id_urban_pop_group = " & gob_pop_group.id, dbOpenSnapshot)
+  End If
+  Pop_Group_Population = Null_to_Zero(rs_pop_group!l_population)
+  
+  
+Pop_Group_Population_Exit:
+  Exit Function
+
+Pop_Group_Population_Err:
+  Simulation_Warning Error, "mstd_habitation: Pop_Group_Population", , , err.Number
+  Resume Pop_Group_Population_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Urban_Pop_Groups_Of_Habitation>
+'
+' in: <l_habitation>          the habitation whose pop groups are needed
+'
+'     the following are optional:
+'     <b_include_suppressed>  if False, then suppressed pop groups will not be included
+'                             if True, then all pop groups will be included (default is True)
+'
+' out: a Game_Object_List value, a list of urban pop group GOBs
+'
+' purpose: get a GOL of urban pop groups
+'
+' history:  09.12.2002 Channing - added b_include_suppressed-flag
+'
+'*****************************************************************************
+Public Function Urban_Pop_Groups_Of_Habitation(l_habitation As Long, Optional b_include_suppressed As Boolean = True) As Game_Object_List
+On Local Error GoTo Urban_Pop_Groups_Of_Habitation_Err
+Dim rs_pop_group As DAO.Recordset
+
+  Urban_Pop_Groups_Of_Habitation = Empty_GOL
+  Set rs_pop_group = Sim_DB.OpenRecordset("SELECT id_urban_pop_group FROM tkey_urban_pop_group WHERE " & IIf(b_include_suppressed, "", "db_suppressed=False AND ") & "fi_habitation = " & l_habitation, dbOpenSnapshot)
+  While Not rs_pop_group.EOF
+    Urban_Pop_Groups_Of_Habitation = Combine_GObject_List(Urban_Pop_Groups_Of_Habitation, Cvt_GObject_List(Cvt_Gobject(gci_URBAN_POP_GROUP, rs_pop_group!id_urban_pop_group)))
+    rs_pop_group.MoveNext
+  Wend
+  rs_pop_group.Close
+  
+Urban_Pop_Groups_Of_Habitation_Exit:
+  Exit Function
+
+Urban_Pop_Groups_Of_Habitation_Err:
+  Simulation_Warning Error, "mstd_habitation: Urban_Pop_Groups_Of_Habitation", , , err.Number
+  Resume Urban_Pop_Groups_Of_Habitation_Exit
+
+End Function
+
+Public Function Habitations_Of_Region(l_region As Long) As Game_Object_List
+Dim rs_habitation As DAO.Recordset
+  
+  Habitations_Of_Region = Empty_GOL
+  Set rs_habitation = Sim_DB.OpenRecordset("SELECT id_habitation FROM tkey_habitation", dbOpenSnapshot)
+  While Not rs_habitation.EOF
+    If Region_Of(Cvt_Gobject(gci_HABITATION, rs_habitation!id_habitation)).id = l_region Then
+      Habitations_Of_Region = Combine_GObject_List(Habitations_Of_Region, Cvt_GObject_List(Cvt_Gobject(gci_HABITATION, rs_habitation!id_habitation)))
+    End If
+    rs_habitation.MoveNext
+  Wend
+
+End Function
+
+Public Function Pop_Groups_Of_Region(l_region As Long) As Game_Object_List
+Dim gol_estates As Game_Object_List
+Dim gol_habitations As Game_Object_List
+Dim l As Long
+
+  Pop_Groups_Of_Region = Empty_GOL
+  gol_estates = Estates_Of_Region(l_region)
+  gol_habitations = Habitations_Of_Region(l_region)
+  If gol_estates.non_empty Then
+    For l = LBound(gol_estates.member) To UBound(gol_estates.member)
+      gol_estates.member(l).type = gci_RURAL_POP_GROUP
+    Next l
+  End If
+  Pop_Groups_Of_Region = gol_estates
+  If gol_habitations.non_empty Then
+    For l = LBound(gol_habitations.member) To UBound(gol_habitations.member)
+      Pop_Groups_Of_Region = Combine_GObject_List(Pop_Groups_Of_Region, Urban_Pop_Groups_Of_Habitation(gol_habitations.member(l).id))
+    Next l
+  End If
+        
+End Function
+
+Public Function Pop_Groups_Attribute(gol_pop_groups As Game_Object_List, s_attribute As String) As Double
+Dim d_total_population As Double
+Dim d_population As Double
+Dim l As Long
+
+  Pop_Groups_Attribute = 0
+  d_total_population = 0
+  If gol_pop_groups.non_empty Then
+    For l = LBound(gol_pop_groups.member) To UBound(gol_pop_groups.member)
+      d_population = Pop_Group_Population(gol_pop_groups.member(l))
+      If gol_pop_groups.member(l).type = gci_RURAL_POP_GROUP Then
+        Pop_Groups_Attribute = Pop_Groups_Attribute + QDLookup("dn_" & s_attribute, "tkey_race", "id_race = " & QDLookup("fi_race", "tkey_rural_pop_group", "fi_estate = " & gol_pop_groups.member(l).id)) * d_population
+      Else
+        Pop_Groups_Attribute = Pop_Groups_Attribute + QDLookup("dn_" & s_attribute, "tkey_race", "id_race = " & QDLookup("fi_race", "tkey_urban_pop_group", "id_urban_pop_group = " & gol_pop_groups.member(l).id)) * d_population
+      End If
+      d_total_population = d_total_population + d_population
+    Next l
+    Pop_Groups_Attribute = Pop_Groups_Attribute / d_total_population
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Is_Underwater_Habitation>
+'
+' in: <l_habitation>
+'
+' out: a Boolean value, True if the habitation is underwater
+'
+' purpose: check if habitation is underwater or not
+'
+' history:  01.12.2002 Channing - moved from msim_enter_habitation
+'
+'*****************************************************************************
+Public Function Is_Underwater_Habitation(l_habitation As Long) As Boolean
+On Local Error GoTo Is_Underwater_Habitation_Err
+
+  If Is_Water_Terrain(Terrain_Of(Coords_Of(Cvt_Gobject(gci_HABITATION, l_habitation)))) Then
+    Is_Underwater_Habitation = QDLookup("db_subsurface", "tkey_habitation", "id_habitation =" & l_habitation)
+  Else
+    Is_Underwater_Habitation = False
+  End If
+      
+Is_Underwater_Habitation_Exit:
+  Exit Function
+
+Is_Underwater_Habitation_Err:
+  Simulation_Warning Error, "mstd_habitation: Is_Underwater_Habitation", , , err.Number
+  Resume Is_Underwater_Habitation_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Is_Underground_Habitation>
+'
+' in: <l_habitation>
+'
+' out: a Boolean value, True if the habitation is underground
+'
+' purpose:  check if habitation is underground or not
+'
+' history:  01.12.2002 Channing - moved from msim_enter_habitation
+'
+'*****************************************************************************
+Public Function Is_Underground_Habitation(l_habitation As Long) As Boolean
+On Local Error GoTo Is_Underground_Habitation_Err
+
+  If Is_Land_Terrain(Terrain_Of(Coords_Of(Cvt_Gobject(gci_HABITATION, l_habitation)))) Then
+    Is_Underground_Habitation = QDLookup("db_subsurface", "tkey_habitation", "id_habitation =" & l_habitation)
+  Else
+    Is_Underground_Habitation = False
+  End If
+      
+Is_Underground_Habitation_Exit:
+  Exit Function
+
+Is_Underground_Habitation_Err:
+  Simulation_Warning Error, "mstd_habitation: Is_Underground_Habitation", , , err.Number
+  Resume Is_Underground_Habitation_Exit
+
+End Function
+
+Public Function Get_Fortification_Type(l_habitation As Long) As Long
+
+  Get_Fortification_Type = QDLookup("fi_wall_fortification_type", "tkey_habitation", "id_habitation = " & l_habitation)
+
+End Function
+
+Public Function Get_Item_Location_In_Habitation(l_habitation As Long, gob_alternative As Game_Object) As Game_Object
+Dim l As Long
+  
+  l = Null_to_Zero(QDLookup("fi_traditional_ruler", "tkey_habitation", "id_habitation =" & l_habitation))
+  If l = 0 Then
+    Get_Item_Location_In_Habitation = gob_alternative
+  Else
+    Get_Item_Location_In_Habitation = Cvt_Gobject(gci_BUILDING, l)
+  End If
+  
+End Function
+
+Public Function Has_Antiflyer_Features(l_fortification_type As Long) As Boolean
+
+  Has_Antiflyer_Features = QDLookup("db_antiflyer_features", "tfix_fortification_type", "id_fortification_type = " & l_fortification_type)
+  
+End Function
+
+'*****************************************************************************
+' name: <Create_People_List_Of_Habitation>
+'
+' in: <l_habitation>
+'     <v_people_list>   RETURNS a variant array of people ids
+'
+' out: --
+'
+' purpose: create a list of the peoples present in a habitation
+'
+' history:  01.12.2002 Channing - moved from msim_enter_habitation and added DISTINCT keyword to query
+'
+'*****************************************************************************
+Public Sub Create_People_List_Of_Habitation(l_habitation As Long, ByRef v_people_list As Variant)
+On Local Error GoTo Create_People_List_Of_Habitation_Err
+
+Dim rs As DAO.Recordset
+
+  v_people_list = Empty
+  Set rs = Sim_DB.OpenRecordset("SELECT DISTINCT fi_people FROM tkey_urban_pop_group WHERE fi_habitation = " & l_habitation, dbOpenSnapshot)
+  Do Until rs.EOF
+    If rs!fi_people > 0 Then
+      If IsEmpty(v_people_list) Then
+        ReDim v_people_list(0 To 0)
+      Else
+        ReDim Preserve v_people_list(0 To UBound(v_people_list) + 1)
+      End If
+      v_people_list(UBound(v_people_list)) = rs!fi_people
+    End If
+    rs.MoveNext
+  Loop
+
+Create_People_List_Of_Habitation_Exit:
+  Exit Sub
+
+Create_People_List_Of_Habitation_Err:
+  Simulation_Warning Error, "mstd_habitation: Create_People_List_Of_Habitation", , , err.Number
+  Resume Create_People_List_Of_Habitation_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Current_Market_Price>
+'
+' in: <l_item>
+'     <l_habitation>
+'
+' out: a Double value, the price of the item in this habitation
+'
+' purpose: give the current value of an item in a habitation (buy price)
+'
+' history:  01.12.2002 Channing - created
+'
+'*****************************************************************************
+Public Function Current_Market_Price(l_item As Long, l_habitation As Long) As Double
+On Local Error GoTo Current_Market_Price_Err
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_market_x_item.dd_sale_price, trel_market_x_item.dd_buy_price FROM trel_market_x_item " & _
+    "INNER JOIN tkey_market ON trel_market_x_item.fi_market = tkey_market.fi_habitation " & _
+    "WHERE (((trel_market_x_item.fi_item)=" & l_item & ") AND ((tkey_market.fi_habitation)=" & l_habitation & "));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    Current_Market_Price = rs!dd_buy_price 'taking buy price
+  Else
+    Current_Market_Price = QDLookup("dn_price", "tkey_item", "id_item=" & l_item, 0)
+  End If
+  rs.Close
+
+Current_Market_Price_Exit:
+  Exit Function
+
+Current_Market_Price_Err:
+  Simulation_Warning Error, "mstd_habitation: Current_Market_Price", , , err.Number
+  Resume Current_Market_Price_Exit
+
+End Function
+
+Public Function Government_Of_Habitation(l_habitation As Long) As Integer
+
+  Government_Of_Habitation = QDLookup("fi_government_type", "tkey_habitation", "id_habitation =" & l_habitation)
+
+End Function
+
+Public Function Harbor_Is_Open(l_habitation As Long) As Boolean
+
+  Harbor_Is_Open = QDLookup("db_harbor_open", "tkey_habitation", "id_habitation =" & l_habitation, False)
+
+End Function
+
+Public Function Habitation_Harbor_Subarea_Location(l_habitation As Long, Optional b_store_access_point_if_missing As Boolean = True) As Subarea_Location
+'determines the aquatic access point of a habitation
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+
+  Habitation_Harbor_Subarea_Location = Subarea_Center 'default value
+  s_sql = "SELECT tkey_habitation.dy_aquatic_access_point, tkey_area.* FROM tkey_area INNER " & _
+    "JOIN tkey_habitation ON (tkey_area.fi_map = tkey_habitation.fi_map) AND (tkey_area.id_x_coord " & _
+    "= tkey_habitation.fi_x_coord) AND (tkey_area.id_y_coord = tkey_habitation.fi_y_coord) " & _
+    "WHERE (((tkey_habitation.id_habitation)=" & l_habitation & "));"
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If Not rs.EOF Then
+    'check if explicit aquatic access point given
+    If Nz(rs!dy_aquatic_access_point, 0) > 0 Then
+      Habitation_Harbor_Subarea_Location = Cvt_Subarea_Location(rs!dy_aquatic_access_point, 1, True)
+      
+    ElseIf b_store_access_point_if_missing Then
+      'if none given, check if habitation is on coast or river & select one point randomly
+      '& store that point for future use
+      rs.Close
+      If Habitation_Harbor_Access_Point_Determination(l_habitation) Then
+        Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+        If Not rs.EOF Then
+          If Nz(rs!dy_aquatic_access_point, 0) > 0 Then
+            Habitation_Harbor_Subarea_Location = Cvt_Subarea_Location(rs!dy_aquatic_access_point, 1, True)
+          End If
+        End If
+      End If
+    End If
+    
+  End If
+  Set rs = Nothing
+  
+End Function

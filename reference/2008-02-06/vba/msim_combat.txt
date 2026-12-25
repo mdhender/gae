@@ -1,0 +1,3461 @@
+Attribute VB_Name = "msim_combat"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_combat
+'
+' PURPOSE: contains the routines for the combat simulation
+'
+' HISTORY: 24.08.1999 Alexis - created
+'          27.08.1999 Alexis - running routines
+'          26.10.1999 Alexis - Combat_Determine_GOBs_POD_Category
+'          28.10.1999 Alexis - finished Combat_Determine_GOBs_POD_Category
+'          02.11.1999 Alexis - adapted Combat_Determine_GOBs_POD_Category to new tables
+'          22.11.1999 Alexis - linked this module to character combat and did Combat_Ranged_Attack_Prob
+'          23.11.1999 Alexis - modified Combat_Ranged_Attack_Prob
+'          30.11.1999 Alexis - started Tactical_Movement
+'          06.12.1999 Alexis - Tactical_Movement
+'          07.12.1999 Alexis - continued Tactical_Movement
+'          08.12.1999 Alexis - improved performance
+'          14.12.1999 Alexis - agreements before the fight
+'          15.12.1999 Alexis - modified Combat_Determine_POD_Category
+'          10.02.2000 Alexis - extended Characters_Damage_With_Weapon
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          29.02.2000 Alexis - improved Tactical_Prelude and other report outputs
+'          02.03.2000 Alexis - several debugging works
+'          23.03.2000 Alexis - extended Characters_Damage_With_Weapon
+'          07.04.2000 Alexis - debugged Tactical_Fight_Volition
+'          26.07.2000 Alexis - debugged case of attacking own troops
+'          12.11.2000 Alexis - created and implemented Attack
+'          06.12.2002 Alexis - inserted d_days for combat_main*
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'------ INDEX
+'- consts for character action ATTACK
+'- consts for PLUNDER
+'- consts for converting vars
+'- consts for describing the situation
+'- consts for Choose_Combat_Algorithm
+'- consts for moving in the battle
+'- consts for ranged attacks
+'- consts for tactical prelude
+'- text ids
+
+Const cs_output_file As String = "U:\Character_Combat_Testscenarios.txt"
+
+'------------------- consts for character action ATTACK ------------------
+Const cd_DEFAULT_REPORT_ROUND_DIGITS = 2
+
+Const cd_VARIATION_OF_ENEMY_NUMBERS = 0.2
+
+Const cd_ATTACK_RELATIVE_TIME_AMOUNT_USED_TO_PREPARATE = 0.25                      '\ minimum is taken
+Const cd_ATTACK_ABSOLUTE_TIME_AMOUNT_USED_TO_PREPARATE = 1# / gcn_HOURS_PER_DAY    '/
+Const cd_AMBUSH_RELATIVE_TIME_AMOUNT_USED_TO_PREPARATE = 0.9                       '\ maximum is taken
+Const cd_AMBUSH_ABSOLUTE_TIME_AMOUNT_USED_TO_FIGHT = 1# / gcn_HOURS_PER_DAY        '/
+Const cd_DEFAULT_DISTANCE_TO_START_COMBAT = 100#
+
+Const cd_ATTACK_DEFENDER_PREPARATION_TIME = 10# / gcn_MINUTES_PER_DAY
+Const cd_AMBUSH_DEFENDER_PREPARATION_TIME = 10# / gcn_MINUTES_PER_DAY
+Const cd_AMBUSH_HIDDENESS_BONUS_LOG_BASE = 10
+
+Const cd_AMBUSH_CATCH_UP_DISTANCE = 0.5             ' measured in area-sizes
+
+Const cd_MODIFIER_DISLIKE_LEVEL_TO_MORALITY = -1# / 5#
+Const cn_DANGER_LEVEL_PER_THREAT_RATIO = 1.5 'used for Attack_Loyalty_Check
+
+Const cd_MINIMUM_ABLENESS_NEEDED_TO_CLAIM_OBJECT = 0.1
+
+Const cd_CLAIM_CONQUEST_SOLDIER_PER_INHABITANT = 150
+Const cd_CLAIM_CONQUEST_DISLIKE_BASIS = 2
+Const cd_CLAIM_CONQUEST_VARIATION = 0.1
+
+Const cl_GENERATE_TITLE_ID_START = 100000
+Const cl_CONQUEROR_TITLE_TEMPLATE = 14
+
+Const cn_CONQUERED_POPULATION_MORALE = gci_MEDIUM_ATTRIBUTE * 2 / 3
+Const cn_CONQUERED_POPULATION_LOYALTY = gci_MEDIUM_ATTRIBUTE / 3
+'------------------- consts for character action ATTACK - end ------------
+'------------------- consts for PLUNDER ----------------------------------
+Const cd_TIME_NEEDED_TO_PLUNDER_ONE_PERSON = 20 / gcn_MINUTES_PER_DAY
+Const cd_TIME_VARIATION_PLUNDER = 0.5
+
+Const cd_PLUNDER_PROBABILITY_OF_ITEM_GETTING_DESTROYED = 0.2
+Const cd_PLUNDER_RATIO_OF_WEALTH_PLUNDERABLE_MAX = 0.75
+Const cd_PLUNDER_RATIO_OF_WEALTH_PLUNDERABLE_0 = 0.4 * 3    ' *3 is done because "normal" troops
+Const cd_PLUNDER_RATIO_OF_WEALTH_PLUNDERABLE_1 = 0.2 * 3    ' don't have the stealing skill which
+Const cd_PLUNDER_RATIO_OF_WEALTH_PLUNDERABLE_2 = 0.05 * 3   ' modifies the amount, too
+Const cd_PLUNDER_RATIO_WEALTH_PLUNDERBALE_MAX_0 = 1000
+Const cd_PLUNDER_RATIO_WEALTH_PLUNDERBALE_MAX_1 = 10000
+Const cd_PLUNDER_INHABITANTS_PER_SOLDIER_AND_DAY = 5
+Const cd_PLUNDER_REPEATED_PLUNDER_DIFFICULTY = 2.5      ' exponent>1
+Const cd_PLUNDER_OUTSTANDING_PAYMENTS_TAKE_MULTIPLE_FROM_PLUNDER = 1.3
+Const cd_PLUNDER_EXTRACT_WEALTH_IN_MONEY = 0.5
+Const cd_PLUNDER_MORALE_DROP_RELATED_TO_WEALTH_DROP = 0.5     ' ie. just the half (relative)
+Const cd_PLUNDER_VARIATION = 0.5
+'------------------- consts for PLUNDER - end ----------------------------
+'------------------- consts for character action Set_Combat_Tactic -------
+
+  Const cd_TIME_NEEDED_TO_CHANGE_COMBAT_TACTIC = 5 / gcn_MINUTES_PER_DAY
+
+'------------------- consts for character action Set_Combat_Tactic - end -
+'-------------------------- consts for converting vars -------------------
+Const cd_DEFAULT_PREPARATION_TIME_IF_BEING_PREPARED = 1 * gcn_SECONDS_PER_MINUTE * gcn_MINUTES_PER_HOUR
+Const cd_DEFAULT_PREPARATION_TIME_IF_BEING_NOT_PREPARED = 0
+'-------------------------- consts for converting vars - end -------------
+'-------------------------- consts for describing the situation ----------
+  Const cd_SIGHT_RANGE_FOR_NORMAL_FIGHTING = 30
+  Const cd_SIGHT_RANGE_FOR_WORST_FIGHTING = 5
+  Const cd_LEVELS_OF_DESCRIPTION = 5
+'-------------------------- consts for describing the situation - end ----
+'-------------------------- consts for Choose_Combat_Algorithm -----------
+Const ci_BOUND_FOR_COMBATANTS_ENGAGING_IN_CHARACTER_COMBAT = 5
+Const ci_FUZZY_COMBATANTS_FOR_CHARACTER_COMBAT_BOUND = 5
+
+Const ci_BOUND_FOR_ONE_SIDE_TO_MUCH_FOR_CHARACTER_COMBAT = 20
+Const ci_FUZZY_COMBATANTS_FOR_BATTLE_ALGORITHM = 10
+
+' return values
+  Const ci_CHOOSE_CHARACTER_COMBAT = 0
+  Const ci_CHOOSE_BATTLE = 1
+  Const ci_USER_ERROR = 2
+'-------------------------- consts for Choose_Combat_Algorithm - end -----
+'-------------------------- consts for moving in the battle --------------
+  ' assuming a person can walk 5 hours and run only 10 seconds
+  ' and x (as overspeed factor from standard walking speed = 3m/s ) <= 6
+  '  is that loss(freshness) = (x^4.242)/6000
+  ' (those values are based upon a round of 3 seconds)
+  Const cd_BATTE_MOVEMENT_CALCULATING_VALUE1 = 4.24214443404995
+  Const cd_BATTE_MOVEMENT_CALCULATING_VALUE2 = 6000
+'-------------------------- consts for moving in the battle - end --------
+'-------------------------- consts for ranged attacks --------------------
+' for reference of how and why refer to the document Character_Combat(_Alexis).DOC
+
+  ' use this as a base value: target's weight divided by this
+  Const cd_RANGED_ATTACK_STANDARD_WEIGHT = 100
+  ' modifier for distances
+  Const cd_RANGED_ATTACK_BASE_DISTANCE_MODIFIER = 100
+    ' for throwing weapons
+    Const cd_RANGED_ATTACK_THROWING_WEAPONS_X_VALUE = 4
+    ' for shoting weapons
+    Const cd_RANGED_ATTACK_SHOTING_WEAPONS_A_VALUE = 2
+    Const cd_RANGED_ATTACK_SHOTING_WEAPONS_X_VALUE = 4
+  ' for aiming
+  Global Const gcd_RANGED_ATTACK_EXPONENT_FOR_AIMING_TIME = 1 / 2
+  ' for target's speed
+  Const cd_RANGED_ATTACK_TARGET_SPEED_R_VALUE = 2.5
+  ' exponents for modifieng with the item conditions
+    ' you can take nearly every bow or what ever...
+    Const cd_RANGED_ATTACK_EXPONENT_FOR_WEAPON_CONDITION = 1 / 4
+    ' .. but it depends a lot on your arrow's condition!!!
+    Const cd_RANGED_ATTACK_EXPONENT_FOR_MISSILE_CONDITION = 2
+'-------------------------- consts for ranged attacks - end --------------
+'-------------------------- consts for tactical prelude ------------------
+  ' tactical distances (in meters)
+  Const cd_TACTICAL_DISTANCE_EXTREME_FAR = 500
+  Const cd_TACTICAL_DISTANCE_SHOOTING_RANGE = 30
+  Const cd_TACTICAL_DISTANCE_THROWING_RANGE = 5
+  Const cd_TACTICAL_DISTANCE_POLE_RANGE = 2       ' usually check only up to here
+  Const cd_TACTICAL_DISTANCE_MELEE_RANGE = 1
+  Const cd_TACTICAL_DISTANCE_CLINCH_RANGE = 0
+  ' minimum speed to avoid divition by zero
+  Const cd_MINIMUM_WALKING_SPEED = 0.1
+  ' modify hiddeness by distance: v_new = v*(dist/sight_range)^this
+  Const cd_EXPONENT_HIDDENESS_REDUCED_BY_DISTANCE = 2
+
+  ' what is the maximum variation a group can vary in estimating the other's power
+  Const cd_MAXIMUM_VARIATION_FOR_POWER_ESTIMATION = 5
+
+  ' those vars are used for the discussion of whether this combat is to be made, or not
+    ' minimum 'oversize' of group, needed to win the negotiation. if no group has more then this factor
+    ' more power then the pther group, then an agreement would mean: noone wins
+    Const cd_MINIMUM_FACTOR_MORE_POWER_TO_BE_OVERWHELMING = 2
+    Const cd_VARIATION_OF_MINIMUM_FACTOR_MORE_POWER_TO_BE_OVERWHELMING = 2
+    ' calculate secondary skill level
+    Const cd_MODIFIER_FOR_PERSUASION_TO_AVOID_COMBAT = 0.4
+    ' used to calculate difficult level
+      ' base value, set depending on urgent flag
+      Const cd_DIFFICULTY_TO_NEGOTIATE_IF_NOT_URGENT = 4
+      Const cd_DIFFICULTY_TO_NEGOTIATE_IF_URGENT = 8
+      ' modifier used on Dislike
+      Const cd_MODIFIER_APPLIED_TO_DISLIKE_FOR_NEGOTIATION = 1
+      ' modifier applied by agreements result
+      Const cd_URGENCY_ADDED_PER_AGREEMENTS_RESULT = 3
+      ' modifier applied through morale of the group
+      Const cd_DIFFICULTY_TO_NEGOTIATE_MODIFIED_BY_MORALE = 1.3
+    ' used for creating a report about those negotations
+      ' minimum probability for success, being realistic
+      Const cd_MINIMUM_PROBABILITY_NEEDED_TO_MEANTION_NEGOTIATION_TO_REPORT = 0.1
+      ' means: noone of those two groups wants less to fight then the other one
+      Const cd_DIFFERENCE_OF_URGENCY_BEING_MARGINAL = 1
+  
+  Const cd_DISTANCE_REPORT_ROUND = 1.1
+
+  Const ci_OPERATIONAL_FEINT_HIDE = 1
+  Const ci_OPERATIONAL_FEINT_WEAKNESS = 2
+  Const ci_OPERATIONAL_FEINT_STRENGTH = 3
+'-------------------------- consts for tactical prelude - end ------------
+'-------------------------- text ids -------------------------------------
+Const cl_TEXT_IT_APPEARS_ANOTHER_GROUP1 = 1500          ' distance, #enemies, enemy description, #own folks, own folks list
+Const cl_TEXT_IT_APPEARS_ANOTHER_GROUP2 = 1501
+Const cl_TEXT_IT_APPEARS_ANOTHER_GROUP3 = 1502
+Const cl_TEXT_SURPRISED_BY_ANOTHER_GROUP1 = 1503        ' distance, #enemies, enemy description, #own folks, own folks list
+Const cl_TEXT_SURPRISED_BY_ANOTHER_GROUP2 = 1504
+Const cl_TEXT_SURPRISED_BY_ANOTHER_GROUP3 = 1505
+Const cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP1 = 1506   ' distance, #enemies, enemy description, #own folks, own folks list
+Const cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP2 = 1507
+Const cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP3 = 1508
+Const cl_TEXT_OTHER_GROUP_STOPPED_SURPRISE1 = 1509
+Const cl_TEXT_OTHER_GROUP_STOPPED_SURPRISE2 = 1510
+Const cl_TEXT_OTHER_GROUP_STOPPED_SURPRISE3 = 1511
+Const cl_TEXT_OTHERS_ARE_TOO_HARD_TO_FIGHT1 = 1512
+Const cl_TEXT_OTHERS_ARE_TOO_HARD_TO_FIGHT2 = 1513
+Const cl_TEXT_OTHERS_ARE_TOO_HARD_TO_FIGHT3 = 1514
+Const cl_TEXT_OTHERS_BREAK_AWAY_OF_THE_FIGHT1 = 1515    ' #enemies
+Const cl_TEXT_OTHERS_BREAK_AWAY_OF_THE_FIGHT2 = 1516
+Const cl_TEXT_OTHERS_BREAK_AWAY_OF_THE_FIGHT3 = 1517
+Const cl_TEXT_SUCCESSFULL_SNEAKING_IN1 = 1518           ' distance
+Const cl_TEXT_SUCCESSFULL_SNEAKING_IN2 = 1519
+Const cl_TEXT_SUCCESSFULL_SNEAKING_IN3 = 1520
+Const cl_TEXT_NEGOTIATION_FAILED_BOTH_DIDNT_WANTED_TO1 = 1521     ' name of own herald, name of other herald
+Const cl_TEXT_NEGOTIATION_FAILED_BOTH_DIDNT_WANTED_TO2 = 1522
+Const cl_TEXT_NEGOTIATION_FAILED_OTHERS_DIDNT_WANTED_TO1 = 1523   ' name of own herald, name of other herald
+Const cl_TEXT_NEGOTIATION_FAILED_OTHERS_DIDNT_WANTED_TO2 = 1524
+Const cl_TEXT_NEGOTIATION_FAILED_WE_DIDNT_WANTED_TO1 = 1525       ' name of own herald, name of other herald
+Const cl_TEXT_NEGOTIATION_FAILED_WE_DIDNT_WANTED_TO2 = 1526
+Const cl_TEXT_NEGOTIATION_SUCCESSFUL1 = 1527                      ' name of own herald, name of other herald, #:1: we lost, 2:noone wins, 3:we win
+Const cl_TEXT_NEGOTIATION_SUCCESSFUL2 = 1528
+Const cl_TEXT_NEGOTIATION_SUCCESSFUL3 = 1529
+Const cl_TEXT_WE_DIDNT_MANAGE_TO_GET_AWAY1 = 1530
+Const cl_TEXT_WE_DIDNT_MANAGE_TO_GET_AWAY2 = 1531
+Const cl_TEXT_WE_DIDNT_MANAGE_TO_GET_AWAY3 = 1532
+Const cl_TEXT_HE_DIDNT_MANAGE_TO_GET_AWAY1 = 1533
+Const cl_TEXT_HE_DIDNT_MANAGE_TO_GET_AWAY2 = 1534
+Const cl_TEXT_HE_DIDNT_MANAGE_TO_GET_AWAY3 = 1535
+Const cl_TEXT_DESCRIBE_SITUATION = 1536                           ' a description
+Const cl_TEXT_DESCRIBE_SIGHT_RANGE = 1537                         ' a literal description
+Const cl_TEXT_DESCRIBE_AVAILABLE_SPACE = 1538                     ' a literal description
+' free text ids: 1539-1599
+Const cl_TEXT_ATTACK_RETHINK_ABOUT_COMBAT1 = 1539
+Const cl_TEXT_ATTACK_RETHINK_ABOUT_COMBAT2 = 1540
+Const cl_TEXT_ATTACK_THERE_WAS_NO_COMBAT1 = 1543
+Const cl_TEXT_ATTACK_THERE_WAS_NO_COMBAT2 = 1544
+Const cl_TEXT_ATTACK_LEADING_SENTENCE1 = 1545                       ' date, name, victim
+Const cl_TEXT_ATTACK_LEADING_SENTENCE2 = 1546
+Const cl_TEXT_ATTACK_LEADING_SENTENCE3 = 1563         'generic use
+Const cl_TEXT_ATTACK_LEADING_SENTENCE4 = 1564         'only vs. buildings and habitations
+Const cl_TEXT_ATTACK_LEADING_SENTENCE5 = 1565         'only vs. groups in battle
+Const cl_TEXT_ATTACK_LEADING_SENTENCE6 = 1566         'only vs. estates
+Const cl_TEXT_ATTACK_LEADING_SENTENCE_OTHERS1 = 1547  'with surprise                        date, name
+Const cl_TEXT_ATTACK_LEADING_SENTENCE_OTHERS2 = 1548  'with surprise
+Const cl_TEXT_ATTACK_LEADING_SENTENCE_OTHERS3 = 1541  'without surprise
+Const cl_TEXT_ATTACK_LEADING_SENTENCE_OTHERS4 = 1542  'without surprise
+Const cl_TEXT_ATTACK_TOO_MANY_ENEMIES1 = 1549                       ' number of enemies
+Const cl_TEXT_ATTACK_TOO_MANY_ENEMIES2 = 1550
+' texts for Set_Combat_Tactic
+Const cl_TEXT_CHANGE_CHARACTER_TACTIC = 1551                        ' date, name, tactic
+Const cl_TEXT_CHARACTER_CHANGES_ONE_TACTIC_IN_GROUP = 1552          ' date, name, group, tactic
+Const cl_TEXT_CHARACTER_CHANGES_BOTH_TACTICS_IN_A_GROUP = 1553      ' date, name, group, true tactic, ordered tactic
+
+Const cl_TEXT_SMALL_GROUP_CANT_ATTACK_HABITATION = 1554             ' date, group, habitation
+Const cl_TEXT_PLUNDERING1 = 1555        ' items, giving GOB (name), taking GOB (name)
+Const cl_TEXT_PLUNDERING2 = 1556
+Const cl_TEXT_PLUNDERING3 = 1557
+Const cl_TEXT_PLUNDERING4 = 1558
+' for more free texts look in msim_character_combat
+'-------------------------- text ids - end -------------------------------
+
+'*****************************************************************************
+' name: <Attack>
+'
+' in: <l_attackers_report>
+'     <gob_attacker>
+'     <gob_defender>
+'     <d_days>
+'     <b_urgent_order>
+'
+'     the following are optional:
+'     <v_temporary_strategy>
+'     <v_temporary_strategy_min>
+'     <v_temporary_strategy_max>
+'     <b_attacker_wants_to_take_prisoners>
+'
+' out: a Integer value, the execution status of the order
+'
+' purpose: go up to other character/group and attack
+'
+' history:  12.11.2000 Alexis - created
+'           03.04.2001 Alexis - inserted new Ensure_*
+'           28.11.2002 Channing - moved loyalty checks into a separate function
+'           16.12.2002 Alexis - expanded: now also buildings and habitations as targets
+'           16.05.2003 Channing - modified variable names, added new text for estates, buildings and habitations
+'
+'--------------------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, group
+' target(s):             any character or group, habitation or building
+' execution space:       anywhere
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/YES
+' while enslaved:        NO/YES
+' while inhospitalized:  NO/YES
+' while imprisoned:      NO/YES
+' need material body:    NO
+'
+' understandability:     easy
+' morality:              malicious
+' legality:              possibly highly illegal
+' danger:                varies with enemy
+' material gain:         none
+' fame gain:             varies strongly
+' skill(s) used:         personal combat, use weapons
+'
+' description:           go up to other character/group and attack
+'
+'*****************************************************************************
+Public Function Attack(l_attackers_report As Long, gob_attacker As Game_Object, gob_defender As Game_Object, d_days As Double, b_urgent_order As Boolean, Optional v_temporary_strategy, Optional v_temporary_strategy_min, Optional v_temporary_strategy_max, Optional b_attacker_wants_to_take_prisoners As Boolean = False) As Integer
+On Local Error GoTo Attack_Err
+    
+Dim gol_attacker As Game_Object_List          ' attackers
+
+Dim d_morality As Double
+Dim i_legality As Integer
+Dim txt_attackers_report As Text_List
+Dim txt_defenders_report As Text_List
+Dim txt_attacker As Text_List
+Dim txt_defender As Text_List
+Dim l_template_text As Long
+Dim l_number_of_attackers As Long
+Dim l_number_of_defenders As Long
+Dim l_defenders_report As Long
+Dim d_preparation_time As Double
+  
+  If Not Ensure_Correct_Action_Parameters(l_attackers_report, gob_attacker, gob_defender, Empty_Game_Object, d_days, _
+                                    Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                    Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                    Array(gci_CHARACTER, gci_GROUP), Array(gci_CHARACTER, gci_GROUP, gci_BUILDING, gci_HABITATION)) Then
+    Attack = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+    
+  ' print leading sentence
+  txt_attacker = Name_Of(gob_attacker)
+  txt_defender = Name_Of(gob_defender)
+  Select Case gob_defender.type
+  Case gci_CHARACTER
+    l_template_text = Random_Select(Rnd, cl_TEXT_ATTACK_LEADING_SENTENCE1, cl_TEXT_ATTACK_LEADING_SENTENCE2, cl_TEXT_ATTACK_LEADING_SENTENCE3)
+  Case gci_HABITATION, gci_BUILDING
+    l_template_text = Random_Select(Rnd, , cl_TEXT_ATTACK_LEADING_SENTENCE3, cl_TEXT_ATTACK_LEADING_SENTENCE4)
+  Case gci_GROUP
+    l_template_text = Random_Select(Rnd, cl_TEXT_ATTACK_LEADING_SENTENCE3, cl_TEXT_ATTACK_LEADING_SENTENCE5)
+  Case gci_ESTATE
+    l_template_text = Random_Select(Rnd, cl_TEXT_ATTACK_LEADING_SENTENCE3, cl_TEXT_ATTACK_LEADING_SENTENCE6)
+  Case Else
+    l_template_text = cl_TEXT_ATTACK_LEADING_SENTENCE3 'should not happen
+  End Select
+  Add_Text_to_Report l_attackers_report, Fill_Template_Text_List(Get_Text(l_template_text), _
+                            Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_attacker.text, txt_defender.text), _
+                            Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_attacker.text_german, txt_defender.text_german))
+    
+  ' read strategy options
+  Dim l_strategy As Long
+    l_strategy = gci_STRATEGY_FIGHT
+    l_number_of_defenders = GObject_List_Person_Count(Cvt_GObject_to_Person_List(gob_defender, , , , , , , , True)) * Random_Variation(cd_VARIATION_OF_ENEMY_NUMBERS, Rnd) * Random_Variation(cd_VARIATION_OF_ENEMY_NUMBERS, Rnd)
+    If gob_attacker.type = gci_GROUP Then
+      l_strategy = Get_Group_Strategy(gob_attacker.id, , l_number_of_defenders)
+    End If
+    ' apply temporary strategy, if suitable
+    If (Not IsMissing(v_temporary_strategy)) And (IsNumeric(v_temporary_strategy)) Then
+      If IsMissing(v_temporary_strategy_min) Then v_temporary_strategy_min = 0
+      If IsMissing(v_temporary_strategy_max) Then v_temporary_strategy_max = 10000000
+      If (v_temporary_strategy_min <= l_number_of_defenders) And (v_temporary_strategy_max >= l_number_of_defenders) Then
+        l_strategy = CLng(v_temporary_strategy)
+      End If
+    End If
+  
+  If l_strategy = gci_STRATEGY_AMBUSH Then
+    If Not Ambush_Attacker_Catches_Defender(gob_attacker, gob_defender, d_days) Then
+      Add_Text_to_Report l_attackers_report, Get_Text(Random_Select(Rnd, cl_TEXT_ATTACK_THERE_WAS_NO_COMBAT1, cl_TEXT_ATTACK_THERE_WAS_NO_COMBAT2))
+      Attack = gci_EXE_FINISHED_UNSUCCESSFUL
+    End If
+  End If
+  
+  If gol_attacker.non_empty And l_strategy <> gci_STRATEGY_FLEE Then
+    ' create reports
+    l_defenders_report = Create_Report(Report_Type_for_GOB(gob_defender))
+    Link_Report gob_defender, l_defenders_report
+    If l_strategy <> gci_STRATEGY_AMBUSH Then
+      l_template_text = Random_Select(Rnd, cl_TEXT_ATTACK_LEADING_SENTENCE_OTHERS3, cl_TEXT_ATTACK_LEADING_SENTENCE_OTHERS4) 'without surprise
+    Else
+      l_template_text = Random_Select(Rnd, cl_TEXT_ATTACK_LEADING_SENTENCE_OTHERS1, cl_TEXT_ATTACK_LEADING_SENTENCE_OTHERS2) 'with surprise
+    End If
+    Add_Text_to_Report l_defenders_report, Fill_Template_Text_List(Get_Text(l_template_text), _
+                                                      Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_defender.text), _
+                                                      Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_defender.text_german))
+    ' calc some values
+    d_preparation_time = Minimum(d_days * cd_ATTACK_RELATIVE_TIME_AMOUNT_USED_TO_PREPARATE, cd_ATTACK_ABSOLUTE_TIME_AMOUNT_USED_TO_PREPARATE)
+    txt_attackers_report = Empty_Text_List
+    txt_defenders_report = Empty_Text_List
+    ' start fight
+    Attack = Combat_Main(gol_attacker, Cvt_GObject_List(gob_defender), d_days, cd_DEFAULT_DISTANCE_TO_START_COMBAT, _
+                         Situation_Of(gob_defender), d_preparation_time, cd_ATTACK_DEFENDER_PREPARATION_TIME, False, True, txt_attackers_report, txt_defenders_report, _
+                         gob_attacker, gob_defender, b_attacker_wants_to_take_prisoners, _
+                         True, True, b_urgent_order, , l_strategy)
+    ' save values
+    Add_Text_to_Report l_attackers_report, txt_attackers_report
+    Add_Text_to_Report l_defenders_report, txt_defenders_report
+  Else
+    If l_number_of_attackers = 0 Then l_number_of_attackers = Person_Count(gob_attacker)
+    Add_Text_to_Report l_attackers_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_ATTACK_THERE_WAS_NO_COMBAT1, cl_TEXT_ATTACK_THERE_WAS_NO_COMBAT2)), Array(txt_attacker.text, l_number_of_attackers), Array(txt_attacker.text_german, l_number_of_attackers))
+    Attack = gci_EXE_FINISHED_UNSUCCESSFUL
+  End If
+    
+Attack_Exit:
+  Exit Function
+
+Attack_Err:
+  Simulation_Warning Error, "msim_combat: Attack", , , err.Number
+  Resume Attack_Exit
+  
+End Function
+
+Public Function Ambush(l_report As Long, gob_attacker As Game_Object, gob_victim As Game_Object, d_days As Double, b_urgent_order As Boolean, Optional l_maximum_number_of_enemies As Long = -1, Optional b_attacker_wants_to_take_prisoners As Boolean = False) As Integer
+  ' use later on as shell function, currently no in use
+  Ambush = gci_EXE_SYSTEM_ERROR
+End Function
+
+'*****************************************************************************
+' name: <Ambush_Attacker_Catches_Defender>
+'
+' in: <gob_attacker>
+'     <gob_victim>
+'     <d_days>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  26.03.2003 Alexis - created
+'
+'*****************************************************************************
+Private Function Ambush_Attacker_Catches_Defender(gob_attacker As Game_Object, gob_victim As Game_Object, d_days As Double) As Boolean
+On Local Error GoTo Ambush_Attacker_Catches_Defender_Err
+
+  Dim gob_location1 As Game_Object
+  Dim sal1 As Subarea_Location
+  Dim d_dir1 As Double
+  Dim d_speed1 As Double
+  Dim gob_location2 As Game_Object
+  Dim sal2 As Subarea_Location
+  Dim d_dir2 As Double
+  Dim d_speed2 As Double
+  
+  GObject_Get_Location_And_Direction gob_attacker, gob_location1, sal1, d_dir1, d_speed1
+  GObject_Get_Location_And_Direction gob_victim, gob_location2, sal2, d_dir2, d_speed2
+  
+  ' modify direction of attacker
+  Dim d_x1 As Double
+  Dim d_x2 As Double
+  Dim d_y1 As Double
+  Dim d_y2 As Double
+  Dim d_dx As Double
+  Dim d_dy As Double
+  Dim d_new_dir As Double
+    Dim d_temp As Double
+  
+  SAL_as_coordinates sal1, d_x1, d_y1
+  SAL_as_coordinates sal2, d_x2, d_y2
+  d_dx = d_x2 - d_x1
+  d_dy = d_y2 - d_y1
+  If (Abs(d_dx) > 0 And Abs(d_dy) > 0) Then
+    ' calc angle out of vector
+    d_temp = Atn(d_dx / d_dy) + 2 * gcd_PI
+    If d_dy < 0 Then d_temp = d_temp + gcd_PI
+    ' adapt vector to 0-8 values
+    d_new_dir = FracMod(d_temp * 8 / (2 * gcd_PI) + 1, 8)
+  ElseIf (Abs(d_dx) > 0 Or Abs(d_dy) > 0) Then  ' difference is a main axis
+    If d_dx > 0 Then
+      d_new_dir = 3
+    ElseIf d_dx < 0 Then
+      d_new_dir = 7
+    ElseIf d_dy > 0 Then
+      d_new_dir = 1
+    Else
+      d_new_dir = 5
+    End If
+  Else
+    d_new_dir = 0   ' same point
+  End If
+
+  'ok now check point of time
+  Dim d_time As Double
+  d_time = Encounter_Time_By_Distance(sal1, sal2, d_new_dir, d_dir2, d_speed1, d_speed2, cd_AMBUSH_CATCH_UP_DISTANCE)
+
+  ' evaluate result
+  If (d_time >= 0) And (d_days < d_time) Then
+    Ambush_Attacker_Catches_Defender = True
+    d_days = d_days - d_time
+  Else
+    Ambush_Attacker_Catches_Defender = False    ' never, or too late
+  End If
+
+Ambush_Attacker_Catches_Defender_Exit:
+  Exit Function
+
+Ambush_Attacker_Catches_Defender_Err:
+  Simulation_Warning Error, "msim_combat: Ambush_Attacker_Catches_Defender", , , err.Number
+  Resume Ambush_Attacker_Catches_Defender_Exit
+End Function
+
+Private Sub Attack_Loyalty_Check(txt_report As Text_List, ByRef gol_attacker As Game_Object_List, gob_attacker As Game_Object, gob_victim As Game_Object, b_urgent_order As Boolean)
+
+Dim txt_help As Text_List
+Dim txt_victim As Text_List
+Dim txt_attacker As Text_List
+Dim txt_verb As Text_List
+Dim d_morality As Double
+Dim i_legality As Integer
+  
+  ' prepare variables, also for loyalty checks
+  txt_victim = Name_Of(gob_victim)
+  txt_attacker = Name_Of(gob_attacker)
+  txt_verb = Fill_Template_Text_List(Cvt_Text_List("to fight against <#1>", "gegen <#1> zu kämpfen"), txt_victim.text, txt_victim.text_german)
+  d_morality = cd_MODIFIER_DISLIKE_LEVEL_TO_MORALITY * Dislike_Level(gob_attacker, gob_victim)
+  i_legality = gci_LEGALITY_ILLEGAL
+
+' the following routine simulates the behaviour of an attacking group, where each
+' attacker might reconsider and leave the battle after any other attacker has
+' left. The group finally starts the battle if no more attackers whish to stay
+' behind or there are no more attackers left
+  
+Dim gol_attacker_copy As Game_Object_List 'total list
+Dim d_danger_level As Double
+Dim l As Long
+Dim l_leader As Long
+Dim i_loyalty_loop As Integer
+Dim b_no_problems As Boolean
+Dim b_do_next_round As Boolean
+  
+  d_danger_level = Save_Division(Threat_Level(gob_victim), Threat_Level_Of_GOL(gol_attacker_copy), 10) * cn_DANGER_LEVEL_PER_THREAT_RATIO
+  
+  'check leader's loyalty first
+  If gol_attacker.first_gob_is_leader Then
+    l_leader = gol_attacker_copy.member(LBound(gol_attacker.member)).id
+    If Not Loyalty_Check(l_leader, d_danger_level, d_morality, i_legality, 0, 0, b_urgent_order, txt_verb, txt_help) Then
+      txt_report = Concat_Texts(txt_report, txt_help) ' add source of problems to report
+      gol_attacker.non_empty = False 'nobody participating in attack
+      Erase gol_attacker.member
+      Exit Sub
+    End If
+  Else
+    l_leader = 0
+  End If
+  
+  'check group's morale
+  If Personal_Luck(, Luck_level(l_leader)) > Unopposed_Skill_Test_Prob(CDbl(gol_attacker.morale), d_danger_level) Then
+    gol_attacker.non_empty = False 'nobody participating in attack
+    Erase gol_attacker.member
+    Exit Sub
+  End If
+  
+  'loyalty check for each character other than leader
+  i_loyalty_loop = 0
+  Do
+    ' init new round of loyalty checks
+    gol_attacker_copy = gol_attacker
+    d_danger_level = Save_Division(Threat_Level(gob_victim), Threat_Level_Of_GOL(gol_attacker_copy), 10) * cn_DANGER_LEVEL_PER_THREAT_RATIO
+    
+    b_do_next_round = False
+    gol_attacker.non_empty = False
+    Erase gol_attacker.member
+    
+    ' make a loyalty check for each character (except the first, if that is the leader)
+    For l = LBound(gol_attacker_copy.member) To UBound(gol_attacker_copy.member)
+      b_no_problems = True
+      If gol_attacker_copy.member(l).type = gci_CHARACTER And (Not gol_attacker_copy.first_gob_is_leader Or l > LBound(gol_attacker.member)) Then
+        ' check for a character's loyalty
+        b_no_problems = Loyalty_Check(gol_attacker_copy.member(l).id, d_danger_level, d_morality, i_legality, 0, 0, b_urgent_order, txt_verb, txt_help, , i_loyalty_loop < 1, , i_loyalty_loop < 1)
+        If Not b_no_problems Then
+          b_do_next_round = True
+          txt_report = Concat_Texts(txt_report, txt_help) ' add source of problems to report
+        End If
+      End If
+      ' add GOB to attacker list
+      If b_no_problems Then
+        gol_attacker = Combine_GObject_List(gol_attacker, Cvt_GObject_List(gol_attacker_copy.member(l)))
+      End If
+    Next
+    
+    ' add text, if new round is to be done
+    If gol_attacker.non_empty And b_do_next_round Then
+      txt_report = Concat_Texts(txt_report, Get_Text(Random_Select(Rnd, cl_TEXT_ATTACK_RETHINK_ABOUT_COMBAT1, cl_TEXT_ATTACK_RETHINK_ABOUT_COMBAT2)))
+    End If
+    i_loyalty_loop = i_loyalty_loop + 1
+  Loop While (gol_attacker.non_empty) And (b_do_next_round)
+
+End Sub
+
+'*****************************************************************************
+' name: <Set_Combat_Tactic>
+'
+' in: <l_report>
+'     <l_character>
+'     <l_character_tactic>
+'
+'     the following are optional:
+'     <l_group>
+'     <l_pretended_character_tactic>
+'     <l_desperation_tactic>
+'     <b_hide_true_character_tactic>
+'     <b_late_desperation_tactic>
+'
+' out: a Integer value,
+'
+' purpose: used to set the character behaviour in combat
+'
+' history:  04.04.2001 Alexis - created
+'
+'*****************************************************************************
+Public Function Set_Combat_Tactic(l_report As Long, l_character As Long, l_character_tactic As Long, d_days As Double, Optional l_group As Long = 0, Optional l_pretended_character_tactic As Long = gci_CHARACTER_TACTIC_CAREFULLY_ENGAGE_IN_MELEE, Optional l_desperation_tactic As Long = gci_CHARACTER_TACTIC_FLEE, Optional b_hide_true_character_tactic As Boolean = True, Optional b_late_desperation_tactic As Boolean = False) As Integer
+On Local Error GoTo Set_Combat_Tactic_Err
+  
+  Dim txt_descr As Text_List
+  Dim txt_name As Text_List
+    Dim txt_group As Text_List
+    Dim txt_other_descr As Text_List
+  Dim rs As DAO.Recordset
+ 
+  If Not Ensure_Correct_Action_Parameters(l_report, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(IIf(l_group = 0, gci_NO_GAME_OBJECT, gci_GROUP), l_group), Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), _
+                                          Array(gci_CHARACTER), IIf(l_group = 0, gci_NO_GAME_OBJECT, gci_GROUP)) Then
+    Set_Combat_Tactic = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  Set_Combat_Tactic = gci_EXE_FINISHED_SUCCESSFUL
+  
+  d_days = d_days - cd_TIME_NEEDED_TO_CHANGE_COMBAT_TACTIC
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt_descr.text = QDLookup("ds_character_tactic_name", "tfix_character_tactic", "id_character_tactic=" & l_character_tactic)
+  txt_descr.text_german = QDLookup("ds_character_tactic_description_german", "tfix_character_tactic", "id_character_tactic=" & l_character_tactic)
+  
+  If l_group = 0 Then
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_combat_tactic FROM tkey_character WHERE id_character=" & l_character, dbOpenDynaset, dbSeeChanges)
+    rs.Edit
+    rs!fi_combat_tactic = l_character_tactic
+    rs.Update
+    rs.Close
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHANGE_CHARACTER_TACTIC), _
+                                              Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text, txt_descr.text), _
+                                              Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german, txt_descr.text_german))
+  Else
+    txt_group = Name_Of(Cvt_Gobject(gci_GROUP, l_group))
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_tactic_inside_group WHERE (fi_character=" & l_character & ")AND(fi_group=" & l_group & ")", dbOpenDynaset, dbSeeChanges)
+    If rs.EOF Then
+      rs.AddNew
+      rs!fi_character = l_character
+      rs!fi_group = l_group
+    Else
+      rs.Edit
+    End If
+    If l_pretended_character_tactic > 0 Then
+      rs!fi_character_tactic_ordered = l_pretended_character_tactic
+      rs!fi_true_character_tactic = l_character_tactic
+      txt_other_descr.text = QDLookup("ds_character_tactic_name", "tfix_character_tactic", "id_character_tactic=" & l_pretended_character_tactic)
+      txt_other_descr.text_german = QDLookup("ds_character_tactic_description_german", "tfix_character_tactic", "id_character_tactic=" & l_pretended_character_tactic)
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHARACTER_CHANGES_ONE_TACTIC_IN_GROUP), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text, txt_group.text, txt_descr.text, txt_other_descr.text), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german, txt_group.text_german, txt_descr.text_german, txt_other_descr.text_german))
+    Else
+      rs!fi_character_tactic_ordered = l_character_tactic
+      rs!fi_true_character_tactic = 0
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHARACTER_CHANGES_ONE_TACTIC_IN_GROUP), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text, txt_group.text, txt_descr.text), _
+                                                Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german, txt_group.text_german, txt_descr.text_german))
+    End If
+    rs!fi_desperation_tactic = l_desperation_tactic
+    rs!db_hide_true_tactic = b_hide_true_character_tactic
+    rs!db_late_desperation = b_late_desperation_tactic
+    rs.Update
+    rs.Close
+  End If
+
+Set_Combat_Tactic_Exit:
+  Exit Function
+
+Set_Combat_Tactic_Err:
+  Simulation_Warning Error, "msim_combat: Set_Combat_Tactic", , , err.Number
+  Resume Set_Combat_Tactic_Exit
+End Function
+'*****************************************************************************
+' name: <Combat_Main>
+'
+' in: <gol_attacker>          a game object list of attackers
+'     <gol_defender>          a game object list of defenders
+'     <gob_attacker>          \
+'     <gob_defender>          /
+'     <..>                    see above
+'
+'     the following are optional:
+'     <b_urgent_attackers>    \ whether it is very important to win this fight
+'     <b_urgent_defenders>    /
+'
+' out: a Integer value, (see above)
+'
+' purpose: simulates a possible fight between those two opponents
+'          This is the MAIN-FUNCTION of all of the three header function
+'
+' history:  24.08.1999 Alexis - created
+'           22.11.1999 Alexis - inserted correct call of character combat kernel function
+'           16.12.1999 Alexis - debugged
+'           21.08.2001 Alexis - inserted new Ensure_*
+'           07.05.2003 Channing - added calling of Transfer_Estate
+'
+'*****************************************************************************
+Public Function Combat_Main(gol_attacker As Game_Object_List, gol_defender As Game_Object_List, _
+                            d_days As Double, d_distance_between_sides As Double, sit_combat_site As Situation, _
+                            d_attacker_preparation_time As Double, d_defender_preparation_time As Double, _
+                            b_attacker_surprised As Boolean, b_defender_surprised As Boolean, _
+                            txt_attackers_report As Text_List, txt_defenders_report As Text_List, _
+                            gob_attacker_source As Game_Object, gob_defender_source As Game_Object, _
+                            Optional b_attacker_wants_to_take_prisoners As Boolean = False, _
+                            Optional b_include_attackers_soldiers As Boolean = True, Optional b_include_defenders_soldiers As Boolean = True, _
+                            Optional b_urgent_attackers As Boolean = True, Optional b_urgent_defenders As Boolean = False, Optional l_attacker_strategy As Long = gci_STRATEGY_FIGHT) As Integer
+On Local Error GoTo Combat_Main_Err
+    
+Dim rs As DAO.Recordset
+Dim i_combat_algorithm As Integer
+Dim v_allowed_types_attacker As Variant
+Dim v_allowed_types_defender As Variant
+Dim txt As Text_List
+    
+  If gob_attacker_source.type = gci_NO_GAME_OBJECT Then gob_attacker_source = Get_GOB_Representative_for_GOL(gol_attacker)
+  If gob_defender_source.type = gci_NO_GAME_OBJECT Then gob_defender_source = Get_GOB_Representative_for_GOL(gol_defender)
+    
+  ' first checks for correct data
+    ' set allowed types
+    If b_include_attackers_soldiers Then v_allowed_types_attacker = Array(gci_CHARACTER, gci_SOLDIER_UNIT, gci_GROUP) Else v_allowed_types_attacker = Array(gci_CHARACTER, gci_GROUP)
+    If b_include_defenders_soldiers Then v_allowed_types_defender = Array(gci_CHARACTER, gci_SOLDIER_UNIT, gci_GROUP, gci_BUILDING, gci_HABITATION) Else v_allowed_types_defender = Array(gci_CHARACTER, gci_GROUP, gci_BUILDING, gci_HABITATION)
+    ' detect inconsistency in combatants in case someone attacks his own troups
+    Check_For_Double_Occurance_Of_Combatants gol_attacker, gol_defender, gob_attacker_source, gob_defender_source
+  If Not Ensure_Correct_Action_Parameters(0, gob_attacker_source, gob_defender_source, Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(), Cvt_Check_Parameter(), v_allowed_types_attacker, v_allowed_types_defender, , False) Then
+    Combat_Main = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+    
+  Stop
+    
+  ' decide between two combat algorithms and check for empty GOLs
+  i_combat_algorithm = Choose_Combat_Algorithm(gol_attacker, gol_defender)
+  If i_combat_algorithm = ci_USER_ERROR Then
+    Combat_Main = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' Frage: diese Zeile muss noch korrigiert werden bzw. ist unfertig, oder? (Channing, 9.12.2)
+  ' Gegenfrage: wieso? Was stimmt damit nicht? (Lexi, 18.12.02)
+  gol_attacker = Cvt_GObject_to_Person_List(gob_attacker_source, , , , , , , True)
+  Attack_Loyalty_Check txt_attackers_report, gol_attacker, gob_attacker_source, gob_defender_source, b_urgent_attackers
+  
+  ' check whether they can find each other and whatever happens before the fight
+  ' also print descriptions
+    Dim d_attacker_power As Double      ' used to hand values over to Tactical_Fight_Volition
+    Dim d_defender_power As Double
+    Dim b_attacker_break_off As Boolean
+    Dim b_defender_break_off As Boolean
+    
+    Tactical_Prelude gol_attacker, gol_defender, gob_attacker_source, gob_defender_source, d_distance_between_sides, sit_combat_site, b_attacker_surprised, b_defender_surprised, txt_attackers_report, txt_defenders_report, b_attacker_break_off, b_defender_break_off, d_attacker_preparation_time, d_defender_preparation_time, d_attacker_power, d_defender_power, l_attacker_strategy
+  
+  ' check whether combat will start or not for tactical reasons
+  Dim i_return_value As Integer
+  If Tactical_Fight_Volition(txt_attackers_report, txt_defenders_report, gol_attacker, gol_defender, gob_attacker_source, gob_defender_source, d_attacker_power, d_defender_power, sit_combat_site, b_attacker_surprised, b_defender_surprised, b_attacker_break_off, b_defender_break_off, b_urgent_attackers, b_urgent_defenders, i_return_value) Then
+    Combat_Main = i_return_value
+  Else
+    ' start combat
+    Dim i_result As Integer
+    Select Case i_combat_algorithm
+      Case ci_CHOOSE_CHARACTER_COMBAT
+        i_result = Combat_Main_Character_Combat(txt_attackers_report, txt_defenders_report, gol_attacker, gol_defender, gob_attacker_source, gob_defender_source, d_distance_between_sides, sit_combat_site, b_attacker_surprised, b_defender_surprised, d_attacker_preparation_time, d_defender_preparation_time, b_urgent_attackers, b_urgent_defenders, d_days, b_attacker_wants_to_take_prisoners, l_attacker_strategy = gci_STRATEGY_AMBUSH)
+        ' create return value
+        If i_result = 1 Then
+          Combat_Main = gci_EXE_FINISHED_SUCCESSFUL
+        ElseIf i_result = -1 Then
+          Combat_Main = gci_EXE_FINISHED_UNSUCCESSFUL
+        Else
+          Combat_Main = gci_EXE_FINISHED_HALF_SUCCESSFUL
+        End If
+      Case ci_CHOOSE_BATTLE
+        Combat_Main = Combat_Main_Battle(txt_attackers_report, txt_defenders_report, gol_attacker, gol_defender, gob_attacker_source, gob_defender_source, d_distance_between_sides, sit_combat_site, b_attacker_surprised, b_defender_surprised, d_attacker_preparation_time, d_defender_preparation_time, b_urgent_attackers, b_urgent_defenders, d_days, b_attacker_wants_to_take_prisoners)
+    End Select
+  End If
+  
+  ' switch possession of target when attacker has won
+  If Combat_Main = gci_EXE_FINISHED_SUCCESSFUL Then
+    Select Case gob_defender_source.type
+      Case gci_HABITATION
+        ' in case of habitation: switch owner
+        Transfer_Habitation gob_defender_source.id, gob_attacker_source, gol_attacker
+      Case gci_ESTATE
+        ' in case of estate: switch owner
+        Transfer_Estate gob_defender_source.id, gob_attacker_source, gol_attacker
+      Case gci_BUILDING
+        ' in case of building: switch owner
+        Set rs = Sim_DB.OpenRecordset("SELECT id_estate FROM tkey_estate WHERE id_estate>0 AND fi_ruler_residence=" & gob_defender_source.id, dbOpenSnapshot)
+        If rs.EOF Then
+          Transfer_Building gob_defender_source.id, gob_attacker_source, gol_attacker
+        Else 'if this is the ruling building of an estate, then switch owner of that estate instead
+          Do While Not rs.EOF
+            Transfer_Estate rs!id_estate, gob_attacker_source, gol_attacker
+            rs.MoveNext
+          Loop
+        End If
+        rs.Close
+      Case Else
+        ' else: switch possessions
+        txt = Plunder_GOL(gol_attacker, gol_defender, d_days, Name_Of(gob_attacker_source), Name_Of(gob_defender_source), _
+                          gob_attacker_source, gob_attacker_source, False, b_attacker_wants_to_take_prisoners)
+        If Not Is_Empty_Text_List(txt) Then
+          txt_attackers_report = Concat_Texts(txt_attackers_report, txt)
+          txt_defenders_report = Concat_Texts(txt_defenders_report, txt)
+        End If
+    End Select
+  End If
+    
+Combat_Main_Exit:
+  Exit Function
+
+Combat_Main_Err:
+  Simulation_Warning Error, "msim_combat: Combat_Main", , , err.Number
+  Resume Combat_Main_Exit
+End Function
+'*****************************************************************************
+' name: <Combat_Main_Character_Combat>
+'
+' in: <txt_attackers_report>
+'     <txt_defenders_report>
+'     <gol_attacker>
+'     <gol_defender>
+'     <gob_attacker_source>
+'     <gob_defender_source>
+'     <d_distance_between_sides>
+'     <sit_combat_site>
+'     <b_attacker_surprised>
+'     <b_defender_surprised>
+'     <d_attacker_preparation_time>
+'     <d_defender_preparation_time>
+'     <b_urgent_attackers>
+'     <b_urgent_defenders>
+'     <d_days>
+'     <b_attacker_wants_to_take_prisoners>
+'
+' out: a Integer value (-1/0/1), returning success or failure
+'
+' purpose: does the complete pre-combat calculations for character combat
+'
+' history:  18.12.2002 Alexis - created
+'           5.3.2003   Alexis - extended
+'
+'*****************************************************************************
+Private Function Combat_Main_Character_Combat(txt_attackers_report As Text_List, txt_defenders_report As Text_List, gol_attacker As Game_Object_List, gol_defender As Game_Object_List, gob_attacker_source As Game_Object, gob_defender_source As Game_Object, d_distance_between_sides As Double, sit_combat_site As Situation, b_attacker_surprised As Boolean, b_defender_surprised As Boolean, d_attacker_preparation_time As Double, d_defender_preparation_time As Double, b_urgent_attackers As Boolean, b_urgent_defenders As Boolean, d_days As Double, b_attacker_wants_to_take_prisoners As Boolean, b_ambush As Boolean) As Integer
+On Local Error GoTo Combat_Main_Character_Combat_Err
+  
+  ' calc fortification bonus
+  Dim d_fortification_bonus As Double
+  Dim l_flyers As Long
+  Dim l As Long
+  Dim n_loss_reduction_proportional As Single
+  Dim n_loss_reduction_minimum As Single
+  Dim d_wall_length As Double
+  
+  l_flyers = 0
+  For l = LBound(gol_attacker.member) To UBound(gol_attacker.member)
+    If Can_Fly(gol_attacker.member(l)) Then l_flyers = l_flyers + 1
+  Next
+    d_fortification_bonus = Calc_Fortfication_Bonus(gob_defender_source, GObject_List_Person_Count(gol_defender), l_flyers, d_wall_length, n_loss_reduction_proportional, n_loss_reduction_minimum)
+  
+  ' check special cases for defenders (buildings and habitations)
+  Select Case gob_defender_source.type
+    Case gci_HABITATION:
+      txt_attackers_report = Concat_Texts(txt_attackers_report, Fill_Template_TXT_3(Get_Text(cl_TEXT_SMALL_GROUP_CANT_ATTACK_HABITATION), Datenumber_to_Fancystring_TXT(Current_Date), Name_Of(gob_attacker_source), Name_Of(gob_defender_source)))
+      Combat_Main_Character_Combat = gci_EXE_USER_ERROR
+      Exit Function
+    Case gci_BUILDING
+      sit_combat_site = Situation_Of(gob_defender_source)
+      ' add guards
+      gol_defender = Combine_GObject_List(gol_defender, GOL_In_Location(Guardians_Of(gob_defender_source), Physical_Location_Of(gob_defender_source), True))
+      ' get other gols which accidently are there
+      Dim gol_visitors As Game_Object_List
+        gol_visitors = All_GOBs_within_Location(gob_defender_source)
+        gol_visitors = Remove_GOL_from_GOL(gol_visitors, gol_attacker)
+        gol_visitors = Remove_GOL_from_GOL(gol_visitors, gol_defender)
+        ' check alliance and position.. if OK, then add to defenders list
+        If gol_visitors.non_empty Then
+          Dim i As Integer
+          Dim v_alliance As Set_Of_Variants
+          v_alliance = Alliances_Of(gob_defender_source, gcl_ALLIANCE_TYPE_MILITARY)
+          For i = LBound(gol_visitors.member) To UBound(gol_visitors.member)
+            If Belongs_to_Same_Game_Position(gol_visitors.member(i), gob_defender_source) Then
+              gol_defender = Combine_GObject_List(gol_defender, Cvt_GObject_List(gol_visitors.member(i)))
+            ElseIf Alliances_Relationship(Alliances_Of(gol_visitors.member(i), gcl_ALLIANCE_TYPE_MILITARY), v_alliance) = gci_ALLIANCE_RELATIONSHIP_FRIENDLY Then
+              gol_defender = Combine_GObject_List(gol_defender, Cvt_GObject_List(gol_visitors.member(i)))
+            End If
+          Next
+        End If
+      ' remove attackers from list of defenders
+      gol_defender = Remove_GOL_from_GOL(gol_defender, gol_attacker)
+  End Select
+  
+  ' call character combat
+  Combat_Main_Character_Combat = Character_Combat_Kernel(txt_attackers_report, txt_defenders_report, _
+                                     gol_attacker, gol_defender, _
+                                     gob_attacker_source, gob_defender_source, d_days, d_distance_between_sides, sit_combat_site, d_attacker_preparation_time, d_defender_preparation_time, b_attacker_wants_to_take_prisoners, , d_fortification_bonus, n_loss_reduction_proportional)
+
+Combat_Main_Character_Combat_Exit:
+  Exit Function
+
+Combat_Main_Character_Combat_Err:
+  Simulation_Warning Error, "msim_combat: Combat_Main_Character_Combat", , , err.Number
+  Resume Combat_Main_Character_Combat_Exit
+
+End Function
+'*****************************************************************************
+' name: <Combat_Main_Battle>
+'
+' in: <txt_attackers_report>
+'     <txt_defenders_report>
+'     <gol_attacker>
+'     <gol_defender>
+'     <gob_attacker_source>
+'     <gob_defender_source>
+'     <d_distance_between_sides>
+'     <sit_combat_site>
+'     <b_attacker_surprised>
+'     <b_defender_surprised>
+'     <d_attacker_preparation_time>
+'     <d_defender_preparation_time>
+'     <b_urgent_attackers>
+'     <b_urgent_defenders>
+'     <d_days>
+'     <b_attacker_wants_to_take_prisoners>
+'
+' out: a Integer value,
+'
+' purpose:
+'
+' history:  16.01.2003 Alexis - created
+'
+'*****************************************************************************
+Private Function Combat_Main_Battle(txt_attackers_report As Text_List, txt_defenders_report As Text_List, gol_attacker As Game_Object_List, gol_defender As Game_Object_List, gob_attacker_source As Game_Object, gob_defender_source As Game_Object, d_distance_between_sides As Double, sit_combat_site As Situation, b_attacker_surprised As Boolean, b_defender_surprised As Boolean, d_attacker_preparation_time As Double, d_defender_preparation_time As Double, b_urgent_attackers As Boolean, b_urgent_defenders As Boolean, d_days As Double, b_attacker_wants_to_take_prisoners As Boolean) As Integer
+On Local Error GoTo Combat_Main_Battle_Err
+  
+  Dim d_attacker_strength As Integer
+  Dim d_defender_strength As Integer
+  Dim d_attacker_feint_factor As Integer
+  Dim d_defender_feint_factor As Integer
+  Dim l_attacking_leader As Long
+  Dim l_defending_leader As Long
+  
+  l_attacking_leader = 0
+  GObject_List_Get_Ad_Hoc_Leader gol_attacker
+  If gol_attacker.first_gob_is_leader Then l_attacking_leader = gol_attacker.member(LBound(gol_attacker.member)).id
+  l_defending_leader = 0
+  GObject_List_Get_Ad_Hoc_Leader gol_defender
+  If gol_defender.first_gob_is_leader Then l_defending_leader = gol_defender.member(LBound(gol_defender.member)).id
+  
+  d_attacker_feint_factor = Get_Operational_Feint_Factor(gob_attacker_source, l_attacking_leader, l_defending_leader)
+  d_defender_feint_factor = Get_Operational_Feint_Factor(gob_defender_source, l_defending_leader, l_attacking_leader)
+  d_attacker_strength = Count_Persons_In_GOL(gol_attacker) * d_attacker_feint_factor
+  d_defender_strength = Count_Persons_In_GOL(gol_defender) * d_defender_feint_factor
+  
+  ' base values for fight decitions
+    Dim d_attacker_power As Double
+    Dim d_attacker_min_speed As Double
+    Dim d_attacker_max_speed As Double
+    Dim d_defender_power As Double
+    Dim d_defender_min_speed As Double
+    Dim d_defender_max_speed As Double
+    
+    Calculate_Combat_Values gol_attacker, d_attacker_power, d_attacker_min_speed, d_attacker_max_speed
+    Calculate_Combat_Values gol_defender, d_defender_power, d_defender_min_speed, d_defender_max_speed
+    d_attacker_power = d_attacker_power * d_attacker_feint_factor
+    d_defender_power = d_defender_power * d_defender_feint_factor
+    
+  Dim i_attacker_strategy As Integer
+  Dim i_defender_strategy As Integer
+  Dim b_attacker_break_off As Boolean
+  Dim b_defender_break_off As Boolean
+  
+  ' get groups strategies
+  i_attacker_strategy = 0
+  If gob_attacker_source.type = gci_GROUP Then i_attacker_strategy = Get_Group_Strategy(gob_attacker_source.id, , CLng(d_defender_strength))
+  b_attacker_break_off = (i_attacker_strategy <> gci_STRATEGY_FIGHT)
+  Strategic_Influence gob_attacker_source, CLng(d_defender_strength), b_attacker_break_off
+  If b_attacker_break_off Then i_attacker_strategy = gci_STRATEGY_FLEE
+  
+  i_defender_strategy = 0
+  If gob_defender_source.type = gci_GROUP Then i_defender_strategy = Get_Group_Strategy(gob_defender_source.id, , CLng(d_attacker_strength))
+  b_defender_break_off = (i_defender_strategy <> gci_STRATEGY_FIGHT)
+  Strategic_Influence gob_defender_source, CLng(d_attacker_strength), b_defender_break_off
+  If b_defender_break_off Then i_defender_strategy = gci_STRATEGY_FLEE
+  
+  ' if someone still wants to i flee: do it here
+  ' ##TO DO: more complex for battles than just speed comparison
+  Speed_Decides_Escape txt_attackers_report, txt_defenders_report, b_attacker_break_off, b_defender_break_off, b_attacker_surprised, b_defender_surprised, d_attacker_min_speed, d_defender_min_speed, d_attacker_max_speed, d_defender_max_speed
+    
+  Dim i_return_value As Integer
+  ' check combinations of break_offs and check heralds
+  If Tactical_Fight_Volition(txt_attackers_report, txt_defenders_report, gol_attacker, gol_defender, gob_attacker_source, gob_defender_source, d_attacker_power, d_defender_power, sit_combat_site, b_attacker_surprised, b_defender_surprised, b_attacker_break_off, b_defender_break_off, b_urgent_attackers, b_urgent_defenders, i_return_value) Then
+    Combat_Main_Battle = i_return_value
+    Exit Function
+  End If
+  
+  ' execute battle
+  Combat_Main_Battle = Battle_Main(txt_attackers_report, txt_defenders_report, gol_attacker, gol_defender, gob_attacker_source, gob_defender_source, sit_combat_site, d_days, False)
+
+Combat_Main_Battle_Exit:
+  Exit Function
+
+Combat_Main_Battle_Err:
+  Simulation_Warning Error, "msim_combat: Combat_Main_Battle", , , err.Number
+  Resume Combat_Main_Battle_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Leading_Character>
+'
+' in: <gob>
+'     <gol>
+'
+' out: a Long value, pointing to a character, or 0 if none found
+'
+' purpose: returns some character which is the leader of the pack
+'
+' history:  04.05.2003 Alexis - created
+'
+'*****************************************************************************
+Private Function Get_Leading_Character(gob As Game_Object, gol As Game_Object_List) As Long
+On Local Error GoTo Get_Leading_Character_Err
+  
+  Dim l As Long
+  
+  l = 0
+  If gob.type = gci_CHARACTER Then
+    l = gob.id
+  ElseIf gob.type = gci_GROUP Then
+    l = Group_Get_Leading_Character(gob.id)
+  Else
+    l = Owning_Character(gob)
+    If l = 0 Then
+      GObject_List_Get_Ad_Hoc_Leader gol
+      If gol.first_gob_is_leader Then
+        l = gol.member(LBound(gol.member)).id
+      Else
+        ' how to find a character for this gob/gol?
+        Stop
+      End If
+    End If
+  End If
+
+  Get_Leading_Character = l
+
+Get_Leading_Character_Exit:
+  Exit Function
+
+Get_Leading_Character_Err:
+  Simulation_Warning Error, "msim_combat: Get_Leading_Character", , , err.Number
+  Resume Get_Leading_Character_Exit
+End Function
+'*****************************************************************************
+' name: <Transfer_Estate>
+'
+' in: <l_estate>
+'     <gob_attacker>
+'     <gol_attacker>
+'
+' purpose:  used to transfer a estate to the attacker, if he won
+'
+' history:  06.05.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Transfer_Estate(l_estate As Long, gob_attacker As Game_Object, gol_attacker As Game_Object_List)
+On Local Error GoTo Transfer_Estate_Err
+
+Dim rs_estate As DAO.Recordset
+Dim rs As DAO.Recordset
+Dim l_inhabitants As Long
+Dim l_leading_character As Long
+Dim l_traditional_title As Long
+Dim l As Long
+  
+  l_leading_character = Get_Leading_Character(gob_attacker, gol_attacker)
+  If l_leading_character = 0 Then Exit Sub
+
+  Set rs_estate = Sim_DB.OpenRecordset("SELECT * FROM tkey_estate WHERE id_estate=" & l_estate, dbOpenDynaset, dbSeeChanges)
+  If Not rs_estate.EOF Then
+    l_inhabitants = Estate_Inhabitant_Totals(l_estate)
+  
+    ' check if character liberates estate
+    l_traditional_title = Nz(rs_estate!fi_traditional_ruler, 0)
+    ' does character hold traditional ruler-title?
+    If QDLookup("fi_title_holder", "tkey_title", "(fi_title_type=" & gci_CHARACTER & ") AND (id_title=" & l_traditional_title & ")", 0) = l_leading_character Then
+      ' yes, then just reset to ownership to the new old ruler
+      Title_Power_Change rs_estate!fi_current_ruler, -Power_Gain_Through_Population(l_inhabitants) 'current ruler loses power
+      rs_estate.Edit
+      rs_estate!fi_current_ruler = l_traditional_title
+      rs_estate.Update
+      Transfer_Building rs_estate!fi_ruler_residence, gob_attacker, gol_attacker, l_traditional_title 'transfer the ruling residence
+      Set_New_Morale_of_Conquered_Population l_leading_character, Cvt_Gobject(gci_ESTATE, l_estate), True ' set new loyalty & morale of population
+      Title_Power_Change l_traditional_title, Power_Gain_Through_Population(l_inhabitants) 'new ruler gains power
+    Else
+    
+      ' condition: attacker needs at least one character that is not heavily wounded
+      If Attacker_Has_At_Least_One_Able_Soldier(gol_attacker) Then
+      
+        ' check if otherwise enough troops for conquering
+        Dim d_dislike As Double
+        d_dislike = Dislike_Level_Person_List(Cvt_GObject_List(Cvt_Gobject(gci_ESTATE, l_estate)), gol_attacker, False)
+        Dim d_troops_needed As Double
+        d_troops_needed = Maximum(1, l_inhabitants / (cd_CLAIM_CONQUEST_SOLDIER_PER_INHABITANT * cd_CLAIM_CONQUEST_DISLIKE_BASIS ^ d_dislike)) * Random_Variation(cd_CLAIM_CONQUEST_VARIATION, Rnd)
+        ' count troops
+        For l = LBound(gol_attacker.member) To UBound(gol_attacker.member)
+          Select Case gol_attacker.member(l).type
+            Case gci_CHARACTER:
+              If Current_Ableness(gol_attacker.member(l).id) >= cd_MINIMUM_ABLENESS_NEEDED_TO_CLAIM_OBJECT Then
+                d_troops_needed = d_troops_needed - 1
+              End If
+            Case gci_SOLDIER_UNIT:
+              d_troops_needed = d_troops_needed - Value_In_Bounds(Soldier_Unit_Ableness((gol_attacker.member(l).id) - cd_MINIMUM_ABLENESS_NEEDED_TO_CLAIM_OBJECT) / (1 - cd_MINIMUM_ABLENESS_NEEDED_TO_CLAIM_OBJECT), 0, 1) * Soldier_Unit_Size(gol_attacker.member(l).id)
+          End Select
+          If d_troops_needed <= 0 Then Exit For
+        Next
+        ' enough?
+        If d_troops_needed <= 0 Then
+        
+          Title_Power_Change rs_estate!fi_current_ruler, -Power_Gain_Through_Population(l_inhabitants) 'current ruler loses power
+          ' get title of conqueror
+          Dim l_title As Long
+          l_title = QDLookup("fi_title_of_choice", "tkey_character", "id_character=" & l_leading_character, 0)
+          If l_title = 0 Then
+            ' check for any title with maximum power
+            Set rs = Sim_DB.OpenRecordset("SELECT id_title, dl_power_gained, dl_prestige_gained FROM tkey_title WHERE (fi_title_holder=" & l_leading_character & ") ORDER BY (dl_power_gained+dl_prestige_gained) DESC", dbOpenSnapshot)
+            If Not rs.EOF Then
+              l_title = rs!id_title
+            End If
+            rs.Close
+            Set rs = Nothing
+            If l_title = 0 Then
+              ' generate title
+              Dim l_language As Long
+              ' get language
+              l_language = 0
+              Set rs = Sim_DB.OpenRecordset("SELECT tkey_people.fi_language " & _
+                                            "FROM trel_urban_pop_subgroup INNER JOIN (tkey_urban_pop_group INNER JOIN tkey_people ON tkey_urban_pop_group.fi_people = tkey_people.id_people) ON trel_urban_pop_subgroup.fi_urban_pop_group = tkey_urban_pop_group.id_urban_pop_group " & _
+                                            "WHERE (((tkey_urban_pop_group.fi_estate) = " & l_estate & ")) " & _
+                                            "GROUP BY tkey_people.fi_language " & _
+                                            "ORDER BY Sum(trel_urban_pop_subgroup.dl_number_of_individuals) DESC;", dbOpenSnapshot)
+              If Not rs.EOF Then l_language = rs!fi_language
+              rs.Close
+              Set rs = Nothing
+              If l_language = 0 Then
+                Set rs = Sim_DB.OpenRecordset("SELECT tkey_people.fi_language " & _
+                                              "FROM tkey_character INNER JOIN tkey_people ON tkey_character.fi_people = tkey_people.id_people " & _
+                                              "WHERE (((tkey_character.id_character)=" & l_leading_character & "));", dbOpenSnapshot)
+                If Not rs.EOF Then l_language = rs!fi_language Else l_language = 1
+                rs.Close
+                Set rs = Nothing
+              End If
+              ' generate title
+              l_title = Generate_Title(cl_GENERATE_TITLE_ID_START, l_leading_character, cl_CONQUEROR_TITLE_TEMPLATE, , , l_language, l_estate)
+              If l_title = 0 Then
+                Simulation_Warning "Could not generate new title for conquest of estate #" & l_estate & ". Estate should given to character #" & l_leading_character, "msim_combat: Transfer_Estate"
+                Exit Sub
+              End If
+              Title_Power_Change l_title, Power_Gain_Through_Population(Estate_Inhabitant_Totals(l_estate)), True 'set power of newly generated title
+            Else
+              Title_Power_Change l_title, Power_Gain_Through_Population(l_inhabitants) 'new ruler gains power
+            End If
+          Else
+            Title_Power_Change l_title, Power_Gain_Through_Population(l_inhabitants) 'new ruler gains power
+          End If
+          ' switch ruling title
+          rs_estate.Edit
+          rs_estate!fi_current_ruler = l_title
+          rs_estate.Update
+          Transfer_Building rs_estate!fi_ruler_residence, gob_attacker, gol_attacker, l_title 'transfer the ruling residence
+          Set_New_Morale_of_Conquered_Population l_leading_character, Cvt_Gobject(gci_ESTATE, l_estate), False ' set new loyalty & morale of population
+        End If
+      End If
+    End If
+  End If
+  rs_estate.Close
+
+Transfer_Estate_Exit:
+  Exit Sub
+
+Transfer_Estate_Err:
+  Simulation_Warning Error, "msim_combat: Transfer_Estate", , , err.Number
+  Resume Transfer_Estate_Exit
+End Sub
+'*****************************************************************************
+' name: <Transfer_Building>
+'
+' in: <l_building>
+'     <gob_attacker>
+'     <gol_attacker>
+'
+' the following are optional:
+'     <l_conquerors_title>    if the conqueror has a title to use preferably,
+'                             then this title will indicate the new owner instead
+'
+' purpose:  used to transfer a building to the attacker, if he won
+'
+' history:  04.05.2003 Alexis - created
+'           07.05.2003 Channing - added optional conqueror's title
+'
+'*****************************************************************************
+Private Sub Transfer_Building(l_building As Long, gob_attacker As Game_Object, gol_attacker As Game_Object_List, Optional l_conquerors_title As Long = 0)
+On Local Error GoTo Transfer_Building_Err
+
+Dim l_leading_character As Long
+Dim l_traditional_title As Long
+Dim rs As DAO.Recordset
+
+  l_leading_character = Get_Leading_Character(gob_attacker, gol_attacker)
+  If l_leading_character = 0 Then Exit Sub
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_building WHERE id_building=" & l_building, dbOpenDynaset)
+  If Not rs.EOF Then
+    ' condition: attacker needs at least one character that is not heavily wounded
+    If Attacker_Has_At_Least_One_Able_Soldier(gol_attacker) Then
+      rs.Edit
+      If l_conquerors_title > 0 Then
+        ' remove personal possession, if any
+        rs!fi_personal_possession = 0
+        ' set titular possession
+        rs!fi_titular_possession = l_conquerors_title
+      Else
+        ' remove titular possession, if any
+        rs!fi_titular_possession = 0
+        ' set personal possession
+        rs!fi_personal_possession = l_leading_character
+      End If
+      rs.Update
+      rs.Close
+    End If
+  Else
+    rs.Close
+  End If
+
+Transfer_Building_Exit:
+  Exit Sub
+
+Transfer_Building_Err:
+  Simulation_Warning Error, "msim_combat: Transfer_Building", , , err.Number
+  Resume Transfer_Building_Exit
+End Sub
+'*****************************************************************************
+' name: <Transfer_Habitation>
+'
+' in: <l_habitation>
+'     <gob_attacker>
+'     <gol_attacker>
+'
+' purpose: transfers a habitation to an attacker, if he won the battle
+'
+' history:  04.05.2003 Alexis - created
+'
+'*****************************************************************************
+Private Sub Transfer_Habitation(l_habitation As Long, gob_attacker As Game_Object, gol_attacker As Game_Object_List)
+On Local Error GoTo Transfer_Habitation_Err
+
+Dim rs_habitation As DAO.Recordset
+Dim rs As DAO.Recordset
+Dim l_inhabitants As Long
+Dim l_leading_character As Long
+Dim l_traditional_title As Long
+Dim l As Long
+  
+  l_leading_character = Get_Leading_Character(gob_attacker, gol_attacker)
+  If l_leading_character = 0 Then Exit Sub
+
+  Set rs_habitation = Sim_DB.OpenRecordset("SELECT * FROM tkey_habitation WHERE id_habitation=" & l_habitation, dbOpenDynaset, dbSeeChanges)
+  If Not rs_habitation.EOF Then
+    l_inhabitants = Habitation_Inhabitant_Totals(l_habitation)
+  
+    ' check if character liberates habitation
+    l_traditional_title = Nz(rs_habitation!fi_traditional_ruler, 0)
+    ' does character hold traditional ruler-title?
+    If QDLookup("fi_title_holder", "tkey_title", "(fi_title_type=" & gci_CHARACTER & ") AND (id_title=" & l_traditional_title & ")", 0) = l_leading_character Then
+      ' yes, then just reset to ownership to the new old ruler
+      Title_Power_Change rs_habitation!fi_current_ruler, -Power_Gain_Through_Population(l_inhabitants) 'current ruler loses power
+      rs_habitation.Edit
+      rs_habitation!fi_current_ruler = l_traditional_title
+      rs_habitation.Update
+      Transfer_Building rs_habitation!fi_ruler_residence, gob_attacker, gol_attacker, l_traditional_title 'transfer the ruling residence
+      Set_New_Morale_of_Conquered_Population l_leading_character, Cvt_Gobject(gci_HABITATION, l_habitation), True ' set new loyalty & morale of population
+      Title_Power_Change l_traditional_title, Power_Gain_Through_Population(l_inhabitants) 'new ruler gains power
+    Else
+    
+      ' condition: attacker needs at least one character that is not heavily wounded
+      If Attacker_Has_At_Least_One_Able_Soldier(gol_attacker) Then
+      
+        ' check if otherwise enough troops for conquering
+        Dim d_dislike As Double
+        d_dislike = Dislike_Level_Person_List(Cvt_GObject_List(Cvt_Gobject(gci_HABITATION, l_habitation)), gol_attacker, False)
+        Dim d_troops_needed As Double
+        d_troops_needed = Maximum(1, l_inhabitants / (cd_CLAIM_CONQUEST_SOLDIER_PER_INHABITANT * cd_CLAIM_CONQUEST_DISLIKE_BASIS ^ d_dislike)) * Random_Variation(cd_CLAIM_CONQUEST_VARIATION, Rnd)
+        ' count troops
+        For l = LBound(gol_attacker.member) To UBound(gol_attacker.member)
+          Select Case gol_attacker.member(l).type
+            Case gci_CHARACTER:
+              If Current_Ableness(gol_attacker.member(l).id) >= cd_MINIMUM_ABLENESS_NEEDED_TO_CLAIM_OBJECT Then
+                d_troops_needed = d_troops_needed - 1
+              End If
+            Case gci_SOLDIER_UNIT:
+              d_troops_needed = d_troops_needed - Value_In_Bounds(Soldier_Unit_Ableness((gol_attacker.member(l).id) - cd_MINIMUM_ABLENESS_NEEDED_TO_CLAIM_OBJECT) / (1 - cd_MINIMUM_ABLENESS_NEEDED_TO_CLAIM_OBJECT), 0, 1) * Soldier_Unit_Size(gol_attacker.member(l).id)
+          End Select
+          If d_troops_needed <= 0 Then Exit For
+        Next
+        ' enough?
+        If d_troops_needed <= 0 Then
+        
+          Title_Power_Change rs_habitation!fi_current_ruler, -Power_Gain_Through_Population(l_inhabitants) 'current ruler loses power
+          ' get title of conqueror
+          Dim l_title As Long
+          l_title = QDLookup("fi_title_of_choice", "tkey_character", "id_character=" & l_leading_character, 0)
+          If l_title = 0 Then
+            ' check for any title with maximum power
+            Set rs = Sim_DB.OpenRecordset("SELECT id_title, dl_power_gained, dl_prestige_gained FROM tkey_title WHERE (fi_title_holder=" & l_leading_character & ") ORDER BY (dl_power_gained+dl_prestige_gained) DESC", dbOpenSnapshot)
+            If Not rs.EOF Then
+              l_title = rs!id_title
+            End If
+            rs.Close
+            Set rs = Nothing
+            If l_title = 0 Then
+              ' generate title
+              Dim l_language As Long
+              ' get language
+              l_language = 0
+              Set rs = Sim_DB.OpenRecordset("SELECT tkey_people.fi_language " & _
+                                            "FROM trel_urban_pop_subgroup INNER JOIN (tkey_urban_pop_group INNER JOIN tkey_people ON tkey_urban_pop_group.fi_people = tkey_people.id_people) ON trel_urban_pop_subgroup.fi_urban_pop_group = tkey_urban_pop_group.id_urban_pop_group " & _
+                                            "WHERE (((tkey_urban_pop_group.fi_habitation) = " & l_habitation & ")) " & _
+                                            "GROUP BY tkey_people.fi_language " & _
+                                            "ORDER BY Sum(trel_urban_pop_subgroup.dl_number_of_individuals) DESC;", dbOpenSnapshot)
+              If Not rs.EOF Then l_language = rs!fi_language
+              rs.Close
+              Set rs = Nothing
+              If l_language = 0 Then
+                Set rs = Sim_DB.OpenRecordset("SELECT tkey_people.fi_language " & _
+                                              "FROM tkey_character INNER JOIN tkey_people ON tkey_character.fi_people = tkey_people.id_people " & _
+                                              "WHERE (((tkey_character.id_character)=" & l_leading_character & "));", dbOpenSnapshot)
+                If Not rs.EOF Then l_language = rs!fi_language Else l_language = 1
+                rs.Close
+                Set rs = Nothing
+              End If
+              ' generate title
+              l_title = Generate_Title(cl_GENERATE_TITLE_ID_START, l_leading_character, cl_CONQUEROR_TITLE_TEMPLATE, , , l_language, l_habitation)
+              If l_title = 0 Then
+                Simulation_Warning "Could not generate new title for conquest of habitation #" & l_habitation & ". Habitation should given to character #" & l_leading_character, "msim_combat: Transfer_Habitation"
+                Exit Sub
+              End If
+              Title_Power_Change l_title, Power_Gain_Through_Population(Habitation_Inhabitant_Totals(l_habitation)), True 'set power of newly generated title
+            Else
+              Title_Power_Change l_title, Power_Gain_Through_Population(l_inhabitants) 'new ruler gains power
+            End If
+          Else
+            Title_Power_Change l_title, Power_Gain_Through_Population(l_inhabitants) 'new ruler gains power
+          End If
+          ' switch ruling title
+          rs_habitation.Edit
+          rs_habitation!fi_current_ruler = l_title
+          rs_habitation.Update
+          Transfer_Building rs_habitation!fi_ruler_residence, gob_attacker, gol_attacker, l_title 'transfer the ruling residence
+          Set_New_Morale_of_Conquered_Population l_leading_character, Cvt_Gobject(gci_HABITATION, l_habitation), False ' set new loyalty & morale of population
+        End If
+      End If
+    End If
+  End If
+  rs_habitation.Close
+
+Transfer_Habitation_Exit:
+  Exit Sub
+
+Transfer_Habitation_Err:
+  Simulation_Warning Error, "msim_combat: Transfer_Habitation", , , err.Number
+  Resume Transfer_Habitation_Exit
+End Sub
+
+Private Sub Title_Power_Change(l_title As Long, l_power_change As Long, Optional b_set_to_value As Boolean = False)
+'if b_set_to_value is True, then l_power_change is *set*, otherwise l_power_change is *added*
+
+Dim rs_title As DAO.Recordset
+
+  If l_title > 0 Then
+    Set rs_title = Sim_DB.OpenRecordset("SELECT * FROM tkey_title WHERE id_title=" & l_title, dbOpenDynaset)
+    If Not rs_title.EOF Then
+      rs_title.Edit
+      If b_set_to_value Then
+        rs_title!dl_power_gained = l_power_change
+      Else
+        rs_title!dl_power_gained = Maximum(rs_title!dl_power_gained + l_power_change, 0)
+      End If
+      rs_title.Update
+    End If
+    rs_title.Close
+  End If
+
+End Sub
+
+Private Function Power_Gain_Through_Population(l_inhabitants_gained As Long) As Long
+  Power_Gain_Through_Population = Sqr(l_inhabitants_gained / 500) + 3
+End Function
+
+Private Function Attacker_Has_At_Least_One_Able_Soldier(gol_attacker As Game_Object_List) As Boolean
+
+Dim l As Long
+
+  Attacker_Has_At_Least_One_Able_Soldier = False
+  For l = LBound(gol_attacker.member) To UBound(gol_attacker.member)
+    Select Case gol_attacker.member(l).type
+      Case gci_CHARACTER
+        If Current_Ableness(gol_attacker.member(l).id) >= cd_MINIMUM_ABLENESS_NEEDED_TO_CLAIM_OBJECT Then
+          Attacker_Has_At_Least_One_Able_Soldier = True
+          Exit For
+        End If
+      Case gci_SOLDIER_UNIT
+        If Soldier_Unit_Ableness(gol_attacker.member(l).id) >= cd_MINIMUM_ABLENESS_NEEDED_TO_CLAIM_OBJECT Then
+          Attacker_Has_At_Least_One_Able_Soldier = True
+          Exit For
+        End If
+    End Select
+  Next
+
+End Function
+
+Private Sub Set_New_Morale_of_Conquered_Population(l_new_owning_character As Long, gob_conquered As Game_Object, b_liberated As Boolean)
+
+Dim rs As DAO.Recordset
+Dim d_dislike As Double
+Dim n_new_morale As Single
+Dim n_new_loyalty As Single
+Dim l As Long
+
+  Select Case gob_conquered.type
+  Case gci_HABITATION, gci_ESTATE
+    d_dislike = Dislike_Level(gob_conquered, Cvt_Gobject(gci_CHARACTER, l_new_owning_character), False)
+    If gob_conquered.type = gci_HABITATION Then
+      Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_urban_pop_group WHERE fi_habitation=" & gob_conquered.id, dbOpenDynaset)
+    Else
+      Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_rural_pop_group WHERE fi_estate=" & gob_conquered.id, dbOpenDynaset)
+    End If
+    d_dislike = Maximum(0, gci_MEDIUM_ATTRIBUTE - d_dislike) 'convert to 0-6 scale with 0 bad and 6 good
+    Do While Not rs.EOF
+      If b_liberated Then
+        n_new_morale = (d_dislike + gci_MEDIUM_ATTRIBUTE) / 2
+        n_new_loyalty = n_new_morale
+      Else
+        n_new_morale = Minimum((d_dislike + rs!dn_morale) / 2, cn_CONQUERED_POPULATION_MORALE)
+        n_new_loyalty = (d_dislike + cn_CONQUERED_POPULATION_LOYALTY) / 2
+      End If
+      rs.Edit
+      rs!dn_morale = n_new_morale
+      rs!dn_loyalty = n_new_loyalty
+      rs.Update
+      rs.MoveNext
+    Loop
+    rs.Close
+    
+  Case Else
+    Simulation_Warning "Game objects of type " & Gobject_Type_Name(gob_conquered.type) & " have no population to conquer.", "msim_combat: "
+  End Select
+
+End Sub
+
+'*****************************************************************************
+' name: <Plunder_Pay_Outstanding_Payments>
+'
+' in: <gol_plundering>
+'     <d_money_plundered>
+'
+' purpose: soldiers and characters take their outstanding payments from the plundered
+'          amount of wealth
+'
+' history:  01.03.2003 Alexis - created
+'
+'*****************************************************************************
+Private Sub Plunder_Pay_Outstanding_Payments(gol_plundering As Game_Object_List, ByRef d_money_plundered As Double)
+On Local Error GoTo Plunder_Pay_Outstanding_Payments_Err
+  Dim i As Integer
+  Dim gol As Game_Object_List
+  Dim d_money As Double
+  
+  If Not gol_plundering.non_empty Then Exit Sub
+  If d_money_plundered <= 0 Then Exit Sub
+  gol = Cvt_GObject_List_to_Person_List(gol_plundering)
+  
+  For i = LBound(gol.member) To UBound(gol.member)
+    ' read the amount of money owned to characters
+    d_money = 0
+    If gol.member(i).type = gci_CHARACTER Then
+      d_money = -1 * QDLookup("dn_payments_made", "tkey_character", "id_character=" & gol.member(i).id, 0)
+    ElseIf gol.member(i).type = gci_SOLDIER_UNIT Then
+      d_money = -1 * QDLookup("dn_payments_made", "tkey_soldier_unit", "id_soldier_unit=" & gol.member(i).id, 0)
+    End If
+    ' take money if needed
+    If d_money > 0 Then
+      If d_money_plundered > d_money * cd_PLUNDER_OUTSTANDING_PAYMENTS_TAKE_MULTIPLE_FROM_PLUNDER Then
+        d_money_plundered = d_money_plundered - d_money * cd_PLUNDER_OUTSTANDING_PAYMENTS_TAKE_MULTIPLE_FROM_PLUNDER
+      Else
+        d_money = d_money - d_money_plundered / cd_PLUNDER_OUTSTANDING_PAYMENTS_TAKE_MULTIPLE_FROM_PLUNDER
+      End If
+      ' save new value
+      If gol.member(i).type = gci_CHARACTER Then
+        DSave "dn_payments_made", "tkey_character", -1 * d_money, "id_character=" & gol.member(i).id
+      ElseIf gol.member(i).type = gci_SOLDIER_UNIT Then
+        DSave "dn_payments_made", "tkey_soldier_unit", -1 * d_money, "id_soldier_unit=" & gol.member(i).id
+      End If
+    End If
+  Next
+  
+Plunder_Pay_Outstanding_Payments_Exit:
+  Exit Sub
+
+Plunder_Pay_Outstanding_Payments_Err:
+  Simulation_Warning Error, "msim_combat: Plunder_Pay_Outstanding_Payments", , , err.Number
+  Resume Plunder_Pay_Outstanding_Payments_Exit
+End Sub
+'*****************************************************************************
+' name: <Plunder_Reduce_Morale>
+'
+' in: <gob_pop_group>
+'     <l_sub_popgroups_size>
+'     <d_factor>
+'
+' purpose: reduces populations morale, if getting plundered
+'
+' history:  01.03.2003 Alexis - created
+'
+'*****************************************************************************
+Private Sub Plunder_Reduce_Morale(gob_pop_group As Game_Object, l_sub_popgroups_size As Long, d_factor As Double)
+On Local Error GoTo Plunder_Reduce_Morale_Err
+
+  Dim d_morale As Double
+  Dim d_size As Double
+
+  If gob_pop_group.type = gci_RURAL_POP_GROUP Then
+    d_morale = QDLookup("dn_morale", "tkey_rural_pop_group", "fi_estate=" & gob_pop_group.id, 0)
+    d_size = Nz(DSum("dl_number_of_individuals", "trel_rural_pop_subgroup", "fi_estate=" & gob_pop_group.id), l_sub_popgroups_size)
+  ElseIf gob_pop_group.type = gci_URBAN_POP_GROUP Then
+    d_morale = QDLookup("dn_morale", "tkey_urban_pop_group", "id_urban_pop_group=" & gob_pop_group.id, 0)
+    d_size = Nz(DSum("dl_number_of_individuals", "trel_urban_pop_subgroup", "fi_urban_pop_group=" & gob_pop_group.id), l_sub_popgroups_size)
+  End If
+
+  d_morale = d_morale * (1 - d_factor) * l_sub_popgroups_size / Maximum(d_size, l_sub_popgroups_size)
+
+  If gob_pop_group.type = gci_RURAL_POP_GROUP Then
+    DSave "dn_morale", "tkey_rural_pop_group", d_morale, "fi_estate=" & gob_pop_group.id
+  ElseIf gob_pop_group.type = gci_URBAN_POP_GROUP Then
+    DSave "dn_morale", "tkey_urban_pop_group", d_morale, "id_urban_pop_group=" & gob_pop_group.id
+  End If
+
+Plunder_Reduce_Morale_Exit:
+  Exit Sub
+
+Plunder_Reduce_Morale_Err:
+  Simulation_Warning Error, "msim_combat: Plunder_Reduce_Morale", , , err.Number
+  Resume Plunder_Reduce_Morale_Exit
+End Sub
+'*****************************************************************************
+' name: <Plunder_GOL_Kernel>
+'
+' in: <gol_plundering>
+'     <gol_plundered>
+'     <txt_name_plundering>
+'     <txt_name_plundered>
+'
+'     the following are optional:
+'     <b_take_everything>         if set to false, then take only what the plundering
+'                                 gol likes, itherwise they take all items
+'                                 (CAUTION: is not implemented yet: eitherway everything is taken)
+'     <b_make_prisoners>          if set to true, the enemy GOL is taken as prisoners, too
+'
+' purpose: lets one gol take either all, or what they like from the other gol's
+'          possessions
+'
+' history:  18.01.2003 Alexis - created
+'           24.03.2003 Channing - using "Sinus-trick" for random recordset ordering
+'
+'*****************************************************************************
+Private Function Plunder_GOL_Kernel(gol_plundering As Game_Object_List, gol_plundered As Game_Object_List, d_time As Double, txt_name_plundering As Text_List, txt_name_plundered_ As Text_List, gob_items As Game_Object, gol_prisoners As Game_Object_List, Optional b_take_everything As Boolean = True, Optional b_make_prisoners As Boolean = True, Optional v_eff_stealing_skill) As Text_List
+On Local Error GoTo Plunder_GOL_Kernel_Err
+  
+  Dim pol_items As Possession_List
+  Dim i As Integer
+  Dim txt_items As Text_List
+  Dim txt_giving As Text_List
+  Dim txt_taking As Text_List
+    Dim i2 As Integer
+  Dim txt_name_plundered As Text_List
+  Dim d_persons As Double
+    Dim d_plunder_ratio As Double
+    Dim i_count As Integer
+    Dim d_time_needed As Double
+  
+  ' works only, if both GOLs contain at least one member
+  Plunder_GOL_Kernel = Empty_Text_List()
+  If Not (gol_plundered.non_empty And gol_plundering.non_empty) Then Exit Function
+  
+  ' initialize values
+  If IsMissing(v_eff_stealing_skill) Or IsNull(v_eff_stealing_skill) Then
+    v_eff_stealing_skill = Eff_Skill_Level_GOL(gol_plundering, gci_SKILL_STEALING)
+  End If
+    
+  If Not Value_In_Set(gob_items.type, gci_CHARACTER, gci_BUILDING, gci_DUNGEON, gci_GROUP, gci_RURAL_POP_GROUP, gci_URBAN_POP_GROUP) Then
+    'gob_items=
+  End If
+    
+  For i = LBound(gol_plundered.member) To UBound(gol_plundered.member)
+    ' set name var
+    If Is_Empty_Text_List(txt_name_plundered_) Then
+      txt_name_plundered = Name_Of(gol_plundered.member(i))
+    Else
+      txt_name_plundered = txt_name_plundered_
+    End If
+    ' check for items
+    pol_items = Get_Possession_List(gol_plundered.member(i), True)
+    If pol_items.non_empty Then
+      ' reduce time and check for which of them there's enough time
+      d_persons = Count_Persons_In_GOL(Cvt_GObject_to_Person_List(gol_plundered.member(i)))
+      d_plunder_ratio = Minimum(d_time / (d_persons * cd_TIME_NEEDED_TO_PLUNDER_ONE_PERSON), 1)
+        d_time_needed = d_persons * cd_TIME_NEEDED_TO_PLUNDER_ONE_PERSON * Random_Variation(cd_TIME_VARIATION_PLUNDER, Rnd)
+        d_time = Maximum(d_time - d_time_needed, 0)
+        ' remove random items from list if not enough time
+        If d_plunder_ratio < 1 Then
+          i_count = LBound(pol_items.slot)
+          Do While (i_count <= UBound(pol_items.slot))
+            If Rnd() > d_plunder_ratio Then
+              Remove_Item_from_POL pol_items, pol_items.slot(i_count).item, , i_count
+            Else
+              i_count = i_count + 1
+            End If
+          Loop
+        End If
+      ' take away items
+        ' debug (speed up) Take_Away_Possession_List_From_GOB
+        Stop
+      Take_Away_Possession_List_From_GOB pol_items, gol_plundered.member(i)
+      ' destroy some items
+      i_count = LBound(pol_items.slot)
+      Do While (i_count <= UBound(pol_items.slot))
+        If Rnd() < cd_PLUNDER_PROBABILITY_OF_ITEM_GETTING_DESTROYED Then
+          Remove_Item_from_POL pol_items, pol_items.slot(i_count).item, , i_count * Random_Variation(cd_PLUNDER_VARIATION, Rnd)
+        Else
+          i_count = i_count + 1
+        End If
+      Loop
+    End If
+    ' reduce wealth if plundering town
+    If Value_In_Set(gol_plundered.member(i).type, gci_RURAL_POP_GROUP, gci_URBAN_POP_GROUP) Then
+      ' need to be looked at in action
+      Stop
+      Dim rs As DAO.Recordset
+      Dim s_id As String
+      Dim s_sql As String
+      If gol_plundered.member(i).type = gci_RURAL_POP_GROUP Then
+        s_sql = "SELECT dl_number_of_individuals,dn_wealth,dn_standard_wealth " & _
+                "FROM trel_rural_pop_subgroup,tfix_social_class,tfix_profession_category " & _
+                "WHERE (fi_estate = " & gol_plundered.member(i).id & ")AND " & _
+                "      (id_social_class=fi_social_class)AND" & _
+                "      (id_profession_category=fi_standard_rural_profession) " & _
+                "ORDER BY Sin([fi_estate]*" & Random_Integer(Rnd, 1, 100) & ")"
+      Else
+        s_sql = "SELECT dl_number_of_individuals,dn_wealth,dn_standard_wealth " & _
+                "FROM trel_urban_pop_subgroup,tfix_profession_category " & _
+                "WHERE (fi_urban_pop_group = " & gol_plundered.member(i).id & ")AND " & _
+                "      (id_profession_category=fi_profession_category) " & _
+                "ORDER BY Sin([fi_urban_pop_group]*" & Random_Integer(Rnd, 1, 100) & ")"
+      End If
+      Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset)
+      Do Until (rs.EOF) Or (d_time <= 0)
+        ' calculate the relative amount of wealth plundered
+        Dim d_factor_plundered As Double
+        If Nz(rs!dn_wealth, 0) < cd_PLUNDER_RATIO_WEALTH_PLUNDERBALE_MAX_0 Then
+          d_factor_plundered = Attribute_Effect_Factor(CSng(v_eff_stealing_skill)) * cd_PLUNDER_RATIO_OF_WEALTH_PLUNDERABLE_0 * Random_Variation(cd_PLUNDER_VARIATION, Rnd)
+        ElseIf rs!dn_wealth < cd_PLUNDER_RATIO_WEALTH_PLUNDERBALE_MAX_1 Then
+          d_factor_plundered = Attribute_Effect_Factor(CSng(v_eff_stealing_skill)) * cd_PLUNDER_RATIO_OF_WEALTH_PLUNDERABLE_1 * Random_Variation(cd_PLUNDER_VARIATION, Rnd)
+        Else
+          d_factor_plundered = Attribute_Effect_Factor(CSng(v_eff_stealing_skill)) * cd_PLUNDER_RATIO_OF_WEALTH_PLUNDERABLE_2 * Random_Variation(cd_PLUNDER_VARIATION, Rnd)
+        End If
+        Dim d_wealth As Double
+        d_wealth = Nz(rs!dn_wealth, 0) * Minimum(d_factor_plundered, cd_PLUNDER_RATIO_OF_WEALTH_PLUNDERABLE_MAX)
+        If d_wealth > 0 Then
+          ' deduct this amount from the wealth, if possible
+          d_time_needed = rs!dl_number_of_individuals / cd_PLUNDER_INHABITANTS_PER_SOLDIER_AND_DAY * Minimum(1, rs!dn_standard_wealth / rs!dn_wealth) ^ cd_PLUNDER_REPEATED_PLUNDER_DIFFICULTY
+          d_plunder_ratio = Minimum(d_time / d_time_needed, 1)
+          d_time = Maximum(d_time - d_time_needed, 0)
+          ' reduce value
+          rs.Edit
+          rs!dn_wealth = rs!dn_wealth - d_wealth * d_plunder_ratio
+          rs.Update
+          ' reduce morale
+          Plunder_Reduce_Morale gol_plundered.member(i), Nz(rs!dl_number_of_individuals, 0), d_factor_plundered * d_plunder_ratio * cd_PLUNDER_MORALE_DROP_RELATED_TO_WEALTH_DROP
+          ' calculate final value for plunderer
+          d_wealth = Nz(rs!dl_number_of_individuals, 0) * d_wealth * (1 - cd_PLUNDER_PROBABILITY_OF_ITEM_GETTING_DESTROYED * Random_Variation(cd_PLUNDER_VARIATION, Rnd))
+          ' reduce plundered money by outstanding payments
+          Plunder_Pay_Outstanding_Payments gol_plundering, d_wealth
+          ' give to plunderers in form of money and items
+          Dim d_money_ratio As Double
+          d_money_ratio = Value_In_Bounds(cd_PLUNDER_EXTRACT_WEALTH_IN_MONEY * Random_Variation(cd_PLUNDER_VARIATION, Rnd), 0, 1)
+          Add_to_Possession_List pol_items, gcl_ITEM_SHILLING, d_wealth * d_money_ratio
+          pol_items = Combine_Possession_Lists(pol_items, Generate_Treasure_Items(d_wealth * (1 - d_money_ratio)))
+        End If
+        rs.MoveNext
+      Loop
+      rs.Close
+    End If
+    If pol_items.non_empty Then
+      ' need to be looked at in action
+      Stop
+      ' give to random gob in plundering gol
+      Give_Possession_List_To_GOB pol_items, gob_items
+      ' create text
+      txt_items = Create_Enumeration_from_POL(pol_items)
+      txt_giving = Name_Of(gol_plundered.member(i))
+      txt_taking = Name_Of(gob_items)
+      Plunder_GOL_Kernel = Concat_Texts(Plunder_GOL_Kernel, _
+                Fill_Template_TXT_3(Get_Text(Random_Select(Rnd, cl_TEXT_PLUNDERING1, cl_TEXT_PLUNDERING2, cl_TEXT_PLUNDERING3, cl_TEXT_PLUNDERING4)), _
+                      txt_items, txt_giving, txt_taking))
+    End If
+    ' do special case treatment for some gobs
+    Select Case gol_plundered.member(i).type
+      ' make prisoners, if flag is set
+      Case gci_CHARACTER
+        If b_make_prisoners Then
+          DSave "db_imprisoned", "tkey_character", True, "id_character=" & gol_plundered.member(i).id
+          Add_GOB_To_GOL gol_plundered.member(i), gol_prisoners
+        End If
+      Case gci_SOLDIER_UNIT
+        If b_make_prisoners Then
+          DSave "db_prisoners", "tkey_soldier_unit", True, "id_soldier_unit=" & gol_plundered.member(i).id
+          Add_GOB_To_GOL gol_plundered.member(i), gol_prisoners
+        End If
+      ' call recursively for groups and buildings
+      Case gci_GROUP, gci_BUILDING
+        Plunder_GOL_Kernel = Concat_Texts(Plunder_GOL_Kernel, Plunder_GOL_Kernel(gol_plundering, Cvt_GObject_to_Person_List(gol_plundered.member(i)), d_time, txt_name_plundering, Empty_Text_List, gob_items, gol_prisoners, b_take_everything, b_make_prisoners, v_eff_stealing_skill))
+      Case gci_HABITATION
+        Plunder_GOL_Kernel = Concat_Texts(Plunder_GOL_Kernel, Plunder_GOL_Kernel(gol_plundering, Urban_Pop_Groups_Of_Habitation(gol_plundered.member(i).id), d_time, txt_name_plundering, Empty_Text_List, gob_items, gol_prisoners, b_take_everything, b_make_prisoners, v_eff_stealing_skill))
+      Case gci_ESTATE
+        Plunder_GOL_Kernel = Concat_Texts(Plunder_GOL_Kernel, Plunder_GOL_Kernel(gol_plundering, Rural_Pop_Groups_Of_Estate(gol_plundered.member(i).id), d_time, txt_name_plundering, Empty_Text_List, gob_items, gol_prisoners, b_take_everything, b_make_prisoners, v_eff_stealing_skill))
+    End Select
+  Next
+  
+Plunder_GOL_Kernel_Exit:
+  Exit Function
+
+Plunder_GOL_Kernel_Err:
+  Simulation_Warning Error, "msim_combat: Plunder_GOL_Kernel", , , err.Number
+  Resume Plunder_GOL_Kernel_Exit
+End Function
+'*****************************************************************************
+' name: <Plunder_GOL>
+'
+' in: <gol_plundering>
+'     <gol_plundered>
+'     <txt_name_plundering>
+'     <txt_name_plundered>
+'     <gob_put_prisoners_in>        set to Empty_GOB if yet unknown or not planned to make prisoners
+'
+'     the following are optional:
+'     <b_take_everything>
+'     <b_make_prisoners>
+'
+' out: a Text_List value,
+'
+' purpose:
+'
+' history:  18.01.2003 Alexis - created
+'
+'*****************************************************************************
+Public Function Plunder_GOL(gol_plundering As Game_Object_List, gol_plundered As Game_Object_List, ByRef d_time As Double, txt_name_plundering As Text_List, txt_name_plundered As Text_List, gob_give_items As Game_Object, gob_put_prisoners_in As Game_Object, Optional b_take_everything As Boolean = True, Optional b_make_prisoners As Boolean = True) As Text_List
+On Local Error GoTo Plunder_GOL_Err
+
+  Dim gol_prisoners As Game_Object_List
+  Dim i As Integer
+  Dim gob_leader As Game_Object
+  
+  If Not (gol_plundered.non_empty And gol_plundering.non_empty And (d_time > 0)) Then Exit Function
+
+  Plunder_GOL = Plunder_GOL_Kernel(gol_plundering, gol_plundered, d_time, txt_name_plundering, txt_name_plundered, gob_give_items, gol_prisoners, b_take_everything, b_make_prisoners)
+
+  ' find a group to put prisoners in, if any
+  If gol_prisoners.non_empty Then
+    Select Case gob_put_prisoners_in.type
+      Case gci_BUILDING, gci_GROUP
+        For i = LBound(gol_prisoners.member) To UBound(gol_prisoners.member)
+          Relocate_GObject gol_prisoners.member(i), gob_put_prisoners_in
+        Next
+      Case Else
+        ' find some leader
+        GObject_List_Get_Ad_Hoc_Leader gol_plundering
+        i = LBound(gol_plundering.member)
+        Do
+          gob_leader = gol_plundering.member(i)
+          i = i + 1
+        Loop Until (i > UBound(gol_plundering.member)) Or (gob_leader.type = gci_CHARACTER)
+        ' if no leader found, select anyone
+        If (gob_leader.type = gci_CHARACTER) Then
+          ' create group and put prisoners in
+          gob_put_prisoners_in = Cvt_Gobject(gci_GROUP, Create_Group(0, gob_leader.id, Group_Default_Name(Name_Of(gob_leader)), Location_Of(gob_leader), d_time))
+          For i = LBound(gol_prisoners.member) To UBound(gol_prisoners.member)
+            Relocate_GObject gol_prisoners.member(i), gob_put_prisoners_in
+          Next
+        End If
+    End Select
+  End If
+
+Plunder_GOL_Exit:
+  Exit Function
+
+Plunder_GOL_Err:
+  Simulation_Warning Error, "msim_combat: Plunder_GOL", , , err.Number
+  Resume Plunder_GOL_Exit
+End Function
+'*****************************************************************************
+' name: <Plunder>
+'
+' in: <gob_plundering>
+'     <gob_plundered>
+'
+'     the following are optional:
+'     <b_take_everything>
+'     <b_make_prisoners>
+'
+' purpose: acts as a shell for Plunder_GOL
+'
+' history:  18.01.2003 Alexis - created
+'
+'*****************************************************************************
+Public Function Plunder(gob_plundering As Game_Object, gob_plundered As Game_Object, d_time As Double, Optional b_take_everything As Boolean = True, Optional b_make_prisoners As Boolean = True, Optional l_group_for_prisoners As Long = 0) As Text_List
+On Local Error GoTo Plunder_Err
+  
+  Dim gob As Game_Object
+  If gob_plundering.type = gci_GROUP Then
+    gob = gob_plundering
+  Else
+    gob = Empty_GOB
+  End If
+  
+  Plunder = Plunder_GOL(Cvt_GObject_List(gob_plundering), Cvt_GObject_List(gob_plundered), d_time, Name_Of(gob_plundering), Name_Of(gob_plundered), gob, gob, b_take_everything, b_make_prisoners)
+
+Plunder_Exit:
+  Exit Function
+
+Plunder_Err:
+  Simulation_Warning Error, "msim_combat: Plunder", , , err.Number
+  Resume Plunder_Exit
+End Function
+'*****************************************************************************
+' name: <Plunder_Player_Order>
+'
+' in: <l_report>
+'     <gob_plundering>
+'     <gob_plundered>
+'     <d_time>
+'     <b_urgent>
+'
+' out: a Integer value,
+'
+' purpose:  interface for players to the plunder functions
+'
+' history:  29.01.2003 Alexis - created
+'
+'*****************************************************************************
+Public Function Plunder_Player_Order(l_report As Long, gob_plundering As Game_Object, gob_plundered As Game_Object, d_time As Double, b_urgent As Boolean, b_make_prisoners As Boolean) As Integer
+On Local Error GoTo Plunder_Player_Order_Err
+
+  ' check roughly for correct parameters
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_plundering, gob_plundered, Physical_Location_Of(gob_plundered), d_time, _
+                        Most_Restrictive_Check_Parameter(), _
+                        Cvt_Check_Parameter(), _
+                        Array(gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), Array(gci_CHARACTER, gci_GROUP, gci_BUILDING, gci_ESTATE, gci_HABITATION), , , , , , , gci_CHECK_SAME_GAME_POSITION) Then
+    Plunder_Player_Order = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  Dim txt_report As Text_List
+  Dim l_prisoner_group As Long
+  Dim gob_temp As Game_Object
+  
+  ' get group to put prisoners in
+  l_prisoner_group = 0
+  gob_temp = Location_Of_Until(gob_plundering, gci_GROUP)
+  If gob_temp.type = gci_GROUP Then l_prisoner_group = gob_temp.id
+  
+  ' call core function
+  txt_report = Plunder(gob_plundering, gob_plundered, d_time, , b_make_prisoners, l_prisoner_group)
+  
+  Add_Text_to_Report l_report, txt_report
+  Plunder_Player_Order = gci_EXE_FINISHED_SUCCESSFUL
+  
+
+Plunder_Player_Order_Exit:
+  Exit Function
+
+Plunder_Player_Order_Err:
+  Simulation_Warning Error, "msim_combat: Plunder_Player_Order", , , err.Number
+  Resume Plunder_Player_Order_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Operational_Feint_Factor>
+'
+' in: <gob>
+'     <l_leader>
+'     <l_enemy_leader>
+'
+' out: a Double value, that can be used to modify strength or power values (these changes are only virtual!)
+'
+' purpose:
+'
+' history:  16.01.2003 Alexis - created
+'
+'*****************************************************************************
+Private Function Get_Operational_Feint_Factor(gob As Game_Object, l_leader As Long, l_enemy_leader As Long) As Double
+On Local Error GoTo Get_Operational_Feint_Factor_Err
+  
+  Dim i_feint As Integer
+  Dim d_feint_success As Double
+  Dim d_enemy_skill As Double
+
+  Get_Operational_Feint_Factor = 1
+  
+  If (gob.type = gci_GROUP) And (l_leader) Then
+    i_feint = QDLookup("fi_operational_feint", "tkey_group", "id_group=" & gob.id, 0)
+    If (i_feint = ci_OPERATIONAL_FEINT_STRENGTH) Or (i_feint = ci_OPERATIONAL_FEINT_WEAKNESS) Then
+      If l_enemy_leader Then
+        d_enemy_skill = Eff_Skill_Level(l_enemy_leader, gci_SKILL_TACTICS)
+      Else
+        d_enemy_skill = 0
+      End If
+      d_feint_success = Maximum(0, Opposed_Skill_Test_Prob(Eff_Skill_Level(l_leader, gci_SKILL_TACTICS), d_enemy_skill) - Luck_Level_Modified_by_Opposition(Personal_Luck(l_leader), Personal_Luck(l_enemy_leader)))
+      Select Case i_feint
+        Case ci_OPERATIONAL_FEINT_STRENGTH:
+          Get_Operational_Feint_Factor = (1 + d_feint_success)
+        Case ci_OPERATIONAL_FEINT_WEAKNESS:
+          Get_Operational_Feint_Factor = (1 - d_feint_success)
+      End Select
+    End If
+  End If
+
+Get_Operational_Feint_Factor_Exit:
+  Exit Function
+
+Get_Operational_Feint_Factor_Err:
+  Simulation_Warning Error, "msim_combat: Get_Operational_Feint_Factor", , , err.Number
+  Resume Get_Operational_Feint_Factor_Exit
+End Function
+'*****************************************************************************
+' name: <Check_For_Double_Occurance_Of_Combatants>
+'
+' in: <gol_attacker>
+'     <gol_defender>
+'     <gob_attacker_source>
+'     <gob_defender_source>
+'
+' purpose: in the seldom case of someone attacking own troops combatants can occour on both sides
+'
+' history:  26.07.2000 Alexis - created
+'
+'*****************************************************************************
+Private Sub Check_For_Double_Occurance_Of_Combatants(gol_attacker As Game_Object_List, gol_defender As Game_Object_List, gob_attacker_source As Game_Object, gob_defender_source As Game_Object)
+On Local Error GoTo Check_For_Double_Occurance_Of_Combatants_Err
+
+  Dim b_found As Boolean
+  Dim i As Integer
+  
+  Do
+    b_found = False
+    i = LBound(gol_attacker.member)
+    Do While (i <= UBound(gol_attacker.member)) And (Not b_found)
+      ' found an combatant which fights in both groups
+      If GObject_inside_GObject_List(gol_attacker.member(i), gol_defender) Then
+        b_found = True
+        ' if combatant explicity attacks, then make it so
+        If (gob_attacker_source.type = gci_CHARACTER) And (gob_defender_source.type <> gci_CHARACTER) Then
+          Remove_GOB_from_GOL gol_defender, gol_attacker.member(i)
+        ' if combatant explicity defends, then make it so
+        ElseIf (gob_attacker_source.type <> gci_CHARACTER) And (gob_defender_source.type = gci_CHARACTER) Then
+          Remove_GOB_from_GOL gol_attacker, gol_attacker.member(i)
+        Else
+          Simulation_Warning "Strange call of Combat with attacker " & Print_GOB(gob_attacker_source) & " and defender " & Print_GOB(gob_defender_source), "msim_combat: Check_For_Double_Occurance_Of_Combatants", , , err.Number
+        End If
+      End If
+      i = i + 1
+    Loop
+  Loop While (b_found) And (gol_attacker.non_empty) And (gol_defender.non_empty)
+
+Check_For_Double_Occurance_Of_Combatants_Exit:
+  Exit Sub
+
+Check_For_Double_Occurance_Of_Combatants_Err:
+  Simulation_Warning Error, "msim_combat: Check_For_Double_Occurance_Of_Combatants", , , err.Number
+  Resume Check_For_Double_Occurance_Of_Combatants_Exit
+End Sub
+'*****************************************************************************
+' name: <Leading_Herald_of_GOL>
+'
+' in: <gol>     a combatant list
+'
+' out: a Integer value, containing an index to the herald character. If value is outside of
+'                       the member array index range, then noone is herald
+'
+' purpose: look for a herald in group
+'
+' history:  07.12.1999 Alexis - created
+'
+'*****************************************************************************
+Private Function Leading_Herald_of_GOL(gol As Game_Object_List) As Integer
+On Local Error GoTo Leading_Herald_of_GOL_Err
+  
+  Dim i As Integer
+  Dim i_found As Integer
+  Dim d_max_skill As Double
+  Dim d_curr_skill As Double
+
+  i_found = LBound(gol.member) - 1
+  d_max_skill = 0
+  For i = LBound(gol.member) To UBound(gol.member)
+    If gol.member(i).type = gci_CHARACTER Then
+      ' check for herald
+      If (Null_to_Zero(QDLookup("fi_character_class", "tkey_character", "id_character=" & gol.member(i).id)) = gci_CLASS_HERALD) Then
+        ' check for skill
+        d_curr_skill = Eff_Skill_Level(gol.member(i).id, gci_SKILL_NEGOTIATON)
+        ' found new/better?
+        If (d_curr_skill > d_max_skill) Or (i_found < LBound(gol.member)) Then
+          i_found = i
+          d_max_skill = d_curr_skill
+        End If
+      End If
+    End If
+  Next
+  
+  Leading_Herald_of_GOL = i_found
+
+Leading_Herald_of_GOL_Exit:
+  Exit Function
+
+Leading_Herald_of_GOL_Err:
+  Simulation_Warning Error, "msim_combat: Leading_Herald_of_GOL", , , err.Number
+  Resume Leading_Herald_of_GOL_Exit
+End Function
+'*****************************************************************************
+' name: <Tactical_Calculate_Fights_Urgency>
+'
+' in: <gol_main>
+'     <gob_main>              \ used for data access
+'     <gob_enemy>             /
+'     <b_urgent>              how important this fight is for us
+'     <i_predicted_result>    the result in which an agreement would end, if they accept it
+'                             1 = we win, 0 = noone wins, -1 = we loose
+'
+' out: a Double value, containing a level of how urgent this fight is
+'
+' purpose: used to calculate how difficult it is to avoid a combat with this group in the current situation
+'
+' history:  14.12.1999 Alexis - created
+'           16.04.2000 Alexis - made easier to persuade winners stop fighting
+'
+'*****************************************************************************
+Private Function Tactical_Calculate_Fights_Urgency(gol_main As Game_Object_List, gob_main As Game_Object, gob_enemy As Game_Object, b_urgent As Boolean, i_predicted_result As Integer) As Double
+On Local Error GoTo Tactical_Calculate_Fights_Urgency_Err
+
+  ' set base value
+  Tactical_Calculate_Fights_Urgency = IIf(b_urgent, cd_DIFFICULTY_TO_NEGOTIATE_IF_URGENT, cd_DIFFICULTY_TO_NEGOTIATE_IF_NOT_URGENT)
+
+  ' modify with dislike
+  Tactical_Calculate_Fights_Urgency = Tactical_Calculate_Fights_Urgency + _
+                                      Dislike_Level(gob_main, gob_enemy) * cd_MODIFIER_APPLIED_TO_DISLIKE_FOR_NEGOTIATION
+
+  ' modify with morale
+  Tactical_Calculate_Fights_Urgency = Tactical_Calculate_Fights_Urgency * Attribute_Exp_Effect_Factor(cd_DIFFICULTY_TO_NEGOTIATE_MODIFIED_BY_MORALE, gol_main.morale)
+  
+  ' modify with agreements result (e.g. if they win, why should they want to discuss?)
+  Tactical_Calculate_Fights_Urgency = Tactical_Calculate_Fights_Urgency - Abs(i_predicted_result) * cd_URGENCY_ADDED_PER_AGREEMENTS_RESULT
+
+Tactical_Calculate_Fights_Urgency_Exit:
+  Exit Function
+
+Tactical_Calculate_Fights_Urgency_Err:
+  Simulation_Warning Error, "msim_combat: Tactical_Calculate_Fights_Urgency", , , err.Number
+  Resume Tactical_Calculate_Fights_Urgency_Exit
+End Function
+'*****************************************************************************
+' name: <Tactical_Discuss_About_Fight>
+'
+' in: <txt_attackers_report>  \ put the text in here
+'     <txt_defenders_report>  /
+'     <gol_attacker>          \ the fighting groups
+'     <gol_defender>          /
+'     <gob_attacker>          \ used for data access
+'     <gob_defender>          /
+'     <d_attacker_power>
+'     <d_defender_power>
+'     <l_herald1>             \ the characters which will try to make an agreement
+'     <l_herald2>             /
+'     <b_urgent_attacker>     \ how important the fight is for those groups
+'     <b_urgent_defender>     /
+'     <i_return_value>        RETURNS the return value of Combat_Main
+'
+' out: a Boolean value, set to TRUE if an agreement was found
+'
+' purpose: if both sides are willing to accept a peace treaty, then a fight is avoided
+'
+' history:  10.12.1999 Alexis - created
+'
+'*****************************************************************************
+Private Function Tactical_Discuss_About_Fight(txt_attackers_report As Text_List, txt_defenders_report As Text_List, _
+                                              gol_attacker As Game_Object_List, gol_defender As Game_Object_List, gob_attacker As Game_Object, gob_defender As Game_Object, _
+                                              d_attacker_power As Double, d_defender_power As Double, _
+                                              l_herald1 As Long, l_herald2 As Long, b_urgent_attacker As Boolean, b_urgent_defender As Boolean, ByRef i_return_value As Integer) As Boolean
+On Local Error GoTo Tactical_Discuss_About_Fight_Err
+
+  Dim d_attackers_urgency As Double
+  Dim d_defenders_urgency As Double
+  Dim d_attackers_skill As Double     ' the skill levels of diplomacy
+  Dim d_defenders_skill As Double
+  Dim d_prob_persuade1 As Double      ' how likely can one persuade the other group of not fighting
+  Dim d_prob_persuade2 As Double
+  Dim txt_herald1 As Text_List
+  Dim txt_herald2 As Text_List
+
+  Tactical_Discuss_About_Fight = False
+  ' calc theoretical default value
+  Dim i_not_return_value As Integer
+  Dim i_agreement As Integer
+  If d_attacker_power > d_defender_power * cd_MINIMUM_FACTOR_MORE_POWER_TO_BE_OVERWHELMING * Random_Variation(cd_VARIATION_OF_MINIMUM_FACTOR_MORE_POWER_TO_BE_OVERWHELMING, Rnd) Then
+    i_agreement = 1
+    i_return_value = gci_EXE_FINISHED_SUCCESSFUL
+    i_not_return_value = gci_EXE_FINISHED_UNSUCCESSFUL
+  ElseIf d_defender_power > d_attacker_power * cd_MINIMUM_FACTOR_MORE_POWER_TO_BE_OVERWHELMING * Random_Variation(cd_VARIATION_OF_MINIMUM_FACTOR_MORE_POWER_TO_BE_OVERWHELMING, Rnd) Then
+    i_agreement = -1
+    i_return_value = gci_EXE_FINISHED_UNSUCCESSFUL
+    i_not_return_value = gci_EXE_FINISHED_SUCCESSFUL
+  Else
+    i_agreement = 0
+    i_return_value = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    i_not_return_value = gci_EXE_FINISHED_HALF_SUCCESSFUL
+  End If
+
+  d_attackers_urgency = Tactical_Calculate_Fights_Urgency(gol_attacker, gob_attacker, gob_defender, b_urgent_attacker, i_agreement)
+  d_defenders_urgency = Tactical_Calculate_Fights_Urgency(gol_defender, gob_defender, gob_attacker, b_urgent_defender, -i_agreement)
+
+  d_attackers_skill = Multiple_Eff_Skill_Level(l_herald1, gci_SKILL_NEGOTIATON, gci_SKILL_PERSUASION, cd_MODIFIER_FOR_PERSUASION_TO_AVOID_COMBAT)
+  d_defenders_skill = Multiple_Eff_Skill_Level(l_herald2, gci_SKILL_NEGOTIATON, gci_SKILL_PERSUASION, cd_MODIFIER_FOR_PERSUASION_TO_AVOID_COMBAT)
+  
+  d_prob_persuade1 = Opposed_Skill_Test_Prob(d_attackers_skill, d_defenders_urgency)
+  d_prob_persuade2 = Opposed_Skill_Test_Prob(d_defenders_skill, d_attackers_urgency)
+
+  txt_herald1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_herald1))
+  txt_herald2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_herald2))
+  
+  ' try to negotiate:
+  ' success
+  If (Personal_Luck(l_herald1) <= d_prob_persuade1) And (Personal_Luck(l_herald2) <= d_prob_persuade2) Then
+    ' set to an successful agreement
+    Tactical_Discuss_About_Fight = True
+    txt_attackers_report = Concat_Texts(txt_attackers_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_NEGOTIATION_SUCCESSFUL1, cl_TEXT_NEGOTIATION_SUCCESSFUL2, cl_TEXT_NEGOTIATION_SUCCESSFUL3)), Array(txt_herald1.text, txt_herald2.text, 2 + i_agreement), Array(txt_herald1.text_german, txt_herald2.text_german, 2 + i_agreement)))
+    txt_defenders_report = Concat_Texts(txt_defenders_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_NEGOTIATION_SUCCESSFUL1, cl_TEXT_NEGOTIATION_SUCCESSFUL2, cl_TEXT_NEGOTIATION_SUCCESSFUL3)), Array(txt_herald2.text, txt_herald1.text, 2 - i_agreement), Array(txt_herald2.text_german, txt_herald1.text_german, 2 + i_agreement)))
+  Else
+  ' failed, check whether print to report or not
+    If Minimum(d_prob_persuade1, d_prob_persuade2) >= cd_MINIMUM_PROBABILITY_NEEDED_TO_MEANTION_NEGOTIATION_TO_REPORT Then
+      ' how's the one 'bidding' and the one answering?
+      If Abs(d_attackers_urgency - d_defenders_urgency) < cd_DIFFERENCE_OF_URGENCY_BEING_MARGINAL Then
+        txt_attackers_report = Concat_Texts(txt_attackers_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_NEGOTIATION_FAILED_BOTH_DIDNT_WANTED_TO1, cl_TEXT_NEGOTIATION_FAILED_BOTH_DIDNT_WANTED_TO2)), Array(txt_herald1.text, txt_herald2.text), Array(txt_herald1.text_german, txt_herald2.text_german)))
+        txt_defenders_report = Concat_Texts(txt_defenders_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_NEGOTIATION_FAILED_BOTH_DIDNT_WANTED_TO1, cl_TEXT_NEGOTIATION_FAILED_BOTH_DIDNT_WANTED_TO2)), Array(txt_herald2.text, txt_herald1.text), Array(txt_herald2.text_german, txt_herald1.text_german)))
+      Else
+        If d_attackers_urgency > d_defenders_urgency Then ' defenders were trying not to fight
+          txt_attackers_report = Concat_Texts(txt_attackers_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_NEGOTIATION_FAILED_OTHERS_DIDNT_WANTED_TO1, cl_TEXT_NEGOTIATION_FAILED_OTHERS_DIDNT_WANTED_TO2)), Array(txt_herald1.text, txt_herald2.text), Array(txt_herald1.text_german, txt_herald2.text_german)))
+          txt_defenders_report = Concat_Texts(txt_defenders_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_NEGOTIATION_FAILED_WE_DIDNT_WANTED_TO1, cl_TEXT_NEGOTIATION_FAILED_WE_DIDNT_WANTED_TO2)), Array(txt_herald2.text, txt_herald1.text), Array(txt_herald2.text_german, txt_herald1.text_german)))
+        Else                                              ' attackers were trying not to fight
+          txt_attackers_report = Concat_Texts(txt_attackers_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_NEGOTIATION_FAILED_WE_DIDNT_WANTED_TO1, cl_TEXT_NEGOTIATION_FAILED_WE_DIDNT_WANTED_TO2)), Array(txt_herald1.text, txt_herald2.text), Array(txt_herald1.text_german, txt_herald2.text_german)))
+          txt_defenders_report = Concat_Texts(txt_defenders_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_NEGOTIATION_FAILED_OTHERS_DIDNT_WANTED_TO1, cl_TEXT_NEGOTIATION_FAILED_OTHERS_DIDNT_WANTED_TO2)), Array(txt_herald2.text, txt_herald1.text), Array(txt_herald2.text_german, txt_herald1.text_german)))
+        End If
+      End If
+    End If
+  End If
+
+Tactical_Discuss_About_Fight_Exit:
+  Exit Function
+
+Tactical_Discuss_About_Fight_Err:
+  Simulation_Warning Error, "msim_combat: Tactical_Discuss_About_Fight", , , err.Number
+  Resume Tactical_Discuss_About_Fight_Exit
+End Function
+'*****************************************************************************
+' name: <Tactical_State_Check>
+'
+' in: <txt_attackers_report>    \ report
+'     <txt_defenders_report>    /
+'     <gol_attacker>            \ combatants
+'     <gol_defender>            /
+'     <gob_attacker>            \ used for data access
+'     <gob_defender>            /
+'     <d_attacker_power>
+'     <d_defender_power>
+'     <sit_combat_site>         situation
+'     <b_attacker_surprised>    \ knowledge of danger
+'     <b_defender_surprised>    /
+'     <b_attacker_break_off>    \ is enemy too hard?
+'     <b_defender_break_off>    /
+'     <b_attacker_urgent>       \ how important this fight is
+'     <b_defender_urgent>       /
+'     <i_return_value>          return decition
+'
+' out: a Boolean value, set to TRUE if no combat occurs
+'
+' purpose: checks whether combat is avoided, i.e. whether combatants actually want to fight
+'
+' history:  07.12.1999 Alexis - created
+'           07.04.2000 Alexis - debugged
+'           22.11.2002 Channing - renamed function from Tactical_State_Check()
+'
+'*****************************************************************************
+Private Function Tactical_Fight_Volition(txt_attackers_report As Text_List, txt_defenders_report As Text_List, _
+                                      gol_attacker As Game_Object_List, gol_defender As Game_Object_List, gob_attacker As Game_Object, gob_defender As Game_Object, _
+                                      d_attacker_power As Double, d_defender_power As Double, _
+                                      sit_combat_site As Situation, b_attacker_surprised As Boolean, b_defender_surprised As Boolean, b_attacker_break_off As Boolean, b_defender_break_off As Boolean, b_attacker_urgent As Boolean, b_defender_urgent As Boolean, _
+                                      ByRef i_return_value As Integer) As Boolean
+On Local Error GoTo Tactical_Fight_Volition_Err
+  
+  ' check for no combat because HIDDEN GROUP DECIDES NOT TO FIGHT
+  If (b_attacker_break_off And b_defender_surprised) Or _
+     (b_defender_break_off And b_attacker_surprised) Or _
+     (b_attacker_break_off And b_defender_break_off) Then
+    ' set value: noone wins, break off combat
+    i_return_value = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    Tactical_Fight_Volition = True
+    Exit Function
+  End If
+
+  ' check for herald in groups
+  Dim i_herald1 As Integer
+  Dim i_herald2 As Integer
+  
+  ' if both groups stay, then maybe try to discuss about it
+  If Not (b_attacker_break_off Or b_defender_break_off) Then
+    i_herald1 = Leading_Herald_of_GOL(gol_attacker)
+    If (i_herald1 >= LBound(gol_attacker.member)) And (i_herald1 <= UBound(gol_attacker.member)) Then
+      i_herald2 = Leading_Herald_of_GOL(gol_defender)
+      If (i_herald2 >= LBound(gol_defender.member)) And (i_herald2 <= UBound(gol_defender.member)) Then
+        ' simulate discussion between heralds
+        Tactical_Fight_Volition = Tactical_Discuss_About_Fight(txt_attackers_report, txt_defenders_report, gol_attacker, gol_defender, gob_attacker, gob_defender, d_attacker_power, d_defender_power, gol_attacker.member(i_herald1).id, gol_defender.member(i_herald2).id, b_attacker_urgent, b_defender_urgent, i_return_value)
+        Exit Function
+      End If
+    End If
+  End If
+
+  Tactical_Fight_Volition = False
+
+Tactical_Fight_Volition_Exit:
+  Exit Function
+
+Tactical_Fight_Volition_Err:
+  Simulation_Warning Error, "msim_combat: Tactical_Fight_Volition", , , err.Number
+  Resume Tactical_Fight_Volition_Exit
+End Function
+'*****************************************************************************
+' name: <Choose_Combat_Algorithm>
+'
+' in: <gol_attacker>
+'     <gol_defender>
+'
+' out: an Integer value, refer to the header
+'
+' purpose: decides which one of the two combat algorithms ("character combat" and "battle") is used
+'
+' history:  24.08.1999 Alexis - created
+'           18.12.2002 Alexis - simplified
+'
+'*****************************************************************************
+Private Function Choose_Combat_Algorithm(gol_attacker As Game_Object_List, gol_defender As Game_Object_List) As Integer
+On Local Error GoTo Choose_Combat_Algorithm_Err
+
+  Dim l_attackers As Long
+  Dim l_defenders As Long
+  Dim i As Integer
+
+  ' set values
+  Choose_Combat_Algorithm = ci_USER_ERROR
+  If Not (gol_attacker.non_empty And gol_defender.non_empty) Then Exit Function
+  
+  l_attackers = GObject_List_Person_Count(gol_attacker)
+  l_defenders = GObject_List_Person_Count(gol_defender)
+  
+  ' now make the decition:
+  '-----------------------
+  ' use character combat, if: at least one side has <= 5-10 combatants
+  '                       or: both sides have <= 20-30 combatants
+  If ((l_attackers >= ci_BOUND_FOR_ONE_SIDE_TO_MUCH_FOR_CHARACTER_COMBAT + Rnd * ci_FUZZY_COMBATANTS_FOR_BATTLE_ALGORITHM) And _
+      (l_defenders >= ci_BOUND_FOR_COMBATANTS_ENGAGING_IN_CHARACTER_COMBAT + Rnd * ci_FUZZY_COMBATANTS_FOR_CHARACTER_COMBAT_BOUND)) Or _
+     ((l_defenders >= ci_BOUND_FOR_ONE_SIDE_TO_MUCH_FOR_CHARACTER_COMBAT + Rnd * ci_FUZZY_COMBATANTS_FOR_BATTLE_ALGORITHM) And _
+      (l_attackers >= ci_BOUND_FOR_COMBATANTS_ENGAGING_IN_CHARACTER_COMBAT + Rnd * ci_FUZZY_COMBATANTS_FOR_CHARACTER_COMBAT_BOUND)) Then
+    Choose_Combat_Algorithm = ci_CHOOSE_BATTLE
+  Else
+    Choose_Combat_Algorithm = ci_CHOOSE_CHARACTER_COMBAT
+  End If
+  
+
+Choose_Combat_Algorithm_Exit:
+  Exit Function
+
+Choose_Combat_Algorithm_Err:
+  Simulation_Warning Error, "msim_combat: Choose_Combat_Algorithm", , , err.Number
+  Resume Choose_Combat_Algorithm_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Combatants_Description>
+'
+' in: <gol>  a game object list, containing combatants
+'
+'     the following are optional:
+'     <d_arcane_lore_level>   used for recognize beings
+'     <b_only_names>          if set to TRUE then list is used for own side
+'
+' out: a Name_List value,
+'
+' purpose: this Name_List can be used to describe this group of combatants
+'
+' history:  06.12.1999 Alexis - created
+'
+'*****************************************************************************
+Private Function Get_Combatants_Description(gol As Game_Object_List, Optional d_arcane_lore_level As Double = 0, Optional b_only_names As Boolean = False) As Name_List
+On Local Error GoTo Get_Combatants_Description_Err
+
+  Dim i As Integer
+  Dim txt As Text_List
+
+  Get_Combatants_Description = Empty_Name_List
+  
+  For i = LBound(gol.member) To UBound(gol.member)
+    If (gol.member(i).type = gci_CHARACTER) And (Not b_only_names) Then
+      txt = Description_Of_Long(gol.member(i), gol.member(i), , , , CDbl(d_arcane_lore_level))
+    Else
+      txt = Name_Of(gol.member(i))
+    End If
+    Add_Name_To_List Get_Combatants_Description, txt
+  Next
+
+Get_Combatants_Description_Exit:
+  Exit Function
+
+Get_Combatants_Description_Err:
+  Simulation_Warning Error, "msim_combat: Get_Combatants_Description", , , err.Number
+  Resume Get_Combatants_Description_Exit
+End Function
+'*****************************************************************************
+' name: <Morale_Test_Level>
+'
+' in: <d_power_main>                own threat level
+'     <d_power_other>               other's threat level
+'     <d_main_perception_level>
+'     <d_distance_between_sides>    distance
+'
+' out: a Double value, to make a morale check on
+'
+' purpose: if two groups meet each other, then the smaller one has to make a morale check to not run
+'          away. This function is called to vary other's power if the distance is large
+'
+' history:  07.12.1999 Alexis - created
+'
+'*****************************************************************************
+Private Function Morale_Test_Level(d_power_main As Double, d_power_other As Double, d_main_perception_level As Double, d_distance_between_sides As Double) As Double
+On Local Error GoTo Morale_Test_Level_Err
+
+  Morale_Test_Level = Save_Division(d_power_other * Random_Variation(Get_Variation_Modifier(d_main_perception_level, Log10(d_distance_between_sides), cd_MAXIMUM_VARIATION_FOR_POWER_ESTIMATION), Rnd), _
+                                    d_power_main, gcd_VERY_HIGH_NUMBER) - 1
+
+Morale_Test_Level_Exit:
+  Exit Function
+
+Morale_Test_Level_Err:
+  Simulation_Warning Error, "msim_combat: Morale_Test_Level", , , err.Number
+  Resume Morale_Test_Level_Exit
+End Function
+'*****************************************************************************
+' name: <Tactical_Movement>
+'
+' in: <txt_main_report>          \ put the report in here
+'     <txt_others_report>        /
+'     <gol_main>                 \ the combatants
+'     <gol_other>                /
+'     <d_hiddeness_main>         \ how well are those hidden
+'     <d_hiddeness_other>        /
+'     <d_power_main>             \ how strong are those groups?
+'     <d_power_other>            /
+'     <d_distance_between_sides> \ setting
+'     <sit_combat_site>          /
+'     <b_main_surprised>         \ know of the other?
+'     <b_other_surprised>        /
+'     <d_searching_main>         \ the searching skills
+'     <d_searching_other>        /
+'     <b_mains_break_off>        \_ returns, whether group decides not to battle
+'     <b_others_break_off>       /
+'     <d_time_for_distance>      how much time does it need to make this to next distance mark
+'     <d_prep_time>              add additional preparation time here
+'     <nl_others>                \ description
+'     <nl_we>                    /
+'
+' purpose: checks whether this characters can move up closer to the enemy, maybe even without getting seen
+'
+' history:  30.11.1999 Alexis - created
+'           06.12.1999 Alexis - implemented
+'           97.12.1999 Alexis - improved
+'
+'*****************************************************************************
+Private Sub Tactical_Movement(txt_main_report As Text_List, txt_others_report As Text_List, gol_main As Game_Object_List, gol_other As Game_Object_List, _
+                              d_hiddeness_main As Double, d_hiddeness_other As Double, d_power_main As Double, d_power_other As Double, d_distance_between_sides As Double, sit_combat_site As Situation, _
+                              b_main_surprised As Boolean, b_other_surprised As Boolean, d_searching_main As Double, d_searching_other As Double, _
+                              ByRef b_mains_break_off As Boolean, ByRef b_others_break_off As Boolean, _
+                              d_time_for_distance As Double, ByRef d_prep_time As Double, nl_others As Name_List, nl_we As Name_List)
+On Local Error GoTo Tactical_Movement_Err
+
+  ' this group doesn't know of the other
+  If b_main_surprised Then
+    ' check whether they spot the others
+    ' (for details of check refer to documentation)
+    b_main_surprised = Personal_Luck() > Opposed_Skill_Test_Prob(d_searching_main, d_hiddeness_other * ((d_distance_between_sides / sit_combat_site.sight_range) ^ cd_EXPONENT_HIDDENESS_REDUCED_BY_DISTANCE))
+    If Not b_main_surprised Then
+      'add text for spotted enemy at certain range
+    If Not b_other_surprised Then
+         txt_main_report = Concat_Texts(txt_main_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SURPRISED_BY_ANOTHER_GROUP1, cl_TEXT_SURPRISED_BY_ANOTHER_GROUP2, cl_TEXT_SURPRISED_BY_ANOTHER_GROUP3)), _
+            Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_ENGLISH), Name_List_Count(nl_others), Name_List_Output(nl_others, gcs_ENGLISH), Name_List_Count(nl_we), Name_List_Output(nl_we, gcs_ENGLISH)), _
+            Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_GERMAN), Name_List_Count(nl_others), Name_List_Output(nl_others, gcs_GERMAN), Name_List_Count(nl_we), Name_List_Output(nl_we, gcs_GERMAN))))
+         txt_others_report = Concat_Texts(txt_others_report, Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_GROUP_STOPPED_SURPRISE1, cl_TEXT_OTHER_GROUP_STOPPED_SURPRISE2, cl_TEXT_OTHER_GROUP_STOPPED_SURPRISE3)))
+       Else
+         txt_main_report = Concat_Texts(txt_main_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP1, cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP2, cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP3)), _
+            Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_ENGLISH), Name_List_Count(nl_others), Name_List_Output(nl_others, gcs_ENGLISH), Name_List_Count(nl_we), Name_List_Output(nl_we, gcs_ENGLISH)), _
+            Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_GERMAN), Name_List_Count(nl_others), Name_List_Output(nl_others, gcs_GERMAN), Name_List_Count(nl_we), Name_List_Output(nl_we, gcs_GERMAN))))
+       End If
+    ElseIf Not b_other_surprised Then
+      txt_others_report = Concat_Texts(txt_others_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SUCCESSFULL_SNEAKING_IN1, cl_TEXT_SUCCESSFULL_SNEAKING_IN2, cl_TEXT_SUCCESSFULL_SNEAKING_IN3)), _
+                                                Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_ENGLISH)), _
+                                                Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_GERMAN))))
+    End If
+  End If
+  
+  ' if group knows of other group decide to stay in combat, attack or flee
+  If Not b_main_surprised Then
+    ' check for not breaking away
+    Dim d_test_level As Double
+    d_test_level = Morale_Test_Level(d_power_main, d_power_other, d_searching_main, d_distance_between_sides)
+    ' make check only, if not trivial
+    If d_test_level > 0 Then b_mains_break_off = (Personal_Luck() > Unopposed_Skill_Test_Prob(CDbl(gol_main.morale), d_test_level))
+    If b_mains_break_off Then
+      ' enemies seem to be too hard: run away
+      txt_main_report = Concat_Texts(txt_main_report, Get_Text(Random_Select(Rnd, cl_TEXT_OTHERS_ARE_TOO_HARD_TO_FIGHT1, cl_TEXT_OTHERS_ARE_TOO_HARD_TO_FIGHT2, cl_TEXT_OTHERS_ARE_TOO_HARD_TO_FIGHT3)))
+      If Not b_other_surprised Then
+        Dim i_count As Integer
+        i_count = GObject_List_Person_Count(gol_main)
+        txt_others_report = Concat_Texts(txt_others_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHERS_BREAK_AWAY_OF_THE_FIGHT1, cl_TEXT_OTHERS_BREAK_AWAY_OF_THE_FIGHT2, cl_TEXT_OTHERS_BREAK_AWAY_OF_THE_FIGHT3)), i_count, i_count))
+      End If
+    Else
+      ' stay in battle, decide to show self, or not
+      If b_other_surprised Then
+        ' check whether early attack... better not
+        d_prep_time = d_prep_time + d_time_for_distance
+      End If
+    End If
+  End If
+
+Tactical_Movement_Exit:
+  Exit Sub
+
+Tactical_Movement_Err:
+  Simulation_Warning Error, "msim_combat: Tactical_Movement", , , err.Number
+  Resume Tactical_Movement_Exit
+End Sub
+'*****************************************************************************
+' name: <Strategic_Influence>
+'
+' in: <gob>             a combatant group
+'     <l_enemies>       number of enemies
+'     <b_break_off>     INPUT : a priori value, wether the group fights or flees
+'                       OUTPUT: changed by orders given to group
+'
+' out: --
+'
+' purpose: corrects the variable "break_off" for a combatant group, with regards to their orders
+'          (either: fight or flee)
+'
+' history:  18.12.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Strategic_Influence(gob As Game_Object, l_enemies As Long, ByRef b_break_off As Boolean)
+On Local Error GoTo Strategic_Influence_Err
+  
+  If gob.type = gci_GROUP Then
+    Select Case Get_Group_Strategy(gob.id, , l_enemies * Random_Variation(cd_VARIATION_OF_ENEMY_NUMBERS, Rnd))
+      Case gci_STRATEGY_FIGHT
+        b_break_off = False
+      Case gci_STRATEGY_FLEE
+        b_break_off = True
+    End Select
+  End If
+
+Strategic_Influence_Exit:
+  Exit Sub
+
+Strategic_Influence_Err:
+  Simulation_Warning Error, "msim_combat: Strategic_Influence", , , err.Number
+  Resume Strategic_Influence_Exit
+End Sub
+'*****************************************************************************
+' name: <Calculate_Combat_Values>
+'
+' in: <gol>           a gol
+'     <d_power>       \
+'     <d_min_speed>   | those return the values
+'     <d_max_speed>   /
+'
+' out: --
+'
+' purpose: calculates the threat-power and the speed of a GOL
+'
+' history:  16.01.2003 Alexis - created
+'
+'*****************************************************************************
+Private Sub Calculate_Combat_Values(gol As Game_Object_List, d_power As Double, d_min_speed As Double, d_max_speed As Double)
+On Local Error GoTo Calculate_Combat_Values_Err
+    
+  Dim i As Integer
+  Dim d_curr_speed As Double
+    
+  d_power = 0
+  d_min_speed = -1
+  d_max_speed = 0
+  For i = LBound(gol.member) To UBound(gol.member)
+    d_power = d_power + Threat_Level(gol.member(i))
+    d_curr_speed = Current_Speed_Of(gol.member(i))
+    If (d_min_speed < 0) Or (d_curr_speed < d_min_speed) Then d_min_speed = d_curr_speed
+    d_max_speed = Maximum(d_curr_speed, d_max_speed)
+  Next
+
+Calculate_Combat_Values_Exit:
+  Exit Sub
+
+Calculate_Combat_Values_Err:
+  Simulation_Warning Error, "msim_combat: Calculate_Combat_Values", , , err.Number
+  Resume Calculate_Combat_Values_Exit
+End Sub
+'*****************************************************************************
+' name: <Speed_Decides_Escape>
+'
+' in: <txt_attackers_report>
+'     <txt_defenders_report>
+'     <b_attackers_break_off>
+'     <b_defenders_break_off>
+'     <b_attacker_surprised>
+'     <b_defender_surprised>
+'     <d_min_speed_attacker>
+'     <d_min_speed_defender>
+'     <d_max_speed_attacker>
+'     <d_max_speed_defender>
+'
+' out: --
+'
+' purpose: originally for "character combat" is not also used as temporary fill-in for
+'           battles - to be replaced soon
+'
+' history:  16.01.2003 Alexis - created
+'
+'*****************************************************************************
+Private Sub Speed_Decides_Escape(txt_attackers_report As Text_List, txt_defenders_report As Text_List, b_attackers_break_off As Boolean, b_defenders_break_off As Boolean, b_attacker_surprised As Boolean, b_defender_surprised As Boolean, d_min_speed_attacker As Double, d_min_speed_defender As Double, d_max_speed_attacker As Double, d_max_speed_defender As Double)
+On Local Error GoTo Speed_Decides_Escape_Err
+  
+  ' check for breaking off in relation to speeds, if not both are breaking off
+  If (b_attackers_break_off And (Not b_defender_surprised) And (Not b_defenders_break_off)) Then
+    b_attackers_break_off = (d_min_speed_attacker >= d_max_speed_defender)
+    If Not b_attackers_break_off Then
+      txt_attackers_report = Concat_Texts(txt_attackers_report, Get_Text(Random_Select(Rnd, cl_TEXT_WE_DIDNT_MANAGE_TO_GET_AWAY1, cl_TEXT_WE_DIDNT_MANAGE_TO_GET_AWAY2, cl_TEXT_WE_DIDNT_MANAGE_TO_GET_AWAY3)))
+      txt_defenders_report = Concat_Texts(txt_defenders_report, Get_Text(Random_Select(Rnd, cl_TEXT_HE_DIDNT_MANAGE_TO_GET_AWAY1, cl_TEXT_HE_DIDNT_MANAGE_TO_GET_AWAY2, cl_TEXT_HE_DIDNT_MANAGE_TO_GET_AWAY3)))
+    End If
+  End If
+  If (b_defenders_break_off And (Not b_attacker_surprised) And (Not b_attackers_break_off)) Then
+    b_defenders_break_off = (d_min_speed_defender >= d_max_speed_attacker)
+    If Not b_defenders_break_off Then
+      txt_defenders_report = Concat_Texts(txt_defenders_report, Get_Text(Random_Select(Rnd, cl_TEXT_WE_DIDNT_MANAGE_TO_GET_AWAY1, cl_TEXT_WE_DIDNT_MANAGE_TO_GET_AWAY2, cl_TEXT_WE_DIDNT_MANAGE_TO_GET_AWAY3)))
+      txt_attackers_report = Concat_Texts(txt_attackers_report, Get_Text(Random_Select(Rnd, cl_TEXT_HE_DIDNT_MANAGE_TO_GET_AWAY1, cl_TEXT_HE_DIDNT_MANAGE_TO_GET_AWAY2, cl_TEXT_HE_DIDNT_MANAGE_TO_GET_AWAY3)))
+    End If
+  End If
+
+Speed_Decides_Escape_Exit:
+  Exit Sub
+
+Speed_Decides_Escape_Err:
+  Simulation_Warning Error, "msim_combat: Speed_Decides_Escape", , , err.Number
+  Resume Speed_Decides_Escape_Exit
+End Sub
+'*****************************************************************************
+' name: <Tactical_Prelude>
+'
+' in: <gol_attacker>                \_ the both groups
+'     <gol_defender>                /
+'     <d_distance_between_sides>    \_ the setting, returns new distance
+'     <sit_combat_site>             /
+'     <b_attacker_surprised>        \_ which one already knows of the other
+'     <b_defender_surprised>        /
+'     <txt_attackers_report>        \_ where to put the text in
+'     <txt_defenders_report>        /
+'     <b_attackers_break_off>       \_ RETURNS, whether group decides not to battle
+'     <b_defenders_break_off>       /
+'     <d_prep_time_attacker>        \_ RETURNS how much time each group has to prepare IN SECONDS
+'     <d_prep_time_defender>        /
+'
+' purpose: checks whether those two groups can find each other and how they behave before the actual fight
+'
+' history:  24.08.1999 Alexis - created
+'           30.11.1999 Alexis - started implementing
+'           06.12.1999 Alexis - extended to make also output
+'           07.12.1999 Alexis - continued implementing
+'           08.12.1999 Alexis - extended and improved performance
+'           29.02.2000 Alexis - improved output
+'           02.03.2000 Alexis - debugged calculation of searching skill
+'           16.06.2001 Channing - changed due to new functionality of Name_List
+'           18.12.2002 Alexis - debugged
+'
+'*****************************************************************************
+Private Sub Tactical_Prelude(gol_attacker As Game_Object_List, gol_defender As Game_Object_List, _
+                             gob_attacker As Game_Object, gob_defender As Game_Object, _
+                             d_distance_between_sides As Double, sit_combat_site As Situation, _
+                             b_attacker_surprised As Boolean, b_defender_surprised As Boolean, _
+                             txt_attackers_report As Text_List, txt_defenders_report As Text_List, _
+                             ByRef b_attackers_break_off As Boolean, ByRef b_defenders_break_off As Boolean, _
+                             ByRef d_prep_time_attacker As Double, ByRef d_prep_time_defender As Double, _
+                             ByRef d_power_attacker As Double, ByRef d_power_defender As Double, l_attacker_strategy As Long)
+On Local Error GoTo Tactical_Prelude_Err
+
+Dim d_hiddeness_attacker As Double
+Dim d_hiddeness_defender As Double
+Dim d_searching_attacker As Double
+Dim d_searching_defender As Double
+Dim d_min_speed_attacker As Double        ' in m/s
+Dim d_min_speed_defender As Double
+Dim d_max_speed_attacker As Double        ' in m/s
+Dim d_max_speed_defender As Double
+
+Dim rs As DAO.Recordset
+
+Dim nl_attacker_descr As Name_List    ' a description for the other side
+Dim nl_defender_descr As Name_List
+Dim nl_attacker_list As Name_List     ' for the groups themselves
+Dim nl_defender_list As Name_List
+
+  ' just to make sure :o)
+  If b_defender_surprised Then d_prep_time_defender = 0
+
+  '----calculate a lot of tactical values
+    ' calculate threat levels and speed
+    Calculate_Combat_Values gol_attacker, d_power_attacker, d_min_speed_attacker, d_max_speed_attacker
+    Calculate_Combat_Values gol_defender, d_power_defender, d_max_speed_defender, d_max_speed_defender
+  
+    ' calculate hide&seek values, if NEEDED (calculating them takes a lot of time)
+    If b_defender_surprised Then
+      d_searching_defender = Calculate_Searching_Skill(Cvt_GObject_List_to_Person_List(gol_defender), gol_attacker.member(LBound(gol_attacker.member)), sit_combat_site)
+      d_hiddeness_attacker = Hiddeness_Of_GOL(Cvt_GObject_List_to_Person_List(gol_attacker))
+      ' add hiddeness bonus by preparation time
+      If (l_attacker_strategy = gci_STRATEGY_AMBUSH) And (d_prep_time_attacker > (cd_ATTACK_ABSOLUTE_TIME_AMOUNT_USED_TO_PREPARATE * cd_AMBUSH_HIDDENESS_BONUS_LOG_BASE)) Then
+        ' bonus: <10h        : none
+        '         100h = 4d  : doubled
+        '         41d        : tripled
+        '         1y 2months : four times hiddeness
+        d_hiddeness_attacker = d_hiddeness_attacker * Minimum(Log(d_prep_time_attacker / cd_ATTACK_ABSOLUTE_TIME_AMOUNT_USED_TO_PREPARATE) / Log(cd_AMBUSH_HIDDENESS_BONUS_LOG_BASE), 1)
+        d_prep_time_attacker = cd_ATTACK_ABSOLUTE_TIME_AMOUNT_USED_TO_PREPARATE
+      End If
+    Else
+      d_searching_defender = 0
+      d_hiddeness_attacker = 0
+    End If
+    If b_attacker_surprised Then
+      d_searching_attacker = Calculate_Searching_Skill(Cvt_GObject_List_to_Person_List(gol_attacker), gol_defender.member(LBound(gol_defender.member)), sit_combat_site)
+      d_hiddeness_defender = Hiddeness_Of_GOL(Cvt_GObject_List_to_Person_List(gol_defender))
+    Else
+      d_searching_attacker = 0
+      d_hiddeness_defender = 0
+    End If
+    
+    ' get description of the lists
+    nl_attacker_descr = Get_Combatants_Description(gol_defender)
+    nl_defender_descr = Get_Combatants_Description(gol_attacker)
+    
+    nl_attacker_list = Get_Combatants_Description(gol_attacker, , True)
+    nl_defender_list = Get_Combatants_Description(gol_defender, , True)
+  '-----------
+  
+  ' print to report what they see
+    If (Not b_attacker_surprised) And (Not b_defender_surprised) Then
+      txt_attackers_report = Concat_Texts(txt_attackers_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_IT_APPEARS_ANOTHER_GROUP1, cl_TEXT_IT_APPEARS_ANOTHER_GROUP2, cl_TEXT_IT_APPEARS_ANOTHER_GROUP3)), _
+                                                    Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_ENGLISH), Name_List_Count(nl_attacker_descr), Name_List_Output(nl_attacker_descr, gcs_ENGLISH), Name_List_Count(nl_attacker_list), Name_List_Output(nl_attacker_list, gcs_ENGLISH)), _
+                                                    Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_GERMAN), Name_List_Count(nl_attacker_descr), Name_List_Output(nl_attacker_descr, gcs_GERMAN), Name_List_Count(nl_attacker_list), Name_List_Output(nl_attacker_list, gcs_GERMAN))))
+      txt_defenders_report = Concat_Texts(txt_defenders_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_IT_APPEARS_ANOTHER_GROUP1, cl_TEXT_IT_APPEARS_ANOTHER_GROUP2, cl_TEXT_IT_APPEARS_ANOTHER_GROUP3)), _
+                                                    Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_ENGLISH), Name_List_Count(nl_defender_descr), Name_List_Output(nl_defender_descr, gcs_ENGLISH), Name_List_Count(nl_defender_list), Name_List_Output(nl_defender_list, gcs_ENGLISH)), _
+                                                    Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_GERMAN), Name_List_Count(nl_defender_descr), Name_List_Output(nl_defender_descr, gcs_GERMAN), Name_List_Count(nl_defender_list), Name_List_Output(nl_defender_list, gcs_GERMAN))))
+    ElseIf (Not b_attacker_surprised) And b_defender_surprised Then
+      txt_attackers_report = Concat_Texts(txt_attackers_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP1, cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP2, cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP3)), _
+                                                    Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_ENGLISH), Name_List_Count(nl_attacker_descr), Name_List_Output(nl_attacker_descr, gcs_ENGLISH), Name_List_Count(nl_attacker_list), Name_List_Output(nl_attacker_list, gcs_ENGLISH)), _
+                                                    Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_GERMAN), Name_List_Count(nl_attacker_descr), Name_List_Output(nl_attacker_descr, gcs_GERMAN), Name_List_Count(nl_attacker_list), Name_List_Output(nl_attacker_list, gcs_GERMAN))))
+    ElseIf b_attacker_surprised And (Not b_defender_surprised) Then
+      txt_defenders_report = Concat_Texts(txt_defenders_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP1, cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP2, cl_TEXT_START_SNEAKING_TO_ANOTHER_GROUP3)), _
+                                                    Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_ENGLISH), Name_List_Count(nl_defender_descr), Name_List_Output(nl_defender_descr, gcs_ENGLISH), Name_List_Count(nl_defender_list), Name_List_Output(nl_defender_list, gcs_ENGLISH)), _
+                                                    Array(Number_Description(Report_Round(d_distance_between_sides, cd_DISTANCE_REPORT_ROUND), gcs_GERMAN), Name_List_Count(nl_defender_descr), Name_List_Output(nl_defender_descr, gcs_GERMAN), Name_List_Count(nl_defender_list), Name_List_Output(nl_defender_list, gcs_GERMAN))))
+    End If
+
+
+  ' move both sides together
+  Dim d_next_distance As Double
+  Dim d_curr_distance As Double
+  
+  Do Until (d_distance_between_sides < cd_TACTICAL_DISTANCE_POLE_RANGE) Or _
+             ((Not b_attacker_surprised) And (Not b_defender_surprised)) Or _
+             (b_attackers_break_off Or b_defenders_break_off)
+    ' get next distance
+    Select Case d_distance_between_sides
+      Case Is >= cd_TACTICAL_DISTANCE_EXTREME_FAR
+        d_next_distance = cd_TACTICAL_DISTANCE_SHOOTING_RANGE
+      Case Is >= cd_TACTICAL_DISTANCE_SHOOTING_RANGE
+        d_next_distance = cd_TACTICAL_DISTANCE_THROWING_RANGE
+      Case Is >= cd_TACTICAL_DISTANCE_THROWING_RANGE
+        d_next_distance = cd_TACTICAL_DISTANCE_POLE_RANGE
+      Case Is >= cd_TACTICAL_DISTANCE_POLE_RANGE
+        d_next_distance = cd_TACTICAL_DISTANCE_MELEE_RANGE
+      Case Else
+        d_next_distance = 0
+    End Select
+    ' call movement sub, deciding to break away of combat
+    d_curr_distance = Minimum(d_distance_between_sides, d_next_distance) + Rnd * Abs(d_distance_between_sides - d_next_distance)
+    Tactical_Movement txt_attackers_report, txt_defenders_report, gol_attacker, gol_defender, d_hiddeness_attacker, d_hiddeness_defender, d_power_attacker, d_power_defender, d_curr_distance, sit_combat_site, b_attacker_surprised, b_defender_surprised, d_searching_attacker, d_searching_defender, b_attackers_break_off, b_defenders_break_off, Save_Division(d_distance_between_sides - d_next_distance, d_min_speed_defender, gcd_VERY_HIGH_NUMBER), d_prep_time_attacker, nl_attacker_descr, nl_attacker_list
+    If (b_attacker_surprised Or b_defender_surprised) And (Not (b_attackers_break_off Or b_defenders_break_off)) Then
+      Tactical_Movement txt_defenders_report, txt_attackers_report, gol_defender, gol_attacker, d_hiddeness_defender, d_hiddeness_attacker, d_power_defender, d_power_attacker, d_curr_distance, sit_combat_site, b_defender_surprised, b_attacker_surprised, d_searching_defender, d_searching_attacker, b_defenders_break_off, b_attackers_break_off, Save_Division(d_distance_between_sides - d_next_distance, d_min_speed_attacker, gcd_VERY_HIGH_NUMBER), d_prep_time_defender, nl_defender_descr, nl_defender_list
+    End If
+    ' move to next distance?
+    If (b_attacker_surprised Or b_defender_surprised) And (Not (b_attackers_break_off Or b_defenders_break_off)) Then
+      d_distance_between_sides = d_next_distance
+    End If
+  Loop
+
+  ' check for groups stragtegy
+  'Strategic_Influence gob_attacker, GObject_List_Person_Count(gol_defender), b_attackers_break_off
+  Strategic_Influence gob_defender, GObject_List_Person_Count(gol_attacker), b_defenders_break_off
+
+  Speed_Decides_Escape txt_attackers_report, txt_defenders_report, b_attackers_break_off, b_defenders_break_off, b_attacker_surprised, b_defender_surprised, d_min_speed_attacker, d_min_speed_defender, d_max_speed_attacker, d_max_speed_defender
+  
+  ' add description of the situation
+  Dim txt As Text_List
+  Describe_Situation txt, gol_attacker, sit_combat_site
+  txt_attackers_report = Concat_Texts(txt_attackers_report, txt)
+  Describe_Situation txt, gol_attacker, sit_combat_site
+  txt_defenders_report = Concat_Texts(txt_defenders_report, txt)
+
+Tactical_Prelude_Exit:
+  Exit Sub
+
+Tactical_Prelude_Err:
+  Simulation_Warning Error, "msim_combat: Tactical_Prelude", , , err.Number
+  Resume Tactical_Prelude_Exit
+End Sub
+'*****************************************************************************
+' name: <Describe_Situation>
+'
+' in: <txt>             returns the text
+'     <gol>             the combatants
+'     <sit>             the situation
+'
+' purpose: describes in what environment the fights takes place
+'
+' history:  27.06.2000 Alexis - created
+'           21.06.2002 Alexis - debugged
+'
+'*****************************************************************************
+Private Sub Describe_Situation(txt As Text_List, gol As Game_Object_List, sit As Situation)
+On Local Error GoTo Describe_Situation_Err
+  
+  Dim txt_situation As Text_List
+
+  ' create main description
+  If sit.in_spirit_space Then
+    txt_situation = Cvt_Text_List("in the spirit space", "im Astralraum")
+  ElseIf sit.in_flight Then
+    txt_situation = Cvt_Text_List("high in the air", "hoch in der Luft")
+  ElseIf sit.underwater Then
+    txt_situation = Cvt_Text_List("deep in the water", "tief im Wasser")
+  ElseIf sit.in_water Then
+    txt_situation = Cvt_Text_List("in the water", "auf dem Wasser")
+  ElseIf sit.underground Then
+    txt_situation = Cvt_Text_List("deep inside the earth", "tief im inneren der Erde")
+  ElseIf sit.inside_building Then
+    txt_situation = Cvt_Text_List("inside a building", "in einem Gebäude")
+  ElseIf sit.inside_town Then
+    txt_situation = Cvt_Text_List("inside a town", "in einer Stadt")
+  ElseIf sit.in_combat Then
+    txt_situation = Cvt_Text_List("whilst a combat", "während eines Kampfes")
+  ElseIf sit.in_crowd Then
+    txt_situation = Cvt_Text_List("in a crowd", "in einer Menschenmenge")
+  ElseIf sit.onboard_vessel Then
+    txt_situation = Cvt_Text_List("onboard a vessel", "auf einem Gefährt")
+  Else
+    ' do on terrain type
+    Select Case sit.movement_terrain
+      ' mountains
+      Case gci_TERRAIN_TYPE_MOUNTAINS, gci_TERRAIN_TYPE_ALPINE_HEIGHTS, gci_TERRAIN_TYPE_VOLCANO
+        txt_situation = Cvt_Text_List("at a mountain site", "im Gebirge")
+      ' swamps
+      Case gci_TERRAIN_TYPE_QUICKSAND_FLATS, gci_TERRAIN_TYPE_POISONOUS_MARSH, gci_TERRAIN_TYPE_MARSH, gci_TERRAIN_TYPE_WHIRLPOOL
+        txt_situation = Cvt_Text_List("at a dangerous site", "auf schlüpfrigem Untergrund")
+      ' forest
+      Case gci_TERRAIN_TYPE_FOREST, gci_TERRAIN_TYPE_JUNGLE, gci_TERRAIN_TYPE_DENSE_FOREST, gci_TERRAIN_TYPE_FOREST_HILLS, gci_TERRAIN_TYPE_MAGIC_FOREST, gci_TERRAIN_TYPE_HAUNTED_FOREST, gci_TERRAIN_TYPE_MUSHROOM_FOREST
+        txt_situation = Cvt_Text_List("in a forest", "in einem Wald")
+      ' standard situation
+      Case Else
+        txt_situation = Cvt_Text_List("at a plane", "in einer Ebene")
+    End Select
+  End If
+  txt = Fill_Template_Text_List(Get_Text(cl_TEXT_DESCRIBE_SITUATION), txt_situation.text, txt_situation.text_german)
+
+  ' determine sight
+  Dim i As Integer
+  Dim d_average_sight As Double
+  Dim txt_description As Text_List
+  
+  ' calc average sight
+  d_average_sight = 0
+  For i = LBound(gol.member) To UBound(gol.member)
+    If Is_Nocturnal(gol.member(i)) Then
+      d_average_sight = d_average_sight + Sharp_Jump_Probability_Curve(sit.nocturnal_sight_range, cd_SIGHT_RANGE_FOR_NORMAL_FIGHTING, 2 * cd_SIGHT_RANGE_FOR_NORMAL_FIGHTING - cd_SIGHT_RANGE_FOR_WORST_FIGHTING, 1 - 1 / cd_LEVELS_OF_DESCRIPTION)
+    Else
+      d_average_sight = d_average_sight + Sharp_Jump_Probability_Curve(sit.sight_range, cd_SIGHT_RANGE_FOR_NORMAL_FIGHTING, 2 * cd_SIGHT_RANGE_FOR_NORMAL_FIGHTING - cd_SIGHT_RANGE_FOR_WORST_FIGHTING, 1 - 1 / cd_LEVELS_OF_DESCRIPTION)
+    End If
+  Next
+  d_average_sight = d_average_sight / (UBound(gol.member) - LBound(gol.member) + 1)
+  txt_description = Levels_as_Standard_Text(d_average_sight, gci_TEXT_LEVELS_BAD_TO_GOOD, 0, 1, cd_LEVELS_OF_DESCRIPTION)
+  txt = Concat_Texts(txt, Fill_Template_Text_List(Get_Text(cl_TEXT_DESCRIBE_SIGHT_RANGE), txt_description.text, txt_description.text_german))
+  
+  ' describe available space
+  Dim d_place_level As Double
+  d_place_level = sit.clear_space * 3
+  txt_description = Levels_as_Standard_Text(d_place_level, gci_TEXT_LEVELS_A_BIT_TO_A_LOT)
+  txt = Concat_Texts(txt, Fill_Template_Text_List(Get_Text(cl_TEXT_DESCRIBE_AVAILABLE_SPACE), txt_description.text, txt_description.text_german))
+
+Describe_Situation_Exit:
+  Exit Sub
+
+Describe_Situation_Err:
+  Simulation_Warning Error, "msim_combat: Describe_Situation", , , err.Number
+  Resume Describe_Situation_Exit
+End Sub
+'*****************************************************************************
+' name: <Characters_Damage_With_Weapon>
+'
+' in: <l_character>     a character
+'     <l_weapon>        an item id, or 0 for unarmed combat
+'
+'     the following are optional:
+'     <l_physical_attack> RETURNS the type of physical attack this weapon delivers
+'     <rs_special_attack> RETURNS the type of special attack this weapon delivers
+'                           (contains: id_special_attack, fi_projection_type, dn_dodge_difficulty,
+'                                      [dn_attack_value,dn_range if attack if unarmed])
+'     <b_close_special_attack_record> set to TRUE if the recordset for the special attacks is not needed
+'     <b_item_is_mount>   set to TRUE if item is used as mount
+'     <d_strength>        the combatants strength
+'
+' out: a Double value, describing how much damage this character can inflict with this weapon PLUS a recordset
+'                      which contains all informations about special attacks
+'
+' purpose: calculates how much damage this character can inflict with this weapon PLUS returns a recordset
+'                      which contains all informations about special attacks
+'
+' history:  26.08.1999 Alexis - created
+'           30.08.1999 Alexis - modified to return physical attack type
+'           10.02.2000 Alexis - extended for mount
+'           23.03.2000 Alexis - makes use of Strength_Factor_to_Damage
+'
+'*****************************************************************************
+Public Function Characters_Damage_With_Weapon(l_character As Long, l_weapon As Long, Optional ByRef l_physical_attack As Long, Optional rs_special_attack As DAO.Recordset, Optional b_close_special_attack_record As Boolean = False, Optional b_item_is_mount As Boolean = False, Optional d_strength As Double = gci_MEDIUM_ATTRIBUTE) As Double
+On Local Error GoTo Characters_Damage_With_Weapon_Err
+  
+  'dim db as Database
+  Dim rs As DAO.Recordset
+  
+  Dim d_damage_modifier As Double
+  
+  ' set initial data
+
+  Characters_Damage_With_Weapon = 0
+  l_physical_attack = 0
+  d_damage_modifier = 1
+  
+  ' get mount data, this item is the mount tha combatant is riding
+  If b_item_is_mount Then
+    ' make basis informations
+    l_physical_attack = gcl_PHYSICAL_ATTACK_BASH
+    Characters_Damage_With_Weapon = Calc_Animal_Attack_Damage(Null_to_Zero(QDLookup("dn_weight", "tkey_item", "id_item=" & l_weapon)))
+    ' get full information about the special attacks
+    Set rs_special_attack = Sim_DB.OpenRecordset("SELECT trel_race_x_special_attack.fi_special_attack AS id_special_attack, trel_race_x_special_attack.fi_projection_type, tfix_special_attack_projection.dn_dodge_difficulty, trel_race_x_special_attack.dn_attack_value, (tfix_special_attack_projection.dn_standard_range*trel_race_x_special_attack.dn_range_factor) AS dn_range " & _
+                                             "FROM tfix_special_attack_projection RIGHT JOIN (tkey_item LEFT JOIN trel_race_x_special_attack ON tkey_item.fi_enslaved_being_race = trel_race_x_special_attack.fi_race) ON tfix_special_attack_projection.id_special_attack_projection = trel_race_x_special_attack.fi_projection_type " & _
+                                             "WHERE (((tkey_item.id_item)=" & l_weapon & ") AND ((trel_race_x_special_attack.fi_special_attack)>0));", dbOpenSnapshot)
+    GoTo Nearly_Exit
+  ' get weapon data
+  ElseIf (l_weapon > 0) Then
+    Set rs = Sim_DB.OpenRecordset("SELECT tfix_weapon_type.fi_physical_attack, tfix_weapon_type.dn_damage " & _
+                              "FROM tkey_item INNER JOIN tfix_weapon_type ON tkey_item.fi_weapon_type = tfix_weapon_type.id_weapon_type " & _
+                              "WHERE (((tkey_item.id_item)=" & l_weapon & "));", dbOpenSnapshot)
+    Set rs_special_attack = Sim_DB.OpenRecordset("SELECT tfix_special_attack.id_special_attack, tfix_special_attack.fi_standard_projection_type as fi_projection_type, tfix_special_attack_projection.dn_dodge_difficulty " & _
+                                             "FROM tkey_item INNER JOIN (tfix_special_attack_projection INNER JOIN tfix_special_attack ON tfix_special_attack_projection.id_special_attack_projection = tfix_special_attack.fi_standard_projection_type) ON tkey_item.fi_special_attack = tfix_special_attack.id_special_attack  " & _
+                                             "WHERE (((tkey_item.id_item)=" & l_weapon & ") AND ((tfix_special_attack.id_special_attack)>0));", dbOpenSnapshot)
+    If rs.EOF Then
+      Simulation_Warning "No data for weapon #" & l_weapon & " of character #" & l_character, "msim_character_combat: Characters_Damage_With_Weapon", , , err.Number
+      Exit Function
+    End If
+    d_damage_modifier = Strength_Factor_to_Damage(rs!fi_physical_attack, d_strength, Standard_Strength_For_Weapon(l_weapon))
+  Else  ' unarmed combat
+    Set rs = Sim_DB.OpenRecordset("SELECT Sum(tkey_mutation.dn_attack_value) AS dn_sum_attack_value " & _
+                              "FROM tkey_mutation INNER JOIN trel_character_x_mutation ON tkey_mutation.id_mutation = trel_character_x_mutation.fi_mutation " & _
+                              "WHERE (((trel_character_x_mutation.fi_character)=" & l_character & ") AND ((trel_character_x_mutation.db_momentarily_ineffective)=False));", dbOpenSnapshot)
+    If Not rs.EOF Then
+      Characters_Damage_With_Weapon = Null_to_Zero(rs!dn_sum_attack_value)    ' mutational advantages
+    End If
+    rs.Close
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_race.dn_attack_value as dn_damage, tkey_race.fi_physical_attack " & _
+                              "FROM tkey_character INNER JOIN tkey_race ON tkey_character.fi_race = tkey_race.id_race " & _
+                              "WHERE (((tkey_character.id_character)=" & l_character & "));", dbOpenSnapshot)
+    Set rs_special_attack = Sim_DB.OpenRecordset("SELECT tfix_special_attack.id_special_attack, trel_mutation_x_special_attack.fi_projection_type, tfix_special_attack_projection.dn_dodge_difficulty, trel_mutation_x_special_attack.dn_range_factor*tfix_special_attack_projection.dn_standard_range AS dn_range, trel_mutation_x_special_attack.dn_attack_value  " & _
+                                             "FROM tfix_special_attack_projection INNER JOIN (tfix_special_attack INNER JOIN (trel_character_x_mutation INNER JOIN trel_mutation_x_special_attack ON trel_character_x_mutation.fi_mutation = trel_mutation_x_special_attack.fi_mutation) ON tfix_special_attack.id_special_attack = trel_mutation_x_special_attack.fi_special_attack) ON tfix_special_attack_projection.id_special_attack_projection = trel_mutation_x_special_attack.fi_projection_type  " & _
+                                             "WHERE (((trel_character_x_mutation.fi_character)=" & l_character & ") AND ((tfix_special_attack.id_special_attack)>0) AND ((trel_character_x_mutation.db_momentarily_ineffective)=False)); " & _
+                                             "UNION " & _
+                                             "SELECT tfix_special_attack.id_special_attack, trel_race_x_special_attack.fi_projection_type, tfix_special_attack_projection.dn_dodge_difficulty, tfix_special_attack_projection.dn_standard_range*trel_race_x_special_attack.dn_range_factor AS dn_range, trel_race_x_special_attack.dn_attack_value " & _
+                                             "FROM tfix_special_attack_projection INNER JOIN (tfix_special_attack INNER JOIN (tkey_character INNER JOIN trel_race_x_special_attack ON tkey_character.fi_race = trel_race_x_special_attack.fi_race) ON tfix_special_attack.id_special_attack = trel_race_x_special_attack.fi_special_attack) ON tfix_special_attack_projection.id_special_attack_projection = trel_race_x_special_attack.fi_projection_type " & _
+                                             "WHERE (((tkey_character.id_character)=" & l_character & ") AND ((tfix_special_attack.id_special_attack)>0));", dbOpenSnapshot)
+  End If
+  ' return values
+  If Not rs.EOF Then
+    Characters_Damage_With_Weapon = (Characters_Damage_With_Weapon + rs!dn_damage) * d_damage_modifier
+    l_physical_attack = rs!fi_physical_attack
+  Else
+    Simulation_Warning "No data for weapon #" & l_weapon & " of character #" & l_character, "msim_character_combat: Characters_Damage_With_Weapon", , , err.Number
+  End If
+  rs.Close
+
+Nearly_Exit:
+  
+  If b_close_special_attack_record Then rs_special_attack.Close
+
+Characters_Damage_With_Weapon_Exit:
+  Exit Function
+
+Characters_Damage_With_Weapon_Err:
+  Simulation_Warning Error, "msim_character_combat: Characters_Damage_With_Weapon", , , err.Number
+  Resume Characters_Damage_With_Weapon_Exit
+End Function
+'*****************************************************************************
+' name: <Combat_Freshenss_Loss_By_Overspeed>
+'
+' in: <d_overspeed_factor> how fast the character is runnning in relation to his normal speed (Calc_Walking_Speed)
+'
+' out: a Double value, to be subtracted from the freshness value
+'
+' purpose: determines the freshness loss by overspeed per round ( 3 seconds)
+'
+' history:  27.08.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Combat_Freshenss_Loss_By_Overspeed(d_overspeed_factor As Double) As Double
+On Local Error GoTo Combat_Freshenss_Loss_By_Overspeed_Err
+
+  Combat_Freshenss_Loss_By_Overspeed = (d_overspeed_factor ^ cd_BATTE_MOVEMENT_CALCULATING_VALUE1) / cd_BATTE_MOVEMENT_CALCULATING_VALUE2
+
+Combat_Freshenss_Loss_By_Overspeed_Exit:
+  Exit Function
+
+Combat_Freshenss_Loss_By_Overspeed_Err:
+  Simulation_Warning Error, "msim_combat: Combat_Freshenss_Loss_By_Overspeed", , , err.Number
+  Resume Combat_Freshenss_Loss_By_Overspeed_Exit
+
+End Function
+'*****************************************************************************
+' name: <Combat_Maximum_Overspeed_By_Freshness>
+'
+' in: <d_freshness_loss> how much freshness the character is willing to invest
+'
+' out: a Double value, how much overspeed the character can do by using that much freshness
+'
+' purpose: determines how fast the character can run in relation to his normal speed (Calc_Walking_Speed) per
+'          round (3 seconds)
+'
+' history:  27.08.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Combat_Maximum_Overspeed_By_Freshness(d_freshness_loss As Double) As Double
+On Local Error GoTo Combat_Maximum_Overspeed_By_Freshness_Err
+  
+  Combat_Maximum_Overspeed_By_Freshness = (cd_BATTE_MOVEMENT_CALCULATING_VALUE2 * d_freshness_loss) ^ (1 / cd_BATTE_MOVEMENT_CALCULATING_VALUE1)
+
+Combat_Maximum_Overspeed_By_Freshness_Exit:
+  Exit Function
+
+Combat_Maximum_Overspeed_By_Freshness_Err:
+  Simulation_Warning Error, "msim_combat: Combat_Maximum_Overspeed_By_Freshness", , , err.Number
+  Resume Combat_Maximum_Overspeed_By_Freshness_Exit
+End Function
+'*****************************************************************************
+' name: <Combat_Determine_POD_Category>
+'
+' in: <l_primary_weapon>      an item
+'     <l_secondary_weapon>    another item
+'     <gob_main>              (just in case someone with armor is needed: a soldier unit or a character)
+'                             can also be of type NO_GAME_OBJECT
+'
+' out: a Integer value, refering to tfix_weapon_type_pod_category
+'
+' purpose: use as standard function to determine a POD category
+'
+' history:  08.11.1999 Alexis - created
+'           15.12.1999 Alexis - now returns sim warning if a weapon has more then 1 primary POD category
+'
+'*****************************************************************************
+Public Function Combat_Determine_POD_Category(l_primary_weapon As Long, l_secondary_weapon As Long, gob_main As Game_Object) As Integer
+On Local Error GoTo Combat_Determine_POD_Category_Err
+  
+  'dim db as Database
+  Dim rs As DAO.Recordset
+  Dim rs_armor As DAO.Recordset
+  
+
+  Combat_Determine_POD_Category = 0
+  If Not (Value_In_Set(gob_main.type, gci_CHARACTER, gci_SOLDIER_UNIT, gci_NO_GAME_OBJECT)) Then Exit Function
+  
+  ' used to ensure that each weapon is only in one category
+  Const ci_POD_CATEGORY_TYPE_NONE = 0
+  Const ci_POD_CATEGORY_TYPE_SOLE = 1
+  Dim i_last_type As Integer
+  i_last_type = ci_POD_CATEGORY_TYPE_NONE
+  
+  ' get classification(s) for this combination
+  Set rs = Sim_DB.OpenRecordset("SELECT DISTINCTROW tfix_weapon_type_pod_category.id_weapon_type_pod_category, tfix_weapon_type_pod_category.fi_body_location_for_armor, tfix_weapon_type_pod_category.dn_minimum_armor, tfix_weapon_type_pod_category.db_need_secondary_weapon " & _
+                            "FROM tkey_item AS tkey_item_1 INNER JOIN (tkey_item INNER JOIN (tfix_weapon_type INNER JOIN ((tfix_weapon_type_pod_category INNER JOIN (trel_weapon_type_pod_category_x_weapon_type AS trel_weapon_type_pod_category_x_weapon_type_2 INNER JOIN tfix_weapon_type AS tfix_weapon_type_1 ON trel_weapon_type_pod_category_x_weapon_type_2.fi_weapon_type = tfix_weapon_type_1.id_weapon_type) ON tfix_weapon_type_pod_category.id_weapon_type_pod_category = trel_weapon_type_pod_category_x_weapon_type_2.fi_weapon_type_pod_category) INNER JOIN trel_weapon_type_pod_category_x_weapon_type ON tfix_weapon_type_pod_category.id_weapon_type_pod_category = trel_weapon_type_pod_category_x_weapon_type.fi_weapon_type_pod_category) ON tfix_weapon_type.id_weapon_type = trel_weapon_type_pod_category_x_weapon_type.fi_weapon_type) ON tkey_item.fi_weapon_type = trel_weapon_type_pod_category_x_weapon_type.fi_weapon_type) ON tkey_item_1.fi_weapon_type = trel_weapon_type_pod_category_x_weapon_type_2.fi_weapon_type " & _
+                            "WHERE (((tfix_weapon_type_pod_category.db_need_secondary_weapon) = False) And ((tkey_item.id_item) = " & l_primary_weapon & ") And ((trel_weapon_type_pod_category_x_weapon_type.db_secondary) = False)) Or (((tfix_weapon_type_pod_category.db_need_secondary_weapon) <> False) And ((tkey_item.id_item) = " & l_primary_weapon & ") And ((trel_weapon_type_pod_category_x_weapon_type.db_secondary) = False) And ((tkey_item_1.id_item) = " & l_secondary_weapon & ") And ((trel_weapon_type_pod_category_x_weapon_type_2.db_secondary) <> False) And ((tfix_weapon_type.dl_hands) <= 1) And ((tfix_weapon_type_1.dl_hands) <= 1)) " & _
+                            "ORDER BY tfix_weapon_type_pod_category.db_need_secondary_weapon,tfix_weapon_type_pod_category.dn_minimum_armor DESC;", dbOpenSnapshot)
+  Do Until (rs.EOF) Or (Combat_Determine_POD_Category > 0)
+    ' easiest case: combination does not demand any armor at all
+    If rs!fi_body_location_for_armor = 0 Then
+      ' check for possibility that weapon is in more then one POD category
+      If Not CBool(rs!db_need_secondary_weapon) Then
+        If (i_last_type = ci_POD_CATEGORY_TYPE_SOLE) Then Simulation_Warning "Weapon #" & l_primary_weapon & " is used in more then 1 primary POD category", "msim_combat: Combat_Determine_POD_Category", , , err.Number
+        i_last_type = ci_POD_CATEGORY_TYPE_SOLE
+      End If
+      Combat_Determine_POD_Category = rs!id_weapon_type_pod_category
+    ElseIf gob_main.type <> gci_NO_GAME_OBJECT Then
+      ' check whether GOB has the desired armor of "dn_minimum_armor" for all damage types on location "fi_body_location_for_armor"
+      If gob_main.type = gci_CHARACTER Then
+        Set rs_armor = Sim_DB.OpenRecordset("SELECT Sum(Minimum([trel_equipment_x_item_worn].[dl_amount],[trel_character_x_item].[dl_amount])*[trel_character_x_item].[dn_item_condition]*[trel_armor_defense_vs_physical_attack].[dn_defense_value]) AS dn_defense_value, trel_armor_defense_vs_physical_attack.fi_physical_attack " & _
+                                        "FROM ((trel_equipment_x_item_worn INNER JOIN (tkey_character INNER JOIN trel_character_x_item ON tkey_character.id_character = trel_character_x_item.fi_character) ON (tkey_character.fi_current_equipment = trel_equipment_x_item_worn.fi_equipment) AND (trel_equipment_x_item_worn.fi_item = trel_character_x_item.fi_item)) INNER JOIN tkey_item ON trel_character_x_item.fi_item = tkey_item.id_item) INNER JOIN trel_armor_defense_vs_physical_attack ON tkey_item.fi_armor_protection_type = trel_armor_defense_vs_physical_attack.fi_armor_type " & _
+                                        "WHERE (((Bitwise_And([trel_equipment_x_item_worn].[fi_body_zone], " & rs!fi_body_location_for_armor & ")) = " & rs!fi_body_location_for_armor & ") And ((tkey_character.id_character) = " & gob_main.id & ")) " & _
+                                        "GROUP BY trel_armor_defense_vs_physical_attack.fi_physical_attack ORDER BY Sum(Minimum([trel_equipment_x_item_worn].[dl_amount],[trel_character_x_item].[dl_amount])*[trel_character_x_item].[dn_item_condition]*[trel_armor_defense_vs_physical_attack].[dn_defense_value]);", dbOpenSnapshot)
+      Else
+        Set rs_armor = Sim_DB.OpenRecordset("SELECT Sum(trel_soldier_type_x_item_worn.dl_amount*trel_armor_defense_vs_physical_attack.dn_defense_value) AS dn_defense_value, trel_armor_defense_vs_physical_attack.fi_physical_attack " & _
+                                        "FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN (trel_soldier_type_x_item_worn INNER JOIN (tkey_item INNER JOIN trel_armor_defense_vs_physical_attack ON tkey_item.fi_armor_protection_type = trel_armor_defense_vs_physical_attack.fi_armor_type) ON trel_soldier_type_x_item_worn.fi_item = tkey_item.id_item) ON tkey_soldier_type.id_soldier_type = trel_soldier_type_x_item_worn.fi_soldier_type " & _
+                                        "WHERE ((Bitwise_And(trel_soldier_type_x_item_worn.fi_body_zone," & rs!fi_body_location_for_armor & ") = " & rs!fi_body_location_for_armor & ") And ((tkey_soldier_unit.id_soldier_unit) = " & gob_main.id & ") And ((tkey_soldier_unit.db_equipped) = True)) " & _
+                                        "GROUP BY trel_armor_defense_vs_physical_attack.fi_physical_attack ORDER BY Sum(trel_soldier_type_x_item_worn.dl_amount*trel_armor_defense_vs_physical_attack.dn_defense_value);", dbOpenSnapshot)
+      End If
+      If Not rs_armor.EOF Then
+        ' check if smallest value is larger than required minimum value
+        If rs_armor!dn_defense_value >= rs!dn_minimum_armor Then
+          Combat_Determine_POD_Category = rs!id_weapon_type_pod_category
+        End If
+      End If
+      rs_armor.Close
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+
+Combat_Determine_POD_Category_Exit:
+  Exit Function
+
+Combat_Determine_POD_Category_Err:
+  Simulation_Warning Error, "msim_combat: Combat_Determine_POD_Category", , , err.Number
+  Resume Combat_Determine_POD_Category_Exit
+End Function
+'*****************************************************************************
+' name: <Combat_Determine_GOBs_POD_Category>
+'
+' in: <gob_main>    a soldier unit or a character
+'
+' out: a Integer value, refering to tfix_weapon_type_pod_category
+'
+' purpose: use as standard function to determine a POD category
+'
+' history:  26.10.1999 Alexis - created
+'           28.10.1999 Alexis - finished
+'           02.11.1999 Alexis - adapted to new tables
+'
+'*****************************************************************************
+Public Function Combat_Determine_GOBs_POD_Category(gob_main As Game_Object) As Integer
+On Local Error GoTo Combat_Determine_GOBs_POD_Category_Err
+
+  'dim db as Database
+  Dim rs As DAO.Recordset
+  Dim rs_armor As DAO.Recordset
+  
+  Dim l_primary_weapon As Long
+  Dim l_secondary_weapon As Long
+  
+  ' set initial values and make security checks
+
+  Combat_Determine_GOBs_POD_Category = 0
+  l_primary_weapon = 0
+  l_secondary_weapon = 0
+  If Not (Value_In_Set(gob_main.type, gci_CHARACTER, gci_SOLDIER_UNIT) And Is_Proper_Game_Object(gob_main)) Then Exit Function
+  
+  ' get equipment, check if at least one item
+  If gob_main.type = gci_CHARACTER Then
+    Set rs = Sim_DB.OpenRecordset("SELECT trel_character_x_item.fi_item,tdta_equipment.fi_clinch_weapon, tdta_equipment.fi_melee_weapon, tdta_equipment.fi_secondary_melee_weapon, tdta_equipment.fi_ranged_weapon  " & _
+                              "FROM (tkey_character INNER JOIN tdta_equipment ON tkey_character.fi_current_equipment = tdta_equipment.id_equipment) INNER JOIN trel_character_x_item ON (tkey_character.id_character = trel_character_x_item.fi_character) AND ((tdta_equipment.fi_ranged_weapon = trel_character_x_item.fi_item) OR (tdta_equipment.fi_secondary_melee_weapon = trel_character_x_item.fi_item) OR (tdta_equipment.fi_melee_weapon = trel_character_x_item.fi_item) OR (tdta_equipment.fi_clinch_weapon = trel_character_x_item.fi_item)) " & _
+                              "WHERE (tkey_character.id_character = " & gob_main.id & ")AND(trel_character_x_item.dl_amount>=1)", dbOpenSnapshot)
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT trel_soldier_type_x_item_worn.fi_item, tkey_soldier_type.fi_clinch_weapon, tkey_soldier_type.fi_melee_weapon, tkey_soldier_type.fi_secondary_melee_weapon, tkey_soldier_type.fi_ranged_weapon  " & _
+                              "FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN trel_soldier_type_x_item_worn ON ((tkey_soldier_type.fi_ranged_weapon = trel_soldier_type_x_item_worn.fi_item) OR (tkey_soldier_type.fi_secondary_melee_weapon = trel_soldier_type_x_item_worn.fi_item) OR (tkey_soldier_type.fi_melee_weapon = trel_soldier_type_x_item_worn.fi_item) OR (tkey_soldier_type.fi_clinch_weapon = trel_soldier_type_x_item_worn.fi_item)) AND (tkey_soldier_type.id_soldier_type = trel_soldier_type_x_item_worn.fi_soldier_type) " & _
+                              "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob_main.id & ") AND ((tkey_soldier_unit.db_equipped)<>False) AND ((trel_soldier_type_x_item_worn.dl_amount)>=1)); ", dbOpenSnapshot)
+  End If
+  If Not rs.EOF Then
+    ' set primary weapon
+    rs.FindFirst "fi_item=" & rs!fi_melee_weapon
+    If Not rs.NoMatch Then
+      l_primary_weapon = rs!fi_melee_weapon
+    Else
+      rs.FindFirst "fi_item=" & rs!fi_secondary_melee_weapon
+      If Not rs.NoMatch Then
+        l_primary_weapon = rs!fi_secondary_melee_weapon
+      Else
+        rs.FindFirst "fi_item=" & rs!fi_clinch_weapon
+        If Not rs.NoMatch Then l_primary_weapon = rs!fi_clinch_weapon
+      End If
+    End If
+    ' set secondary weapon
+    If l_primary_weapon > 0 Then
+      rs.FindFirst "fi_item=" & rs!fi_melee_weapon
+      If (Not rs.NoMatch) And (l_primary_weapon <> rs!fi_melee_weapon) Then
+        l_secondary_weapon = rs!fi_melee_weapon
+      Else
+        rs.FindFirst "fi_item=" & rs!fi_secondary_melee_weapon
+        If (Not rs.NoMatch) And (l_primary_weapon <> rs!fi_secondary_melee_weapon) Then
+          l_secondary_weapon = rs!fi_secondary_melee_weapon
+        Else
+          rs.FindFirst "fi_item=" & rs!fi_clinch_weapon
+          If (Not rs.NoMatch) And (l_primary_weapon <> rs!fi_clinch_weapon) Then l_secondary_weapon = rs!fi_clinch_weapon
+        End If
+      End If
+    End If
+  End If
+  rs.Close
+  
+  Combat_Determine_GOBs_POD_Category = Combat_Determine_POD_Category(l_primary_weapon, l_secondary_weapon, gob_main)
+  
+  
+Combat_Determine_GOBs_POD_Category_Exit:
+  Exit Function
+
+Combat_Determine_GOBs_POD_Category_Err:
+  Simulation_Warning Error, "msim_combat: Combat_Determine_GOBs_POD_Category", , , err.Number
+  Resume Combat_Determine_GOBs_POD_Category_Exit
+End Function
+'*****************************************************************************
+' name: <Combat_Modify_Skill_By_POD_Bonus>
+'
+' in: <d_skill>                 the current skill value
+'     <l_main_POD_category>     the characters POD category
+'     <l_enemies_POD_category>  the enemies POD category
+'
+' out: a Double value, used as modified skill
+'
+' purpose: gives some weapon combination a bonus if fighting against others
+'
+' history:  28.10.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Combat_Modify_Skill_By_POD_Bonus(d_skill As Double, l_main_POD_category As Long, l_enemies_POD_category As Long) As Double
+On Local Error GoTo Combat_Modify_Skill_By_POD_Bonus_Err
+  Dim rs As DAO.Recordset
+  
+  Combat_Modify_Skill_By_POD_Bonus = d_skill
+  
+  Set rs = CurrentDb.OpenRecordset("SELECT dn_bonus_received FROM trel_weapon_type_pod_category_bonus " & _
+                                            "WHERE (((fi_combatants_weapon_type_pod_category)=" & l_main_POD_category & ") AND ((fi_enemys_weapon_type_pod_category)=" & l_enemies_POD_category & "));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    Combat_Modify_Skill_By_POD_Bonus = d_skill * rs!dn_bonus_received
+  End If
+  rs.Close
+  
+Combat_Modify_Skill_By_POD_Bonus_Exit:
+  Exit Function
+
+Combat_Modify_Skill_By_POD_Bonus_Err:
+  Simulation_Warning Error, "msim_combat: Combat_Modify_Skill_By_POD_Bonus", , , err.Number
+  Resume Combat_Modify_Skill_By_POD_Bonus_Exit
+End Function
+'*****************************************************************************
+' name: <Combat_Ranged_Attack_Prob>
+'
+' in: <d_target_weight>         the target's weight in kilograms
+'     <d_target_distance>       the distance to the target in meter
+'     <d_attack_skill>          how good is the attacker
+'     <l_weapon_type>           what type of weapon
+'
+'     the following are optional:
+'     <d_seconds_aiming>        a number > 0 and most often better <= 5
+'     <d_targets_cover>         should be a number of 0%-100%
+'     <d_target_speed>          measured in meters per seconds
+'     <d_weapon_condition>      the item condition of the part of the weapon which remains at the attacker
+'                               (leave away for throwing weapons)
+'     <d_shot_item_condition>   the item condition for the missile part of the weapon
+'
+'
+' out: a Double value, used as a 0%-100% probability
+'
+' purpose: Calculates how difficult it is to hit a certain target
+'
+' history:  22.11.1999 Alexis - created
+'           23.11.1999 Alexis - modified way of regarding cover
+'           25.11.1999 Alexis - debugging
+'
+'*****************************************************************************
+Public Function Combat_Ranged_Attack_Prob(d_target_weight As Double, ByVal d_target_distance As Double, d_attack_skill As Double, l_weapon_type, Optional d_seconds_aiming As Double = 3, Optional d_targets_cover As Double = 0, Optional d_target_speed As Double = 0, Optional d_weapon_condition As Double = 1, Optional d_shot_item_condition As Double = 1) As Double
+On Local Error GoTo Combat_Ranged_Attack_Prob_Err
+
+  ' for reference of how and why refer to the document Character_Combat(_Alexis).DOC
+  
+  'dim db as Database
+  Dim rs As DAO.Recordset
+  
+  ' set initial values
+
+  Combat_Ranged_Attack_Prob = d_target_weight / cd_RANGED_ATTACK_STANDARD_WEIGHT
+  
+  ' modify by cover
+  Combat_Ranged_Attack_Prob = Combat_Ranged_Attack_Prob * Value_In_Bounds(1 - d_targets_cover, 0, 1)
+  If Combat_Ranged_Attack_Prob <= 0 Then Exit Function
+  
+  ' modify by weapon type
+  Set rs = Sim_DB.OpenRecordset("SELECT dn_throw_performance,dn_effective_range FROM tfix_weapon_type WHERE id_weapon_type=" & l_weapon_type, dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Given wrong weapon id", "msim_combat: Combat_Ranged_Attack_Prob", , , err.Number
+  ElseIf rs!dn_throw_performance > 0 Then
+    Combat_Ranged_Attack_Prob = Combat_Ranged_Attack_Prob * cd_RANGED_ATTACK_BASE_DISTANCE_MODIFIER / (d_target_distance ^ (cd_RANGED_ATTACK_THROWING_WEAPONS_X_VALUE - Attribute_Effect_Factor(rs!dn_throw_performance)))
+  ElseIf rs!dn_effective_range > 0 Then
+    Combat_Ranged_Attack_Prob = Combat_Ranged_Attack_Prob * cd_RANGED_ATTACK_BASE_DISTANCE_MODIFIER / (d_target_distance ^ (cd_RANGED_ATTACK_SHOTING_WEAPONS_A_VALUE + cd_RANGED_ATTACK_SHOTING_WEAPONS_X_VALUE / rs!dn_effective_range))
+  Else      ' given neither throw nor shoting weapon
+    Combat_Ranged_Attack_Prob = 0
+    Exit Function
+  End If
+  rs.Close
+
+  ' modify by aiming time
+  Combat_Ranged_Attack_Prob = Combat_Ranged_Attack_Prob * (d_seconds_aiming ^ gcd_RANGED_ATTACK_EXPONENT_FOR_AIMING_TIME)
+
+  ' modify by targets speed
+  Combat_Ranged_Attack_Prob = Combat_Ranged_Attack_Prob * (cd_RANGED_ATTACK_TARGET_SPEED_R_VALUE / (Abs(d_target_speed) + cd_RANGED_ATTACK_TARGET_SPEED_R_VALUE))
+
+  ' modify by attacks skill
+  Combat_Ranged_Attack_Prob = Combat_Ranged_Attack_Prob * Attribute_Effect_Factor(CSng(d_attack_skill))
+
+  ' modify by item conditions
+  Combat_Ranged_Attack_Prob = Combat_Ranged_Attack_Prob * _
+                              (d_weapon_condition ^ cd_RANGED_ATTACK_EXPONENT_FOR_WEAPON_CONDITION) * _
+                              (d_shot_item_condition ^ cd_RANGED_ATTACK_EXPONENT_FOR_MISSILE_CONDITION)
+
+Combat_Ranged_Attack_Prob_Exit:
+  Exit Function
+
+Combat_Ranged_Attack_Prob_Err:
+  Simulation_Warning Error, "msim_combat: Combat_Ranged_Attack_Prob", , , err.Number
+  Resume Combat_Ranged_Attack_Prob_Exit
+End Function
+
+'************************************************************************************************************
+'**********************************    SUBS AND FUNCTIONS FOR DEBUGGING   ***********************************
+'************************************************************************************************************
+Private Sub Test_Combat_Test_Scenarios_Output(txt1 As Text_List, txt2 As Text_List, i As Integer, Optional v_time)
+  Debug.Print "-- Angreifer:", cs_output_file
+  Debug.Print txt1.text_german, cs_output_file
+  Debug.Print "-- Verteidiger:", cs_output_file
+  Debug.Print txt2.text_german, cs_output_file
+  Debug.Print "-- Ergebniss:" & Exe_Result(i), cs_output_file
+  If Not IsMissing(v_time) Then
+    Debug.Print "-- Simulationszeit:" & Format$(v_time, "hh:nn:ss"), cs_output_file
+  End If
+End Sub
+'*****************************************************************************
+' name: <Test_Tactical_Calculate_Fights_Urgency>
+'
+' purpose: displays all values for Tactical_Calculate_Fights_Urgency with the test characters
+'
+' history:  14.11.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub Test_Tactical_Calculate_Fights_Urgency()
+On Local Error GoTo Test_Tactical_Calculate_Fights_Urgency_Err
+  Dim d1 As Double, d2 As Double
+  Dim i_res As Integer
+  Dim i_u1 As Integer, i_u2 As Integer
+  
+  Debug.Print "T&C morale " & Cvt_GObject_List_to_Person_List(Cvt_GObject_List(Cvt_Gobject(gci_GROUP, 4))).morale
+  Debug.Print "S   morale " & Cvt_GObject_List_to_Person_List(Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, 12))).morale
+  
+  For i_res = 1 To -1 Step -1
+    Debug.Print "--------- "; Switch(i_res = 1, "T&C win", i_res = 0, "noone wins", i_res = -1, "S wins")
+    For i_u1 = 0 To 1
+      For i_u2 = 0 To 1
+        d1 = Tactical_Calculate_Fights_Urgency(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(Cvt_Gobject(gci_GROUP, 4))), Cvt_Gobject(gci_GROUP, 4), Cvt_Gobject(gci_CHARACTER, 12), i_u1 > 0, i_res)
+        d2 = Tactical_Calculate_Fights_Urgency(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, 12))), Cvt_Gobject(gci_CHARACTER, 12), Cvt_Gobject(gci_GROUP, 4), i_u2 > 0, -i_res)
+        Debug.Print IIf(i_u1 > 0, "T&C urgent", "T&C       ");
+        Debug.Print IIf(i_u2 > 0, "S urgent", "S       ");
+        Debug.Print "      "; Format$(d1, "#0.00"), Format$(d2, "#0.00")
+      Next
+    Next
+  Next
+Test_Tactical_Calculate_Fights_Urgency_Exit:
+  Exit Sub
+
+Test_Tactical_Calculate_Fights_Urgency_Err:
+  Simulation_Warning Error, "msim_combat: Test_Tactical_Calculate_Fights_Urgency", , , err.Number
+  Resume Test_Tactical_Calculate_Fights_Urgency_Exit
+
+End Sub
+Private Sub Reset_Freshness_And_Health(gol As Game_Object_List)
+  Dim i As Integer
+  Dim rs As DAO.Recordset
+  
+  For i = LBound(gol.member) To UBound(gol.member)
+    Set rs = Sim_DB.OpenRecordset("SELECT dd_current_health,dd_current_freshness FROM tkey_character WHERE id_character=" & gol.member(i).id, dbOpenDynaset, dbSeeChanges)
+    rs.Edit
+    rs!dd_current_health = 1
+    rs!dd_current_freshness = 1
+    rs.Update
+    rs.Close
+  Next
+
+End Sub
+Private Sub Clear_Report(l_report As Long)
+  Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT dm_text,dm_text_german FROM tdta_report WHERE id_report=" & l_report, dbOpenDynaset, dbSeeChanges)
+  rs.Edit
+  rs!dm_text = ""
+  rs!dm_text_german = ""
+  rs.Update
+  rs.Close
+End Sub
+Private Function Get_Report(l_report As Long) As Text_List
+  Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT dm_text,dm_text_german FROM tdta_report WHERE id_report=" & l_report, dbOpenSnapshot)
+  Get_Report.text = "" & rs!dm_text
+  Get_Report.text_german = "" & rs!dm_text_german
+  rs.Close
+End Function
+'*****************************************************************************
+' name: <Test_Combat>
+'
+' in: --
+'
+'     the following are optional:
+'     <v_description>
+'
+' purpose: make some simple tests
+'
+' history:  14.11.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub test_combat(Optional v_description)
+On Local Error GoTo Test_Combat_Err
+  Dim txt1 As Text_List
+  Dim txt2 As Text_List
+  Dim i As Integer
+  Dim gob1 As Game_Object
+  Dim gob2 As Game_Object
+  Dim d_now As Double
+  Dim sit As Situation
+
+  Prep_Debug
+
+  Debug.Print "------------------------------------- " & Now & " ---------------------", cs_output_file
+  If Not IsMissing(v_description) Then Debug.Print CStr(v_description), cs_output_file
+
+  gob1 = Cvt_Gobject(gci_GROUP, 4)
+  gob2 = Cvt_Gobject(gci_GROUP, 5)
+
+  Reset_Freshness_And_Health Cvt_GObject_to_Person_List(gob1)
+  Reset_Freshness_And_Health Cvt_GObject_to_Person_List(gob2)
+  sit = Situation_Of(gob1)
+
+  d_now = Now
+  
+  ' Aufruf für Testszenario 5 (gob1 surprises gob2)
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 10, sit, 60, 0, False, True, txt1, txt2, gob1, gob2)
+  '' Aufruf für Testszenario 6 (fight in flight)
+  'sit.in_flight = True
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 10, sit, 60, 60, False, False, txt1, txt2, gob1, gob2)
+  '' Aufruf für Testszenario 7a (under water)
+  'sit.in_water = True
+  'sit.underwater = True
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 10, sit, 60, 60, False, False, txt1, txt2, gob1, gob2)
+  '' Aufruf für Testszenario 7b (in water)
+  'sit.in_water = True
+  'sit.underwater = False
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 10, sit, 60, 60, False, False, txt1, txt2, gob1, gob2)
+  '' Aufruf für Testszenario 9 (in darkness)
+  'sit.sight_range = 2.5
+  'sit.nocturnal_sight_range = 7
+  'sit.light_condition = 0.05
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 50, sit, 60, 60, False, False, txt1, txt2, gob1, gob2)
+  '' Aufruf für Testszenario 10 (in spirit space)
+  'sit.in_spirit_space = True
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 50, sit, 60, 60, False, False, txt1, txt2, gob1, gob2)
+  '' Aufruf für Testszenario 11 (with less space (inside dungeon?))
+  'sit.clear_space = 3
+  'sit.underground = True
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 50, sit, 60, 60, False, False, txt1, txt2, gob1, gob2)
+  '' Aufruf für Testszenario 12a (with two herolds, both are similar strong)
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 50, sit, 60, 60, False, False, txt1, txt2, gob1, gob2, , , , False)
+  '' Aufruf für Testszenario 12b (with two herolds, one group is weak)
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 50, sit, 60, 60, False, False, txt1, txt2, gob1, gob2, , , , False)
+  '' Aufruf für Testszenario 13a (capture someone)
+  'Clear_Report 10
+  'Capture 10, gob1, 15, 2 / gcn_HOURS_PER_DAY, True, True, , True, False
+  'txt1 = Get_Report(10)
+  'txt2 = Get_Report(136)
+  '' Aufruf für Testszenario 15 (successfull fled)
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 50, sit, 60, 60, False, False, txt1, txt2, gob1, gob2, , , , False)
+  '' Aufruf für Testszenario 16a (mounted vs unmounted, open terrain)
+  'i = Combat_Main_Ad_Hoc(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 50, sit, 60, 60, False, False, txt1, txt2, gob1, gob2, , , , False)
+  ' Aufruf für Testszenario 16b (mounted vs unmounted, closed terrain)
+  sit.clear_space = 3
+  i = Combat_Main(Cvt_GObject_List_to_Person_List(Cvt_GObject_List(gob1)), Cvt_GObject_List(gob2), 1, 50, sit, 60, 60, False, False, txt1, txt2, gob1, gob2, , , , False)
+  
+  Test_Combat_Test_Scenarios_Output txt1, txt2, i, Now - d_now
+
+Test_Combat_Exit:
+  Exit Sub
+
+Test_Combat_Err:
+  Simulation_Warning Error, "msim_combat: Test_Combat", , , err.Number
+  Resume Test_Combat_Exit
+End Sub
+
+Public Sub Test_Plunder()
+'  Debug.Print Choose_Text(gcs_GERMAN, Plunder(Cvt_Gobject(gci_GROUP, 1), Cvt_Gobject(gci_HABITATION, 1), 10, , False))
+  Debug.Print Choose_Text(gcs_GERMAN, Plunder(Cvt_Gobject(gci_CHARACTER, 1), Cvt_Gobject(gci_CHARACTER, 2), 10, , False))
+End Sub
+

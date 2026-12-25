@@ -1,0 +1,15 @@
+Attribute VB_Name = "Form_fsub_character_std_picture"
+Attribute VB_Base = "0{A060187D-EDC4-4AF1-A1B2-3DA8EBDC4CB2}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterInsert()
+
+  Me!txt_fi_picture = Forms!fdlg_picture!txt_id_picture
+  
+End Sub

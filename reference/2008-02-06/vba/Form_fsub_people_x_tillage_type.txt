@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_people_x_tillage_type"
+Attribute VB_Base = "0{FCF20A74-0073-4C57-8E82-25C7E42CF9A4}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+ Me.Parent!lst_people_x_tillage_type.Requery
+End Sub

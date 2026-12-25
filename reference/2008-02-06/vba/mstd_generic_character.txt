@@ -1,0 +1,74 @@
+Attribute VB_Name = "mstd_generic_character"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_generic_character
+'
+' PURPOSE:  contains generally applicable routines for creating generic characters
+'
+' HISTORY: 27.04.1999 Alexis - created
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'*****************************************************************************
+' name: <Random_Character_Profession>
+'
+' in: <gob_location>      the location where this character is
+'
+' out: a Long value, describing a characters profession
+'
+' purpose: create a dummy character which isn't that kind of a dummy
+'
+' history:  27.04.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Random_Character_Profession(gob_location As Game_Object) As Long
+On Local Error GoTo Random_Character_Profession_Err
+    
+Dim rs As DAO.Recordset
+Dim l_number As Long
+Dim l_total As Long
+  
+  ' initial values
+  Random_Character_Profession = 0
+  
+  ' for generic characters get a random character profession weighted by the given relations in this habitation
+    
+  Select Case gob_location.type
+    Case gci_HABITATION
+      ' total number of folks
+      l_total = Null_to_Zero(QDLookup("cf_inhabitants", "tkey_habitation", "id_habitation=" & gob_location.id))
+      
+      ' check whether one can take a given profession
+      If l_total <= 0 Then GoTo Else_Branch
+      
+      ' which individual?
+      l_number = Int(Rnd * l_total)
+      l_total = 0
+      ' get all categories plus their number of individuals and choose one
+      Set rs = Sim_DB.OpenRecordset("SELECT trel_urban_pop_subgroup.fi_profession_category, Sum(trel_urban_pop_subgroup.dl_number_of_individuals) AS dl_amount " & _
+                                "FROM tkey_urban_pop_group INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group " & _
+                                "WHERE (((tkey_urban_pop_group.fi_habitation) = " & gob_location.id & ")) GROUP BY trel_urban_pop_subgroup.fi_profession_category;", dbOpenSnapshot)
+      Do Until (rs.EOF) Or (Random_Character_Profession > 0)
+        l_total = l_total + Null_to_Zero(rs!dl_amount)
+        If l_number <= l_total Then
+          Random_Character_Profession = rs!fi_profession_category
+        End If
+        rs.MoveNext
+      Loop
+      rs.Close
+    Case Else
+Else_Branch:
+      Random_Character_Profession = gci_PROFESSION_CATEGORY_LABORER
+  End Select
+
+Random_Character_Profession_Exit:
+  Exit Function
+
+Random_Character_Profession_Err:
+  Simulation_Warning Error, "mstd_generic_character: Random_Character_Profession", , , err.Number
+  Resume Random_Character_Profession_Exit
+End Function

@@ -1,0 +1,209 @@
+Attribute VB_Name = "Form_fdlg_region"
+Attribute VB_Base = "0{1B878E6A-191E-428C-9F5A-17B723FA4757}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim b_new_record_added As Boolean
+
+Private Sub cmd_add_Click()
+
+Dim l_new_id As Long
+
+  If Me.FilterOn Then 'if a filter is being applied then automatically generate a new record id
+    DoCmd.GoToRecord acDataForm, "fdlg_region", acLast
+    l_new_id = Me!txt_id_region + 1
+    DoCmd.GoToRecord acDataForm, "fdlg_region", acNewRec
+    Me!txt_id_region = l_new_id
+  Else
+    Rec_AddNew 'use standard method to add new records
+  End If
+  b_new_record_added = True
+
+End Sub
+
+Private Sub cmd_del_rumor_Click()
+On Local Error GoTo cmd_del_rumor_Click_Err
+
+  Dim s_sql As String
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the marked rumor?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_rumor_Click_Exit
+
+  ' -- generate sql statement --
+  s_sql = "DELETE * FROM trel_region_x_rumor WHERE (fi_region = " & Me!id_region & ") AND (fi_rumor = " & Me!lst_rumor & ");"
+
+  ' -- execute the sql statement --
+  Warnings_Off
+  DoCmd.RunSQL s_sql
+  Warnings_On
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_rumor
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+
+cmd_del_rumor_Click_Exit:
+  Exit Sub
+cmd_del_rumor_Click_Err:
+  
+  Resume cmd_del_rumor_Click_Exit
+End Sub
+
+Private Sub cmd_del_advancement_Click()
+On Local Error GoTo cmd_del_advancement_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked advancement?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_advancement_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_region_x_advancement.* FROM trel_region_x_advancement WHERE trel_region_x_advancement.fi_region=" & Me!id_region _
+    & " And trel_region_x_advancement.fi_advancement=" & Me!lst_advancement & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_advancement
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_advancement_Click_Exit:
+  Exit Sub
+cmd_del_advancement_Click_err:
+  
+  Resume cmd_del_advancement_Click_Exit
+End Sub
+
+Private Sub cmd_new_rumor_Click()
+On Local Error GoTo cmd_new_rumor_Click_Err
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_region_x_rumor")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_region = Me!id_region
+  rs!fi_rumor = 1
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_rumor
+
+  ctl.Requery
+  ctl = 0
+  
+cmd_new_rumor_Click_Exit:
+  Exit Sub
+cmd_new_rumor_Click_Err:
+  Resume cmd_new_rumor_Click_Exit
+  
+End Sub
+
+Private Sub cmd_new_advancement_Click()
+On Local Error GoTo cmd_new_advancement_Click_Err
+    
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_region_x_advancement")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_region = Me!id_region
+  rs!fi_advancement = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_advancement
+
+  ctl.Requery
+  ctl = 0
+  
+
+cmd_new_advancement_Click_Exit:
+  Exit Sub
+
+cmd_new_advancement_Click_Err:
+  Warning Error, "Form_fdlg_region: cmd_new_advancement_Click"
+  Resume cmd_new_advancement_Click_Exit
+
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  If b_new_record_added Then
+    Refresh_All_Combo_Boxes "tkey_region"
+    b_new_record_added = False
+  End If
+  
+End Sub
+
+Private Sub Form_Current()
+  Dim ctl As Control
+  
+  Set ctl = lst_rumor
+  ctl.Requery
+  ctl = ctl.ItemData(1)
+  
+  Set ctl = lst_advancement
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+
+  DoCmd.ApplyFilter , "[id_region]>=" & l_lower_bound & " AND " & "[id_region]<=" & l_upper_bound
+
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "fdlg_region: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+    
+End Sub

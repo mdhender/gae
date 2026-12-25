@@ -1,0 +1,19 @@
+Attribute VB_Name = "Form_fsub_race_more_2_special_attack"
+Attribute VB_Base = "0{02805AFF-EEFC-4593-A14F-BF49848753EB}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Exit_
+
+   Me.Parent!lst_a.Requery
+
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": Form_AfterUpdate"
+       Resume Exit_
+End Sub

@@ -1,0 +1,15 @@
+Attribute VB_Name = "Form_fsub_alliance_x_alliance"
+Attribute VB_Base = "0{FA43EAC7-9604-47C1-BCD4-4AF7F5634C86}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_alliance.Requery
+
+End Sub

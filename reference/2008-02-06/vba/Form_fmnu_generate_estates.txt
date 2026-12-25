@@ -1,0 +1,452 @@
+Attribute VB_Name = "Form_fmnu_generate_estates"
+Attribute VB_Base = "0{8058642F-E4CA-4FA8-B682-31B59D125BAC}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim i_terrain As Integer
+
+Const cn_MAX_FORESTLIKE_FOR_HERDING = 0.5
+
+Const cn_PROB_CHOOSE_WOOL_OVER_LEATHER = 0.8
+Const cn_PROB_CHOOSE_RAW_FIBER_OVER_OIL = 0.8
+Const cn_PROB_CHOOSE_CASTLE_ON_HILLTOP = 0.1
+Const cn_PROB_CHOOSE_CASTLE_WITH_MOAT = 0.4
+
+Private Sub cbo_specialty_item1_AfterUpdate()
+
+  txt_production_percentage.Enabled = (Null_to_Zero(Me!cbo_specialty_item1) > 0 Or Null_to_Zero(Me!cbo_specialty_item2) > 0)
+  
+End Sub
+
+Private Sub cbo_specialty_item2_AfterUpdate()
+
+  txt_production_percentage.Enabled = (Null_to_Zero(Me!cbo_specialty_item1) > 0 Or Null_to_Zero(Me!cbo_specialty_item2) > 0)
+  
+End Sub
+
+Private Sub chk_female_settings_AfterUpdate()
+
+  If Me!chk_female_settings.Value <> False Then 'explicit comparison done purposely because of bug
+    Me!txt_percentage_females.Enabled = True
+    Me!cbo_female_title.Enabled = True
+    Me!cbo_female_title_opt.Enabled = True
+    Me!lbl_bracket.Visible = True
+    Me!lbl_leave.Visible = True
+  Else
+    Me!txt_percentage_females.Enabled = False
+    Me!cbo_female_title.Enabled = False
+    Me!cbo_female_title_opt.Enabled = False
+    Me!lbl_bracket.Visible = False
+    Me!lbl_leave.Visible = False
+  End If
+  
+End Sub
+
+Private Sub chk_generate_ruling_building_AfterUpdate()
+
+  Me!cbo_building_type.Enabled = Me!chk_generate_ruling_building.Value
+  Me!txt_free_id_start_building.Enabled = Me!chk_generate_ruling_building.Value
+  Me!cbo_soldier_type_a.Enabled = Me!chk_generate_ruling_building.Value And (Null_to_Zero(Me!txt_no_of_soldiers_a) > 0)
+  Me!txt_no_of_soldiers_a.Enabled = Me!chk_generate_ruling_building.Value
+  Me!cbo_soldier_type_b.Enabled = Me!chk_generate_ruling_building.Value And (Null_to_Zero(Me!txt_no_of_soldiers_b) > 0)
+  Me!txt_no_of_soldiers_b.Enabled = Me!chk_generate_ruling_building.Value
+  Me!chk_randomly_variate_no_of_soldiers.Enabled = Me!chk_generate_ruling_building.Value And (Null_to_Zero(Me!txt_no_of_soldiers_a) > 0 Or Null_to_Zero(Me!txt_no_of_soldiers_b) > 0)
+  
+End Sub
+
+Private Sub chk_generate_ruling_character_Click()
+
+  Me!txt_free_id_start_character.Enabled = Me!chk_generate_ruling_character.Value
+  Me!cbo_character_class.Enabled = Me!chk_generate_ruling_character.Value
+  Me!chk_generate_ruling_title.Enabled = Me!chk_generate_ruling_character.Value
+  Me!cbo_title_based_on.Enabled = Me!chk_generate_ruling_character.Value And Me!chk_generate_ruling_title.Value
+  
+End Sub
+
+Private Sub cmd_use_settings_and_exit_Click()
+
+Dim geo_standard As Generate_Estate_Options
+Dim geo_optional As Generate_Estate_Options
+Dim v_specialties As Variant
+Dim v_female_percentage As Variant
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tfix_tillage_type WHERE id_tillage_type=" & Me!cbo_tillage_type, dbOpenSnapshot)
+  If Not rs.EOF Then
+    If CBool(rs!db_need_water) Then
+      If DLookup("[fi_coastal_form]+[dy_river_entries]+[dy_river_exits]+[dy_river_sides]", "tkey_area", "fi_map=" & Me!cbo_map & " AND id_x_coord=" & Me.txt_x_coord & " AND id_y_coord=" & Me.txt_y_coord) = 0 Then
+        MsgBox "For tillage type '" & rs!ds_tillage_type_name & "' one needs to be next to the ocean or a river." & vbCrLf & "Please correct this before generating estates.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+        Exit Sub
+      End If
+    End If
+    If CBool(rs!db_no_forests) Then
+      If QDLookup("dd_timber", "tkey_area", "fi_map=" & Me!cbo_map & " AND id_x_coord=" & Me.txt_x_coord & " AND id_y_coord=" & Me.txt_y_coord, 0) >= cn_MAX_FORESTLIKE_FOR_HERDING Then
+        MsgBox "For tillage type '" & rs!ds_tillage_type_name & "' one cannot be in a forest." & vbCrLf & "Please correct this before generating estates.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+        Exit Sub
+      End If
+    End If
+  End If
+  rs.Close
+  
+  If Me!cbo_specialty_item1 > 0 And Me!cbo_specialty_item2 > 0 Then
+    v_specialties = Array(CLng(Me!cbo_specialty_item1), CLng(Me!cbo_specialty_item2))
+  ElseIf Me!cbo_specialty_item1 > 0 Then
+    v_specialties = CLng(Me!cbo_specialty_item1)
+  ElseIf Me!cbo_specialty_item2 > 0 Then
+    v_specialties = CLng(Me!cbo_specialty_item2)
+  Else
+    v_specialties = 0
+  End If
+  
+  If IsNull(Me!txt_free_id_start_estate) Then
+    MsgBox "Enter a starting id for estate generation!", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  
+  If Nz(Me!cbo_faith) = 0 Then
+    MsgBox "You need to select a faith.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Me!cbo_faith.SetFocus
+    Me!cbo_faith.Dropdown
+    Exit Sub
+  End If
+  
+  Hourglass_On
+  
+  If Null_to_Zero(Me!txt_remaining_area_percentage) <= 0 Then
+    MsgBox "These is no remaining unused space in this area for more estates!", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  
+  'make sure there is a game number
+  If gi_Game <= 0 Then
+    gi_Game = Null_to_Zero(QDLookup("fi_game", "tkey_map", "id_map=" & Me!cbo_map))
+    If gi_Game <= 0 Then
+      MsgBox "This map has no game, therefore there is no current game. Make sure there is one selected.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+      Exit Sub
+    End If
+  End If
+  
+  If Me!chk_female_settings.Value <> False Then 'explicit comparison done purposely because of bug
+    v_female_percentage = Null_to_Zero(Me!txt_percentage_females)
+  Else
+    v_female_percentage = Null
+  End If
+  
+  geo_standard.building_type = Null_to_Zero(Me!cbo_building_type)
+  geo_standard.soldier_type_a = Null_to_Zero(Me!cbo_soldier_type_a)
+  geo_standard.no_of_soldiers_a = Null_to_Zero(Me!txt_no_of_soldiers_a)
+  geo_standard.soldier_type_b = Null_to_Zero(Me!cbo_soldier_type_b)
+  geo_standard.no_of_soldiers_b = Null_to_Zero(Me!txt_no_of_soldiers_b)
+  geo_standard.character_class = Null_to_Zero(Me!cbo_character_class)
+  geo_standard.title_based_on = Null_to_Zero(Me!cbo_title_based_on)
+  geo_standard.female_title_based_on = Null_to_Zero(Me!cbo_female_title)
+
+  geo_optional.building_type = Null_to_Zero(Me!cbo_building_type_opt)
+  geo_optional.soldier_type_a = Null_to_Zero(Me!cbo_soldier_type_a_opt)
+  geo_optional.no_of_soldiers_a = Null_to_Zero(Me!txt_no_of_soldiers_a_opt)
+  geo_optional.soldier_type_b = Null_to_Zero(Me!cbo_soldier_type_b_opt)
+  geo_optional.no_of_soldiers_b = Null_to_Zero(Me!txt_no_of_soldiers_b_opt)
+  geo_optional.character_class = Null_to_Zero(Me!cbo_character_class_opt)
+  geo_optional.title_based_on = Null_to_Zero(Me!cbo_title_based_on_opt)
+  geo_optional.female_title_based_on = Null_to_Zero(Me!cbo_female_title_opt)
+  
+  Call Generate_Estates(Cvt_Gobject(gci_AREA, Me!cbo_map, Me!txt_x_coord, Me!txt_y_coord), _
+    Me!txt_number_from, Me!txt_number_to, Me!txt_free_id_start_estate, Me!txt_area_percentage, _
+    Me!chk_random_variate_percentage.Value, Me!txt_population_density, Me!cbo_people, _
+    Me!cbo_race, Me!cbo_faith, Me!cbo_tillage_type, v_specialties, Null_to_Zero(Me!txt_production_percentage), _
+    Me!chk_generate_ruling_building.Value, Null_to_Zero(Me!txt_free_id_start_building), _
+    Me!chk_randomly_variate_no_of_soldiers.Value, Me!chk_generate_ruling_character.Value, _
+    Null_to_Zero(Me!txt_free_id_start_character), Me!chk_generate_ruling_title.Value, _
+    Null_to_Zero(Me!chk_awarder_is_regional_ruler.Value), geo_standard, geo_optional, Null_to_Zero(Me!txt_percentage_optional), True, v_female_percentage)
+    
+  Hourglass_Off
+  DoCmd.Minimize
+  Refresh_Map_Editor
+  
+End Sub
+
+Private Sub Refresh_Map_Editor()
+On Error Resume Next
+
+  Forms!fdlg_map_editor!lst_estate.Requery
+  
+End Sub
+
+Private Sub Form_Load()
+  
+  Randomize Timer
+
+End Sub
+
+Private Sub Form_Resize()
+  
+  Recalc_Remaining_Area
+
+End Sub
+
+Private Sub txt_no_of_soldiers_a_AfterUpdate()
+
+  Me!cbo_soldier_type_a.Enabled = Me!chk_generate_ruling_building.Value And (Null_to_Zero(Me!txt_no_of_soldiers_a) > 0)
+  Me!chk_randomly_variate_no_of_soldiers.Enabled = Me!chk_generate_ruling_building.Value And (Null_to_Zero(Me!txt_no_of_soldiers_a) > 0 Or Null_to_Zero(Me!txt_no_of_soldiers_b) > 0)
+  
+End Sub
+
+Private Sub txt_no_of_soldiers_b_AfterUpdate()
+
+  Me!cbo_soldier_type_b.Enabled = Me!chk_generate_ruling_building.Value And (Null_to_Zero(Me!txt_no_of_soldiers_b) > 0)
+  Me!chk_randomly_variate_no_of_soldiers.Enabled = Me!chk_generate_ruling_building.Value And (Null_to_Zero(Me!txt_no_of_soldiers_a) > 0 Or Null_to_Zero(Me!txt_no_of_soldiers_b) > 0)
+
+End Sub
+
+Private Sub chk_generate_ruling_title_Click()
+  
+  Me!cbo_title_based_on.Enabled = Me!chk_generate_ruling_title.Enabled And Me!chk_generate_ruling_title.Value
+  
+End Sub
+
+Private Sub Form_Activate()
+  Initialize
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+  Initialize
+End Sub
+
+Private Sub Initialize()
+
+Static gob_area As Game_Object
+
+  If gob_Generate_Estate_Area.type <> 0 And Not Is_Same_GObject(gob_area, gob_Generate_Estate_Area, False) Then
+    gob_area = gob_Generate_Estate_Area
+    If gob_area.type = gci_AREA Then
+      If gob_area.id <> Null_to_Zero(Me!cbo_map) Or gob_area.id2 <> Null_to_Zero(Me!txt_x_coord) Or gob_area.id3 <> Null_to_Zero(Me!txt_y_coord) Then
+        Me!cbo_map = gob_area.id
+        Me!txt_x_coord = gob_area.id2
+        Me!txt_y_coord = gob_area.id3
+        Change_Area Terrain_Of(gob_area)
+      End If
+    End If
+  End If
+  Recalc_Remaining_Area
+  
+End Sub
+
+Private Sub Change_Area(i_new_terrain As Integer)
+  
+Dim rs_terrain As DAO.Recordset
+Dim b_forest As Boolean
+Dim b_flat As Boolean
+Dim b_herding As Boolean
+
+  If Not IsNull(Me!cbo_map) And Not IsNull(Me!txt_x_coord) And Not IsNull(Me!txt_y_coord) Then
+    'calculate percentage of area not used by other estates and habitations
+    Recalc_Remaining_Area
+    
+    'get default people inhabiting this area (by realm)
+    Change_People Default_People_of_Area
+    
+    'select specialties according to terrain type
+    If i_new_terrain <> i_terrain Then
+      i_terrain = i_new_terrain
+    
+      Set rs_terrain = Sim_DB.OpenRecordset("SELECT * FROM tfix_terrain_type WHERE id_terrain_type=" & i_terrain, dbOpenSnapshot)
+      If Not rs_terrain.EOF Then
+        'determine enviroment
+        b_forest = (Rnd < Sqr(rs_terrain!dd_avg_timber_capacity))
+        b_flat = rs_terrain!db_flat
+        b_herding = Value_In_Set(Me!cbo_tillage_type, gci_TILLAGE_TYPE_HERDING, gci_TILLAGE_TYPE_MIXTURE_OF_CROPS_AND_HERDING)
+        
+        'select default specialty items
+        If b_forest And Not b_flat Then
+          Me!cbo_specialty_item1 = gcl_ITEM_TIMBER
+          Me!cbo_specialty_item2 = gcl_ITEM_IRON
+        ElseIf b_forest And b_flat And b_herding Then
+          Me!cbo_specialty_item1 = gcl_ITEM_TIMBER
+          Me!cbo_specialty_item2 = IIf(Rnd < cn_PROB_CHOOSE_WOOL_OVER_LEATHER, gcl_ITEM_WOOL, gcl_ITEM_LEATHER)
+        ElseIf b_forest And b_flat And Not b_herding Then
+          Me!cbo_specialty_item1 = gcl_ITEM_TIMBER
+          Me!cbo_specialty_item2 = 0
+        ElseIf Not b_forest And b_flat And b_herding Then
+          Me!cbo_specialty_item1 = IIf(Rnd < cn_PROB_CHOOSE_RAW_FIBER_OVER_OIL, gcl_ITEM_RAW_FIBER, gcl_ITEM_OIL)
+          Me!cbo_specialty_item2 = IIf(Rnd < cn_PROB_CHOOSE_WOOL_OVER_LEATHER, gcl_ITEM_WOOL, gcl_ITEM_LEATHER)
+        ElseIf Not b_forest And b_flat And Not b_herding Then
+          Me!cbo_specialty_item1 = IIf(Rnd < cn_PROB_CHOOSE_RAW_FIBER_OVER_OIL, gcl_ITEM_RAW_FIBER, gcl_ITEM_OIL)
+          Me!cbo_specialty_item2 = 0
+        ElseIf Not b_forest And Not b_flat And b_herding Then
+          Me!cbo_specialty_item1 = gcl_ITEM_IRON
+          Me!cbo_specialty_item2 = IIf(Rnd < cn_PROB_CHOOSE_WOOL_OVER_LEATHER, gcl_ITEM_WOOL, gcl_ITEM_LEATHER)
+        Else
+          Me!cbo_specialty_item1 = gcl_ITEM_IRON
+          Me!cbo_specialty_item2 = IIf(Rnd < cn_PROB_CHOOSE_RAW_FIBER_OVER_OIL, gcl_ITEM_RAW_FIBER, gcl_ITEM_OIL)
+        End If
+        
+        'select default building types
+        If Rnd < cn_PROB_CHOOSE_CASTLE_ON_HILLTOP Or Not b_flat Then
+          Me!cbo_building_type = gci_BUILDING_TYPE_CASTLE_ON_HILLTOP
+        ElseIf Rnd < cn_PROB_CHOOSE_CASTLE_WITH_MOAT And (rs_terrain!db_mill_bonus Or Value_In_Set(rs_terrain!id_terrain_type, gci_TERRAIN_TYPE_GRASSLAND, gci_TERRAIN_TYPE_MARSH)) Then
+          Me!cbo_building_type = gci_BUILDING_TYPE_CASTLE_WITH_MOAT
+        Else
+          Me!cbo_building_type = gci_BUILDING_TYPE_CASTLE
+        End If
+        
+      End If
+      rs_terrain.Close
+    End If
+    txt_production_percentage.Enabled = (Null_to_Zero(Me!cbo_specialty_item1) > 0 Or Null_to_Zero(Me!cbo_specialty_item2) > 0)
+  End If
+  
+End Sub
+
+Private Sub Change_People(Optional v_new_people As Variant)
+
+Dim rs_people As DAO.Recordset
+Dim rs_tillage_type As DAO.Recordset
+
+  If Not IsMissing(v_new_people) Then
+    If v_new_people = Null_to_Zero(Me!cbo_people) Then Exit Sub
+    Me!cbo_people = v_new_people
+  End If
+  
+  Default_Population_Density
+  Rural_Inhabitants_Generation_Estimate
+  
+  'get dominant race and faith
+  Set rs_people = Sim_DB.OpenRecordset("SELECT tkey_people.* FROM tkey_people WHERE (((tkey_people.id_people)=" & Me!cbo_people & "));", dbOpenSnapshot)
+  If rs_people.EOF Then Exit Sub
+  
+  Me!cbo_race = rs_people!fi_dominant_race
+  Me!cbo_faith = rs_people!fi_dominant_faith
+  
+  Me!cbo_soldier_type_a.Requery
+  Me!cbo_soldier_type_a = rs_people!fi_std_melee_soldier_type
+  Me!cbo_soldier_type_b.Requery
+  Me!cbo_soldier_type_b = rs_people!fi_std_missile_soldier_type
+  
+  'get tillage type
+  Me!cbo_tillage_type.Requery
+  Set rs_tillage_type = Sim_DB.OpenRecordset("SELECT trel_people_x_tillage_type.fi_tillage_type FROM tfix_tillage_type INNER JOIN " & _
+    "trel_people_x_tillage_type ON tfix_tillage_type.id_tillage_type = trel_people_x_tillage_type.fi_tillage_type " & _
+    "WHERE (((trel_people_x_tillage_type.fi_people) = " & Me!cbo_people & ")) ORDER BY tfix_tillage_type.dn_yield_per_hectar " & _
+    "DESC;", dbOpenSnapshot)
+  If Not rs_tillage_type.EOF Then
+    Me!cbo_tillage_type = rs_tillage_type!fi_tillage_type
+  End If
+
+End Sub
+
+Private Function Default_People_of_Area() As Long
+
+Dim rs As DAO.Recordset
+
+  If Not (IsNull(Me![cbo_map]) Or IsNull(Me![txt_x_coord]) Or IsNull(Me![txt_y_coord])) Then
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_realm.fi_dominant_people FROM tkey_realm INNER JOIN (tkey_region INNER " & _
+      "JOIN tkey_area ON tkey_region.id_region = tkey_area.fi_region) ON tkey_realm.id_realm " & _
+      "= tkey_region.fi_realm WHERE (((tkey_area.fi_map)=" & Me!cbo_map & ") AND ((tkey_area.id_x_coord)=" & Me!txt_x_coord & ") " & _
+      "AND ((tkey_area.id_y_coord)=" & Me!txt_y_coord & "));", dbOpenSnapshot)
+    If Not rs.EOF Then
+      Default_People_of_Area = rs!fi_dominant_people
+    End If
+    If Default_People_of_Area = 0 And Null_to_Zero(Me!cbo_people) > 0 Then
+      Default_People_of_Area = Me!cbo_people
+    End If
+    rs.Close
+  End If
+  
+End Function
+
+Private Sub Default_Population_Density()
+
+Dim d_rural_population_percentage As Double 'percentage of population that is rural
+
+  d_rural_population_percentage = 1 - Null_to_Zero(QDLookup("dn_urbanization_level", "tkey_people", "[id_people]=" & Me!cbo_people))
+  Me!txt_population_density = Round(d_rural_population_percentage * Null_to_Zero(QDLookup("dn_population_density", "tkey_people", "[id_people]=" & Me!cbo_people)), 3)
+  
+End Sub
+
+Private Sub Recalc_Remaining_Area()
+
+  If Not (IsNull(Me![cbo_map]) Or IsNull(Me![txt_x_coord]) Or IsNull(Me![txt_y_coord])) Then
+    Me!txt_remaining_area_percentage = (1 - Null_to_Zero(DSum("dn_size", "tkey_estate", "fi_map=" & [cbo_map] & " AND fi_x_coord=" & [txt_x_coord] & " AND fi_y_coord=" & [txt_y_coord] & "")) - Null_to_Zero(DSum("dn_size", "tkey_habitation", "fi_map=" & [cbo_map] & " AND fi_x_coord=" & [txt_x_coord] & " AND fi_y_coord=" & [txt_y_coord] & "")))
+  Else
+    Me!txt_remaining_area_percentage = "???"
+  End If
+  
+End Sub
+
+Private Sub Rural_Inhabitants_Generation_Estimate()
+
+Dim d_area_size As Double 'the size of an area in square km
+
+  d_area_size = Null_to_Zero(QDLookup("dn_area_size", "tkey_map", "[id_map]=" & Null_to_Zero(Me!cbo_map))) ^ 2
+  Me!txt_rural_inhabitants_generation_estimate = d_area_size * Minimum(Null_to_Zero(Me!txt_area_percentage), Null_to_Zero(Me!txt_remaining_area_percentage)) * Me!txt_population_density
+  
+End Sub
+
+Private Sub txt_area_percentage_AfterUpdate()
+  Rural_Inhabitants_Generation_Estimate
+End Sub
+
+Private Sub txt_free_id_start_building_AfterUpdate()
+
+  If Null_to_Empty_String(Me!txt_free_id_start_building) <> "" Then
+    If Null_to_Empty_String(Me!txt_free_id_start_character) = "" Then
+      Me!txt_free_id_start_character = Me!txt_free_id_start_building
+    End If
+    If Null_to_Empty_String(Me!txt_free_id_start_estate) = "" Then
+      Me!txt_free_id_start_estate = Me!txt_free_id_start_building
+    End If
+  End If
+  
+End Sub
+
+Private Sub txt_free_id_start_character_AfterUpdate()
+  
+  If Null_to_Empty_String(Me!txt_free_id_start_character) <> "" Then
+    If Null_to_Empty_String(Me!txt_free_id_start_building) = "" Then
+      Me!txt_free_id_start_building = Me!txt_free_id_start_character
+    End If
+    If Null_to_Empty_String(Me!txt_free_id_start_estate) = "" Then
+      Me!txt_free_id_start_estate = Me!txt_free_id_start_character
+    End If
+  End If
+
+End Sub
+
+Private Sub txt_free_id_start_estate_AfterUpdate()
+
+  If Null_to_Empty_String(Me!txt_free_id_start_estate) <> "" Then
+    If Null_to_Empty_String(Me!txt_free_id_start_character) = "" Then
+      Me!txt_free_id_start_character = Me!txt_free_id_start_estate
+    End If
+    If Null_to_Empty_String(Me!txt_free_id_start_building) = "" Then
+      Me!txt_free_id_start_building = Me!txt_free_id_start_estate
+    End If
+  End If
+
+End Sub
+
+Private Sub txt_population_density_AfterUpdate()
+  Rural_Inhabitants_Generation_Estimate
+End Sub
+
+Private Sub cbo_people_AfterUpdate()
+  Change_People
+End Sub
+
+Private Sub cbo_map_AfterUpdate()
+  Change_Area Terrain_Of(Cvt_Gobject(Null_to_Zero(Me!cbo_map), Null_to_Zero(Me!txt_x_corrd), Null_to_Zero(Me!txt_y_coord)))
+End Sub
+
+Private Sub txt_x_coord_AfterUpdate()
+  Change_Area Terrain_Of(Cvt_Gobject(Null_to_Zero(Me!cbo_map), Null_to_Zero(Me!txt_x_corrd), Null_to_Zero(Me!txt_y_coord)))
+End Sub
+
+Private Sub txt_y_coord_AfterUpdate()
+  Change_Area Terrain_Of(Cvt_Gobject(Null_to_Zero(Me!cbo_map), Null_to_Zero(Me!txt_x_corrd), Null_to_Zero(Me!txt_y_coord)))
+End Sub

@@ -1,0 +1,1560 @@
+Attribute VB_Name = "msim_chart"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_chart
+'
+' PURPOSE: routines needed for chart order
+'
+' HISTORY: 04.04.2002 Nan - created
+'          05.10.2002 Channing - corrected spelling error of 'chartered'
+'          23.08.2002 Channing - Report_GOB renamed to Chart_Report_GOB because name was too generic for public function
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'Structure holding information about single field to charter
+Private Type Area_Element
+  coord As Game_Object
+  water As Boolean
+End Type
+
+'List holding all fields to charter. -> chart_calc
+Private Type Area_List
+  length As Integer
+  list() As Area_Element
+End Type
+
+'Stores data found in rs. Data can be changed.
+Private Type Area_Data_Rs
+  terrain As Long
+  txt_terrain As Text_List
+  coast As Long
+  txt_coast As Text_List
+  river_entry As Byte
+  river_exit As Byte
+  river_side As Byte
+  navigable As Boolean
+  fords As Byte
+  roads As Byte
+  appearance_text As Long
+  txt_appearance As Text_List
+  weather As Single
+  landing As Boolean
+  region As Long
+  fertility As Long
+End Type
+
+'Combines all data linked to an area: rs data, river/s in a useful structure, the current coordinates and time needed to traverse area.
+Private Type Area_Data
+  rs As Area_Data_Rs
+  rs_new As Area_Data_Rs
+  river As Rivers_In_Field
+  coord As Game_Object
+  time_spent As Double
+  water As Boolean
+End Type
+
+'General Data needed for executing charting order.
+Private Type Chart_Info
+  gob_charting As Game_Object
+  Is_Fleet As Boolean
+  center As Game_Object
+  'Skills
+  charting As Double
+  navigation As Double
+  detect As Double
+  'Global time
+  time_total As Double
+  days As Double
+  'Time to traverse single field
+  time_to_traverse As Double
+  'Flag indicating what gob to search for.
+  sighting As Byte
+  'Boundaries of search
+  max_distance As Integer
+  west As Long
+  east As Long
+  north As Long
+  south As Long
+  'Return
+  return_value As Integer
+End Type
+
+Const cd_TIME_PER_AREA_NORMAL = 0.5 'the normal time needed per area if charting gob can acheive minimal speed
+Const cd_MIN_SPEED_NEEDED = 0.1 'need at least minimum speed of 0.1 areas per day
+Const cd_MIN_SPEED_NEEDED_RND_VAR = 0.5 'random variation of this minimum speed
+Const ci_MAX_DISTANCE As Integer = -1 'used to show that max distance shall be charted
+Const cd_MAX_TIME_PER_AREA As Double = 4 'maximum factor for time needed to chart a single area
+
+'Direction
+Const cb_DIRECTION_CCW As Boolean = False 'counter clockwise
+Const cb_DIRECTION_CW As Boolean = True 'clockwise
+Const ci_DIRECTION_FROM As Integer = 1 'from the North
+Const ci_DIRECTION_TO As Integer = 2 'to the South
+Const ci_DIRECTION_VIA As Integer = 3 'via the East
+Const ci_DIRECTION_IN As Integer = 4
+
+'Bits for Sighting of Gobs
+Global Const gcy_SIGHTING_NOTHING As Byte = 0
+Global Const gcy_SIGHTING_HABITATION As Byte = 1
+Global Const gcy_SIGHTING_BUILDING As Byte = 2
+Global Const gcy_SIGHTING_DUNGEON As Byte = 4
+Global Const gcy_SIGHTING_ESTATE As Byte = 8
+Global Const gcy_SIGHTING_GROUP As Byte = 16
+
+'Challenge Levels
+Const cd_CHALLENGE_LVL_COAST As Double = 3
+Const cd_CHALLENGE_LVL_LANDING As Double = 3
+Const cd_CHALLENGE_LVL_ROADS As Double = 1
+Const cd_CHALLENGE_LVL_RIVER As Double = 2
+Const cd_CHALLENGE_LVL_RIVER_NAV As Double = 2
+Const cd_CHALLENGE_LVL_FORDS As Double = 3
+Const cd_CHALLENGE_LVL_GROUP_PLUS As Double = 1
+'Skill test modifiers
+Const cd_HABITATION_CHARTING_FACTOR As Double = 0.5
+Const cd_GOB_NOT_SEARCHED_FOR As Double = 1
+
+Const ci_CHARTING_MAXIMUM_TRIES As Integer = 4
+Const ci_NOT_BITS_PER_UNSUCCESSFUL_SKILL_TEST As Integer = 2
+
+'Specific return values
+Global Const gci_REPORT_RETURN_NOT_DONE As Integer = -1
+Global Const gci_REPORT_RETURN_MISTAKE As Integer = -2
+
+'Report Order
+Const ci_REPORT_ORDER_MAX  As Integer = 9 'Has to be adapted if a new part is added
+Const ci_REPORT_ORDER_TERRAIN  As Integer = 0 'Numbers should be exclusive!
+Const ci_REPORT_ORDER_COAST As Integer = 1
+Const ci_REPORT_ORDER_ROADS As Integer = 2
+Const ci_REPORT_ORDER_RIVER As Integer = 3
+Const ci_REPORT_ORDER_FORDS As Integer = 4
+Const ci_REPORT_ORDER_HABITATION As Integer = 5
+Const ci_REPORT_ORDER_ESTATE As Integer = 6
+Const ci_REPORT_ORDER_BUILDING As Integer = 7
+Const ci_REPORT_ORDER_DUNGEON As Integer = 8
+Const ci_REPORT_ORDER_GROUP As Integer = 9
+
+'Time Needed
+Const cd_TIME_NEEDED_COAST As Double = 0.5
+Const ci_MAX_RIVER_TIME_FACTOR As Integer = 8
+Const cd_TIME_NEEDED_RIVER As Double = 0.5 'includes Fords and navigable
+Const cd_TIME_NEEDED_ROADS As Double = 0.25
+Const cd_TIME_NEEDED_MIN_HABITATION As Double = 1
+Const cd_TIME_NEEDED_MIN_GROUP As Double = 3
+Const cd_TIME_NEEDED_MIN_DUNGEON As Double = 2
+Const cd_TIME_NEEDED_MIN_building As Double = 1.5
+Const cd_TIME_NEEDED_MIN_ESTATE As Double = 2
+Const cd_CHART_FACTOR_TIME_SPENT As Double = 1 'Modify this value to change the speed of charting.
+
+'Break Text
+Const cl_TEXT_NO_MOVEMENT_POSSIBLE As Long = 9944
+'Directions
+Const cl_TEXT_DIRECTIONS As Long = 9934
+Const cl_TEXT_DIRECTIONS_PREP As Long = 9943
+'Coordinate
+Const cl_TEXT_COORDINATE As Long = 9922
+'Report
+Const cl_TEXT_TIME_OUT As Long = 9935
+Const cl_TEXT_MAIN_TERRAIN As Long = 9917 '2x fill_temp...!
+Const cl_TEXT_TERRAIN_UNKNOWN As Long = 9931
+Const cl_TEXT_MAIN_ROADS As Long = 9918
+Const cl_TEXT_ROADS_NOTHING As Long = 9932
+Const cl_TEXT_ROADS_SINGLE As Long = 9919
+Const cl_TEXT_ROADS_1ST As Long = 9920
+Const cl_TEXT_ROADS_FURTHER As Long = 9933
+Const cl_TEXT_RIVER_NAVIGABLE As Long = 9928
+Const cl_TEXT_FURTHERMORE As Long = 9925
+Const cl_TEXT_MAIN_FORDS As Long = 9930
+Const cl_TEXT_FORDS_NOTHING As Long = 9929
+Const cl_TEXT_MAIN_HABITATION As Long = 9937
+Const cl_TEXT_HABITATION_NOTHING As Long = 9938
+Const cl_TEXT_MAIN_GROUP As Long = 9939
+Const cl_TEXT_MAIN_DUNGEON As Long = 9940
+Const cl_TEXT_MAIN_ESTATE As Long = 9941
+Const cl_TEXT_MAIN_BUILDING As Long = 9942
+
+'*****************************************************************************
+' name: <Set_Chart_Info>
+'
+' in: <chin_current>
+'     <gob_charting>
+'     <l_gob_types_sighting>
+'     <d_days>
+'     <i_max_distance>
+'
+' out: --
+'
+' purpose: Initializes Chart_Info type
+'
+' history:  02.08.2003 Nan - created
+'
+'*****************************************************************************
+Private Function Set_Chart_Info(chin_current As Chart_Info, gob_charting As Game_Object, l_gob_types_sighting As Long, d_days As Double, i_max_distance As Integer) As Boolean
+On Local Error GoTo Set_Chart_Info_Err
+
+Dim rs_temp As DAO.Recordset
+Dim d_max_speed As Double
+  
+  'Init
+  Set_Chart_Info = True
+  
+  'General Data
+  chin_current.gob_charting = gob_charting
+  
+  'character in fleet?
+  chin_current.Is_Fleet = Is_Fleet(gob_charting)
+  
+  'Skills
+  chin_current.charting = Eff_Skill_Level_GOB(gob_charting, gci_SKILL_CHARTING, True)
+  chin_current.navigation = Eff_Skill_Level_GOB(gob_charting, gci_SKILL_NAVIGATION, True)
+  chin_current.detect = Detect_Ability(Cvt_GObject_to_Person_List(gob_charting), Situation_Of(gob_charting))
+  
+  'Center coordinate is stored
+  chin_current.center = Coords_Of(gob_charting)
+  
+  'Global Time: Max Time and Current sum of time
+  chin_current.days = d_days
+  chin_current.time_total = 0
+  
+  d_max_speed = Max_Speed_Of(gob_charting)
+  If d_max_speed <= cd_MIN_SPEED_NEEDED * Random_Variation(cd_MIN_SPEED_NEEDED_RND_VAR, Rnd) * Area_Side_Length(chin_current.center) Then
+    Set_Chart_Info = False
+    Exit Function
+  End If
+  chin_current.time_to_traverse = cd_TIME_PER_AREA_NORMAL / Sqr(Maximum(1, chin_current.charting)) 'need about half a day to chart an area
+  
+  'sighting: Flag field indicating what gob-type to look for.
+  chin_current.sighting = l_gob_types_sighting
+  
+  'Lookup of map boundaries
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_map.dl_min_x, tkey_map.dl_max_x, tkey_map.dl_min_y, tkey_map.dl_max_y " & _
+                                      "FROM tkey_map " & _
+                                      "WHERE (((tkey_map.id_map)=" & chin_current.center.id & "));", dbOpenSnapshot) 'Nan_Check: .id with coordinates map?
+  chin_current.max_distance = i_max_distance
+  chin_current.west = rs_temp!dl_min_x
+  chin_current.east = rs_temp!dl_max_x
+  chin_current.north = rs_temp!dl_min_y
+  chin_current.south = rs_temp!dl_max_y
+  rs_temp.Close
+  
+  chin_current.return_value = gci_EXE_FINISHED_UNSUCCESSFUL
+  
+Set_Chart_Info_Exit:
+  Exit Function
+
+Set_Chart_Info_Err:
+  Simulation_Warning Error, "msim_chart: Set_Chart_Info", , , err.Number
+  Resume Set_Chart_Info_Exit
+
+End Function
+
+
+Private Function Chart_Init(ByRef chin_current As Chart_Info, gob_charting As Game_Object, ByRef l_size_of_area As Long, l_gob_types_sighting As Long, d_days As Double, i_max_distance As Integer, l_report As Long) As Boolean
+
+  'Init
+  l_size_of_area = 0
+  
+  Chart_Init = Set_Chart_Info(chin_current, gob_charting, l_gob_types_sighting, d_days, i_max_distance)
+  If Not Chart_Init Then Add_Text_to_Report l_report, Get_Text(cl_TEXT_NO_MOVEMENT_POSSIBLE)
+  
+End Function
+
+'*****************************************************************************
+' name: <Chart>
+'
+' in: <l_report>       report being generated
+'     <gob_charting>   character or group doing the charting
+'     <d_days>         time limit for order & RETURNS time left
+'
+'     the following are optional:
+'     <l_gob_types_sighting> bits indicating what gob type to look for
+'                            default value gcy_SIGHTING_NOTHING = no gob specifically searched for
+'     <i_max_distance> default value ci_max_distance (=all possible fields are charted).
+'                      player can state how big radius of charting is supposed to be.
+'
+' purpose: main routine handling Chart order
+'
+' history:  09.04.2002 Nan - created
+'           23.08.2003 Channing - renamed fi_report to l_report, max-distance is now always maxed out
+'           04.08.2003 Channing - changed sequence of parameters
+'
+'*****************************************************************************
+Public Function Chart(l_report As Long, gob_charting As Game_Object, ByRef d_days As Double, Optional l_gob_types_sighting As Long = gcy_SIGHTING_NOTHING, Optional i_max_distance As Integer = ci_MAX_DISTANCE) As Integer
+On Local Error GoTo Chart_Err
+
+Dim l_size_of_area As Long
+Dim chin_field As Chart_Info
+Dim arli_list As Area_List
+ 
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_charting, Empty_Game_Object, Empty_Game_Object, d_days, _
+                        Most_Restrictive_Check_Parameter(), Cvt_Check_Parameter(), _
+                        Array(gci_CHARACTER, gci_GROUP), , gci_AREA, False) Then
+    Chart = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  'Initializies chin_field variable
+  If Not Chart_Init(chin_field, gob_charting, l_size_of_area, l_gob_types_sighting, d_days, i_max_distance, l_report) Then
+    Chart = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  'Calculates arch_current()
+  Chart_Calc chin_field, arli_list
+
+  'Produces report
+  Chart_Report l_report, chin_field, arli_list
+  
+  Chart = chin_field.return_value
+  
+Chart_Exit:
+    Exit Function
+  
+Chart_Err:
+    Simulation_Warning Error, "msim_chart: Chart", , , err.Number
+    Resume Chart_Exit
+
+End Function
+
+Private Sub Chart_Calc_Init(chin_field As Chart_Info, ByRef d_charting_distance As Double, ByRef arli_list As Area_List, ByRef i_ring As Integer, ByRef i_max_counter As Integer, ByRef i_x As Integer, ByRef i_y As Integer, ByRef b_direction As Boolean, ByRef i_offset As Integer, ByRef gob_coord_temp As Game_Object)
+
+Dim rs_temp As DAO.Recordset
+Dim i_size_of_area_temp As Integer, i_lower_bound As Integer, i_temp As Integer, i_last_ring As Integer
+
+  'Default init
+  i_ring = 0
+  i_x = 0
+  i_y = 0
+  i_offset = 0
+  b_direction = Random_Boolean(Rnd)
+  gob_coord_temp = chin_field.center
+
+  'Charting_Distance
+  d_charting_distance = Sqr((chin_field.charting + chin_field.detect) / 2) 'Nan_Check: Factor for field size in km!!!
+  'If charting distance is greater than prefigured charting distance it is capped
+  If (d_charting_distance > CDbl(chin_field.max_distance) And chin_field.max_distance <> ci_MAX_DISTANCE) Then _
+    d_charting_distance = CDbl(chin_field.max_distance)
+  
+  'Redimensioning of field
+  i_lower_bound = Round(d_charting_distance - 0.5)
+  i_last_ring = (i_lower_bound + 1) * 8
+  arli_list.length = 1 + 8 * Sum_Down(i_lower_bound)
+  i_max_counter = arli_list.length + i_last_ring
+  arli_list.length = arli_list.length + i_last_ring * (d_charting_distance - i_lower_bound)
+  ReDim arli_list.list(arli_list.length)
+
+End Sub
+
+
+Private Function Sum_Down(i_max As Integer) As Integer
+
+  If (i_max > 0) Then
+    Sum_Down = Sum_Down(i_max - 1) + i_max
+  Else
+    Sum_Down = 0
+  End If
+
+End Function
+
+
+
+Private Function Area_In_Bounds(gob_coords As Game_Object, chin_field As Chart_Info) As Boolean
+  
+  Area_In_Bounds = True
+  If (gob_coords.id2 < chin_field.west) Or (gob_coords.id3 < chin_field.north) Or _
+    (gob_coords.id2 > chin_field.east) Or (gob_coords.id3 > chin_field.south) Then
+      Area_In_Bounds = False
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Chart_Calc>
+'
+' in: <chin_field.gob_charting>
+'     <i_max_distance>
+'     <chin_field.charting>
+'     <chin_field.detect>
+'     <arch_current()>
+'
+' out: --
+'
+' purpose: calculates what fields are reached and charted
+'
+' history:  09.04.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Chart_Calc(chin_field As Chart_Info, ByRef arli_list As Area_List)
+On Local Error GoTo Chart_Calc_Err
+
+  Dim i_ring As Integer, i_x As Integer, i_y As Integer, i_counter As Integer, i_offset As Integer, i_max_counter As Integer
+  Dim b_direction As Boolean, b_water As Boolean
+  Dim d_charting_distance As Double
+  Dim gob_temp_coord As Game_Object
+     
+  'Init
+  i_counter = 0
+  Chart_Calc_Init chin_field, d_charting_distance, arli_list, i_ring, i_max_counter, i_x, i_y, b_direction, i_offset, gob_temp_coord
+  
+  'Filling of list
+  While (i_counter < CInt(Minimum((arli_list.length + i_offset), i_max_counter)))
+    b_water = Is_Water_Terrain_Coord(gob_temp_coord)
+    'Debug.Print Coords_Text_List(gob_temp_coord).text_german & " " & i_counter & " " & i_max_counter & " " & arli_list.length - 1 + i_offset & " " & b_water
+    If Area_In_Bounds(gob_temp_coord, chin_field) And Area_Reachable(gob_temp_coord, chin_field, b_water) Then
+      Set_Area_List arli_list, gob_temp_coord, i_counter - i_offset, b_water
+    Else
+      i_offset = i_offset + 1
+    End If
+    gob_temp_coord = Next_Field(i_counter, i_x, i_y, i_ring, b_direction, chin_field.center)
+    i_counter = i_counter + 1
+  Wend
+  
+  'Redim Field
+  arli_list.length = i_counter - i_offset
+  ReDim Preserve arli_list.list(arli_list.length - 1)
+
+Chart_Calc_Exit:
+  Exit Sub
+
+Chart_Calc_Err:
+  Simulation_Warning Error, "msim_chart: Chart_Calc", , , err.Number
+  Resume Chart_Calc_Exit
+
+End Sub
+
+Private Function Area_Reachable(gob_temp_coord As Game_Object, chin_field As Chart_Info, ByRef b_water As Boolean) As Boolean
+
+  Dim b_coast As Boolean
+
+  'Terrain coast?
+  b_coast = Is_Coast(gob_temp_coord)
+  'Simple check: Water can only be reached with fleets. Land only by scouts.
+  Area_Reachable = (Is_Fleet(chin_field.gob_charting) = b_water)
+  'Coasts can be reached by both.
+  Area_Reachable = Area_Reachable Or b_coast
+  'Coast terrain gets land description.
+  b_water = b_water And Not b_coast
+  
+End Function
+
+Private Sub Set_Area_List(arli_list As Area_List, gob_coord As Game_Object, i_index As Integer, b_water As Boolean)
+  arli_list.list(i_index).coord = gob_coord
+  arli_list.list(i_index).water = b_water
+End Sub
+
+Private Function Next_Field(i_counter As Integer, ByRef i_x As Integer, ByRef i_y As Integer, ByRef i_ring As Integer, b_direction As Boolean, gob_center As Game_Object) As Game_Object
+
+  If New_Ring(i_counter, i_ring) Then
+    Next_Field_Calc_New_Ring i_ring, i_x, i_y, gob_center
+  Else
+    Next_Field_Calc_Same_Ring i_ring, i_x, i_y, b_direction, gob_center
+  End If
+  Next_Field = Change_Coords(gob_center, i_x, i_y)
+  
+End Function
+
+Private Function Change_Coords(gob_center As Game_Object, i_x As Integer, i_y As Integer) As Game_Object
+
+  Change_Coords = gob_center
+  Change_Coords.id2 = Change_Coords.id2 + i_x
+  Change_Coords.id3 = Change_Coords.id3 + i_y
+
+End Function
+
+'*****************************************************************************
+' name: <Next_Field_Calc_Same_Ring1>
+'
+' in: <i_x>
+'     <i_y>
+'     <gob_center>
+'     <i_ring>
+'     <b_direction>
+'
+' out: --
+'
+' purpose: goes according to b_direction and i_x and i_y to next field:
+'          x := current field
+'          direction = counterwise (true/false)
+' example:
+'          x12..
+'         -1
+'         -2
+'
+'         A O1-On B
+'         L1      R1
+'         -       -
+'         Ln      Rn
+'         C U1-Un D
+'
+'
+' history:  09.04.2002 Nan - created
+'           17.05.2002 Nan - checked
+'           11.03.2003 Nan - Attention: ccw and cw wrong! no problem for routine though.
+'
+'*****************************************************************************
+Private Sub Next_Field_Calc_Same_Ring(i_ring As Integer, ByRef i_x As Integer, ByRef i_y As Integer, b_direction As Boolean, gob_center As Game_Object)
+ 
+  If i_x >= i_ring Then   'Last column of array
+    If i_y >= i_ring Then  'Last row of array: D
+      If b_direction Then i_x = i_x - 1 Else i_y = i_y - 1
+    ElseIf i_y <= -i_ring Then   'First row of array: C
+      If b_direction Then i_y = i_y + 1 Else i_x = i_x - 1
+    Else 'Somewhere in between: U1-Un
+      If b_direction Then i_y = i_y + 1 Else i_y = i_y - 1
+    End If
+  ElseIf i_x <= -i_ring Then  'First column of array
+    If i_y >= i_ring Then 'Last row of array: B
+      If b_direction Then i_y = i_y - 1 Else i_x = i_x + 1
+    ElseIf i_y <= -i_ring Then  'First row of array: A
+      If b_direction Then i_x = i_x + 1 Else i_y = i_y + 1
+    Else 'Somewhere in between: O1-On
+      If b_direction Then i_y = i_y - 1 Else i_y = i_y + 1
+    End If
+  Else 'Somewhere in between
+    If i_y >= i_ring Then    'Last row of array: R1-Rn
+      If b_direction Then i_x = i_x - 1 Else i_x = i_x + 1
+    ElseIf i_y <= -i_ring Then   'First row of array: L1-Ln
+      If b_direction Then i_x = i_x + 1 Else i_x = i_x - 1
+    Else 'Shouldnt happen. Really.
+      Simulation_Warning "should never happen, i_x = " & i_x & " i_y = " & i_y & " gob_center = " & Coords_Text_List(gob_center).text & " i_ring = " & i_ring, "msim_chart:next_field"
+    End If
+  End If
+
+End Sub
+
+Private Function New_Ring(i_counter As Integer, i_ring As Integer) As Boolean
+
+  New_Ring = (((i_counter + 1) Mod ((1 + 2 * i_ring) ^ 2)) = 0)
+
+End Function
+
+Private Sub Next_Field_Calc_New_Ring(ByRef i_ring As Integer, ByRef i_x As Integer, ByRef i_y As Integer, gob_center As Game_Object)
+
+  i_ring = i_ring + 1
+  i_x = Random_Integer(Rnd, -1, 1) * i_ring
+  If i_x <> 0 Then
+    i_y = Random_Integer(Rnd, -1, 1) * i_ring
+  Else
+    i_y = (-1) ^ Random_Integer(Rnd, 0, 1) * i_ring
+  End If
+
+End Sub
+
+Private Function Chart_Report_Init(ByRef txt_temp As Text_List, ByRef txt_report As Text_List)
+  
+  txt_temp = Empty_Text_List()
+  txt_report = Empty_Text_List()
+
+End Function
+
+Private Sub Set_Area_Data_RS(ByRef arrs_current As Area_Data_Rs, _
+                              l_id_terrain_type As Long, l_id_apearance_text As Long, l_id_coast As Long, l_id_region As Long, _
+                              y_fords As Byte, y_river_entry As Byte, y_river_exit As Byte, y_river_sides As Byte, y_roads As Byte, _
+                              n_fertility As Single, n_weather As Single, _
+                              b_navigable As Boolean, b_landing_possible As Boolean, _
+                              txt_terrain As Text_List, txt_coast As Text_List, txt_appearance As Text_List)
+
+arrs_current.appearance_text = l_id_apearance_text
+arrs_current.coast = l_id_coast
+arrs_current.fords = y_fords
+arrs_current.navigable = b_navigable
+arrs_current.river_entry = y_river_entry
+arrs_current.river_exit = y_river_exit
+arrs_current.river_side = y_river_sides
+arrs_current.roads = y_roads
+arrs_current.terrain = l_id_terrain_type
+arrs_current.txt_coast = txt_coast
+arrs_current.txt_terrain = txt_terrain
+arrs_current.txt_appearance = txt_appearance
+arrs_current.fertility = n_fertility
+arrs_current.landing = b_landing_possible
+arrs_current.region = l_id_region
+arrs_current.weather = n_weather
+
+End Sub
+
+'*****************************************************************************
+' name: <Reinit_Area_Data>
+'
+' in: <arda_current>
+'
+' purpose: loads data of position into arda_current
+'
+' history:  23.10.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Reinit_Area_Data(ByRef arda_current As Area_Data, arli_element As Area_Element, chin_field As Chart_Info)
+On Local Error GoTo Reinit_Area_Data_Err
+  
+  Dim rs_temp As DAO.Recordset
+  
+  'Copy Area_Element
+  arda_current.coord = arli_element.coord
+  arda_current.water = arli_element.water
+  'Time reset
+  arda_current.time_spent = chin_field.time_to_traverse
+  'Rs Init
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_area.fi_terrain_type, tkey_area.fi_coastal_form, tkey_area.fi_appearance_text, " & _
+                                          "tkey_area.dy_river_entries, tkey_area.dy_river_exits, tkey_area.dy_river_sides, tkey_area.db_river_navigable, " & _
+                                          "tkey_area.dy_fords, tkey_area.dy_roads, tfix_coastal_form.ds_description, tfix_coastal_form.ds_description_german, " & _
+                                          "tfix_terrain_type.ds_terrain_type_name, tfix_terrain_type.ds_terrain_type_name_german, tkey_text.dm_text, tkey_text.dm_text_german, " & _
+                                          "tkey_area.fi_region, tkey_area.db_landing_possible, tkey_area.dn_fertility, tkey_area.dn_current_weather " & _
+                                     "FROM ((tkey_area LEFT JOIN tfix_coastal_form ON tkey_area.fi_coastal_form = tfix_coastal_form.id_coastal_form) " & _
+                                          "LEFT JOIN tfix_terrain_type ON tkey_area.fi_terrain_type = tfix_terrain_type.id_terrain_type) " & _
+                                          "LEFT JOIN tkey_text ON tkey_area.fi_appearance_text = tkey_text.id_text " & _
+                                     "WHERE (((tkey_area.id_x_coord) = " & arda_current.coord.id2 & ") And ((tkey_area.id_y_coord) = " & arda_current.coord.id3 & ") " & _
+                                          "And ((tkey_area.fi_map) = " & arda_current.coord.id & "));", dbOpenSnapshot)
+  'Rs save
+  Set_Area_Data_RS arda_current.rs, rs_temp!fi_terrain_type, rs_temp!fi_appearance_text, rs_temp!fi_coastal_form, rs_temp!fi_region, rs_temp!dy_fords, rs_temp!dy_river_entries, rs_temp!dy_river_exits, rs_temp!dy_river_sides, _
+                    rs_temp!dy_roads, rs_temp!dn_fertility, rs_temp!dn_current_weather, rs_temp!db_river_navigable, rs_temp!db_landing_possible, Cvt_Text_List(rs_temp!ds_terrain_type_name, rs_temp!ds_terrain_type_name_german), Cvt_Text_List(rs_temp!ds_description, rs_temp!ds_description_german), Cvt_Text_List(rs_temp!dm_text, rs_temp!dm_text_german)
+  'River save
+  arda_current.river = Rivers_In_Field(arda_current.coord, rs_temp!dy_river_entries, rs_temp!dy_river_exits, rs_temp!dy_river_sides)
+  'Finalize
+  rs_temp.Close
+  
+Reinit_Area_Data_Exit:
+  Exit Sub
+
+Reinit_Area_Data_Err:
+  Simulation_Warning Error, "msim_chart: Reinit_Area_Data", , , err.Number
+  Resume Reinit_Area_Data_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Chart_Report>
+'
+' in: <l_report>
+'     <d_days>
+'     <d_charting_skill>
+'     <d_navigation_skill>
+'     <d_detect_ability>
+'     <b_gob_types_sighting>
+'     <arch_global()>
+'
+' out: --
+'
+' purpose: produces report about area charted
+'
+' history:  09.04.2002 Nan - created
+'           23.08.2003 Channing - renamed fi_report to l_report
+'
+'*****************************************************************************
+Private Function Chart_Report(l_report As Long, chin_field As Chart_Info, arli_list As Area_List)
+On Local Error GoTo Chart_Report_Err
+
+'Array
+Dim i_x As Integer 'Array index 1st dimension
+Dim arda_local As Area_Data
+Dim txt_report As Text_List, txt_temp As Text_List
+
+'Init.
+Chart_Report_Init txt_temp, txt_report
+
+For i_x = 0 To arli_list.length - 1
+  Reinit_Area_Data arda_local, arli_list.list(i_x), chin_field
+  Chart_Report_Loop arda_local, chin_field, txt_report
+  'Recalc time
+  chin_field.time_total = chin_field.time_total + arda_local.time_spent * cd_CHART_FACTOR_TIME_SPENT 'Adding of time needed for field
+  'Save results in tdta_report_area_explored
+  Chart_Report_Save_Result arda_local, chin_field, l_report, txt_report
+  'Break: Time used
+  If chin_field.time_total > chin_field.days Then Exit For
+Next
+  
+'Return value
+If i_x = arli_list.length Then
+  chin_field.return_value = gci_EXE_FINISHED_SUCCESSFUL
+Else
+  chin_field.return_value = gci_EXE_FINISHED_HALF_SUCCESSFUL
+End If
+'Save txt
+
+
+Chart_Report_Exit:
+  Exit Function
+
+Chart_Report_Err:
+  Simulation_Warning Error, "msim_chart: Chart_Report", , , err.Number
+  Resume Chart_Report_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Chart_Report_Loop>
+'
+' in: <arda_local>
+'     <chin_field>
+'     <reda_global>
+'     <txt_report>
+'
+' purpose: generates description for one position
+'
+' history:  23.10.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Chart_Report_Loop(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+On Local Error GoTo Chart_Report_Loop_Err
+
+  Dim i_report_order As Integer, i_gender As Integer
+  
+  'Date and coords. e.g.: 5 January 2003 (3°N, 10°E):
+  txt_report = Concat_Texts(txt_report, Datenumber_to_Fancystring_TXT(Current_Date() + chin_field.time_total - chin_field.days), , IIf(Is_Empty_Text_List(txt_report), "", vbCrLf))
+  txt_report = Concat_Texts(txt_report, Name_Of(Cvt_Gobject(gci_REGION, arda_local.rs.region)), , ", ")
+  txt_report = Concat_Texts(txt_report, Coords_Text_List(arda_local.coord), , ", ")
+  Text_List_Insert_CR txt_report
+  
+  If arda_local.water Then Chart_Report_Sea arda_local, chin_field, txt_report Else Chart_Report_Land arda_local, chin_field, txt_report
+
+Chart_Report_Loop_Exit:
+  Exit Sub
+
+Chart_Report_Loop_Err:
+  Simulation_Warning Error, "msim_chart: Chart_Report_Loop", , , err.Number
+  Resume Chart_Report_Loop_Exit
+
+End Sub
+
+
+'*****************************************************************************
+' name: <Chart_Report_Save_Result>
+'
+' in: <arda_local>
+'     <chin_field>
+'     <l_report>
+'     <txt_report>
+'
+' out: --
+'
+' purpose:  stores information generated
+'
+' history:  02.08.2003 Nan - created
+'
+'*****************************************************************************
+Private Sub Chart_Report_Save_Result(arda_local As Area_Data, chin_field As Chart_Info, l_report As Long, txt_report As Text_List)
+On Local Error GoTo Chart_Report_Save_Result_Err
+
+  Dim rs_area As DAO.Recordset
+
+  'Enter Data into tdta_Report_Area_Explored
+  Set rs_area = Sim_DB.OpenRecordset("SELECT * " & _
+                                        "FROM tdta_report_area_explored;", dbOpenDynaset)
+
+  With rs_area
+    .AddNew
+    !fi_report = l_report
+    !fi_area_map = arda_local.coord.id
+    !fi_area_x_coord = arda_local.coord.id2
+    !fi_area_y_coord = arda_local.coord.id3
+    !fi_coastal_form = arda_local.rs_new.coast
+    !fi_appearance_text = arda_local.rs_new.appearance_text
+    !dy_river_entries = arda_local.rs_new.river_entry
+    !dy_river_exits = arda_local.rs_new.river_exit
+    !dy_river_sides = arda_local.rs_new.river_side
+    !db_river_navigable = arda_local.rs_new.navigable
+    !dy_fords = arda_local.rs_new.fords
+    !dy_roads = arda_local.rs_new.roads
+    !id_module_date = Current_Date() + chin_field.time_total - chin_field.days
+    !fi_terrain_type = arda_local.rs_new.terrain
+    !fi_region = arda_local.rs_new.region
+    !db_landing_possible = arda_local.rs_new.landing
+    !dn_fertility = arda_local.rs_new.fertility
+    !dn_current_weather = arda_local.rs_new.weather
+    .Update
+  End With
+  rs_area.Close
+
+  Text_List_Insert_CR txt_report
+  Add_Text_to_Report l_report, txt_report, , True
+  txt_report = Empty_Text_List()
+  
+Chart_Report_Save_Result_Exit:
+  Exit Sub
+
+Chart_Report_Save_Result_Err:
+  Simulation_Warning Error, "msim_chart: Chart_Report_Save_Result", , , err.Number
+  Resume Chart_Report_Save_Result_Exit
+
+End Sub
+
+Private Sub Chart_Report_Land(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+
+  Dim i_report_order As Integer, i_gender As Integer
+
+  Chart_Report_Land_Standard_Info arda_local
+
+  For i_report_order = 0 To ci_REPORT_ORDER_MAX
+    'Check time
+    If Chart_Report_Intime(arda_local, chin_field) Then 'in time
+      Select Case i_report_order
+        Case ci_REPORT_ORDER_TERRAIN 'Terrain
+          Report_Terrain arda_local, chin_field, txt_report, i_gender
+        Case ci_REPORT_ORDER_COAST
+          Report_Coast arda_local, chin_field, txt_report
+        Case ci_REPORT_ORDER_ROADS
+          Report_Road arda_local, chin_field, txt_report, i_gender
+        Case ci_REPORT_ORDER_RIVER
+          Report_River arda_local, chin_field, txt_report
+        Case ci_REPORT_ORDER_FORDS
+          Report_Ford arda_local, chin_field, txt_report
+        Case ci_REPORT_ORDER_HABITATION
+          Report_Habitation arda_local, chin_field, txt_report
+        Case ci_REPORT_ORDER_ESTATE
+          Report_Estate arda_local, chin_field, txt_report
+        Case ci_REPORT_ORDER_BUILDING
+          Report_Building arda_local, chin_field, txt_report
+        Case ci_REPORT_ORDER_DUNGEON
+          Report_Dungeon arda_local, chin_field, txt_report
+        Case ci_REPORT_ORDER_GROUP
+          Report_Group arda_local, chin_field, txt_report
+      End Select
+    Else 'time has run out.
+      Exit For
+    End If
+  Next
+
+End Sub
+
+Private Sub Chart_Report_Land_Standard_Info(arda_local As Area_Data)
+
+  With arda_local
+    .rs_new.fertility = .rs.fertility
+    .rs_new.region = .rs.region
+    .rs_new.weather = .rs.weather
+  End With
+
+End Sub
+
+Private Sub Chart_Report_Sea(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+
+  'Nan_Check
+  txt_report = arda_local.rs.txt_appearance
+
+  arda_local.rs_new = arda_local.rs
+  arda_local.rs_new.landing = Landing_Possible(chin_field, arda_local)
+  
+End Sub
+
+'*****************************************************************************
+' name: <Chart_Report_GOB>
+'
+' in:
+'     <gob_charting> handed to description of
+'     <d_skill>
+'     <b_sighting> indicates whether scout is specifically searching for gob_type or not.
+'     <i_gob_type> current gob_type
+'     <rs_temp> id field is handed over "as id" -> rs!id
+'     <d_time_field_spent> time used in current field
+'     <d_time_used> time used until now without current field
+'     <d_days> max time available
+'     <nl_gob_type> contains all descriptions of this gob_type.
+'
+'     the following are optional:
+'     <d_hiddeness_bonus> used in report_group() in order to increase difficulty
+'     <i_case>, <b_use_ind...>, <b_use_art...> for description_of()
+'
+' out: --
+'
+' purpose: to check whether scout finds gob or not and to produce text.
+'
+' history:  09.04.2002 Nan - created
+'           23.07.2003 Channing - renamed to Chart_Report_GOB from Report_GOB because it is a public function
+'
+'*****************************************************************************
+Public Sub Chart_Report_GOB(i_gob_type As Integer, rs_temp As DAO.Recordset, arda_local As Area_Data, chin_field As Chart_Info, nl As Name_List, _
+                      Optional d_hiddeness_bonus As Double = 0, _
+                      Optional i_case As Integer = gci_CASE_ACCUSATIVE, Optional b_use_indefinite_article As Boolean = True, Optional b_use_articles As Boolean = False, _
+                      Optional b_state_name As Boolean = False, Optional ByRef b_plural As Boolean = False)
+On Local Error GoTo Chart_Report_GOB_Err
+
+Dim d_hiddeness As Double
+
+If Chart_Type_Intime(arda_local, chin_field) Then
+  While Not rs_temp.EOF
+    d_hiddeness = Hiddeness_Of(Cvt_Gobject(i_gob_type, rs_temp!id)) + d_hiddeness_bonus 'Lookup of hiddeness
+    If Not Sighting_Gob_Type(chin_field, i_gob_type) Then d_hiddeness = d_hiddeness + cd_GOB_NOT_SEARCHED_FOR 'Difficulty increased if gob_type is not searched
+    If Unopposed_Skill_Test(Skill_Gob(chin_field, i_gob_type), d_hiddeness) Then 'Skill Check
+      nl = Add_Name_To_List(nl, Description_Of(Cvt_Gobject(i_gob_type, rs_temp!id), chin_field.gob_charting, i_case, b_use_indefinite_article, b_use_articles, , , b_state_name, , b_plural))
+    End If
+    rs_temp.MoveNext
+  Wend
+End If
+
+rs_temp.Close
+
+Chart_Report_GOB_Exit:
+  Exit Sub
+
+Chart_Report_GOB_Err:
+  Simulation_Warning Error, "msim_chart: Chart_Report_GOB", , , err.Number
+  Resume Chart_Report_GOB_Exit
+
+End Sub
+
+Private Function Skill_Gob(chin_field As Chart_Info, i_gob_type As Integer) As Double
+
+Skill_Gob = chin_field.detect
+If i_gob_type = gci_HABITATION Then Skill_Gob = Habitation_Skill(chin_field)
+
+End Function
+
+'*****************************************************************************
+' name: <Chart_Report_GOB_Final>
+'
+' in: <nl>
+'     <l_text_id>
+'     <i_amount_text>
+'     <txt_report>
+'
+' out: --
+'
+' purpose: add GOB description contained in name_list to txt_report
+'
+' history:  16.05.2002 Nan - created
+'           23.07.2003 Channing - renamed to Chart_Report_GOB_Final from Report_GOB_Final
+'
+'*****************************************************************************
+Private Sub Chart_Report_GOB_Final(nl As Name_List, l_text_id As Long, ByRef txt_report As Text_List, Optional b_plural As Boolean = False)
+On Local Error GoTo Chart_Report_GOB_Final_Err
+
+Dim txt_temp As Text_List
+Dim l_amount As Long
+Dim s_article As String
+
+If nl.non_empty Then
+  txt_temp = Name_List_Output_Text_List(nl)
+  l_amount = Name_List_Amount_Total(nl)
+  If b_plural Then l_amount = 2
+  If l_amount > 1 Then s_article = CStr(l_amount) Else s_article = ""
+  txt_temp = Fill_Template_Text_List(Get_Text(l_text_id), Array(txt_temp.text, l_amount, s_article), Array(txt_temp.text_german, l_amount, s_article))
+  txt_report = Concat_Texts(txt_report, txt_temp)
+End If
+
+Chart_Report_GOB_Final_Exit:
+  Exit Sub
+
+Chart_Report_GOB_Final_Err:
+  Simulation_Warning Error, "msim_chart: Chart_Report_GOB_Final", , , err.Number
+  Resume Chart_Report_GOB_Final_Exit
+
+End Sub
+
+'*****************************************************************************
+' <Report_Gob_Type>
+' Routines handling description of gobs contained in a field
+'
+'
+'*****************************************************************************
+
+Private Sub Report_Habitation(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+
+Dim rs_habitation As DAO.Recordset
+Dim txt_temp As Text_List
+Dim nl_temp As Name_List
+
+'Resetting of time if necessary
+Gob_Time_Adjust gcy_SIGHTING_HABITATION, cd_TIME_NEEDED_MIN_HABITATION, arda_local, chin_field
+
+'Init of Recordset
+Set rs_habitation = Sim_DB.OpenRecordset("SELECT tkey_habitation.id_habitation as id " & _
+                                          "FROM tkey_habitation " & _
+                                          "WHERE (((tkey_habitation.fi_x_coord)=" & arda_local.coord.id2 & ") AND ((tkey_habitation.fi_y_coord)=" & arda_local.coord.id3 & ") AND ((tkey_habitation.fi_map)=" & arda_local.coord.id & "));", dbOpenSnapshot)
+
+'Report
+Chart_Report_GOB gci_HABITATION, rs_habitation, arda_local, chin_field, nl_temp, , , , , True
+
+'Plural if neccessary.
+Habitation_Plural nl_temp
+
+If nl_temp.non_empty Then
+  Chart_Report_GOB_Final nl_temp, cl_TEXT_MAIN_HABITATION, txt_report
+Else
+  txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_HABITATION_NOTHING)))
+End If
+
+Text_List_Full_Stop txt_report
+
+End Sub
+
+Private Function Habitation_Skill(chin_field As Chart_Info) As Double
+
+Habitation_Skill = chin_field.detect
+
+If Habitation_Skill < chin_field.charting * cd_HABITATION_CHARTING_FACTOR Then
+  Habitation_Skill = chin_field.charting * cd_HABITATION_CHARTING_FACTOR
+End If
+
+End Function
+
+Private Sub Habitation_Plural(ByRef nl_current As Name_List)
+
+Dim i_counter
+
+'Plural if needed!
+If nl_current.non_empty Then
+  For i_counter = 0 To UBound(nl_current.txt_list)
+    If nl_current.l_amount(i_counter) > 1 Then
+      If nl_current.txt_list(i_counter).text = "*town" Then
+        nl_current.txt_list(i_counter).text = nl_current.txt_list(i_counter).text & "s"
+      Else 'city to cities
+        If nl_current.txt_list(i_counter).text = "*city" Then nl_current.txt_list(i_counter).text = Left(nl_current.txt_list(i_counter).text, Len(nl_current.txt_list(i_counter).text) - 1) & "ies"
+      End If
+      If nl_current.txt_list(i_counter).text_german = "*tadt" Then nl_current.txt_list(i_counter).text_german = Left(nl_current.txt_list(i_counter).text_german, Len(nl_current.txt_list(i_counter).text_german) - 3) & "ädte"
+    End If
+  Next
+End If
+
+End Sub
+
+Private Sub Report_Group(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+
+Dim rs_group As DAO.Recordset
+Dim nl_temp As Name_List
+Dim txt_temp As Text_List
+Dim b_plural As Boolean
+
+'Resetting of time if necessary
+Gob_Time_Adjust gcy_SIGHTING_GROUP, cd_TIME_NEEDED_MIN_GROUP, arda_local, chin_field
+
+'Init of Recordset
+Set rs_group = Sim_DB.OpenRecordset("SELECT tkey_group.id_group as id " & _
+                                    "FROM tkey_group " & _
+                                    "WHERE (((tkey_group.fi_map)=" & arda_local.coord.id & ") AND ((tkey_group.fi_x_coord)=" & arda_local.coord.id2 & ") AND ((tkey_group.fi_y_coord)=" & arda_local.coord.id3 & "));", dbOpenSnapshot)
+
+Chart_Report_GOB gci_GROUP, rs_group, arda_local, chin_field, nl_temp, cd_CHALLENGE_LVL_GROUP_PLUS, , , , , b_plural
+
+If nl_temp.non_empty Then Chart_Report_GOB_Final nl_temp, cl_TEXT_MAIN_GROUP, txt_report, b_plural
+
+End Sub
+
+Private Sub Report_Dungeon(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+
+Dim rs_dungeon As DAO.Recordset
+Dim nl_temp As Name_List
+
+'Resetting of time if necessary
+Gob_Time_Adjust gcy_SIGHTING_DUNGEON, cd_TIME_NEEDED_MIN_DUNGEON, arda_local, chin_field
+
+'Init of Recordset
+Set rs_dungeon = Sim_DB.OpenRecordset("SELECT tkey_dungeon.id_dungeon as id " & _
+                                      "FROM tkey_dungeon " & _
+                                      "WHERE (((tkey_dungeon.fi_map)=" & arda_local.coord.id & ") AND ((tkey_dungeon.fi_x_coord)=" & arda_local.coord.id2 & ") AND ((tkey_dungeon.fi_y_coord)=" & arda_local.coord.id3 & "));", dbOpenSnapshot)
+
+Chart_Report_GOB gci_DUNGEON, rs_dungeon, arda_local, chin_field, nl_temp
+
+If nl_temp.non_empty Then Chart_Report_GOB_Final nl_temp, cl_TEXT_MAIN_DUNGEON, txt_report
+
+End Sub
+
+Private Sub Gob_Time_Adjust(i_sighting As Integer, d_min_time_gob As Double, ByRef arda_local As Area_Data, chin_field As Chart_Info)
+
+If Sighting_Gob_Type(chin_field, i_sighting) And arda_local.time_spent < (d_min_time_gob * chin_field.time_to_traverse) Then
+  Increase_Time arda_local, d_min_time_gob * chin_field.time_to_traverse - arda_local.time_spent, chin_field
+End If
+
+End Sub
+
+Private Sub Report_Estate(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+
+Dim rs_estate As DAO.Recordset
+Dim nl_temp As Name_List
+
+'Resetting of time if necessary
+Gob_Time_Adjust gcy_SIGHTING_ESTATE, cd_TIME_NEEDED_MIN_ESTATE, arda_local, chin_field
+
+'Init of Recordset
+Set rs_estate = Sim_DB.OpenRecordset("SELECT tkey_estate.id_estate as id " & _
+                                      "FROM tkey_estate " & _
+                                      "WHERE (((tkey_estate.fi_map)=" & arda_local.coord.id & ") AND ((tkey_estate.fi_x_coord)=" & arda_local.coord.id2 & ") AND ((tkey_estate.fi_y_coord)=" & arda_local.coord.id3 & "));", dbOpenSnapshot)
+
+Chart_Report_GOB gci_ESTATE, rs_estate, arda_local, chin_field, nl_temp, , , , , True
+
+If nl_temp.non_empty Then Chart_Report_GOB_Final nl_temp, cl_TEXT_MAIN_ESTATE, txt_report
+
+End Sub
+
+Private Function Sighting_Gob_Type(chin_field As Chart_Info, i_gob_type As Integer) As Boolean
+
+  Sighting_Gob_Type = CBool(chin_field.sighting And Gob_Type_Flag(i_gob_type))
+
+End Function
+
+Private Function Gob_Type_Flag(i_gob_type As Integer) As Byte
+
+  Gob_Type_Flag = 0
+  Select Case i_gob_type
+    Case gci_HABITATION
+      Gob_Type_Flag = gcy_SIGHTING_HABITATION
+    Case gci_BUILDING
+      Gob_Type_Flag = gcy_SIGHTING_BUILDING
+    Case gci_DUNGEON
+      Gob_Type_Flag = gcy_SIGHTING_DUNGEON
+    Case gci_ESTATE
+      Gob_Type_Flag = gcy_SIGHTING_ESTATE
+    Case gci_GROUP
+      Gob_Type_Flag = gcy_SIGHTING_GROUP
+  End Select
+
+End Function
+
+Private Sub Report_Building(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+
+Dim rs_building As DAO.Recordset
+Dim nl_temp As Name_List
+
+'Resetting of time if necessary
+Gob_Time_Adjust gcy_SIGHTING_BUILDING, cd_TIME_NEEDED_MIN_building, arda_local, chin_field
+
+'Init of Recordset
+Set rs_building = Sim_DB.OpenRecordset("SELECT tkey_building.id_building as id " & _
+                                      "FROM tkey_building " & _
+                                      "WHERE (((tkey_building.fi_map)=" & arda_local.coord.id & ") AND ((tkey_building.fi_x_coord)=" & arda_local.coord.id2 & ") AND ((tkey_building.fi_y_coord)=" & arda_local.coord.id3 & "));", dbOpenSnapshot)
+
+Chart_Report_GOB gci_BUILDING, rs_building, arda_local, chin_field, nl_temp
+
+If nl_temp.non_empty Then Chart_Report_GOB_Final nl_temp, cl_TEXT_MAIN_BUILDING, txt_report
+
+End Sub
+
+'*****************************************************************************
+' name: <Report_Ford>
+'
+' in: <d_charting_skill>
+'     <y_ford_rs> real ford bit
+'     <d_time_field_spent>
+'     <d_time_used>
+'     <d_days>
+'     <txt_report>
+'
+'     the following are optional:
+'     <y_ford> returns charted ford bit for tdta_area_explored
+'
+' out: --
+'
+' purpose: describe fords in fields
+'
+' history:  09.04.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Report_Ford(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+On Local Error GoTo Report_Ford_Err
+
+Dim i_counter As Integer
+Dim nl As Name_List
+
+'no time estimated as report_ford is included in report_river
+
+arda_local.rs_new.fords = 0
+
+If Chart_Type_Intime(arda_local, chin_field) Then
+  'Does Character find Ford?
+  If Unopposed_Skill_Test(chin_field.charting, cd_CHALLENGE_LVL_FORDS) Then
+    arda_local.rs_new.fords = arda_local.rs.fords And arda_local.rs_new.river_side 'needed in order to not have a ford where there is no river.
+  End If
+  'Has Character found ford and are there any?
+  If arda_local.rs_new.fords > 0 Then
+    For i_counter = 0 To 3
+      'Try all direction
+      If Bit_Check(arda_local.rs_new.fords, i_counter) Then nl = Add_Name_To_List(nl, Direction_Text_Prep(2 ^ (2 * i_counter), ci_DIRECTION_IN))
+    Next
+    'Return description
+    txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_MAIN_FORDS), Array(Name_List_Output(nl, gcs_ENGLISH), Name_List_Amount_Total(nl)), Array(Name_List_Output(nl, gcs_GERMAN), Name_List_Amount_Total(nl))))
+  Else
+    'There are rivers but no ford is found
+    If arda_local.river.amount > 0 Then
+      txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_FORDS_NOTHING)))
+    End If
+    'otherwise: no river, no ford obviously.
+  End If
+End If
+
+Report_Ford_Exit:
+  Exit Sub
+
+Report_Ford_Err:
+  Simulation_Warning Error, "msim_chart: Report_Ford", , , err.Number
+  Resume Report_Ford_Exit
+
+End Sub
+
+Private Sub Report_River(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+
+Dim i_river_time_factor As Integer
+Dim i_failures As Integer
+Dim txt_temp As Text_List
+
+  'No rivers there to describe
+  If arda_local.river.amount <= 0 Then Exit Sub
+  
+  'Estimate factor for time needed to chart river.
+  i_river_time_factor = arda_local.rs.river_entry + arda_local.rs.river_exit + arda_local.rs.river_side
+  If i_river_time_factor > ci_MAX_RIVER_TIME_FACTOR Then i_river_time_factor = ci_MAX_RIVER_TIME_FACTOR
+  Increase_Time arda_local, i_river_time_factor * cd_TIME_NEEDED_RIVER * chin_field.time_to_traverse, chin_field
+  
+  If Chart_Type_Intime(arda_local, chin_field) Then
+    i_failures = Multiple_Successes(Unopposed_Skill_Test_Prob(chin_field.charting, cd_CHALLENGE_LVL_RIVER), 4)
+    If i_failures < 1 Then 'Skill check
+      Falsify_Rivers_In_Field arda_local.river, -i_failures
+    End If
+    'Break if river was not found
+    If arda_local.river.amount <= 0 Then Exit Sub
+    
+    If Not Unopposed_Skill_Test(chin_field.navigation, cd_CHALLENGE_LVL_RIVER_NAV) Then
+      arda_local.river.navigable = Random_Boolean(Rnd)
+    End If
+
+    'Produce text
+    txt_temp = Rivers_In_Field_Description_Long(arda_local.river, arda_local.coord)
+    Text_List_Full_Stop txt_temp
+    txt_report = Concat_Texts(txt_report, txt_temp, , " ")
+    'Produce Return Value
+    Rivers_In_Field_To_Byte arda_local.river, arda_local.rs_new.river_entry, arda_local.rs_new.river_exit, arda_local.rs_new.river_side
+    arda_local.rs_new.navigable = arda_local.river.navigable
+    arda_local.rs_new.landing = arda_local.rs_new.landing Or Landing_Possible(chin_field, arda_local)
+  
+  End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Report_Road>
+'
+' in:
+' out: --
+'
+' purpose: describes roads in field
+'
+' history:  09.04.2002 Nan - created
+'           12.05.2002 Nan - added text output
+'           17.05.2002 Nan -
+'
+'*****************************************************************************
+Private Sub Report_Road(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List, i_gender As Integer)
+On Local Error GoTo Report_Road_Err
+
+Dim i_true_bits As Integer
+Dim i_error_amount As Integer
+
+Increase_Time arda_local, Bit_Count(arda_local.rs.roads) * cd_TIME_NEEDED_ROADS * chin_field.time_to_traverse, chin_field
+arda_local.rs_new.roads = 0
+
+If Chart_Type_Intime(arda_local, chin_field) Then
+  i_error_amount = Multiple_Successes(Unopposed_Skill_Test_Prob(chin_field.charting, cd_CHALLENGE_LVL_ROADS), 8)
+  If i_error_amount > 0 Then
+    arda_local.rs_new.roads = arda_local.rs.roads 'Real road bit is saved to tdta_area_explored
+  Else
+    arda_local.rs_new.roads = Falsify_Byte(arda_local.rs.roads, -i_error_amount)
+  End If
+End If
+
+i_true_bits = Bit_Count(arda_local.rs_new.roads)
+If i_true_bits = 0 Then 'No bits found by charterer.
+  txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_ROADS_NOTHING)))
+Else
+  Report_Road_Text i_true_bits, arda_local, chin_field, txt_report, i_gender
+End If
+
+Text_List_Full_Stop txt_report
+
+Report_Road_Exit:
+  Exit Sub
+
+Report_Road_Err:
+  Simulation_Warning Error, "msim_chart: Report_Road", , , err.Number
+  Resume Report_Road_Exit
+
+End Sub
+
+Private Sub Report_Road_Text(i_true_bits As Integer, arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List, i_gender As Integer)
+
+Dim i_x As Integer, i_amount As Integer
+Dim txt_direction As Text_List
+
+txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_MAIN_ROADS), Array(i_true_bits), Array(i_true_bits)))
+If i_true_bits = 1 Then 'Only one road found.
+  txt_direction = Direction_Text_Prep(Bit_Select(arda_local.rs_new.roads, , 1), ci_DIRECTION_TO)
+  txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_ROADS_SINGLE), Array(txt_direction.text), Array(txt_direction.text_german)))
+Else 'More than one road.
+  i_amount = i_true_bits
+  For i_x = 0 To 7
+    If Bit_Check(arda_local.rs_new.roads, i_x) Then
+      txt_direction = Direction_Text_Prep(i_x, ci_DIRECTION_TO)
+      If i_amount = i_true_bits Then 'Introductory sentence
+        txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_ROADS_1ST), Array(txt_direction.text), Array(txt_direction.text_german)))
+      Else 'Following ones.
+          txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(cl_TEXT_ROADS_FURTHER), Array(i_amount, txt_direction.text), Array(i_amount, txt_direction.text_german), False))
+      End If
+      'Variable adaption
+      i_amount = i_amount - 1
+      If i_amount = 0 Then Exit For 'all roads are described
+    End If
+  Next
+End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Report_Terrain>
+'
+' in: <d_charting_skill>
+'     <l_id_terrain_type> Terrain ID
+'     <s_terrain_type_name> Terrain name
+'     <s_terrain_type_name_german> Terrain name German
+'     <d_time_field_traverse>
+'     <d_time_field_spent>
+'     <d_days>
+'     <txt_report>
+'
+' out: --
+'
+' purpose: describes terrain
+'
+' history:  09.04.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Report_Terrain(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List, ByRef i_gender As Integer)
+On Local Error GoTo Report_Terrain_Err
+
+Dim d_challenge_level As Double 'should actually already be found in rs_temp!
+Dim txt_temp As Text_List
+
+'###Nan: Attention, each challenge level should carry a difficulty in tfix_terrain_type.
+d_challenge_level = 0.5
+
+If Unopposed_Skill_Test(chin_field.charting, d_challenge_level) Then 'Skillcheck
+  txt_temp = arda_local.rs.txt_terrain
+  arda_local.rs_new.terrain = arda_local.rs.terrain
+Else 'Terrain type not known to gob_charting. Generic response.
+  txt_temp = Fill_Template_Text_List(Get_Text(cl_TEXT_TERRAIN_UNKNOWN))
+End If
+
+Text_List_Crop arda_local.rs.txt_appearance, 1
+Text_List_Brackets txt_temp
+txt_temp = Concat_Texts(arda_local.rs.txt_appearance, txt_temp, , " ")
+
+txt_report = Concat_Texts_Empty(txt_report, txt_temp)
+
+Report_Terrain_Exit:
+  Exit Sub
+
+Report_Terrain_Err:
+  Simulation_Warning Error, "msim_chart: Report_Terrain", , , err.Number
+  Resume Report_Terrain_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Report_Coast>
+'
+' in: <d_charting_skill>
+'     <l_id_coastal_form> Id coastal form -> contains coast bit!
+'     <s_coastal_form_name> coast name
+'     <s_coastal_form_name_german> coast name German
+'     <d_time_field_traverse>
+'     <d_time_field_spent>
+'     <d_time_used>
+'     <d_days>
+'     <txt_report>
+'
+'     the following are optional:
+'     <l_coast> returns charted coast bit for tdta_area_explored
+'
+' out: --
+'
+' purpose: describes coasts
+'
+' history:  09.04.2002 Nan - created
+'           17.05.2002 Nan - checked. Nan_Check: Falsify!
+'
+'*****************************************************************************
+Private Sub Report_Coast(arda_local As Area_Data, chin_field As Chart_Info, ByRef txt_report As Text_List)
+On Local Error GoTo Report_Coast_Err
+
+Increase_Time arda_local, Bit_Count(CByte(arda_local.rs.coast)) * cd_TIME_NEEDED_COAST * chin_field.time_to_traverse, chin_field
+
+If Chart_Type_Intime(arda_local, chin_field) Then
+  If arda_local.rs.coast > 0 Then 'no return, field isnt a coast
+    'If Unopposed_Skill_Test(chin_field.charting, cd_CHALLENGE_LVL_COAST) Then
+      arda_local.rs_new.coast = arda_local.rs.coast
+      txt_report = Concat_Texts(txt_report, arda_local.rs.txt_coast, , " ")
+      arda_local.rs_new.landing = Landing_Possible(chin_field, arda_local)
+    'else
+    'Attention: If required it is possible to add falsify feature here.
+    'end if
+  End If
+End If
+Text_List_Full_Stop txt_report
+
+Report_Coast_Exit:
+  Exit Sub
+
+Report_Coast_Err:
+  Simulation_Warning Error, "msim_chart: Report_Coast", , , err.Number
+  Resume Report_Coast_Exit
+
+End Sub
+
+Private Function Landing_Possible(chin_field As Chart_Info, arda_local As Area_Data) As Boolean
+
+Landing_Possible = IIf(Unopposed_Skill_Test(chin_field.navigation, cd_CHALLENGE_LVL_LANDING), arda_local.rs.landing, Random_Boolean(Rnd))
+
+End Function
+
+Private Sub Increase_Time(ByRef arda_local As Area_Data, d_add_time As Double, chin_field As Chart_Info)
+
+If arda_local.time_spent < cd_MAX_TIME_PER_AREA * chin_field.time_to_traverse Then
+  arda_local.time_spent = arda_local.time_spent + d_add_time
+  If arda_local.time_spent > cd_MAX_TIME_PER_AREA * chin_field.time_to_traverse Then arda_local.time_spent = cd_MAX_TIME_PER_AREA * chin_field.time_to_traverse
+End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Chart_Report_Intime>
+'
+' in:
+
+' out: a Boolean value, true if time is still available, false otherwise
+'
+' purpose: checks whether time is still available or not
+'
+' history:  09.04.2002 Nan - created
+'           17.05.2002 Nan - checked
+'
+'*****************************************************************************
+Private Function Chart_Report_Intime(arda_local As Area_Data, chin_field As Chart_Info) As Boolean
+On Local Error GoTo Chart_Report_Intime_Err
+
+If arda_local.time_spent > (cd_MAX_TIME_PER_AREA * chin_field.time_to_traverse) Then arda_local.time_spent = cd_MAX_TIME_PER_AREA * chin_field.time_to_traverse
+
+If ((chin_field.time_total + arda_local.time_spent) > chin_field.days) Then
+  Chart_Report_Intime = False
+Else
+  Chart_Report_Intime = True
+End If
+
+Chart_Report_Intime_Exit:
+  Exit Function
+
+Chart_Report_Intime_Err:
+  Simulation_Warning Error, "msim_chart: Chart_Report_Intime", , , err.Number
+  Resume Chart_Report_Intime_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Chart_Type_Intime>
+'
+' out: a Boolean value, stating whether field can be charted for specific perspective (e.g. coasts) or not
+'
+' purpose: Basically a simple statement whether time to chart field is sufficient or not.
+'          If not enough time is left then function random_roll()s
+'
+' history:  09.04.2002 Nan - created
+'           17.05.2002 Nan - checked. Nan_check: makes prob sense?
+'
+'*****************************************************************************
+Private Function Chart_Type_Intime(arda_local As Area_Data, chin_field As Chart_Info) As Boolean
+On Local Error GoTo Chart_Type_Intime_Err
+
+Chart_Type_Intime = True
+If arda_local.time_spent + chin_field.time_total > chin_field.days Then 'Not enough time left. -> random_roll()
+  Chart_Type_Intime = (Random_Roll >= ((arda_local.time_spent + chin_field.time_total - chin_field.days) / arda_local.time_spent))
+End If
+
+Chart_Type_Intime_Exit:
+  Exit Function
+
+Chart_Type_Intime_Err:
+  Simulation_Warning Error, "msim_chart: Chart_Type_Intime", , , err.Number
+  Resume Chart_Type_Intime_Exit
+
+End Function
+
+'17.05.2002: checked
+'Distance from coordinate gob_compare to center
+Private Function Distance_To_Area(gob_compare As Game_Object, gob_coord_center As Game_Object) As Double
+
+  Distance_To_Area = Sqr((gob_compare.id2 - gob_coord_center.id2) ^ 2 + (gob_compare.id3 - gob_coord_center.id3) ^ 2) 'uses Pythagoras in order to calculate distance
+
+End Function
+
+
+Private Function Falsify_Byte(y_original As Byte, i_error_amount As Integer) As Byte
+
+Dim i_x As Integer
+
+Falsify_Byte = y_original
+
+For i_x = 0 To i_error_amount
+  Falsify_Byte = Falsify_Byte Xor 2 ^ (Random_Integer(Rnd, 0, 7))
+Next
+
+End Function
+
+'*****************************************************************************
+' name: <Direction_Text>
+'
+' in: <i_exp> direction to be described.
+'
+' out: a Text_List value
+'
+' purpose: to faciliate usage of directions
+'
+' history:  17.05.2002 Nan - created and checked.
+'           12.08.2002 nan - attention. delete i_from. not needed? maybe shell
+'
+'*****************************************************************************
+Public Function Direction_Text(i_exp As Integer) As Text_List
+On Local Error GoTo Direction_Text_Err
+ 
+  Direction_Text = Fill_Template_Text_List(Get_Text(cl_TEXT_DIRECTIONS), Array(i_exp + 1), Array(i_exp + 1))
+  
+Direction_Text_Exit:
+  Exit Function
+
+Direction_Text_Err:
+  Simulation_Warning Error, "msim_chart: Direction_Text", , , err.Number
+  Resume Direction_Text_Exit
+
+End Function
+
+Private Function Direction_Text_Prep(i_exp As Integer, i_prep As Integer) As Text_List
+
+  Direction_Text_Prep = Concat_Texts(Fill_Template_Text_List(Get_Text(cl_TEXT_DIRECTIONS_PREP), Array(i_prep), Array(i_prep)), Direction_Text(i_exp), , " ")
+
+End Function
+
+Public Function Coords_Text_List(gob_coord As Game_Object) As Text_List
+
+  Coords_Text_List = Fill_Template_Text_List(Get_Text(cl_TEXT_COORDINATE), Array(gob_coord.id2, gob_coord.id3), Array(gob_coord.id2, gob_coord.id3))
+
+End Function
+
+Public Function Is_Coast(gob_coord As Game_Object) As Boolean
+
+  Dim rs As DAO.Recordset
+  
+  Is_Coast = False
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_coastal_form FROM tkey_area WHERE id_x_coord = " & gob_coord.id2 & " AND id_y_coord = " & gob_coord.id3 & " AND fi_map = " & gob_coord.id & ";", dbOpenSnapshot)
+
+  If Not rs.EOF Then
+    Is_Coast = (rs!fi_coastal_form > 0) And (rs!fi_coastal_form < 255)
+  End If
+  
+  rs.Close
+
+End Function
+
+'########### DEBUGGING #############
+Public Sub Chart_Test(l_gob_id As Long, i_gob_type As Integer)
+
+  Dim gob As Game_Object
+  
+  gob = Cvt_Gobject(i_gob_type, l_gob_id)
+  Chart 642, gob, 60
+
+End Sub
+

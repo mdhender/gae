@@ -1,0 +1,78 @@
+Attribute VB_Name = "Form_fmnu_battle_test"
+Attribute VB_Base = "0{B2F839A2-A317-4C68-8134-9E06D79F6EEA}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_edit_report_Click()
+
+  If Nz(Me!cbo_report, 0) > 0 Then
+    DoCmd.OpenForm "fdlg_report", , , "id_report=" & Me!cbo_report
+  Else
+    MsgBox "Please select a proper report first.", , gcs_PROGRAMNAME
+  End If
+
+End Sub
+
+Private Sub cmd_fight_Click()
+
+Dim b_attacker_won As Boolean
+Dim gob_attacker As Game_Object
+Dim gob_defender As Game_Object
+Dim txt_report_attacker As Text_List
+Dim txt_report_defender As Text_List
+Dim sit_battle As Situation 'situation of the battle
+
+  If Nz(Me!cbo_attacking_group, 0) > 0 And Nz(Me!cbo_defending_group, 0) > 0 Then
+    gob_attacker = Cvt_Gobject(gci_GROUP, Me!cbo_attacking_group)
+    gob_defender = Cvt_Gobject(gci_GROUP, Me!cbo_defending_group)
+    If Me.fra_situation = 1 Then
+      sit_battle = Situation_Of(Coords_Of(gob_defender), True)
+      If Nz(Me!cbo_battlefield_terrain, 0) > 0 Then sit_battle.area_terrain = Me!cbo_battlefield_terrain
+    Else
+      sit_battle = Situation_Of(gob_defender)
+    End If
+    Battle_Main txt_report_attacker, txt_report_defender, Cvt_GObject_List(gob_attacker), Cvt_GObject_List(gob_defender), gob_attacker, gob_defender, sit_battle, 1, CBool(Me!chk_defender_surprised)
+  Else
+    Battle_Test txt_report_attacker, Nz(Me!txt_attacking_light_infantry, 0), Nz(Me!txt_attacking_heavy_infantry, 0), Nz(Me!txt_attacking_light_cavalry, 0), Nz(Me!txt_attacking_heavy_cavalry, 0), _
+      Nz(Me!txt_defending_light_infantry, 0), Nz(Me!txt_defending_heavy_infantry, 0), Nz(Me!txt_defending_light_cavalry, 0), Nz(Me!txt_defending_heavy_cavalry, 0), Nz(Me!txt_defending_militia, 0), _
+      Nz(Me!chk_defender_surprised.Value, 0), Nz(Me!fra_situation, 0) = 2, Nz(Me!cbo_battlefield_terrain, 0), b_attacker_won
+  End If
+  
+  Me!txt_report.Value = txt_report_attacker.text
+  Me!txt_report_german.Value = txt_report_attacker.text_german
+    
+  MsgBox "Battle finished."
+  
+End Sub
+
+Private Sub fra_situation_AfterUpdate()
+
+  Select Case Me!fra_situation.Value
+  Case 1
+    Activate_Open_Battlefield True
+    Activate_Fortress_Combat False
+  Case 2
+    Activate_Fortress_Combat True
+    Activate_Open_Battlefield False
+  End Select
+  
+End Sub
+
+Private Sub Activate_Open_Battlefield(b_active As Boolean)
+
+  Me!cbo_battlefield_terrain.Enabled = b_active
+  
+End Sub
+
+Private Sub Activate_Fortress_Combat(b_active As Boolean)
+
+  Me!cbo_defender_fortification.Enabled = b_active
+  Me!txt_fortification_condition.Enabled = b_active
+  Me!chk_defending_fort_alert.Enabled = b_active
+  
+End Sub

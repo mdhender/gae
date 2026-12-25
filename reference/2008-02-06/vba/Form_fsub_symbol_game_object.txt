@@ -1,0 +1,15 @@
+Attribute VB_Name = "Form_fsub_symbol_game_object"
+Attribute VB_Base = "0{A036A469-C97C-414F-800D-419839DD61B3}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_game_objects.Requery
+  
+End Sub
+

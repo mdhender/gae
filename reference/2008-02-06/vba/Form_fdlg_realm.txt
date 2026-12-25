@@ -1,0 +1,113 @@
+Attribute VB_Name = "Form_fdlg_realm"
+Attribute VB_Base = "0{C1F692A1-10A5-4E8D-957C-86133C5D670E}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub cmd_apply_filter_Click()
+  Apply_Filter "id_realm", , Me!txt_id_realm, -2
+End Sub
+
+Private Sub cmd_close_Click()
+On Local Error GoTo Err_cmd_close_Click
+
+    DoCmd.Close
+
+Exit_cmd_close_Click:
+    Exit Sub
+
+Err_cmd_close_Click:
+    MsgBox Error$
+    Resume Exit_cmd_close_Click
+    
+End Sub
+
+Private Sub cmd_del_punishment_Click()
+
+Dim rs As DAO.Recordset
+Dim ctl As Control
+
+  ' -- ask for user confirmation
+  If MsgBox("Do you really want to DELETE the marked punishment?", 292, gcs_PROGRAMNAME) <> vbYes Then GoTo cmd_del_punishment_Click_Exit
+
+  ' -- database operation --
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_realm_x_punishment.* FROM trel_realm_x_punishment WHERE trel_realm_x_punishment.fi_realm=" & Me!txt_id_realm _
+    & " And trel_realm_x_punishment.fi_punishment=" & Me!lst_punishment & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Set ctl = Me!lst_punishment
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_punishment_Click_Exit:
+  Exit Sub
+  
+cmd_del_punishment_Click_err:
+  Warning Error, "cmd_del_punishment_Click"
+  Resume cmd_del_punishment_Click_Exit
+
+End Sub
+
+Private Sub cmd_generate_all_punishments_Click()
+
+  Sim_DB.Execute "DELETE * FROM trel_realm_x_punishment WHERE fi_realm=" & Me!txt_id_realm
+  Sim_DB.Execute "INSERT INTO trel_realm_x_punishment ( fi_punishment, fi_realm, db_use_for_privileged )" & _
+                 "SELECT tfix_punishment.id_punishment, " & Me!txt_id_realm & " AS Expr1, tfix_punishment.db_use_for_privileged_default " & _
+                 "FROM tfix_punishment WHERE id_punishment>0;"
+  Me!lst_punishment.Requery
+                 
+End Sub
+
+Private Sub cmd_generate_history_Click()
+
+  DoCmd.OpenForm "fmnu_generate_history"
+  
+End Sub
+
+Private Sub cmd_new_punishment_Click()
+On Local Error GoTo cmd_new_punishment_Click_Err
+    
+Dim rs As DAO.Recordset
+Dim ctl As Control
+
+  Set rs = Sim_DB.OpenRecordset("trel_realm_x_punishment", , dbAppendOnly)
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_realm = Me!txt_id_realm
+  rs!fi_punishment = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Set ctl = Me!lst_punishment
+
+  ctl.Requery
+  ctl = 0
+
+cmd_new_punishment_Click_Exit:
+  Exit Sub
+  
+cmd_new_punishment_Click_Err:
+  Warning Error, "cmd_new_punishment_Click"
+  Resume cmd_new_punishment_Click_Exit
+
+End Sub
+
+Private Sub Form_Current()
+
+  Set ctl = Me!lst_punishment
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub

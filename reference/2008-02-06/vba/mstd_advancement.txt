@@ -1,0 +1,228 @@
+Attribute VB_Name = "mstd_advancement"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_advancement
+'
+' PURPOSE:  contains generally applicable routines for the treatment of advancements
+'
+' HISTORY: 23.11.2002 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global Const gci_ADVANCEMENT_NO_ADVANCEMENT = 0
+Global Const gci_ADVANCEMENT_IRON_WORKING = 1
+Global Const gci_ADVANCEMENT_ROAD_BRIDGE_BUILDING = 2
+Global Const gci_ADVANCEMENT_CURRENCY = 3
+Global Const gci_ADVANCEMENT_LONGBOWS = 4
+Global Const gci_ADVANCEMENT_SIEGE_WARFARE = 5
+Global Const gci_ADVANCEMENT_ADVANCED_SIEGE_WARFARE = 6
+Global Const gci_ADVANCEMENT_DWARVEN_SIEGE_WARFARE = 7
+Global Const gci_ADVANCEMENT_CANNONS = 8
+Global Const gci_ADVANCEMENT_GUILD_MONOPOLIES = 9
+
+'*****************************************************************************
+' name: <Has_Advancement>
+'
+' in: <gob_target>    the game object that may possibly of this advancement
+'     <l_advancement>
+'
+'     the following are optional:
+'     <b_return_message> if False no simulation warning due to incorrect
+'                        game object type will be given
+'
+' out: a Boolean value, True if game object has the given advancement
+'
+' purpose: determine if game object knows of a certain advancement sufficiently
+'          that it knows how to take advantage of it (e.g. produce
+'          certain items)
+'
+' history:  14.07.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Has_Advancement(gob_target As Game_Object, l_advancement As Long, Optional b_return_message = True) As Boolean
+On Local Error GoTo Has_Advancement_Err
+
+Dim rs As DAO.Recordset
+Dim gol As Game_Object_List
+Dim gob As Game_Object
+Dim l As Long
+Dim v_people_list As Variant
+
+  Has_Advancement = False 'default value
+
+  Select Case gob_target.type
+  Case gci_CHARACTER
+    If IsNull(QDLookup("fi_advancement", "trel_character_x_advancement", "fi_advancement=" & l_advancement & " AND fi_character=" & gob_target.id & " AND db_momentarily_forgotten=False")) Then
+      Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character=" & gob_target.id, dbOpenSnapshot)
+      If rs!fi_origin_habitation = 0 And rs!fi_origin_region = 0 Then
+        If rs!fi_people > 0 Then
+          Has_Advancement = Has_Advancement_by_People(rs!fi_people, l_advancement)
+        Else
+          Has_Advancement = False
+        End If
+      ElseIf rs!fi_origin_region = 0 Then
+        Has_Advancement = Has_Advancement_by_Region(Region_Of(Cvt_Gobject(gci_HABITATION, rs!fi_origin_habitation), True).id, l_advancement, rs!fi_people)
+      Else
+        Has_Advancement = Has_Advancement_by_Region(rs!fi_origin_region, l_advancement, rs!fi_people)
+      End If
+    Else
+      Has_Advancement = True
+    End If
+    Set rs = Nothing
+  
+  Case gci_GROUP
+    gol = Cvt_GObject_to_Person_List(gob_target, , , , , False, False)
+    If gol.non_empty Then
+      For l = LBound(gol.member) To UBound(gol.member)
+        If Has_Advancement(gol.member(l), l_advancement) Then
+          Has_Advancement = True
+          Exit For
+        End If
+      Next
+    End If
+  
+  Case gci_SOLDIER_UNIT
+    Has_Advancement = Has_Advancement_by_People(Soldier_Unit_People(gob_target.id), l_advancement)
+    If Not Has_Advancement Then
+      gob = Region_Of(Soldier_Unit_Origin(gob_target.id))
+      If gob.id > 0 Then
+        Has_Advancement = Has_Advancement_by_Region(gob.id, l_advancement)
+      End If
+    End If
+    
+  Case gci_BUILDING
+    Has_Advancement = Has_Advancement(Owner_Of(gob_target), l_advancement)
+    If Not Has_Advancement Then
+      gob = Location_Of(gob_target)
+      If gob.type = gci_HABITATION Then
+        Has_Advancement = Has_Advancement(gob, l_advancement)
+      End If
+    End If
+    
+  Case gci_HABITATION
+    Create_People_List_Of_Habitation gob_target.id, v_people_list
+    If Not IsEmpty(v_people_list) And IsArray(v_people_list) Then
+      For l = LBound(v_people_list) To UBound(v_people_list)
+        If Has_Advancement_by_People(CLng(v_people_list(l)), l_advancement) Then
+          Has_Advancement = True
+          Exit For
+        End If
+      Next
+      Erase v_people_list
+    End If
+    
+  Case gci_PEOPLE
+    Has_Advancement = Has_Advancement_by_People(gob_target.id, l_advancement)
+
+  Case gci_REGION
+    Has_Advancement = Has_Advancement_by_Region(gob_target.id, l_advancement)
+  
+  Case Else
+    If b_return_message Then Simulation_Warning "Game object type of " & Gobject_Type_Name(gob_target.type) & " cannot have an advancement", "mstd_advancement: Has_Advancement"
+  
+  End Select
+  
+Has_Advancement_Exit:
+  Exit Function
+
+Has_Advancement_Err:
+  Simulation_Warning Error, "mstd_advancement: Has_Advancement", , , err.Number
+  Resume Has_Advancement_Exit
+
+End Function
+
+Public Function Has_Advancement_by_People(l_people As Long, l_advancement As Long) As Boolean
+
+Dim l_civilization As Long
+
+  If IsNull(QDLookup("fi_advancement", "trel_people_x_advancement", "fi_advancement=" & l_advancement & " AND fi_people=" & l_people)) Then
+    l_civilization = QDLookup("fi_civilization", "tkey_people", "id_people=" & l_people, 0)
+    If l_civilization > 0 Then
+      If IsNull(QDLookup("fi_advancement", "trel_advancement_x_civilization", "fi_advancement=" & l_advancement & " AND db_necessary<>False AND fi_civilization=" & l_people)) Then
+        Has_Advancement_by_People = False
+      Else
+        Has_Advancement_by_People = True
+      End If
+    Else
+      Simulation_Warning "People #" & l_people & " have no civilization level.", "mstd_advancement: Has_Advancement_by_People"
+    End If
+  Else
+    Has_Advancement_by_People = True
+  End If
+  
+End Function
+
+Public Function Has_Advancement_by_Region(l_region As Long, l_advancement As Long, Optional ByVal l_people As Long = 0) As Boolean
+'determine people via realm if not given
+
+  If IsNull(QDLookup("fi_advancement", "trel_region_x_advancement", "fi_advancement=" & l_advancement & " AND fi_region=" & l_region)) Then
+    If l_people = 0 Then l_people = QDLookup("fi_dominant_people", "tkey_realm", "id_realm=" & Realm_Of(Cvt_Gobject(gci_REGION, l_region)).id, 0)
+    If l_people > 0 Then
+      Has_Advancement_by_Region = Has_Advancement_by_People(l_people, l_advancement)
+    Else
+      Has_Advancement_by_Region = False
+    End If
+  Else
+    Has_Advancement_by_Region = True
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Advancement_Factor_by_People_and_Region>
+'
+' in: <l_people>            the people to which the population belongs
+'     <l_region>            the region to which the population belongs
+'     <s_field_name>        the field name in [tfix_advancement]
+'     <b_multiply_else_add> if True, the value will be multiplied with each other
+'                           otherwise they will be added up
+'
+' out: a Double value, the total factor/sum of all values of all advancement for this people and region
+'
+' purpose: universal way to calculate some factor on the basis of all relevant advancements,
+'          do not use if this routine is called very often
+'
+' history:  14.04.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Advancement_Factor_by_People_and_Region(l_people As Long, l_region As Long, s_field_name As String, b_multiply_else_add As Boolean) As Double
+On Local Error GoTo Advancement_Factor_by_People_and_Region_Err
+
+Dim rs As DAO.Recordset
+Dim i_civilization As Integer
+
+  If b_multiply_else_add Then 'determine neutral factor/addend
+    Advancement_Factor_by_People_and_Region = 1
+  Else
+    Advancement_Factor_by_People_and_Region = 0
+  End If
+  i_civilization = QDLookup("fi_civilization", "tkey_people", "id_people=" & l_people, 0)
+  Set rs = Sim_DB.OpenRecordset("SELECT DISTINCTROW tfix_advancement.id_advancement, " & _
+    "tfix_advancement." & s_field_name & " AS advancement_factor FROM tfix_advancement WHERE " & _
+    "(((tfix_advancement.id_advancement) In (SELECT trel_advancement_x_civilization.fi_advancement " & _
+    "FROM trel_advancement_x_civilization WHERE (((trel_advancement_x_civilization.fi_civilization)=" & i_civilization & " " & _
+    ") AND ((trel_advancement_x_civilization.db_necessary)<>False))) " & _
+    "Or (tfix_advancement.id_advancement) In (SELECT trel_people_x_advancement.fi_advancement " & _
+    "FROM trel_people_x_advancement WHERE (((trel_people_x_advancement.fi_people)=" & l_people & " " & _
+    "))) Or (tfix_advancement.id_advancement) In (SELECT trel_region_x_advancement.fi_advancement " & _
+    "FROM trel_region_x_advancement WHERE (((trel_region_x_advancement.fi_region)=" & l_region & " " & _
+    ")))));", dbOpenSnapshot)
+  While Not rs.EOF
+    If b_multiply_else_add Then
+      Advancement_Factor_by_People_and_Region = Advancement_Factor_by_People_and_Region * rs!advancement_factor
+    Else
+      Advancement_Factor_by_People_and_Region = Advancement_Factor_by_People_and_Region + rs!advancement_factor
+    End If
+    rs.MoveNext
+  Wend
+  
+Advancement_Factor_by_People_and_Region_Exit:
+  Exit Function
+
+Advancement_Factor_by_People_and_Region_Err:
+  Simulation_Warning Error, "mstd_advancement: Advancement_Factor_by_People_and_Region", , , err.Number
+  Resume Advancement_Factor_by_People_and_Region_Exit
+
+End Function

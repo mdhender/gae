@@ -1,0 +1,15 @@
+Attribute VB_Name = "Form_fsub_material_to_make_item"
+Attribute VB_Base = "0{C68EC161-754B-40CF-AA90-EC2A2F0A21B0}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+   Forms!fdlg_item!sub_item_production.Form!lst_fi_material.Requery
+   Me.Parent!lst_fi_material.Requery
+End Sub
+

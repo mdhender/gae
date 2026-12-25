@@ -1,0 +1,1335 @@
+Attribute VB_Name = "mstd_item_and_possession_list"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_item_and_possession_list
+'
+' PURPOSE:  contains generally applicable routines for the treatment of items
+'
+' HISTORY: 20.06.1998 Channing - created
+'          22.09.1999 Alexis - debugged Take_Away_Possession_List_From_GOB
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          08.02.2000 Alexis - created Calc_Animal_Attack_Damage
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          10.11.2000 Alexis - debugged Get_Possession_List_From_Group
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cn_SIMPLE_ITEM_MAGIC_HIDDENESS = 1
+
+' --constants for Ensure_Correct_Possession_List
+Global Const gci_POSSESSION_LIST_CONTAINS_UNKNOWN_ITEMS = 0
+Global Const gci_POSSESSION_LIST_EMPTY = 1
+Global Const gci_POSSESSION_LIST_OK = 2
+
+Public Function Hiddeness_of_Item_Magic(l_item As Long) As Single
+
+  Hiddeness_of_Item_Magic = Log10(QDLookup("dd_spell_energy", "tkey_item", "[id_item]=" & l_item) + 1) + cn_SIMPLE_ITEM_MAGIC_HIDDENESS
+
+End Function
+
+Public Function New_Item_Condition(ByVal d_amount1 As Double, ByVal n_condition1 As Single, ByVal d_amount2 As Double, ByVal n_condition2 As Single) As Single
+
+  If d_amount1 = 0 And d_amount2 = 0 Then
+    Simulation_Warning "Both amounts are 0. Cannot calculate new item condition", "mstd_item_and_possession_list: New_Item_Condition"
+    New_Item_Condition = (n_condition1 + n_condition2) / 2
+  Else
+    New_Item_Condition = (n_condition1 * d_amount1 + n_condition2 * d_amount2) / (d_amount1 + d_amount2)
+  End If
+
+End Function
+'*****************************************************************************
+' name: <Change_Item_Amount>
+'
+' in: <l_amount>             here the variable that will store the new whole number amount
+'                            (i.e. the recordset-variable) is to be handed over
+'     <n_fraction>           here the variable that will store the new fractional number (<1) amount
+'                            (i.e. the recordset-variable) is to be handed over
+'     <d_amount_to_be_added> the number by which the amount of items is to be
+'                            increased (use positive number) or decreased (use negative number)
+'
+'     the following are optional:
+'     <b_call_edit_and_update> if set to TRUE then the methods .Edit and .Update will be called by the routine,
+'                              otherwise not, the default value is TRUE
+'     <b_delete_zero_amount>   if set to TRUE and the final total amount is 0, then record will be deleted
+'                              the default value is TRUE
+'
+' out: --
+'
+' purpose: sets a standard which by which the fields [dl_amount] and [dn_fraction] in the item possession
+'          tables (e.g. trel_character_x_item) are to be handled
+'
+' history: 18.09.1997 Channing - created
+'          29.12.1997 Channing - added Deleting functionality
+'          14.11.2000 Alexis - added error handling
+'
+'*****************************************************************************
+Public Sub Change_Item_Amount(rs_possession_table As DAO.Recordset, ByVal d_amount_to_be_added As Double, Optional b_call_edit_and_update As Boolean = True, Optional b_delete_zero_amount As Boolean = True)
+On Local Error GoTo Change_Item_Amount_Err
+
+Dim b_retry As Boolean
+
+  With rs_possession_table
+    If b_call_edit_and_update Then .Edit
+    
+    !dl_amount = !dl_amount + Fix(d_amount_to_be_added)
+    !dn_fraction = !dn_fraction + Frac(d_amount_to_be_added)
+    
+    If !dn_fraction >= 1 Then 'if sum of fractions >= 1 then
+      !dl_amount = !dl_amount + 1 'calculate new amount and fraction
+      !dn_fraction = !dn_fraction - 1
+    ElseIf !dn_fraction < 0 Then 'if sum of fractions < 0 then
+      !dl_amount = !dl_amount - 1 'calculate new amount and fraction
+      !dn_fraction = 1 + !dn_fraction
+    End If
+    
+    If !dl_amount <= -1 Then 'if new total is negative then set all to 0
+      !dl_amount = 0
+      !dn_fraction = 0  '
+    End If
+    
+    If b_delete_zero_amount And !dl_amount <= 0 And !dn_fraction <= 0 Then
+      .Delete
+    ElseIf b_call_edit_and_update Then
+      .Update
+    End If
+    
+  End With
+
+Change_Item_Amount_Exit:
+  Exit Sub
+
+Change_Item_Amount_Err:
+  If err.Number = 3146 And Not b_retry Then 'retry if ODBC call failed
+    Simulation_Warning Error & "...retry after 30 seconds", "mstd_item_and_possession_list: Change_Item_Amount", , , err.Number
+    Pause_Seconds 30
+    b_retry = True
+    Resume
+  End If
+  Simulation_Warning Error, "mstd_item_and_possession_list: Change_Item_Amount", , , err.Number
+  Resume Change_Item_Amount_Exit
+End Sub
+'*****************************************************************************
+' name: <Change_Item_Amount_Shell>
+'
+' in: <s_table>
+'     <s_condition>
+'     <d_amount_to_be_added>
+'
+'     the following are optional:
+'     <b_delete_zero_amount>
+'
+' purpose: Change_Item_Amount itself is/was often called with a recordset that is not
+'          updateable because it's some sort of a join. In these cases use this function
+'
+' history:  08.02.2002 Alexis - created
+'           05.05.2002 Channing - corrected syntax error in SQL statement
+'
+'*****************************************************************************
+Public Sub Change_Item_Amount_Shell(s_table As String, l_item As Long, s_condition As String, ByVal d_amount_to_be_added As Double, Optional b_delete_zero_amount As Boolean = True)
+On Local Error GoTo Change_Item_Amount_Shell_Err
+  Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM " & s_table & " WHERE (fi_item=" & l_item & ")" & IIf(Len(s_condition) > 0, " AND (" & s_condition & ")", ""), dbOpenDynaset, dbSeeChanges)
+  If rs.EOF Then
+    Simulation_Warning "No record found, error in calling function", "mstd_item_and_possession_list: Change_Item_Amount_Shell", , , err.Number
+  Else
+    Change_Item_Amount rs, d_amount_to_be_added, , b_delete_zero_amount
+  End If
+  rs.Close
+
+Change_Item_Amount_Shell_Exit:
+  Exit Sub
+
+Change_Item_Amount_Shell_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Change_Item_Amount_Shell", , , err.Number
+  Resume Change_Item_Amount_Shell_Exit
+End Sub
+Public Function Item_Suffers_Damage() As Boolean
+
+End Function
+
+'*****************************************************************************
+' name: <Item_Life_Level>
+'
+' in: <l_item> the id of the item being checked
+'
+' out: the maximum number of life points that items of this type have
+'
+' purpose: calculate the number of life points for animate items
+'
+' history: 04.11.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Item_Life_Level(l_item As Long) As Single
+On Local Error GoTo Item_Life_Level_Err
+
+Dim rs As DAO.Recordset
+
+  Item_Life_Level = 0 'default value
+  
+  '-- check validity of parameters --
+  If l_item <= 0 Then
+    Simulation_Warning "Invalid item #" & l_item & " given", "mstd_item_and_possession_list: Item_Life_Level"
+    Exit Function
+  End If
+  
+
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_item.* FROM tkey_item WHERE (tkey_item.id_item)=" & l_item & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Unknown item #" & l_item & " given", "mstd_item_and_possession_list: Item_Life_Level"
+    Exit Function
+  Else
+    If rs!fi_enslaved_being_race > 0 Then
+      Item_Life_Level = Null_to_Zero(QDLookup("dn_life", "tkey_race", "[id_race]=" & rs!fi_enslaved_being_race))
+    ElseIf rs!db_animal Then
+      Item_Life_Level = Calc_Animal_Life_Points(rs!dn_weight)
+    Else
+      Item_Life_Level = 0 'inanimate items
+    End If
+  End If
+  rs.Close
+  
+Item_Life_Level_Exit:
+  Exit Function
+Item_Life_Level_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Calc_Life_Points", , , err.Number
+  Resume Item_Life_Level_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Calc_Animal_Life_Points>
+'
+' in: <n_weight> the weight in kg of the animal item
+'
+' out: the number of life points in the usual 1-5 scale
+'
+' purpose: calculate the number of life points for animals from the weight
+'
+' history: 29.10.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Calc_Animal_Life_Points(n_weight As Single) As Double
+On Local Error GoTo Calc_Animal_Life_Points_Err
+
+  Calc_Animal_Life_Points = Sqr(n_weight / (25 * gci_MEDIUM_LIFE)) * gci_MEDIUM_LIFE
+
+Calc_Animal_Life_Points_Exit:
+  Exit Function
+Calc_Animal_Life_Points_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Calc_Life_Points", , , err.Number
+  Resume Calc_Animal_Life_Points_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Calc_Animal_Attack_Damage>
+'
+' in: <n_weight> the item's weight
+'
+' out: a Single value, use as damage
+'
+' purpose: calculate the damage a mount (or other animal) inflicts at a successful attack
+'
+' history:  08.02.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Calc_Animal_Attack_Damage(ByVal n_weight As Single) As Single
+On Local Error GoTo Calc_Animal_Attack_Damage_Err
+
+  Calc_Animal_Attack_Damage = Log(n_weight + 1) / 4
+
+Calc_Animal_Attack_Damage_Exit:
+  Exit Function
+
+Calc_Animal_Attack_Damage_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Calc_Animal_Attack_Damage", , , err.Number
+  Resume Calc_Animal_Attack_Damage_Exit
+End Function
+
+Public Function Cvt_Possession_List(l_item As Long, d_amount As Double, n_condition As Single, ParamArray v_item_or_amount_or_condition() As Variant) As Possession_List
+
+Dim l As Long
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  Cvt_Possession_List.non_empty = True
+  ReDim Cvt_Possession_List.slot(0) 'create one element
+  Cvt_Possession_List.slot(0).item = l_item
+  Cvt_Possession_List.slot(0).amount = d_amount
+  Cvt_Possession_List.slot(0).condition = n_condition
+
+  l_lower_bound = LBound(v_item_or_amount_or_condition)
+  l_upper_bound = UBound(v_item_or_amount_or_condition)
+  If l_upper_bound - l_lower_bound > 0 Then
+    For l = 0 To (l_upper_bound - l_lower_bound) Step 3
+      ReDim Preserve Cvt_Possession_List.slot(l / 3 + 1)
+      Cvt_Possession_List.slot(l / 3 + 1).item = v_item_or_amount_or_condition(l + l_lower_bound)
+      Cvt_Possession_List.slot(l / 3 + 1).amount = v_item_or_amount_or_condition(l + 1 + l_lower_bound)
+      Cvt_Possession_List.slot(l / 3 + 1).condition = v_item_or_amount_or_condition(l + 2 + l_lower_bound)
+    Next
+  End If
+End Function
+
+'*****************************************************************************
+' name: <Get_Possession_List>
+'
+' in: <gob_owner> a game-object that can own items
+'
+' out: a Possession_List value, the list of possession of the owning GOB
+'
+' purpose: get a possession from a game-object
+'
+' history:  12.12.2002 Channing - added comment header & more items for soldier units
+'
+'*****************************************************************************
+Public Function Get_Possession_List(gob_owner As Game_Object, Optional b_silent_error As Boolean = False) As Possession_List
+On Local Error GoTo Get_Possession_List_Err
+  
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim s_sql_insert As String
+Dim l_count As Long
+
+  If Not Is_Proper_Game_Object(gob_owner) Then
+    If Not b_silent_error Then
+      Simulation_Warning "Improper game object given", "mstd_game_object: Get_Possession_List"
+    End If
+    Exit Function
+  End If
+  
+  '-- go through the possession table for the game object --
+  Select Case gob_owner.type
+  Case gci_CHARACTER, gci_GROUP, gci_BUILDING
+    s_sql_insert = Gobject_Type_Name(gob_owner.type)
+    s_sql = "SELECT trel_" & s_sql_insert & "_x_item.* FROM trel_" & s_sql_insert & "_x_item WHERE (((trel_" & s_sql_insert & "_x_item.fi_" & s_sql_insert & ")=" & gob_owner.id & "));"
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    Get_Possession_List = Cvt_Recordset_to_Possession_List(rs)
+    rs.Close
+  Case gci_SOLDIER_UNIT
+    s_sql = "SELECT trel_soldier_type_x_item_worn.fi_item, trel_soldier_type_x_item_worn.dl_amount, 0 as dn_fraction, 1 as dn_item_condition " & _
+            "FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN trel_soldier_type_x_item_worn ON tkey_soldier_type.id_soldier_type = trel_soldier_type_x_item_worn.fi_soldier_type " & _
+            "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob_owner.id & ") AND ((tkey_soldier_unit.db_equipped)<>False));"
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    If Not rs.EOF Then Get_Possession_List = Cvt_Recordset_to_Possession_List(rs)
+    rs.Close
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_type.fi_clinch_weapon, tkey_soldier_type.fi_melee_weapon, tkey_soldier_type.fi_secondary_melee_weapon, " & _
+      "tkey_soldier_type.fi_ranged_weapon, tkey_soldier_type.fi_mount FROM tkey_soldier_type " & _
+      "INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type " & _
+      "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob_owner.id & ") AND ((tkey_soldier_unit.db_equipped)<>False));", dbOpenSnapshot)
+    If Not rs.EOF Then
+      If rs!fi_clinch_weapon > 0 Then Add_to_Possession_List Get_Possession_List, rs!fi_clinch_weapon, 1
+      If rs!fi_melee_weapon > 0 Then Add_to_Possession_List Get_Possession_List, rs!fi_melee_weapon, 1
+      If rs!fi_secondary_melee_weapon > 0 Then Add_to_Possession_List Get_Possession_List, rs!fi_secondary_melee_weapon, 1
+      If rs!fi_ranged_weapon > 0 Then Add_to_Possession_List Get_Possession_List, rs!fi_ranged_weapon, 1
+      If rs!fi_mount > 0 Then Add_to_Possession_List Get_Possession_List, rs!fi_mount, 1
+    End If
+    rs.Close
+  Case gci_URBAN_POP_GROUP
+    s_sql = "SELECT * FROM trel_urban_pop_group_x_item WHERE (fi_urban_pop_group=" & gob_owner.id & ");"
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    Get_Possession_List = Cvt_Recordset_to_Possession_List(rs)
+    rs.Close
+  Case gci_RURAL_POP_GROUP
+    s_sql = "SELECT * FROM trel_rural_pop_group_x_item WHERE (fi_rural_pop_group=" & gob_owner.id & ");"
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    Get_Possession_List = Cvt_Recordset_to_Possession_List(rs)
+    rs.Close
+  Case Else
+    '--- needs to be done for other game object types !!! ---
+    If Not b_silent_error Then
+      Simulation_Warning "Possession list cannot be generated for " & Print_GOB(gob_owner), "mstd_item_and_possession_list: Get_Possession_List"
+    End If
+  End Select
+  
+Get_Possession_List_Exit:
+  Exit Function
+
+Get_Possession_List_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Get_Possession_List", , , err.Number
+  Resume Get_Possession_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Possession_List_from_GOL>
+'
+' in: <gol_owner> a list of game objects
+'
+' out: a Possession_List value, a combine list of all gob's possessions
+'
+' purpose: to check the possession of group or other gols, e.g. for ships if a fleet.
+'
+' history:  19.11.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Get_Possession_List_from_GOL(gol_owner As Game_Object_List) As Possession_List
+On Local Error GoTo Get_Possession_List_from_GOL_Err
+  
+Dim l_count As Long
+
+  If Not gol_owner.non_empty Then
+    For l_count = LBound(gol_owner.member) To UBound(gol_owner.member)
+      Get_Possession_List_from_GOL = Combine_Possession_Lists(Get_Possession_List_from_GOL, Get_Possession_List(gol_owner.member(l_count)))
+    Next l_count
+  End If
+  
+Get_Possession_List_from_GOL_Exit:
+  Exit Function
+
+Get_Possession_List_from_GOL_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Get_Possession_List_from_GOL", , , err.Number
+  Resume Get_Possession_List_from_GOL_Exit
+
+End Function
+
+Public Function Cvt_Recordset_to_Possession_List(rs As DAO.Recordset) As Possession_List
+
+Dim l_count As Long
+
+    l_count = -1
+    While Not rs.EOF
+      If rs!fi_item > 0 Then
+        l_count = l_count + 1
+        ReDim Preserve Cvt_Recordset_to_Possession_List.slot(l_count)
+        Cvt_Recordset_to_Possession_List.slot(l_count).item = rs!fi_item
+        If rs!dl_amount = 0 And rs!dn_fraction < 0.1 Then
+          Cvt_Recordset_to_Possession_List.slot(l_count).amount = CDbl(rs!dn_fraction) 'do not round if number near 0
+        Else
+          Cvt_Recordset_to_Possession_List.slot(l_count).amount = Round(CDbl(rs!dl_amount) + CDbl(rs!dn_fraction), gci_SNG_EXACT)
+        End If
+        Cvt_Recordset_to_Possession_List.slot(l_count).condition = rs!dn_item_condition
+      End If
+      rs.MoveNext
+    Wend
+    If l_count >= 0 Then
+      Cvt_Recordset_to_Possession_List.non_empty = True
+    Else
+      Cvt_Recordset_to_Possession_List.non_empty = False
+    End If
+
+End Function
+
+'*****************************************************************************
+' name: <Combine_Possession_Lists>
+'
+' in: <list1>
+'     <list2>
+'
+' out: a Possession_List value, which contains the items from both above lists
+'
+' purpose: combines two possession lists
+'
+' history:  01.10.1998 Alexis - created
+'           10.11.1998 Channing - moved to mstd_item_and_possession_list
+'           07.03.1999 Channing - sets resulting pol to non-empty if pol2 was also non-empty
+'           10.03.1999 Channing - finds double item slots and adds these together
+'
+'*****************************************************************************
+Public Function Combine_Possession_Lists(pol1 As Possession_List, pol2 As Possession_List) As Possession_List
+On Local Error GoTo Combine_Possession_Lists_Err
+
+Dim l1 As Long
+Dim l2 As Long
+Dim b_double_entry As Boolean
+
+  Combine_Possession_Lists = pol1
+  
+  If pol2.non_empty Then
+    For l1 = LBound(pol2.slot) To UBound(pol2.slot)
+      b_double_entry = False
+      If Not Combine_Possession_Lists.non_empty Then
+        ReDim Combine_Possession_Lists.slot(0)
+      Else
+        'check first if slot already exists in pol1
+        For l2 = LBound(Combine_Possession_Lists.slot) To UBound(Combine_Possession_Lists.slot)
+          If Combine_Possession_Lists.slot(l2).item = pol2.slot(l1).item Then
+            b_double_entry = True
+            Combine_Possession_Lists.slot(l2).condition = New_Item_Condition(pol2.slot(l1).amount, pol2.slot(l1).condition, Combine_Possession_Lists.slot(l2).amount, Combine_Possession_Lists.slot(l2).condition)
+            Combine_Possession_Lists.slot(l2).amount = Combine_Possession_Lists.slot(l2).amount + pol2.slot(l1).amount
+          End If
+        Next
+        If Not b_double_entry Then ReDim Preserve Combine_Possession_Lists.slot(UBound(Combine_Possession_Lists.slot) + 1)
+      End If
+      If Not b_double_entry Then Combine_Possession_Lists.slot(UBound(Combine_Possession_Lists.slot)) = pol2.slot(l1)
+    Next
+    Combine_Possession_Lists.non_empty = True
+  End If
+
+Combine_Possession_Lists_Exit:
+  Exit Function
+
+Combine_Possession_Lists_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Combine_Possession_Lists", , , err.Number
+  Resume Combine_Possession_Lists_Exit
+End Function
+
+'*****************************************************************************
+' name: <Add_to_Possession_List>
+'
+' in: <pol>
+'     <l_item>
+'     <d_amount>
+'
+' out: --
+'
+' purpose: shortens code for adding a single item to a possession list,
+'          could be optimized for performance still
+'
+' history:  03.03.1999 Channing - created
+'
+'*****************************************************************************
+Public Sub Add_to_Possession_List(pol As Possession_List, l_item As Long, d_amount As Double, Optional n_condition As Single = 1)
+On Local Error GoTo Add_to_Possession_List_Err
+
+  pol = Combine_Possession_Lists(pol, Cvt_Possession_List(l_item, d_amount, n_condition))
+  
+Add_to_Possession_List_Exit:
+  Exit Sub
+
+Add_to_Possession_List_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Add_to_Possession_List", , , err.Number
+  Resume Add_to_Possession_List_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Break_Test>
+'
+' in: <l_item>           the item being tested
+'     <n_item_condition> the current condition of this item
+'     <gob_owner>        the game object currently holding this item
+'     <d_rnd>            the random die roll used (use Personal_Luck for characters)
+'     <txt_report>       the report text generated,
+'                        the new text will be appended at the end of this text
+'
+'     the following are optional:
+'     <l_broken_item>   if desired the id of the new "broken" item can be returned
+'
+' out: a Boolean value, TRUE if the item is broken, FALSE if not
+'
+' purpose: do all the necessary steps for executing a break test,
+'          including generating text, removing the old item, adding a "broken" type item, etc.
+'
+' history:  14.03.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Break_Test(l_item As Long, n_item_condition As Single, gob_owner As Game_Object, d_rnd As Double, ByRef txt_report As Text_List, Optional ByRef l_broken_item As Long) As Boolean
+On Local Error GoTo Break_Test_Err
+  
+Dim rs_item As DAO.Recordset
+Dim pol As Possession_List
+
+  Set rs_item = Sim_DB.OpenRecordset("SELECT db_destructible,dn_break_chance,db_magical,fi_break_text,fi_broken_item FROM tkey_item WHERE id_item=" & l_item, dbOpenSnapshot)
+  If CBool(rs_item!db_destructible) And rs_item!dn_break_chance > 0 Then
+    If rs_item!db_magical Then
+      If Location_has_Magic(gob_owner) Then
+        Break_Test = (1 - d_rnd > n_item_condition * rs_item!dn_break_chance) 'using 1-rnd because low is good
+      Else
+        Break_Test = True
+      End If
+    Else
+      Break_Test = (1 - d_rnd > n_item_condition * rs_item!dn_break_chance) 'using 1-rnd because low is good
+    End If
+  Else
+    Break_Test = False
+  End If
+  If Break_Test Then
+    'give out text
+    If rs_item!fi_break_text > 0 Then
+      txt_report = Concat_Texts(txt_report, Get_Text(rs_item!fi_break_text))
+    End If
+    
+    pol = Get_Possession_List(gob_owner)
+    
+    'remove this item
+    If Get_Item_From(gob_owner, l_item, 1) >= 1 Then
+      'add item of "broken" type
+      l_broken_item = rs_item!fi_broken_item
+      If l_broken_item > 0 Then Call Give_Item_To(gob_owner, l_broken_item, 1)
+    End If
+    
+  Else
+    l_broken_item = 0
+  End If
+
+Break_Test_Exit:
+  Exit Function
+
+Break_Test_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Break_Test", , , err.Number
+  Resume Break_Test_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Item_From>
+'
+' in: <gob_losing_item> the game object losing the item
+'     <l_item>          the id of the item being taken
+'     <d_amount>        the amount of this item taken
+'
+'     the following are optional:
+'     <n_condition>     as ByRef variable it returns the condition of the item gotten
+'
+' out: a Double value, the amount actually lost by this gob
+'
+' purpose: a universal function for removing possessions from a game object
+'          and knowing how much was actually taken
+'          valid game objects are: character, buildings, dungeons, groups, urban pop groups, rural pop groups
+'
+' history:  16.03.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Get_Item_From(gob_losing_item As Game_Object, l_item As Long, d_amount As Double, Optional ByRef n_condition As Single) As Double
+On Local Error GoTo Get_Item_From_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+
+  If d_amount < 0 Then
+    Simulation_Warning "Negative amount of " & d_amount & " given for item amount to be got from " & Gobject_Type_Name(gob_losing_item.type) & " #" & gob_losing_item.id & "", "mstd_item_and_possession_list: Get_Item_From"
+    Exit Function
+  End If
+  
+  If d_amount > 0 Then
+    Select Case gob_losing_item.type
+    Case gci_CHARACTER
+      Get_Item_From = Remove_Character_Possession(gob_losing_item.id, l_item, d_amount, , True, True)
+    Case gci_BUILDING, gci_DUNGEON, gci_GROUP, gci_RURAL_POP_GROUP, gci_URBAN_POP_GROUP
+      Select Case gob_losing_item.type
+      Case gci_BUILDING
+        s_sql = "SELECT * FROM trel_building_x_item WHERE (((trel_building_x_item.fi_item)=" & l_item & ") " & _
+                "AND ((trel_building_x_item.fi_building)=" & gob_losing_item.id & "));"
+      Case gci_DUNGEON
+        s_sql = "SELECT * FROM trel_dungeon_level_x_item WHERE ((fi_item=" & l_item & ") " & _
+                "AND (fi_dungeon=" & gob_losing_item.id & ") AND (fi_dungeon_level=" & gob_losing_item.id2 & "));"
+      Case gci_GROUP
+        s_sql = "SELECT * FROM trel_group_x_item WHERE (((trel_group_x_item.fi_item)=" & l_item & ") " & _
+                "AND ((trel_group_x_item.fi_group)=" & gob_losing_item.id & "));"
+      Case gci_RURAL_POP_GROUP
+        s_sql = "SELECT * FROM trel_rural_pop_group_x_item WHERE (((trel_rural_pop_group_x_item.fi_item)=" & l_item & ") " & _
+                "AND ((trel_rural_pop_group_x_item.fi_rural_pop_group)=" & gob_losing_item.id & "));"
+      Case gci_URBAN_POP_GROUP
+        s_sql = "SELECT * FROM trel_urban_pop_group_x_item WHERE (((trel_urban_pop_group_x_item.fi_item)=" & l_item & ") " & _
+                "AND ((trel_urban_pop_group_x_item.fi_urban_pop_group)=" & gob_losing_item.id & "));"
+      Case Else
+        Get_Item_From = 0
+        Exit Function
+      End Select
+      
+        Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+        If rs.EOF Then
+          Get_Item_From = 0
+        Else
+          Get_Item_From = Minimum(d_amount, rs!dl_amount + rs!dn_fraction)
+          n_condition = rs!dn_item_condition
+          Change_Item_Amount rs, -d_amount, True, True
+        End If
+    Case Else
+      Simulation_Warning "Illegal game object type of " & Gobject_Type_Name(gob_losing_item.type) & " given for getting items", "mstd_item_and_possession_list: Get_Item_From"
+    End Select
+  End If
+  
+Get_Item_From_Exit:
+  Exit Function
+
+Get_Item_From_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Get_Item_From", , , err.Number
+  Resume Get_Item_From_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Give_Item_To>
+'
+' in: <gob_receiving_item>  the game object losing the item
+'     <l_item>              the id of the item being taken
+'     <d_amount>            the amount being taken
+'
+'     the following are optional:
+'     <n_condition>         the the condition of the item being given
+'                           the default condition is 100%
+'
+' out: a Boolean value, TRUE if the item was given, FALSE if not
+'
+' purpose: a universal function for adding items to the possessions of a game object
+'          valid game objects are: character, buildings, dungeons, groups, urban pop groups, rural pop groups
+'
+' history:  16.03.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Give_Item_To(gob_receiving_item As Game_Object, l_item As Long, d_amount As Double, Optional n_condition As Single = 1) As Boolean
+On Local Error GoTo Give_Item_To_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim s_key_field As String
+
+  'default value
+  Give_Item_To = False
+  
+  If d_amount < 0 Then
+    Simulation_Warning "Negative amount of " & d_amount & " given for item amount to be given to " & Gobject_Type_Name(gob_receiving_item.type) & " #" & gob_receiving_item.id & "", "mstd_item_and_possession_list: Give_Item_To"
+    Exit Function
+  End If
+  
+  If d_amount > 0 Then
+    Select Case gob_receiving_item.type
+    Case gci_CHARACTER
+      Give_Item_To = Add_Character_Possession(gob_receiving_item.id, l_item, d_amount)
+    Case gci_BUILDING, gci_DUNGEON, gci_GROUP, gci_RURAL_POP_GROUP, gci_URBAN_POP_GROUP
+      Select Case gob_receiving_item.type
+      Case gci_BUILDING
+        s_sql = "SELECT * FROM trel_building_x_item WHERE (((trel_building_x_item.fi_item)=" & l_item & ") " & _
+                "AND ((trel_building_x_item.fi_building)=" & gob_receiving_item.id & "));"
+      Case gci_DUNGEON
+        s_sql = "SELECT * FROM trel_dungeon_level_x_item WHERE ((fi_item=" & l_item & ") " & _
+                "AND (fi_dungeon=" & gob_receiving_item.id & ") AND (fi_dungeon_level=" & gob_receiving_item.id2 & "));"
+      Case gci_GROUP
+        s_sql = "SELECT * FROM trel_group_x_item WHERE (((trel_group_x_item.fi_item)=" & l_item & ") " & _
+                "AND ((trel_group_x_item.fi_group)=" & gob_receiving_item.id & "));"
+      Case gci_RURAL_POP_GROUP
+        s_sql = "SELECT * FROM trel_rural_pop_group_x_item WHERE (((trel_rural_pop_group_x_item.fi_item)=" & l_item & ") " & _
+                "AND ((trel_rural_pop_group_x_item.fi_rural_pop_group)=" & gob_receiving_item.id & "));"
+      Case gci_URBAN_POP_GROUP
+        s_sql = "SELECT * FROM trel_urban_pop_group_x_item WHERE (((trel_urban_pop_group_x_item.fi_item)=" & l_item & ") " & _
+                "AND ((trel_urban_pop_group_x_item.fi_urban_pop_group)=" & gob_receiving_item.id & "));"
+      Case Else
+        Give_Item_To = False
+        Exit Function
+      End Select
+        Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+        If rs.EOF Then
+          'add a new record
+          rs.AddNew
+          rs!fi_item = l_item
+          rs!dl_amount = 0
+          rs!dn_fraction = 0
+          rs!dn_item_condition = 1
+        Else
+          rs.Edit
+        End If
+        'calculate new condition
+        rs!dn_item_condition = New_Item_Condition(d_amount, n_condition, rs!dl_amount + rs!dn_fraction, rs!dn_item_condition)
+        
+        'calculate new amount
+        Change_Item_Amount rs, d_amount, False, True
+        
+        Select Case gob_receiving_item.type
+        Case gci_BUILDING
+          rs!fi_building = gob_receiving_item.id
+        Case gci_DUNGEON
+          rs!fi_dungeon = gob_receiving_item.id
+          rs!fi_dungeon_level = gob_receiving_item.id2
+        Case gci_GROUP
+          rs!fi_group = gob_receiving_item.id
+        Case gci_RURAL_POP_GROUP
+          rs!fi_rural_pop_group = gob_receiving_item.id
+        Case gci_URBAN_POP_GROUP
+          rs!fi_urban_pop_group = gob_receiving_item.id
+        End Select
+        
+        rs.Update
+        rs.Close
+        
+    Case Else
+    End Select
+  End If
+  Give_Item_To = True
+
+Give_Item_To_Exit:
+  Exit Function
+
+Give_Item_To_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Give_Item_To", , , err.Number
+  Resume Give_Item_To_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Ensure_Correct_Possesion_List>
+'
+' in: <pol_item> the possession list to be checked
+'
+' out: a Integer value, which tells whether the possession list is correct, empty
+'                       or contains unknown items
+'
+' purpose: to ensure a correct possession list
+'
+' history:  26.08.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Ensure_Correct_Possesion_List(pol_item As Possession_List) As Integer
+On Local Error GoTo Ensure_Correct_Possesion_List_Err
+
+Dim l As Long
+
+  If pol_item.non_empty Then
+    For l = LBound(pol_item.slot) To UBound(pol_item.slot)
+      If QDLookup("ds_item_name_german", "tkey_item", "id_item = " & pol_item.slot(l).item) = Null Then
+        Ensure_Correct_Possesion_List = gci_POSSESSION_LIST_CONTAINS_UNKNOWN_ITEMS
+        Exit Function
+      End If
+    Next l
+    Ensure_Correct_Possesion_List = gci_POSSESSION_LIST_OK
+  Else
+    Ensure_Correct_Possesion_List = gci_POSSESSION_LIST_EMPTY
+  End If
+
+Ensure_Correct_Possesion_List_Exit:
+  Exit Function
+
+Ensure_Correct_Possesion_List_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Ensure_Correct_Possesion_List", , , err.Number
+  Resume Ensure_Correct_Possesion_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Different_Items_In_Possession_List>
+'
+' in: <pol_item> possession list to be checked
+'
+' out: a Long value, the number of different items in the possession list
+'
+' purpose:
+'
+' history:  20.08.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Different_Items_In_Possession_List(pol_item As Possession_List) As Long
+On Local Error GoTo Different_Items_In_Possession_List_Err
+
+  If pol_item.non_empty Then
+    Different_Items_In_Possession_List = UBound(pol_item.slot) - LBound(pol_item.slot) + 1
+  Else
+    Different_Items_In_Possession_List = 0
+  End If
+  
+Different_Items_In_Possession_List_Exit:
+  Exit Function
+
+Different_Items_In_Possession_List_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Different_Items_In_Possession_List", , , err.Number
+
+End Function
+
+'*****************************************************************************
+' name: <Give_Possession_List_To_GOB>
+'
+' in: <pol_item> the possession list to be given to a gob
+'     <gob_receiving> the receiving gob
+'
+' out: --
+'
+' purpose: to add the possession list's items to the * of a gob
+'
+' history:  27.08.1999 Björn - created
+'           13.03.2000 Björn - debugged
+'
+'*****************************************************************************
+Public Sub Give_Possession_List_To_GOB(pol_item As Possession_List, gob_receiving As Game_Object)
+On Local Error GoTo Give_Possession_List_To_GOB_Err
+Dim l As Long
+Dim b As Boolean
+  
+  If Not pol_item.non_empty Then
+    Exit Sub
+  End If
+  
+  For l = LBound(pol_item.slot) To UBound(pol_item.slot)
+    b = Give_Item_To(gob_receiving, pol_item.slot(l).item, pol_item.slot(l).amount, CSng(pol_item.slot(l).condition))
+  Next l
+  
+Give_Possession_List_To_GOB_Exit:
+  Exit Sub
+
+Give_Possession_List_To_GOB_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Give_Possession_List_To_GOB", , , err.Number
+  Resume Give_Possession_List_To_GOB_Exit
+
+End Sub
+
+
+'*****************************************************************************
+' name: <Take_Away_Possession_List_From_GOB>
+'
+' in: <pol_item>  the possession list to be taken away
+'     <gob>       the GOB which loses the possession list
+'
+' out: --
+'
+' purpose: to take away items from a gob
+'
+' history:  27.08.1999 Björn - created
+'           22.09.1999 Alexis - debugged
+'
+'*****************************************************************************
+Public Sub Take_Away_Possession_List_From_GOB(pol_item As Possession_List, gob As Game_Object)
+On Local Error GoTo Take_Away_Possession_List_From_GOB_Err
+
+Dim d As Double
+Dim l As Long
+
+  If Not pol_item.non_empty Then Exit Sub
+
+  For l = LBound(pol_item.slot) To UBound(pol_item.slot)
+    d = Get_Item_From(gob, pol_item.slot(l).item, pol_item.slot(l).amount, CSng(pol_item.slot(l).condition))
+  Next l
+  
+Take_Away_Possession_List_From_GOB_Exit:
+  Exit Sub
+
+Take_Away_Possession_List_From_GOB_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Take_Away_Possession_List_From_GOB", , , err.Number
+  Resume Take_Away_Possession_List_From_GOB_Exit
+  
+End Sub
+
+'*****************************************************************************
+' name: <Calculate_Value_Of_Possession_List>
+'
+' in: <pol_item>
+'     <gob_location>
+'     <b_calculate_magic_items>
+'     <b_calculate_important_items>
+'
+' out: a Double value,
+'
+' purpose:
+'
+' history:  27.08.1999 Björn    - created
+'           16.04.2003 Channing - makes use of Item_Current_Price()
+'
+'*****************************************************************************
+Public Function Calculate_Value_Of_Possession_List(pol_item As Possession_List, gob_location As Game_Object, b_calculate_magic_items As Boolean, b_calculate_important_items As Boolean) As Double
+On Local Error GoTo Calculate_Value_Of_Possession_List_Err
+
+Dim rs_item As DAO.Recordset
+Dim l As Integer
+Dim d_current_price As Double
+
+  Calculate_Value_Of_Possession_List = 0
+  
+  If Not pol_item.non_empty Then Exit Function
+  
+  For l = LBound(pol_item.slot) To UBound(pol_item.slot)
+    Set rs_item = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item = " & pol_item.slot(l).item, dbOpenSnapshot)
+    d_current_price = Item_Current_Price(pol_item.slot(l).item, gob_location)
+    If d_current_price > 0 Then
+      Calculate_Value_Of_Possession_List = Calculate_Value_Of_Possession_List + d_current_price * pol_item.slot(l).amount
+    Else
+      If b_calculate_magic_items Then
+        If rs_item!dd_spell_energy > 0 Then
+          Calculate_Value_Of_Possession_List = Calculate_Value_Of_Possession_List + rs_item!dd_spell_energy * pol_item.slot(l).amount * gcn_PRICE_PER_SPELL_ENERGY
+        End If
+      End If
+      If b_calculate_important_items And rs_item!dd_spell_energy = 0 Then
+        Select Case rs_item!fi_module_importance
+          Case Is = 1
+            Calculate_Value_Of_Possession_List = Calculate_Value_Of_Possession_List + gcd_VALUE_MINOR_IMPORTANCE * pol_item.slot(l).amount
+          Case Is = 2
+            Calculate_Value_Of_Possession_List = Calculate_Value_Of_Possession_List + gcd_VALUE_MAJOR_IMPORTANCE * pol_item.slot(l).amount
+          Case Is = 3
+            Calculate_Value_Of_Possession_List = Calculate_Value_Of_Possession_List + gcd_VALUE_ESSENTIAL_IMPORTANCE * pol_item.slot(l).amount
+        End Select
+      End If
+    End If
+  Next l
+
+Calculate_Value_Of_Possession_List_Exit:
+  Exit Function
+
+Calculate_Value_Of_Possession_List_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Calculate_Value_Of_Possession_List", , , err.Number
+  Resume Calculate_Value_Of_Possession_List_Exit
+   
+End Function
+
+'*****************************************************************************
+' name: <Empty_Pol>
+'
+' in: --
+'
+' out: a Possession_List value, an empty one
+'
+' purpose: to empty a possession list
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Empty_POL() As Possession_List
+On Local Error GoTo Empty_Pol_Err
+
+  Empty_POL.non_empty = False
+
+Empty_Pol_Exit:
+  Exit Function
+
+Empty_Pol_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Empty_Pol", , , err.Number
+  Resume Empty_Pol_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Item_Amount_In_POL>
+'
+' in: <l_item>        an item
+'     <pol>           a possession list
+'
+' out: a Double value, the amount of given items that are in the possession list, 0 if none in list
+'
+' purpose: to check a possession list for items and return its amount
+'
+' history:  16.07.2000 Björn - created
+'           05.09.2001 Channing - added parameter thats returns the condition
+'                                 renamed function from Item_in_Possession_List()
+'
+'*****************************************************************************
+Public Function Item_Amount_In_POL(l_item As Long, pol As Possession_List) As Double
+On Local Error GoTo Item_Amount_In_POL_Err
+
+  Item_Amount_In_POL = Possession_In_POL(l_item, pol).amount
+  
+Item_Amount_In_POL_Exit:
+  Exit Function
+
+Item_Amount_In_POL_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Item_Amount_In_POL", , , err.Number
+  Resume Item_Amount_In_POL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Possession_In_POL>
+'
+' in: <l_item> the item id
+'     <pol> the possession list to be searched
+'
+' out: a Possession value, the amount and the condition of given item
+'
+' purpose: to get the amount AND the condition with one function
+'
+' history:  17.09.2000 Björn    - created
+'           05.09.2001 Channing - renamed from Possession_of_Item()
+'
+'*****************************************************************************
+Public Function Possession_In_POL(l_item As Long, pol As Possession_List) As Possession
+On Local Error GoTo Possession_In_POL_Err
+
+Dim l As Long
+
+  If pol.non_empty Then
+    For l = LBound(pol.slot()) To UBound(pol.slot())
+      If pol.slot(l).item = l_item Then
+        Possession_In_POL = pol.slot(l)
+        Exit Function
+      End If
+    Next l
+  End If
+  Possession_In_POL.amount = 0
+  Possession_In_POL.condition = 0
+  Possession_In_POL.item = l_item
+
+Possession_In_POL_Exit:
+  Exit Function
+
+Possession_In_POL_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Possession_In_POL", , , err.Number
+  Resume Possession_In_POL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Possession_List_From_Group>
+'
+' in: <l_group> the group's id
+'
+'     the following are optional:
+'     <b_include_subgroups> if TRUE, all subgroups are included (DEFAULT is FALSE)
+'
+' out: a Possession_List value, the group's possession AND the possession of all group members
+'
+' purpose: to calculate the tolls that a group has to pay
+'
+' history:  22.10.2000 Björn - created
+'           10.11.2000 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Get_Possession_List_From_Group(l_group As Long, Optional b_include_subgroups As Boolean = False) As Possession_List
+On Local Error GoTo Get_Possession_List_From_Group_Err
+Dim gol_subgroups As Game_Object_List
+Dim l As Long
+
+  Get_Possession_List_From_Group = Combine_Possession_Lists(Get_Possession_List(Cvt_Gobject(gci_GROUP, l_group)), Get_Possession_List_from_GOL(Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group))))
+  If b_include_subgroups Then
+    gol_subgroups = Create_Subgroup_List(l_group)
+    For l = LBound(gol_subgroups.member) To UBound(gol_subgroups.member)
+      Get_Possession_List_From_Group = Combine_Possession_Lists(Get_Possession_List_From_Group, Combine_Possession_Lists(Get_Possession_List(Cvt_Gobject(gci_GROUP, l_group)), Get_Possession_List_from_GOL(Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group)))))
+    Next l
+  End If
+  
+Get_Possession_List_From_Group_Exit:
+  Exit Function
+
+Get_Possession_List_From_Group_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Get_Possession_List_From_Group", , , err.Number
+  Resume Get_Possession_List_From_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Name_of_Item_with_Article>
+'
+' in: <l_item>              the id of the item
+'     <i_case>              the grammatical case
+'     <b_definite_article>  if TRUE add a definite article, if FALSE an indefinite article
+'
+'     the following are optional:
+'     <b_single_item>         if TRUE then singular, else plural, default is singular
+'     <s_article_replacement> if left away then the word 'some' will be used to replace an article
+'     <s_article_replacement_german> if left away then the word 'einig'+Ending will be used to replace an article
+'
+' out: a Text_List value, the item name together with a fitting article
+'
+' purpose: used for generating texts with item names,
+'          automatically leaves away any articles if singular and plural names
+'          are the same
+'          e.g "a shilling", "food", "some horses"
+'
+' history:  11.11.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Name_of_Item_with_Article(l_item As Long, i_case As Integer, b_definite_article As Boolean, Optional b_single_item As Boolean = True, Optional s_article_replacement As String = "some", Optional s_article_replacement_german As String = "einig") As Text_List
+On Local Error GoTo Name_of_Item_with_Article_Err
+
+Dim rs_item As DAO.Recordset
+
+  Set rs_item = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item=" & l_item, dbOpenSnapshot)
+  
+  If b_single_item Then
+    Name_of_Item_with_Article = Cvt_Text_List(rs_item!ds_item_name, rs_item!ds_item_name_german)
+  Else
+    Name_of_Item_with_Article = Cvt_Text_List(rs_item!ds_plural_name, rs_item!ds_plural_name_german)
+  End If
+  If rs_item!ds_plural_name_german <> rs_item!ds_item_name_german And Null_to_Empty_String(rs_item!ds_plural_name) <> "" Then
+    If b_definite_article Then
+      Name_of_Item_with_Article = Concat_Texts(Cvt_Text_List(Definite_Article(gcs_ENGLISH, gci_GENDER_NEUTER, i_case, b_single_item), Definite_Article(gcs_GERMAN, rs_item!fi_name_gender_german, i_case, b_single_item)), Name_of_Item_with_Article, , " ")
+    Else
+      If b_single_item Then
+        Name_of_Item_with_Article = Concat_Texts(Cvt_Text_List(Indefinite_Article(gcs_ENGLISH, gci_GENDER_NEUTER, i_case, Name_of_Item_with_Article.text), Indefinite_Article(gcs_GERMAN, rs_item!fi_name_gender_german, i_case)), Name_of_Item_with_Article, , " ")
+      Else
+        Name_of_Item_with_Article = Concat_Texts(Cvt_Text_List(s_article_replacement, s_article_replacement_german & Adjective_Postfix_German(rs_item!fi_name_gender_german, i_case, False, False)), Name_of_Item_with_Article, , " ")
+      End If
+    End If
+  End If
+
+Name_of_Item_with_Article_Exit:
+  Exit Function
+
+Name_of_Item_with_Article_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Name_of_Item_with_Article", , , err.Number
+  Resume Name_of_Item_with_Article_Exit
+
+End Function
+
+Public Function Get_Armor_Type(l_item As Long, Optional b_protection As Boolean = True)
+
+  If b_protection Then
+    Get_Armor_Type = QDLookup("fi_armor_protection_type", "tkey_item", "id_item =" & l_item)
+  Else
+    Get_Armor_Type = QDLookup("fi_armor_hindrance_type", "tkey_item", "id_item =" & l_item)
+  End If
+  
+End Function
+
+Public Function Item_Condition_In_POL(l_item As Long, pol As Possession_List) As Single
+' renamed from Condition_Of_Possession
+
+  Item_Condition_In_POL = Possession_In_POL(l_item, pol).condition
+  
+End Function
+
+'*****************************************************************************
+' name: <Remove_Item_from_POL>
+'
+' in: <pol>       the possession list from which items are to be removed
+'     <l_item>    the item which is to be removed
+'
+'     the following are optional:
+'     <d_amount>        the amount of this item to remove, set to -1 to remove all
+'                       the default is to remove all of these items
+'     <v_index_of_pol>  if the index of the item is known in the list, then this
+'                       will increase performance
+'
+' out: a Boolean value, True if the item was present in the list and the amount was removed
+'
+' purpose: to remove items from a possession-list,
+'          IMPORTANT: note that this is *different* than actually
+'          removing items from a game-object's possession, use Take_Away_Possession_List_From_GOB()
+'          or Get_Item_From() instead for that purpose
+'
+' history:  05.09.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Remove_Item_from_POL(ByRef pol As Possession_List, l_item As Long, Optional d_amount As Double = -1, Optional v_index_of_pol As Variant) As Boolean
+On Local Error GoTo Remove_Item_from_POL_Err
+  
+Dim l As Long 'loop counter
+  
+  Remove_Item_from_POL = False
+  
+  If Not pol.non_empty Then Exit Function
+  
+  If IsMissing(v_index_of_pol) Then
+    For l = LBound(pol.slot) To UBound(pol.slot)
+      If pol.slot(l).item = l_item Then
+        Exit For
+      End If
+    Next
+    If l > UBound(pol.slot) Then Exit Function
+  Else
+    l = CLng(v_index_of_pol)
+  End If
+   
+  If pol.slot(l).item = l_item Then
+    If d_amount < 0 Or d_amount >= pol.slot(l).amount Then 'remove all items
+      pol.slot(l) = pol.slot(UBound(pol.slot))
+      If UBound(pol.slot) = LBound(pol.slot) Then
+        pol.non_empty = False
+        Erase pol.slot()
+      Else
+        l = UBound(pol.slot) - 1
+        ReDim Preserve pol.slot(LBound(pol.slot) To l)
+      End If
+    Else 'just subtract
+      pol.slot(l).amount = pol.slot(l).amount - d_amount
+    End If
+    Remove_Item_from_POL = True
+  End If
+  
+Remove_Item_from_POL_Exit:
+  Exit Function
+
+Remove_Item_from_POL_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Remove_Item_from_POL", , , err.Number
+  Resume Remove_Item_from_POL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Possesses_POL>
+'
+' in: <l_character>  a character
+'     <pol>          a Possession List the character should own
+'     <pol_missing>  a List of Items the character is missing compared to the given pol (out)
+'
+'     the following are optional:
+'     <b_create_missing_pol> if TRUE, the pol_missing determined, else left empty
+'     <b_amount_irrelevant>  if TRUE, character must own a certain number of each item
+'
+' out: a Boolean value, TRUE if the character owns all item of the given pol
+'
+' purpose: to check if a transfer could be executed
+'
+' history:  02.09.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Possesses_POL(l_character As Long, pol As Possession_List, ByRef pol_missing As Possession_List, Optional b_create_missing_pol As Boolean = False, Optional b_amount_irrelevant As Boolean = False) As Boolean
+On Local Error GoTo Possesses_POL_Err
+Dim l As Long
+Dim pol_character As Possession_List
+
+  Possesses_POL = True
+  If pol.non_empty Then
+    pol_character = Get_Possession_List(Cvt_Gobject(gci_CHARACTER, l_character))
+    For l = LBound(pol.slot) To UBound(pol.slot)
+      If b_amount_irrelevant Then
+        If 0 >= Possession_In_POL(pol.slot(l).item, pol_character).amount Then
+          Possesses_POL = False
+          If b_create_missing_pol Then
+            Add_to_Possession_List pol_missing, pol.slot(l).item, 1
+          Else
+            Exit Function
+          End If
+        End If
+      Else
+        If pol.slot(l).amount > Possession_In_POL(pol.slot(l).item, pol_character).amount Then
+          ' character does not own items of the given pol
+          Possesses_POL = False
+          If b_create_missing_pol Then
+            Add_to_Possession_List pol_missing, pol.slot(l).item, pol.slot(l).amount - Possession_In_POL(pol.slot(l).item, pol_character).amount
+          Else
+            Exit Function
+          End If
+        End If
+      End If
+    Next l
+  End If
+
+Possesses_POL_Exit:
+  Exit Function
+
+Possesses_POL_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Possesses_POL", , , err.Number
+  Resume Possesses_POL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Monster_Possession>
+'
+' in: <gob>
+'
+' out: a Possession_List value, the possessions that are monsters
+'
+' purpose: gets all items in possession of GOB that are monsters
+'
+' history:  01.12.2002 Channing - moved from msim_enter_habitation
+'
+'*****************************************************************************
+Public Function Get_Monster_Possession(gob As Game_Object) As Possession_List
+On Local Error GoTo Get_Monster_Possession_Err
+
+Dim pol As Possession_List
+Dim l As Long
+      
+  pol = Get_Possession_List(gob)
+  If pol.non_empty Then
+    For l = LBound(pol.slot) To UBound(pol.slot)
+      If Is_Monster(Cvt_Gobject(gci_ITEM, pol.slot(l).item)) Then
+        Get_Monster_Possession = Combine_Possession_Lists(Get_Monster_Possession, Cvt_Possession_List(pol.slot(l).item, pol.slot(l).amount, CSng(pol.slot(l).condition)))
+      End If
+    Next l
+  Else
+    Get_Monster_Possession = Empty_POL
+  End If
+
+Get_Monster_Possession_Exit:
+  Exit Function
+
+Get_Monster_Possession_Err:
+  Simulation_Warning Error, "mstd_item_and_possession_list: Get_Monster_Possession", , , err.Number
+  Resume Get_Monster_Possession_Exit
+
+End Function
+
+Public Function Non_Clothes_Possession(pol As Possession_List) As Possession_List
+Dim l As Long
+
+  Non_Clothes_Possession = pol
+  If pol.non_empty Then
+    For l = LBound(pol.slot) To UBound(pol.slot)
+      If QDLookup("db_equip", "tkey_item", "id_item = " & pol.slot(l).item) Then
+        If Not Remove_Item_from_POL(Non_Clothes_Possession, pol.slot(l).item) Then
+          Simulation_Warning "removing item " & pol.slot(l).item & " was not removed", "Non_Clothes_Possession"
+        End If
+      End If
+    Next l
+  End If
+
+End Function

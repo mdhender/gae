@@ -1,0 +1,3233 @@
+Attribute VB_Name = "msim_character_actions_diplomatic"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_character_actions_diplomatic
+'
+' PURPOSE: contains the routines for the diplomatic/social character actions
+'
+' HISTORY: 05.10.1998  Alexis - created, headers
+'          13.10.1998  Alexis - bribe and Give_Up_Following
+'          14.10.1998  Alexis - Change_Following, Social_Interaction
+'          18.10.1998  Alexis - debugged and improved Social_Interaction and *_Following
+'          23.10.1998  Alexis - the behaviour of followers is done, if a character changes his following
+'          24.10.1998  Alexis - Failure_In_Social_Interaction
+'          30.10.1998  Alexis - tried to finish Bribe
+'          01.11.1998  Alexis - made report output more fancy
+'          05.11.1998  Alexis - works in Social_Interaction, Befriend
+'          06.11.1998  Alexis - the report contains now more details, implemented Convince and Threaten
+'          09.11.1998  Alexis - raw structure of Seduce
+'          07.12.1998  Alexis - Seduce, removed/corrected lines where skill level was changed (instead of test level)
+'          08.12.1998  Alexis - debugging
+'          12.12.1998  Alexis - Get_Near_Of_GOL, Seduce, Threaten
+'          14.12.1998  Alexis - Hire, Threaten, moved Get_Near_Of_GOL to mstd_game_object_list
+'          18.12.1998  Alexis - created lines for use of money (normal gifts &c, NO bribery if not bribing)
+'          21.01.1999  Alexis - characters do greet each other, if they interfere in Social_Interaction
+'          25.01.1999  Alexis * changed way of giving exp. points in some functions
+'          26.03.1999  Alexis * inserted Check_For_Ableness where necessary
+'          07.04.1999  Alexis * moved Getting_Sexual_Desease and Becoming_Pregnant to standard character actions
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          03.04.2001 Alexis - inserted usage of parameter "b_empty_text*" in Add_Text_To_Report
+'          01.08.2001 Alexis - changed "debug=true" to "debug=false"
+'          30.08.2001 Alexis - changed some constants and report outputs
+'          19.10.2001 Alexis - inserted gci_CHECK_DIFFERENT_GAME_POSITION, gci_CHECK_DIFFERENT_GROUP in Ensure where appropriated
+'          29.03.2002 Alexis - txt1/txt2 are cleared after being added to the reports
+'          01.09.2002 Bjoern - Arrange_Festival
+'          07.11.2004 Chaning - changed Change_Following and Give_Up_Following so that Loyalty_Check works correctly
+'                              and that characters without a controlling character will more easily join
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'----------- INDEX of consts
+'- consts for all of the actions
+'- consts for time
+'- consts for the action Bribe
+'- consts for the action Convince
+'- consts for the action Dismiss
+'- consts for the action Hire
+'- consts for the action Seduce
+'- consts for the action Threaten
+'- consts for the sub Give_Up_Following
+'- consts for the sub Change_Following
+'- consts for the sub Social_Interaction
+'- consts for the sub Failure_In_Social_Interaction
+'- consts for the sub General_Diplomatic_Factor
+'- consts for the texts
+
+'---------------------------- consts for all of the actions -----------------------------------------------
+' in most actions the command is canceled, if the chance for success (modified - ) is below this mark
+Const cd_MINIMUM_SUCCESS_PROBABILITY_BEING_WITHOUT_DANGER = 50# / 100
+' per each value above/below 3 of the prudent trait the above value is multiplied with this
+Const cd_DANGER_LEVEL_MODIFIER_PER_PRUDENT_TRAIT = 1.5
+
+' if the result of the check is somewhere in this range, the result is writen to the report as if nothing
+' really changed (which it did in deed, too)
+Const cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL = 50# / 100
+
+' final probability is modified by this exponent because the skill check is done twice
+' because of the double skill roll the expected success is reduced dramatically the
+' probability p is calculated : p_1st = p^[value] for the first roll and p_2nd = p_1st^[value]
+' for the second. to achive that p_2nd is the square root of the original probability
+' use this as [value]
+' I choose a two step system because otherwise it would have been too easy to just get the
+' characters out of their original jobs and not into the new one, such the first skill check
+' is made only a bit easier, but the second a little bit more
+Const cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER = 0.5
+
+'---------------------------- consts for all of the actions - end -----------------------------------------
+'---------------------------- consts for time -------------------------------------------------------------
+' this const is used for dislike_level mainly, to check, whether or not the flag of 'first impression only'
+' is true or false (this const is DAYS)
+Const cd_TIME_ELAPSED_TO_KNOW_EACH_OTHER = 14
+
+' if not even this amount of time is available, then nothing can be done
+Const cd_MINIMUM_AMOUNT_OF_TIME_FOR_SOCIAL_ACTION = 6 / gcn_HOURS_PER_DAY
+' this is used to calculate how mayn skill checks can be done
+Const cd_SOCIAL_SKILL_CHECKS_ALLOWED_PER_DAY = 1
+' the two above values are modified bf the below variation
+Const cd_VARIATION_OF_TIME_IN_SOCIAL_INTERACTION = 0.25
+
+' this time is needed for the greeting of the two characters
+Const cd_TIME_NEEDED_TO_GREET_THE_OTHER = 10 / gcn_MINUTES_PER_DAY
+'---------------------------- consts for time - end -------------------------------------------------------
+'---------------------------- consts for the action BRIBE -------------------------------------------------
+' maximum modifier for bribery skill level, as modified by Social_Interaction
+Const cd_MODIFY_BRIBERY_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION = 2
+
+' maximum level of failure in bribery (for possible results see at consts/sub of Failure_In_Social_Interaction
+Const cd_MAXIMUM_SOCIAL_FAILURE_RESULT_BRIBERY = 4
+
+' this modifier is applied to the test level of the action since most actions use rather the same traits/skill to check on
+Const cd_STANDARD_MODIFIER_FOR_BRIBERY_ACTION = 1
+'---------------------------- consts for the action BRIBE - end -------------------------------------------
+'---------------------------- consts for the action BEFRIEND ----------------------------------------------
+' maximum modifier for befriend skill level, as modified by Social_Interaction
+Const cd_MODIFY_BEFRIEND_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION = 2
+
+' maximum level of failure in befriend (for possible results see at consts/sub of Failure_In_Social_Interaction
+Const cd_MAXIMUM_SOCIAL_FAILURE_RESULT_BEFRIEND = 2.5
+
+' this modifier is applied to the test level of the action since most actions use rather the same traits/skill to check on
+Const cd_STANDARD_MODIFIER_FOR_BEFRIEND_ACTION = 2.5
+'---------------------------- consts for the action BEFRIEND - end ----------------------------------------
+'---------------------------- consts for the action CONVINCE ----------------------------------------------
+' maximum modifier for convince skill level, as modified by Social_Interaction
+Const cd_MODIFY_CONVINCE_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION = 2
+
+' maximum level of failure in convince (for possible results see at consts/sub of Failure_In_Social_Interaction
+Const cd_MAXIMUM_SOCIAL_FAILURE_RESULT_CONVINCE = 3.7
+
+' this modifier is applied to the test level of the action since most actions use rather the same traits/skill to check on
+Const cd_STANDARD_MODIFIER_FOR_CONVINCE_ACTION = 2
+'---------------------------- consts for the action CONVINCE - end ----------------------------------------
+'---------------------------- consts for the action DISMISS -----------------------------------------------
+' maximum level of failure in convince (for possible results see at consts/sub of Failure_In_Social_Interaction
+Const cd_MAXIMUM_SOCIAL_FAILURE_RESULT_DISMISS = 1.5
+
+' difficulty to stay calm for other character
+Const cd_TEST_LEVEL_TO_STAY_CALM = 1
+Const cd_MODIFIER_TO_STAY_CALM_PER_DISLIKE_LEVEL = 1.1 ' use this^dislike to modify the above value
+'---------------------------- consts for the action DISMISS - end -----------------------------------------
+'---------------------------- consts for the action HIRE --------------------------------------------------
+' maximum modifier for convince skill level, as modified by Social_Interaction
+Const cd_MODIFY_HIRE_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION = 2
+
+' maximum level of failure in convince (for possible results see at consts/sub of Failure_In_Social_Interaction
+Const cd_MAXIMUM_SOCIAL_FAILURE_RESULT_HIRE = 2
+
+' this modifier is applied to the test level of the action since most actions use rather the same traits/skill to check on
+Const cd_STANDARD_MODIFIER_FOR_HIRE_ACTION = 1.05
+
+' this modifier is applied once for each time, the new boss offers twice as much as the character was payed
+' before
+Const cd_MODIFIER_DIFFICULTY_FOR_EACH_DOUBLING_OF_FORMER_PAYMENTS = 0.75
+
+' if the new boss offers less than the character gets now, the quotient is taken to the power of this
+' const to simulate that even a little bit too less money can ruin the whole offer
+Const cd_EXPONENT_OF_LOOSING_PROBABILITY = 2
+
+Const cn_EXPECTED_NUMBER_OF_MONTHS_KEEP_JOB = 12 'average number of months that character can expect to keep this job
+
+' number of months, for which the payment is done in advance
+Const cn_WAGE_PER_MONTHS_PAYED_IN_ADVANCE = 1.5
+  Const cd_VARIATION_OF_FIRST_WAGE = 0.5
+
+' consts for hiring NPCs
+  ' minimum size of habitations
+  Const cl_MINIMUM_NUMBER_INHABITANTS_FOR_HIRING_NPCS = 100
+  Const cd_VARIATION_OF_HABITATION_SIZE = 0.2
+  ' if a new character is generated, then look for free ID in the intervall starting here
+  Const cl_RANDOM_HIGH_NUMBER = 1587
+  Const cl_RANDOM_HIGH_NUMBER2 = 237
+  
+  ' used to determine NPCs
+  Const cl_CREATION_ORIGIN_SCENARIO = 1
+  
+  ' const additional amount of time used to find NPC
+  Const cd_ADDITIONAL_AMOUNT_OF_TIME_USED_TO_FIND_NPC = 8 / gcn_HOURS_PER_DAY
+  Const cd_VARIATION_OF_TIME_AMOUNT_USED_TO_FIND_NPC = 0.5
+'---------------------------- consts for the action HIRE - end ------------------------------------------
+'---------------------------- consts for the action SEDUCE ----------------------------------------------
+
+' are checked in Ensure_*
+Const cd_SEDUCE_MINIMUM_ABLENESS = 0.4
+Const cd_SEDUCE_MINIMUM_AGE = 15
+
+' maximum modifier for seduce skill level, as modified by Social_Interaction
+Const cd_MODIFY_SEDUCE_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION = 2
+
+' this modifier is applied if target and main character are of a different race
+Const cd_MODIFIER_FOR_TEST_LEVEL_IF_DIFFERENT_RACE = 2
+' this modifier is applied to the test level of the action since most actions use rather the same traits/skill to check on
+Const cd_STANDARD_MODIFIER_FOR_SEDUCE_ACTION = 1.3
+
+' if the skill test failed, own character changes with some possibility modified by this his loyalty to the target
+Const cd_MODIFIER_FOR_POSSIBILITY_OF_CHARACTER_LEAVING_OWN_POSITION = 1# / 20#
+
+' maximum level of failure in seducing (for possible results see at consts/sub of Failure_In_Social_Interaction
+Const cd_MAXIMUM_SOCIAL_FAILURE_RESULT_SEDUCE = 4.2
+
+' if the target is married, maybe the husband will surprise the two of them in action
+Const cd_PROBABILITY_OF_HUSBAND_ARRIVING_AT_THE_SCENE = 0.05
+'---------------------------- consts for the action SEDUCE - end ----------------------------------------
+'---------------------------- consts for the action THREATEN ----------------------------------------------
+' maximum modifier for threaten skill level, as modified by Social_Interaction
+Const cd_MODIFY_THREATEN_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION = 1.2
+
+' maximum level of failure in threaten (for possible results see at consts/sub of Failure_In_Social_Interaction
+Const cd_MAXIMUM_SOCIAL_FAILURE_RESULT_THREATEN = 6
+
+' this modifier is applied to the test level of the action since most actions use rather the same traits/skill to check on
+Const cd_STANDARD_MODIFIER_FOR_THREATEN_ACTION = 0.8
+
+' use this to modify the test level if character is an impressive one, has many freinds or power
+Const cd_MODIFY_TEST_LEVEL_BY_THREAT_LEVEL = 1.5
+
+' if action is URGENT and target doesn't change loyalty, the probability of a fight will rise by this
+Const cd_MODIFY_PROBABILITY_OF_HITTING_TARGET_IF_FAILURE_IN_SOCIAL_INTERACTION = 2
+
+' consts that describe with what kind of power the threat is meant
+Const ci_THREATENING_WITH_OWN_THREAT_LEVEL = 1
+Const ci_THREATENING_WITH_OTHERS_THREAT_LEVEL = 2
+Const ci_THREATENING_WITH_POWER_LEVEL = 3
+'---------------------------- consts for the action THREATEN - end ----------------------------------------
+'---------------------------- consts for the sub Give_Up_Following ----------------------------------------
+Const ci_PRESTIGE_GAIN_IF_GIVING_UP_FOLLOWING = -2 'nominal prestige loss for checking because character won't actually lose any prestige
+Const cd_MORALITY_OF_GIVING_UP_FOLLOWING = -0.333
+Const ci_EXPONENT_TO_CHANCE_IF_NO_BOSS_CURRENTLY = 0.25 'use this exponent on the chance of giving up following if character currently has no boss
+
+' if a character leaves and the items value plus the payments already made to the character is larger than
+' this value, a text will be generated that the character is very happy about his former boss
+Const cd_SIGNIFICANT_AMOUNT_OF_MONEY_GIVEN_TO_CHARACTER = 100
+'---------------------------- consts for the sub Give_Up_Following - end ----------------------------------
+'---------------------------- consts for the sub Change_Following -----------------------------------------
+' the tree of characters, which control other character may not be deeper then this level
+Const cl_MAX_LEVEL_OF_CONTROLLING_TREE = gci_MAX_CHARACTER_CONTROL_TREE_DEPTH + 1
+'---------------------------- consts for the sub Change_Following - end -----------------------------------
+'---------------------------- consts for the sub Social_Interaction ---------------------------------------
+' the maximum values which can be returned (either of the values may not be zero)
+Const cd_SOCIAL_INTERACTION_MAXIMUM_RESULT = 1
+Const cd_SOCIAL_INTERACTION_MINIMUM_RESULT = -1
+
+' full succes or desasterous failure can only be reached, by makig minium this amnount of skill checks
+Const cd_MINIMUM_TRIES_NEEDED_FOR_FULL_SUCCESS = 10
+
+' modify skill levels by certain attributes
+Const cd_MODIFIER_FOR_SOCIAL_SKILLS_BY_CHARISMA = 1.4
+Const cd_MODIFIER_FOR_SOCIAL_SKILLS_BY_WILLPOWER = 1.25
+Const cd_MODIFIER_FOR_SOCIAL_SKILLS_BY_INTELLIGENCE = 1.1
+Const cd_MODIFIER_FOR_SOCIAL_SKILLS_FOR_FANATICS = 0.667 'added by Channing 02.04.2003
+
+' this is the difficulty against which is checked after each try, multiplied with the number of tries
+Const cd_DIFFICULTY_TO_STAY_CALM_PER_TRY = 0.1
+Const cd_MODIFIER_TO_CALM_BY_FANATICS = 0.667 'multiply this attribute value to calmness of fanatic characters - added by Channing 02.04.2003
+
+'---------------------------- consts for the sub Social_Interaction - end ---------------------------------
+'---------------------------- consts for the sub Failure_In_Social_Interaction ----------------------------
+' the given parameter is corrected, if exceeds this values, or nothing happens, if failure level is below
+Const cd_MINIMUM_FAILURE_LEVEL = 0.5
+Const cd_MAXIMUM_FAILURE_LEVEL = 20
+
+' add the failure level modified by this to the specific dislike level
+Const cd_MODIFIER_FAILURE_LEVEL_TO_DISLIKE_CHANGE = 0.5
+
+' failure level needed for certain reactions (first two consts are needed for all reactios):
+' the probability for each reaction is calculated by the Sharp_Jump_Probability_Curve function
+Const cd_HIGH_CHANCE_PROBABILITY = 0.9
+Const cd_MODIFIER_EVEN_CHANCE_PROBABILITY_TO_GET_HIGH_CHANCE = 1      ' is added to the even chance prob. to get the high chance level
+' creating a rumor
+Const cd_EVEN_CHANCE_CREATING_RUMOR = 2.5
+Const cd_EVEN_CHANCE_TRYING_TO_ARREST_CHARACTER = 4
+Const cd_EVEN_CHANCE_TRYING_TO_KILL_CHARACTER = 5.3
+  ' since fighting is dangerous an additional trait check (calm) is done versus this value
+  Const cd_TRAIT_CALM_TEST_LEVEL_BEFORE_ENGAGING = 4.3
+  
+' consts for the fight, if it really occurs
+Const cd_DISTANCE_BETWEEN_SIDES = 2
+Const cd_PREPARATION_TIME = 0
+Const cb_INCLUDE_TARGETS_SOLDIERS = False
+Const cd_INCLUDE_MAIN_CHARACTERS_SOLDIERS = False
+
+' if calling for help the total militia strength is primary modified by this to decide how
+' much guardians show up. (Calculation: 1/3 for the shift, and 1/30 for the number of
+' militia doing patrol)
+Const cd_MODIFIER_MILITIA_STRENGTH_APPEARING = (1 / 3) * (1 / 30)
+Const cd_RANDOM_VARIATION_IN_APPEARING_NUMBER = 3
+'---------------------------- consts for the sub Failure_In_Social_Interaction - end ----------------------
+'---------------------------- consts for the sub General_Diplomatic_Factor --------------------------------
+' some types of beings, which are really difficult to deal with
+Const cd_MODIFIER_FOR_DIPLOMATIC_RATING_IF_UNDEAD = 4
+Const cd_MODIFIER_FOR_DIPLOMATIC_RATING_IF_MONSTER = 5
+
+' if there is no boss, it is easier to get this character
+Const cd_MODIFIER_FOR_DIPLOMATIC_RATING_IF_HAS_NO_BOSS = 0.75
+Const cd_MODIFIER_FOR_DIPLOMATIC_RATING_IF_HAS_BOSS = 1.05
+
+' if character will spend some money (e.g. for flowers), and the target character
+' accepts such presents, then apply this modifier (up to three time, or even 1/3rd,
+' if target character doesn't liked it at all).
+Const cd_MODIFIER_FOR_GENERAL_TENDENCY_OF_LIKING_MONEY = 0.8
+' if the above would lead to a bad modifier, then do an intelligence check
+' whether the main character realizes that his gifts are not appreciated
+Const cd_DIFFICULTY_TO_REALIZE_THAT_GIFTS_ARE_NOT_WANTED = 2.5
+
+' the dislike level is regarded, so that for a level of 0 => * 1
+'                                                       5 => * 5
+'                                                      -5 => / 5
+' to get this function, use roughly the following formula: [this value]^level
+Const cd_EXPONENT_FOR_APPLYING_DISLIKE_LEVEL = 1.37972966146121
+'---------------------------- consts for the sub General_Diplomatic_Factor - end --------------------------
+
+' constants for Arrange_Festival
+Const cd_ARRANGE_FESTIVAL_MINIMUM_ABLENESS = 0.2
+Const cd_ARRANGE_MINIMUM_AGE = 12
+Const cd_ARRANGE_FESTIVAL_PUBLIC_MINIMUM_TIME = 0.33 ' about 8 hours
+Const cd_ARRANGE_FESTIVAL_PRIVATE_MINIMUM_TIME = 0.167 ' about 4 hours
+Const cd_ARRANGE_FESTIVAL_TIME_VARIATION = 1.2
+Const cd_ARRANGE_FESTIVAL_MINIMUM_MONEY_SPENT = 10000
+Const cd_ARRANGE_FESTIVAL_MONEY_VARIATION = 1.2
+
+'---------------------------- consts for the texts
+Const cl_TEXT_DOES_NOT_WANT_TO_LEAVE1 = 2400                                    ' name of the character
+Const cl_TEXT_DOES_NOT_WANT_TO_LEAVE2 = 2401
+Const cl_TEXT_HAPPY_CHARACTER_DISMISSED1 = 2402                                 ' name of the character
+Const cl_TEXT_HAPPY_CHARACTER_DISMISSED2 = 2403
+Const cl_TEXT_UNHAPPY_CHARACTER_DISMISSED1 = 2404                               ' name of the character, pp (nom)
+Const cl_TEXT_UNHAPPY_CHARACTER_DISMISSED2 = 2405
+Const cl_TEXT_CHARACTER_DISMISSED1 = 2406                                       ' name of the character, pp (nom)
+Const cl_TEXT_CHARACTER_DISMISSED2 = 2407
+Const cl_TEXT_CHARACTER_DOESNT_WANT_TO_JOIN1 = 2408                             ' name of the character, pp (nom)
+Const cl_TEXT_CHARACTER_DOESNT_WANT_TO_JOIN2 = 2409
+Const cl_TEXT_DONT_WANT_TO_LEAVE1 = 2410
+Const cl_TEXT_DONT_WANT_TO_LEAVE2 = 2411
+Const cl_TEXT_LEAVE_FORMER_JOB_HAPPY1 = 2412                                    ' name of former boss
+Const cl_TEXT_LEAVE_FORMER_JOB_HAPPY2 = 2413
+Const cl_TEXT_LEAVE_FORMER_JOB_UNHAPPY1 = 2414                                  ' name of former boss
+Const cl_TEXT_LEAVE_FORMER_JOB_UNHAPPY2 = 2415
+Const cl_TEXT_LEAVE_FORMER_JOB1 = 2416                                          ' name of former boss
+Const cl_TEXT_LEAVE_FORMER_JOB2 = 2417
+Const cl_TEXT_DONT_JOIN_NEW_POSITION1 = 2418                                    ' name of the new boss
+Const cl_TEXT_DONT_JOIN_NEW_POSITION2 = 2419
+Const cl_TEXT_FREE_CHARACTER_DOESNT_MATTER_FREEDOM1 = 2420                      ' name of the character, pp (nom)
+Const cl_TEXT_FREE_CHARACTER_DOESNT_MATTER_FREEDOM2 = 2421
+Const cl_TEXT_FREE_DONT_MATTER_FREEDOM1 = 2422
+Const cl_TEXT_FREE_DONT_MATTER_FREEDOM2 = 2423
+Const cl_TEXT_WHAT_DID_SECONDARY_CHARACTER1 = 2424                              ' name of the character, pp (nom)
+Const cl_TEXT_WHAT_DID_SECONDARY_CHARACTER2 = 2425
+Const cl_TEXT_CHARACTER_HAS_LEFT1 = 2426                                        ' name of the leaving character
+Const cl_TEXT_CHARACTER_HAS_LEFT2 = 2427
+Const cl_TEXT_FAILURE_IN_SOCIAL_ACTION1 = 2428                                  ' name of main and target character, name of action
+Const cl_TEXT_FAILURE_IN_SOCIAL_ACTION2 = 2429
+Const cl_TEXT_A_CHARACTER_SUDDENLY_ATTACKS1 = 2430                              ' name of target character, pp (nom)
+Const cl_TEXT_A_CHARACTER_SUDDENLY_ATTACKS2 = 2431
+Const cl_TEXT_SUDDEN_ATTACK_OF_A_CHARACTER1 = 2432                              ' name of main character, pp (acc)
+Const cl_TEXT_SUDDEN_ATTACK_OF_A_CHARACTER2 = 2433
+Const cl_TEXT_MAYBE_I_HAD_LUCK1 = 2434
+Const cl_TEXT_MAYBE_I_HAD_LUCK2 = 2435
+Const cl_TEXT_FORGIVE_MAIN_CHARACTER1 = 2436
+Const cl_TEXT_FORGIVE_MAIN_CHARACTER2 = 2437
+Const cl_TEXT_DECIDED_TO_SPREAD_WORD_ABOUT_THIS_INCIDENT1 = 2438                ' name of the main character, pp (nom)
+Const cl_TEXT_DECIDED_TO_SPREAD_WORD_ABOUT_THIS_INCIDENT2 = 2439
+Const cl_TEXT_WHAT_DIABOLICAL_PLAN_HAS_THE_OTHER_ONE1 = 2440                    ' name of the target
+Const cl_TEXT_WHAT_DIABOLICAL_PLAN_HAS_THE_OTHER_ONE2 = 2441
+Const cl_TEXT_CALLING_FOR_HELP1 = 2442                                          ' number of guardians, "came" ("kam"/"kamen")
+Const cl_TEXT_CALLING_FOR_HELP2 = 2443
+Const cl_TEXT_TARGET_CALLS_FOR_HELP1 = 2444                                     ' name of target, number of guardians, "came" ("kam"/"kamen")
+Const cl_TEXT_TARGET_CALLS_FOR_HELP2 = 2445
+Const cl_TEXT_THERES_CURRENTLY_NO_GUARD_AVAILABLE1 = 2446
+Const cl_TEXT_THERES_CURRENTLY_NO_GUARD_AVAILABLE2 = 2447
+Const cl_TEXT_DIPLOMATIC_ENTRY_TEXT1 = 2448                                     ' name of action, executor, target
+Const cl_TEXT_DIPLOMATIC_ENTRY_TEXT2 = 2449
+Const cl_TEXT_DIPLOMATIC_ENTRY_TEXT3 = 2450
+Const cl_TEXT_DIPLOMATIC_ENTRY_TEXT4 = 2451
+Const cl_TEXT_TRYING_A_SOCIAL_INTERACTION1 = 2452                               ' number of days, level of success, name of target, wanted action
+Const cl_TEXT_TRYING_A_SOCIAL_INTERACTION2 = 2453
+Const cl_TEXT_BEING_TARGET_OF_A_SOCIAL_INTERACTION1 = 2454                      ' number of days, level of success, name of acting character, wanted action
+Const cl_TEXT_BEING_TARGET_OF_A_SOCIAL_INTERACTION2 = 2455
+Const cl_TEXT_OTHER_ONE_LOST_PATIENCE1 = 2456                                   ' pp (nom)
+Const cl_TEXT_OTHER_ONE_LOST_PATIENCE2 = 2457
+Const cl_TEXT_I_LOST_PATIENCE1 = 2458
+Const cl_TEXT_I_LOST_PATIENCE2 = 2459
+Const cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES1 = 2460
+Const cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES2 = 2461
+Const cl_TEXT_DID_A_SUCCESS1 = 2462                                             ' pp (nom)
+Const cl_TEXT_DID_A_SUCCESS2 = 2463
+Const cl_TEXT_DID_A_FAILURE1 = 2464                                             ' pp (nom)
+Const cl_TEXT_DID_A_FAILURE2 = 2465
+Const cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH1 = 2466                              ' pp (nom)
+Const cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH2 = 2467
+Const cl_TEXT_OTHER_ONE_DID_A_SUCCESS1 = 2468                                   ' pp (nom)
+Const cl_TEXT_OTHER_ONE_DID_A_SUCCESS2 = 2469
+Const cl_TEXT_OTHER_ONE_DID_A_FAILURE1 = 2470                                   ' pp (nom)
+Const cl_TEXT_OTHER_ONE_DID_A_FAILURE2 = 2471
+Const cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH1 = 2472                      ' pp (nom)
+Const cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH2 = 2473
+Const cl_TEXT_TARGET_WAS_WRONG_GENDER1 = 2474                                   ' pp (dat)
+Const cl_TEXT_TARGET_WAS_WRONG_GENDER2 = 2475
+Const cl_TEXT_HUSBAND_CAME_IN_WHILE_IN_ACTION1 = 2478                           ' pp (nom)
+Const cl_TEXT_HUSBAND_CAME_IN_WHILE_IN_ACTION2 = 2479
+Const cl_TEXT_MY_HUSBAND_CAME_IN_WHILE_IN_ACTION1 = 2480                        ' pp (nom), gender husband, gender character
+Const cl_TEXT_MY_HUSBAND_CAME_IN_WHILE_IN_ACTION2 = 2481
+Const cl_TEXT_SURPRISED_MY_HUSBAND_IN_ACTION1 = 2482                            ' gender husband, gender character
+Const cl_TEXT_SURPRISED_MY_HUSBAND_IN_ACTION2 = 2483
+Const cl_TEXT_MAIN_TEXT_FOR_SEDUCE1 = 2486                                      ' gender of other character
+Const cl_TEXT_MAIN_TEXT_FOR_SEDUCE2 = 2487                                          ' text 1/4 and 2/3 must be the same from
+Const cl_TEXT_MAIN_TEXT_FOR_SEDUCE3 = 2488                                          '  different point of views
+Const cl_TEXT_MAIN_TEXT_FOR_SEDUCE4 = 2489
+Const cl_TEXT_OWN_CHARACTER_DOESNT_COME_BACK1 = 2490                            ' name of other character
+Const cl_TEXT_OWN_CHARACTER_DOESNT_COME_BACK2 = 2491
+Const cl_TEXT_CHARACTER_BECAME_FOLLOWER1 = 2492                                 ' gender of other character
+Const cl_TEXT_CHARACTER_BECAME_FOLLOWER2 = 2493
+Const cl_TEXT_SUDDENLY_CHARACTER_DISAPPEARED1 = 2494                            ' name of main character
+Const cl_TEXT_SUDDENLY_CHARACTER_DISAPPEARED2 = 2495
+Const cl_TEXT_CHARACTER_WILL_NOT_CHANCE_FOR_NOTHING = 2496                      ' name of target character
+Const cl_TEXT_MADE_GIFTS_AND_SEEMED_TO_BE_OK1 = 2497                            ' gender of target, amount of money
+Const cl_TEXT_MADE_GIFTS_AND_SEEMED_TO_BE_OK2 = 2498
+Const cl_TEXT_GOT_GIFTS_AND_LIKED_THEM1 = 2499                                  ' name of acting character
+Const cl_TEXT_GOT_GIFTS_AND_LIKED_THEM2 = 2500
+Const cl_TEXT_MADE_GIFTS_AND_THINGS_BECAME_WORSE1 = 2501                        ' gender of target, amount of money
+Const cl_TEXT_MADE_GIFTS_AND_THINGS_BECAME_WORSE2 = 2502
+Const cl_TEXT_GOT_GIFTS_AND_DIDNT_LIKED_THEM1 = 2503                            ' name of acting character
+Const cl_TEXT_GOT_GIFTS_AND_DIDNT_LIKED_THEM2 = 2504
+Const cl_TEXT_FIRED_A_CHARACTER1 = 2505                                         ' gender of other character, dislike [easy-difficult]
+Const cl_TEXT_FIRED_A_CHARACTER2 = 2506
+Const cl_TEXT_GOT_FIRED1 = 2507                                                 ' gender of other character, name of the other character
+Const cl_TEXT_GOT_FIRED2 = 2508
+Const cl_TEXT_CANT_DISMISS_TARGET = 2509                                        ' name of target
+Const cl_TEXT_BACKGROUND_TEXT_FOR_DISMISS = 2510                                ' name of character and target
+Const cl_TEXT_GREETING_THE_TARGET1 = 2511                                       ' name of the other
+Const cl_TEXT_GREETING_THE_TARGET2 = 2512
+Const cl_TEXT_THE_OTHER_ONE_GREETS1 = 2513                                      ' name and greeting of the other
+Const cl_TEXT_THE_OTHER_ONE_GREETS2 = 2514
+Const cl_TEXT_GREETING_THE_CHARACTER1 = 2515                                    ' name of the other
+Const cl_TEXT_GREETING_THE_CHARACTER2 = 2516
+Const cl_TEXT_HIRE_NPC_AND_NOT_IN_HABITATION1 = 2517              ' date, name
+Const cl_TEXT_HIRE_NPC_AND_NOT_IN_HABITATION2 = 2518
+Const cl_TEXT_HIRE_NPC_HABITATION_TOO_SMALL1 = 2519               ' date, name
+Const cl_TEXT_HIRE_NPC_HABITATION_TOO_SMALL2 = 2520
+Const cl_TEXT_HIRE_NPC_CLASS_NOT_AVAILABLE1 = 2521               ' date, name
+Const cl_TEXT_HIRE_NPC_CLASS_NOT_AVAILABLE2 = 2522
+
+Const cl_TEXT_ARRAGE_FESTIVAL_NOT_RULER = 5700
+Const cl_TEXT_ARRANGE_FESTIVAL_PUBLIC_SHORT_TIME = 5701
+Const cl_TEXT_ARRANGE_FESTIVAL_PRIVATE_SHORT_TIME = 5702
+Const cl_TEXT_ARRANGE_FESTIVAL_UNDER_MINIMUM_MONEY = 5703
+Const cl_TEXT_ARRANGE_FESTIVAL_NOT_ENOUGH_MONEY = 5704
+
+
+'-- free text ids : 2523-2599 ---------------------------------------------------------------
+'*********************************************************************
+' name: <Bribe>
+'
+' in: <l_report>         the id of the report that will be generated
+'     <l_character>      the id of the acting character
+'     <l_target>         the id of the target character
+'     <d_days>           the number of days spent preparing and executing this action
+'
+'     the following parameters are optional:
+'     <b_urgent_order>   TRUE if the player is ordering the character with urgency
+'     <d_bribe_amount>   if zero player shall not try to bribe anyone
+'                        if =gcd_USE_AS_MUCH_MONEY_AS_NEEDED then the character uses all the money he owns
+'                        if larger than zero than player uses this amount to bribe persons
+'
+' out: returns the execution status/level of success of the action
+'
+' purpose: executes the Bribe character action
+'
+' history:  05.10.1998  Alexis - created
+'           13.10.1998  Alexis - began with rough structures
+'           18.10.1998  Alexis - implemented main function calls, report output remains
+'           30.10.1998  Alexis - tried to finish, inserted Ensure_Correct_Parameters
+'           05.11.1998  Alexis - some changes in details
+'           06.11.1998  Alexis - added the standard modifier to the test level
+'           19.05.2001  Alexis - inserted new Ensure_*
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any 1 character
+' execution space:       outside spirit space
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/NO
+' while enslaved:        NO/YES
+' while inhospitalized:  NO/YES
+' while imprisoned:      NO/YES
+' need material body:    YES
+'
+' understandability:     somewhat easy
+' morality:              malicious
+' legality:              possibly highly illegal
+' danger:                somewhat dangerous
+' material gain:         possibly large loss
+' fame gain:             none
+' skill(s) used:         persuasion, trading, spying
+'
+' description:           try to turn characters loyalty to another character by trying to bribe him/her
+'
+'*********************************************************************
+Public Function Bribe(l_report_id As Long, l_character As Long, l_target As Long, _
+                      d_days As Double, Optional b_urgent_order As Boolean = False, Optional d_bribe_amount As Double = gcd_USE_AS_MUCH_MONEY_AS_NEEDED) As Integer
+On Local Error GoTo Bribe_Err
+
+'dim db as Database
+Dim rs As DAO.Recordset
+      
+Dim d_dislike_level As Double
+
+Dim d_cleverness As Double
+
+Dim d_result As Double
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+Dim txt_background As Text_List
+Dim l_target_report As Long
+Dim txt_action As Text_List
+Dim i_target_sex As Integer
+Dim i_character_sex As Integer
+      
+Dim b_changed_following As Boolean
+Dim b_left_former_following As Boolean
+
+  'code begin...
+
+  txt_action = Cvt_Text_List("to bribe", "zu bestechen")
+  
+  ' check on correct parameters, break off if not ok
+  ' If Not Ensure_Correct_Parameters(l_report_id, Cvt_GObject(gci_CHARACTER, l_character), Cvt_GObject(gci_CHARACTER, l_target), d_days, "Bribe", Array(gci_CHARACTER), Array(gci_CHARACTER), gci_MUST_BE_TRUE, gci_MUST_BE_TRUE, gci_MAY_BE_NOTHING, gci_MAY_NOT_BE_TRAVELING) Then
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_target), Empty_Game_Object, d_days, _
+                                        Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_TRUE), _
+                                        Cvt_Check_Parameter(, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_TRUE), gci_CHARACTER, gci_CHARACTER, , , , , , , gci_CHECK_DIFFERENT_GAME_POSITION, gci_CHECK_DIFFERENT_GROUP) Then
+    Bribe = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' print entry sentence
+  i_character_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+  i_target_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_target))
+  txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIPLOMATIC_ENTRY_TEXT1, cl_TEXT_DIPLOMATIC_ENTRY_TEXT2, cl_TEXT_DIPLOMATIC_ENTRY_TEXT3, cl_TEXT_DIPLOMATIC_ENTRY_TEXT4)), Array(txt_action.text, txt1.text, txt2.text), Array(txt_action.text_german, txt1.text_german, txt2.text_german))
+  
+  ' create target report
+  l_target_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+  Link_Report Cvt_Gobject(gci_CHARACTER, l_target), l_target_report
+  
+  ' get dislike
+  d_dislike_level = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_target), Cvt_Gobject(gci_CHARACTER, l_character), _
+                                  d_days >= cd_TIME_ELAPSED_TO_KNOW_EACH_OTHER, , False, False)
+  
+  ' get result of social interaction.
+  d_cleverness = Social_Interaction(l_character, l_target, Multiple_Eff_Skill_Level(l_character, gci_SKILL_PERSUASION, gci_SKILL_NEGOTIATON, 1, gci_SKILL_LEADERSHIP_ORATORY), _
+                                                           cd_STANDARD_MODIFIER_FOR_BRIBERY_ACTION * Attribute_Anti_Effect_Factor(Character_Trait_Value(l_target, gci_TRAIT_ARROGANT)), d_days, txt1, txt2, _
+                                                           Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE) & " would get a lot of money, if " & Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE) & " would change her loyalty", Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE) & " einen ganzen Haufen Geld bekäme, wenn " & Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE) & " sich bereit erklären würde, in unsere Gefolgschaft zu wechseln"), _
+                                                           Cvt_Text_List("a change of loyalty would make " & Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_ACCUSATIVE) & " a rich person", "man bei einem Wechsel der Gefolgschaft eine Menge Geld verdienen könne"))
+  d_cleverness = cd_MODIFY_BRIBERY_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION ^ d_cleverness
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  ' calling main bribery function
+  d_result = Bribery_Attempt(l_character, Cvt_Gobject(gci_CHARACTER, l_target), gci_BRIBE_TO_SWITCH_LOYALTY, d_bribe_amount, txt1, txt2, , _
+                             d_dislike_level, True, cd_MODIFY_BRIBERY_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION ^ d_cleverness, b_urgent_order, True)
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+ 
+  ' check result
+  If d_result > 0 Then
+    ' success
+    b_changed_following = Change_Following(l_target, l_character, txt1, txt2, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, , , cd_MORALITY_OF_GIVING_UP_FOLLOWING, , d_bribe_amount, b_left_former_following)
+    ' print to report
+    Add_Text_to_Report l_report_id, txt1
+    Add_Text_to_Report l_target_report, txt2
+    txt1 = Empty_Text_List
+    txt2 = Empty_Text_List
+    ' check success, set returned value
+    If b_changed_following Then Bribe = gci_EXE_FINISHED_SUCCESSFUL
+    If Not b_changed_following And b_left_former_following Then Bribe = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    If Not (b_changed_following Or b_left_former_following) Then Bribe = gci_EXE_FINISHED_UNSUCCESSFUL
+  Else
+    ' failure
+    Bribe = gci_EXE_FINISHED_UNSUCCESSFUL
+    ' create text to describe what happened
+    txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+    txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+    txt_background = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FAILURE_IN_SOCIAL_ACTION1, cl_TEXT_FAILURE_IN_SOCIAL_ACTION2)), Array(txt1.text, txt2.text, txt_action.text), Array(txt1.text_german, txt2.text_german, txt_action.text_german))
+    ' check what is to be done now
+    Failure_In_Social_Interaction l_report_id, l_target_report, l_character, l_target, d_days, txt_background, d_result * cd_MAXIMUM_SOCIAL_FAILURE_RESULT_BRIBERY / cd_SOCIAL_INTERACTION_MINIMUM_RESULT
+  End If
+  
+Bribe_Exit:
+  Exit Function
+  
+Bribe_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Bribe", , , err.Number
+  Resume Bribe_Exit
+End Function
+'*********************************************************************
+' name: <Befriend>
+'
+' in: <l_report>         the id of the report that will be generated
+'     <l_character>      the id of the acting character
+'     <l_target>         the id of the target character
+'     <d_days>           the number of days spent preparing and executing this action
+'
+'     the following parameters are optional:
+'     <b_urgent_order>   TRUE if the player is ordering the character with urgency
+'     <d_money_amount>   if zero player shall not try to use any money
+'                        if =gcd_USE_AS_MUCH_MONEY_AS_NEEDED then the character uses all the money he owns
+'                        if larger than zero than player uses up to this amount to 'bribe' the target
+'
+' out: returns the execution status/level of success of the action
+'
+' purpose: executes the Befriend character action
+'
+' history:  05.10.1998  Alexis - created
+'           05.11.1998  Alexis - copied and adapted code from bribe
+'           06.11.1998  Alexis - put more informations in the report, standard modifier
+'           07.12.1998  Alexis - only test level is changed
+'           25.01.1999  Alexis * changed way of giving exp. points
+'           03.04.2001  Alexis - inserted new Ensure_*
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any 1 character
+' execution space:       doesn't matter
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/NO
+' while enslaved:        NO/YES
+' while inhospitalized:  NO/YES
+' while imprisoned:      NO/YES
+' need material body:    none or both
+'
+' understandability:     somewhat easy
+' morality:              virtuous
+' legality:              legal
+' danger:                no danger
+' material gain:         possibly slight loss
+' fame gain:             none
+' skill(s) used:         persuasion
+'
+' description:           try to make the certain character your friend by good will and being
+'                        nice to her, so that the character will maybe changes the game position and
+'                        will work for the main character's boss
+'
+'*********************************************************************
+Public Function Befriend(l_report_id As Long, l_character As Long, l_target As Long, _
+                         d_days As Double, Optional b_urgent_order As Boolean = False, Optional d_money_amount As Double = gcd_USE_AS_MUCH_MONEY_AS_NEEDED) As Integer
+On Local Error GoTo Befriend_Err
+
+'dim db as Database
+Dim rs As DAO.Recordset
+      
+Dim d_dislike_level As Double
+
+Dim d_cleverness As Double
+
+Dim d_result As Double
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+Dim txt_background As Text_List
+Dim l_target_report As Long
+Dim txt_action As Text_List
+Dim i_target_sex As Integer
+Dim i_character_sex As Integer
+      
+Dim b_changed_following As Boolean
+Dim b_left_former_following As Boolean
+  
+Dim d_skill_level As Double
+Dim d_test_level As Double
+  
+  'code begin...
+
+  txt_action = Cvt_Text_List("to befriend", Random_Select(Rnd, "auf die freundliche Tour zum Freund machen", "freundlich zu überreden"))
+  
+  ' check on correct parameters, break off if not ok
+  'If Not Ensure_Correct_Parameters(l_report_id, Cvt_GObject(gci_CHARACTER, l_character), Cvt_GObject(gci_CHARACTER, l_target), d_days, "Befriend", Array(gci_CHARACTER), Array(gci_CHARACTER), gci_DOESNT_MATTER, gci_BOTH_THE_SAME, gci_MAY_BE_NOTHING, gci_MAY_NOT_BE_TRAVELING) Then
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_target), Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE), _
+                                          Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_SAME_AS_OTHER), gci_CHARACTER, gci_CHARACTER, , , , , , , gci_CHECK_DIFFERENT_GAME_POSITION, gci_CHECK_DIFFERENT_GROUP) Then
+    Befriend = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' print entry sentence
+  i_character_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+  i_target_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_target))
+  txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIPLOMATIC_ENTRY_TEXT1, cl_TEXT_DIPLOMATIC_ENTRY_TEXT2, cl_TEXT_DIPLOMATIC_ENTRY_TEXT3, cl_TEXT_DIPLOMATIC_ENTRY_TEXT4)), Array(txt_action.text, txt1.text, txt2.text), Array(txt_action.text_german, txt1.text_german, txt2.text_german))
+  
+  ' create target report
+  l_target_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+  Link_Report Cvt_Gobject(gci_CHARACTER, l_target), l_target_report
+  
+  ' get dislike
+  d_dislike_level = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_target), Cvt_Gobject(gci_CHARACTER, l_character), _
+                                  d_days >= cd_TIME_ELAPSED_TO_KNOW_EACH_OTHER, , False, False)
+  
+  ' getting skill and test level
+  d_skill_level = Multiple_Eff_Skill_Level(l_character, gci_SKILL_PERSUASION, gci_SKILL_NEGOTIATON, 1, gci_SKILL_LEADERSHIP_ORATORY)
+  d_test_level = cd_STANDARD_MODIFIER_FOR_BEFRIEND_ACTION * _
+                 Attribute_Anti_Effect_Factor(Character_Trait_Value(l_target, gci_TRAIT_ARROGANT)) * General_Diplomatic_Factor(l_character, l_target, txt1, txt2, d_dislike_level, d_money_amount)
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  ' get result of social interaction.
+  d_cleverness = Social_Interaction(l_character, l_target, d_skill_level, d_test_level, d_days, txt1, txt2, _
+                                    Cvt_Text_List("one could give " & Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_DATIVE) & " a much more friendlier environment as " & Possessive_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE) & " current one", "man " & Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_DATIVE) & " doch eine viel freundlichere Umgebung bieten könne als " & Possessive_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE, , gci_GENDER_FEMALE) & " jetzige Umgebung"), _
+                                    Cvt_Text_List(Possessive_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_GENITIVE) & " followers have much more fun than other and then " & Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE) & " even made me a gift.", "es in " & Possessive_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_GENITIVE, , gci_GENDER_FEMALE) & " Gefolgschaft viel freundlicher zuginge, und machte sogar noch ein Geschenk dazu"))
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  'modify skill and test level by d_cleverness
+  d_test_level = d_test_level / (cd_MODIFY_BEFRIEND_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION ^ d_cleverness)
+  
+  'make security check, if maybe applied
+  If (Not b_urgent_order) And (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) * Attribute_Exp_Effect_Factor(cd_DANGER_LEVEL_MODIFIER_PER_PRUDENT_TRAIT, Character_Trait_Value(l_character, gci_TRAIT_PRUDENT)) < cd_MINIMUM_SUCCESS_PROBABILITY_BEING_WITHOUT_DANGER) Then
+    Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES1, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES2))
+    Befriend = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+  
+  ' making main check
+  d_result = (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) - Personal_Luck(l_character))
+  ' write something about it to the report
+    ' create personal pronouns
+    txt1 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_NOMINATIVE))
+    txt2 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE))
+    ' create full texts
+    Select Case d_result
+      Case Is > cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL   ' success!
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_SUCCESS1, cl_TEXT_DID_A_SUCCESS2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_SUCCESS1, cl_TEXT_OTHER_ONE_DID_A_SUCCESS2)), txt1.text, txt1.text_german)
+      Case Is < -cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL  ' failure
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_FAILURE1, cl_TEXT_DID_A_FAILURE2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_FAILURE1, cl_TEXT_OTHER_ONE_DID_A_FAILURE2)), txt1.text, txt1.text_german)
+      Case Else                                                             ' virtually nothing changed
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH2)), txt1.text, txt1.text_german)
+    End Select
+ 
+  ' check result
+  If d_result > 0 Then
+    ' success
+    b_changed_following = Change_Following(l_target, l_character, txt1, txt2, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, , , cd_MORALITY_OF_GIVING_UP_FOLLOWING, , 0, b_left_former_following)
+    ' print to report
+    Add_Text_to_Report l_report_id, txt1
+    Add_Text_to_Report l_target_report, txt2
+    txt1 = Empty_Text_List
+    txt2 = Empty_Text_List
+    ' check success, set returned value
+    If b_changed_following Then Befriend = gci_EXE_FINISHED_SUCCESSFUL
+    If Not b_changed_following And b_left_former_following Then Befriend = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    If Not (b_changed_following Or b_left_former_following) Then Befriend = gci_EXE_FINISHED_UNSUCCESSFUL
+  Else
+    ' failure
+    Befriend = gci_EXE_FINISHED_UNSUCCESSFUL
+    ' create text to describe what happened
+    txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+    txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+    txt_background = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FAILURE_IN_SOCIAL_ACTION1, cl_TEXT_FAILURE_IN_SOCIAL_ACTION2)), Array(txt1.text, txt2.text, txt_action.text), Array(txt1.text_german, txt2.text_german, txt_action.text_german))
+    ' check what is to be done now
+    Failure_In_Social_Interaction l_report_id, l_target_report, l_character, l_target, d_days, txt_background, d_result * cd_MAXIMUM_SOCIAL_FAILURE_RESULT_BEFRIEND / cd_SOCIAL_INTERACTION_MINIMUM_RESULT
+  End If
+  
+  ' give some exp. points
+  'Get_Skill_Experience_by_Doing l_character, d_test_level, Random_Select(Rnd, gci_SKILL_PERSUASION, gci_SKILL_NEGOTIATON)
+  Multiple_Try_Get_Skill_Experience_by_Doing l_character, d_test_level, True, False, gci_SKILL_PERSUASION, 1, gci_SKILL_NEGOTIATON, 1, gci_SKILL_LEADERSHIP_ORATORY, 1
+  
+Befriend_Exit:
+  Exit Function
+  
+Befriend_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Befriend", , , err.Number
+  Resume Befriend_Exit
+End Function
+'*********************************************************************
+' name: <Convince>
+'
+' in: <l_report>         the id of the report that will be generated
+'     <l_character>      the id of the acting character
+'     <l_target>         the id of the target character
+'     <d_days>           the number of days spent preparing and executing this action
+'
+'     the following parameters are optional:
+'     <b_urgent_order>   TRUE if the player is ordering the character with urgency
+'     <d_money_amount>   if zero player shall not try to use any money
+'                        if =gcd_USE_AS_MUCH_MONEY_AS_NEEDED then the character uses all the money he owns
+'                        if larger than zero than player uses up to this amount to 'bribe' the target
+'
+' out: returns the execution status/level of success of the action
+'
+' purpose: executes the Convince character action
+'
+' history:  05.10.1998  Alexis - created
+'           06.11.1998  Alexis - copied code from Befriend and adapted where necessary
+'           07.12.1998  Alexis - only test level is changed
+'           25.01.1999  Alexis * changed way of giving exp. points
+'           03.04.2001  Alexis - inserted new Ensure_*
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any 1 character
+' execution space:       anywhere
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/NO
+' while enslaved:        YES/YES
+' while inhospitalized:  YES/NO
+' while imprisoned:      NO/YES
+' need material body:    none or both
+'
+' understandability:     slightly difficult
+' morality:              morally neutral
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         persuasion, negotiation
+'
+' description:           try to turn characters loyalty to another character by trying to convince him/her
+'
+'*********************************************************************
+Public Function Convince(l_report_id As Long, l_character As Long, l_target As Long, _
+                         d_days As Double, Optional b_urgent_order As Boolean = False, Optional d_money_amount As Double = gcd_USE_AS_MUCH_MONEY_AS_NEEDED) As Integer
+On Local Error GoTo Convince_Err
+
+'dim db as Database
+Dim rs As DAO.Recordset
+      
+Dim d_dislike_level As Double
+
+Dim d_cleverness As Double
+
+Dim d_result As Double
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+Dim txt_background As Text_List
+Dim l_target_report As Long
+Dim txt_action As Text_List
+Dim i_target_sex As Integer
+Dim i_character_sex As Integer
+      
+Dim b_changed_following As Boolean
+Dim b_left_former_following As Boolean
+  
+Dim d_skill_level As Double
+Dim d_test_level As Double
+  
+  'code begin...
+
+  txt_action = Cvt_Text_List("to convince", "zu überzeugen")
+  
+  ' check on correct parameters, break off if not ok
+  'If Not Ensure_Correct_Parameters(l_report_id, Cvt_GObject(gci_CHARACTER, l_character), Cvt_GObject(gci_CHARACTER, l_target), d_days, "Convince", Array(gci_CHARACTER), Array(gci_CHARACTER), _
+                                   gci_DOESNT_MATTER, gci_BOTH_THE_SAME, gci_MAY_NOT_BE_IMPRISONED + gci_MAY_NOT_BE_TRAVELING, gci_MAY_NOT_BE_TRAVELING + gci_MAY_NOT_BE_HOSPITALIZED) Then
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_target), Empty_Game_Object, d_days, _
+                                    Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE), _
+                                    Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_SAME_AS_OTHER), _
+                                    gci_CHARACTER, gci_CHARACTER, , , , , , , gci_CHECK_DIFFERENT_GAME_POSITION, gci_CHECK_DIFFERENT_GROUP) Then
+    Convince = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' print entry sentence
+  i_character_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+  i_target_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_target))
+  txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIPLOMATIC_ENTRY_TEXT1, cl_TEXT_DIPLOMATIC_ENTRY_TEXT2, cl_TEXT_DIPLOMATIC_ENTRY_TEXT3, cl_TEXT_DIPLOMATIC_ENTRY_TEXT4)), Array(txt_action.text, txt1.text, txt2.text), Array(txt_action.text_german, txt1.text_german, txt2.text_german))
+  
+  ' create target report
+  l_target_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+  Link_Report Cvt_Gobject(gci_CHARACTER, l_target), l_target_report
+  
+  ' get dislike
+  d_dislike_level = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_target), Cvt_Gobject(gci_CHARACTER, l_character), _
+                                  d_days >= cd_TIME_ELAPSED_TO_KNOW_EACH_OTHER, , False, False)
+  
+  ' getting skill and test level
+  d_skill_level = Multiple_Eff_Skill_Level(l_character, gci_SKILL_PERSUASION, gci_SKILL_NEGOTIATON, 1, gci_SKILL_LEADERSHIP_ORATORY)
+  d_test_level = cd_STANDARD_MODIFIER_FOR_CONVINCE_ACTION * _
+                 Attribute_Anti_Effect_Factor(Character_Trait_Value(l_target, gci_TRAIT_ARROGANT)) * General_Diplomatic_Factor(l_character, l_target, txt1, txt2, d_dislike_level, d_money_amount)
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  ' get result of social interaction.
+  d_cleverness = Social_Interaction(l_character, l_target, d_skill_level, d_test_level, d_days, txt1, txt2, _
+                                    Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE) & " is currently exploited from her chef so that " & Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE) & " would better change her loyalty", Possessive_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_GENITIVE, , gci_GENDER_MALE) & " aktueller Vorgesetzter " & Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_ACCUSATIVE) & " doch nur ausnutzen würde und " & Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE) & " deshalb die Gefolgschaft wechseln solle"), _
+                                    Cvt_Text_List("one is currently exploited and " & Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE) & " offered a place in " & Possessive_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_GENITIVE) & " followship", "man die ganze Zeit ausgebeutet wurde und besser in eine andere Gefolgschaft wechseln solle, zum Beispiel in " & Possessive_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_GENITIVE, , gci_GENDER_FEMALE)))
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  'modify skill and test level by d_cleverness
+  d_test_level = d_test_level / (cd_MODIFY_CONVINCE_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION ^ d_cleverness)
+  
+  'make security check, if maybe applied
+  If (Not b_urgent_order) And (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) * Attribute_Exp_Effect_Factor(cd_DANGER_LEVEL_MODIFIER_PER_PRUDENT_TRAIT, Character_Trait_Value(l_character, gci_TRAIT_PRUDENT)) < cd_MINIMUM_SUCCESS_PROBABILITY_BEING_WITHOUT_DANGER) Then
+    Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES1, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES2))
+    Convince = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+  
+  ' making main check
+  d_result = (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) - Personal_Luck(l_character))
+  ' write something about it to the report
+    ' create personal pronouns
+    txt1 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_NOMINATIVE))
+    txt2 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE))
+    ' create full texts
+    Select Case d_result
+      Case Is > cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL   ' success!
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_SUCCESS1, cl_TEXT_DID_A_SUCCESS2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_SUCCESS1, cl_TEXT_OTHER_ONE_DID_A_SUCCESS2)), txt1.text, txt1.text_german)
+      Case Is < -cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL  ' failure
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_FAILURE1, cl_TEXT_DID_A_FAILURE2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_FAILURE1, cl_TEXT_OTHER_ONE_DID_A_FAILURE2)), txt1.text, txt1.text_german)
+      Case Else                                                             ' virtually nothing changed
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH2)), txt1.text, txt1.text_german)
+    End Select
+ 
+  ' check result
+  If d_result > 0 Then
+    ' success
+    b_changed_following = Change_Following(l_target, l_character, txt1, txt2, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, , , cd_MORALITY_OF_GIVING_UP_FOLLOWING, , 0, b_left_former_following)
+    ' print to report
+    Add_Text_to_Report l_report_id, txt1
+    Add_Text_to_Report l_target_report, txt2
+    txt1 = Empty_Text_List
+    txt2 = Empty_Text_List
+    ' check success, set returned value
+    If b_changed_following Then Convince = gci_EXE_FINISHED_SUCCESSFUL
+    If Not b_changed_following And b_left_former_following Then Convince = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    If Not (b_changed_following Or b_left_former_following) Then Convince = gci_EXE_FINISHED_UNSUCCESSFUL
+  Else
+    ' failure
+    Convince = gci_EXE_FINISHED_UNSUCCESSFUL
+    ' create text to describe what happened
+    txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+    txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+    txt_background = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FAILURE_IN_SOCIAL_ACTION1, cl_TEXT_FAILURE_IN_SOCIAL_ACTION2)), Array(txt1.text, txt2.text, txt_action.text), Array(txt1.text_german, txt2.text_german, txt_action.text_german))
+    ' check what is to be done now
+    Failure_In_Social_Interaction l_report_id, l_target_report, l_character, l_target, d_days, txt_background, d_result * cd_MAXIMUM_SOCIAL_FAILURE_RESULT_CONVINCE / cd_SOCIAL_INTERACTION_MINIMUM_RESULT
+  End If
+  
+  ' give some exp. points
+  Multiple_Try_Get_Skill_Experience_by_Doing l_character, d_test_level, True, False, gci_SKILL_PERSUASION, 1, gci_SKILL_NEGOTIATON, 1, gci_SKILL_LEADERSHIP_ORATORY, 1
+  'Get_Skill_Experience_by_Doing l_character, d_test_level, Random_Select(Rnd, gci_SKILL_PERSUASION, gci_SKILL_NEGOTIATON)
+  
+Convince_Exit:
+  Exit Function
+  
+Convince_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Convince", , , err.Number
+  Resume Convince_Exit
+End Function
+'*********************************************************************
+' name: <Dismiss>
+'
+' in: <l_report>         the id of the report that will be generated
+'     <l_character>      the id of the acting character
+'     <l_target>         the id of the target character
+'     <d_days>           the number of days spent preparing and executing this action
+'
+'     the following parameters are optional:
+'     <b_urgent_order>   TRUE if the player is ordering the character with urgency
+'
+' out: returns the execution status/level of success of the action
+'
+' purpose: executes the Dismiss character action
+'
+' history:  05.10.1998  Alexis - created
+'           21.08.2001  Alexis - inserted new Ensure_*
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any 1 follower
+' execution space:       anywhere
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/YES
+' while enslaved:        YES/YES
+' while inhospitalized:  YES/YES
+' while imprisoned:      YES/YES
+' need material body:    NO
+'
+' understandability:     easy
+' morality:              very slightly immoral
+' legality:              legal
+' danger:                no danger
+' material gain:         varies strongly
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           used to fire a hired character or another one which works for the main character
+'
+'*********************************************************************
+Public Function Dismiss(l_report_id As Long, l_character As Long, l_target As Long, d_days As Double, Optional b_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Dismiss_Err
+
+Dim rs As DAO.Recordset
+      
+Dim d_dislike_level As Double
+
+Dim d_result As Double
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+Dim txt_background As Text_List
+Dim l_target_report As Long
+Dim txt_action As Text_List
+Dim i_target_sex As Integer
+Dim i_character_sex As Integer
+      
+  'code begin...
+
+  txt_action = Cvt_Text_List("to dismiss", "zu entlassen")
+  
+  ' check on correct parameters, break off if not ok
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_target), Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_TRUE), _
+                                          Cvt_Check_Parameter(), gci_CHARACTER, gci_CHARACTER) Then
+    Dismiss = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' set some default calues
+  i_character_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+  i_target_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_target))
+  txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+  
+  ' check if character is direct boss of target
+  If Null_to_Zero(QDLookup("fi_controlling_character", "tkey_character", "id_character=" & l_target)) <> l_character Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CANT_DISMISS_TARGET), txt2.text, txt2.text_german)
+    Dismiss = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' print entry sentence
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIPLOMATIC_ENTRY_TEXT1, cl_TEXT_DIPLOMATIC_ENTRY_TEXT2, cl_TEXT_DIPLOMATIC_ENTRY_TEXT3, cl_TEXT_DIPLOMATIC_ENTRY_TEXT4)), Array(txt_action.text, txt1.text, txt2.text), Array(txt_action.text_german, txt1.text_german, txt2.text_german))
+  
+  ' create target report
+  l_target_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+  Link_Report Cvt_Gobject(gci_CHARACTER, l_target), l_target_report
+  
+  ' get dislike
+  d_dislike_level = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_target), Cvt_Gobject(gci_CHARACTER, l_character), _
+                                  d_days >= cd_TIME_ELAPSED_TO_KNOW_EACH_OTHER, , False, False)
+  
+  ' create personal pronouns
+  txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt2 = Levels_as_Text(d_dislike_level, Cvt_Text_List("difficult", "schwer"), Cvt_Text_List("difficult", "schwer"), Cvt_Text_List("easy", "leicht"), Cvt_Text_List("very", "sehr"), Cvt_Text_List("very", "sehr"), -5, 5, 4)
+  ' create full texts
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FIRED_A_CHARACTER1, cl_TEXT_FIRED_A_CHARACTER2)), Array(Value_In_Bounds(i_target_sex, gci_GENDER_FEMALE, gci_GENDER_MALE), txt2.text), Array(Value_In_Bounds(i_target_sex, gci_GENDER_FEMALE, gci_GENDER_MALE), txt2.text_german))
+  Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_GOT_FIRED1, cl_TEXT_GOT_FIRED2)), Array(Value_In_Bounds(i_character_sex, gci_GENDER_FEMALE, gci_GENDER_MALE), txt1.text), Array(Value_In_Bounds(i_character_sex, gci_GENDER_FEMALE, gci_GENDER_MALE), txt1.text_german))
+ 
+  Dismiss = gci_EXE_FINISHED_SUCCESSFUL
+  ' set results in database
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_controlling_character FROM tkey_character WHERE id_character=" & l_target, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Edit
+    rs!fi_controlling_character = 0
+    rs.Update
+  End If
+  rs.Close
+  
+  ' check whether other one stays calm
+  d_result = Unopposed_Skill_Test_Prob(Character_Trait_Value(l_target, gci_TRAIT_CALM), cd_TEST_LEVEL_TO_STAY_CALM * (cd_MODIFIER_TO_STAY_CALM_PER_DISLIKE_LEVEL ^ d_dislike_level)) - Personal_Luck(l_target)
+  If d_result >= 0 Then
+    ' target character stayed calm
+  Else
+    ' create text to describe what happened
+    txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+    txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+    txt_background = Fill_Template_Text_List(Get_Text(cl_TEXT_BACKGROUND_TEXT_FOR_DISMISS), Array(txt1.text, txt2.text), Array(txt1.text_german, txt2.text_german))
+    ' check what is to be done now
+    Failure_In_Social_Interaction l_report_id, l_target_report, l_character, l_target, d_days, txt_background, d_result * cd_MAXIMUM_SOCIAL_FAILURE_RESULT_DISMISS / cd_SOCIAL_INTERACTION_MINIMUM_RESULT
+  End If
+  
+Dismiss_Exit:
+  Exit Function
+  
+Dismiss_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Dismiss", , , err.Number
+  Resume Dismiss_Exit
+End Function
+'*****************************************************************************
+' name: <Apply_Money_Modifier_For_Hire>
+'
+' in: <d_offered_amount>         the amount of money offered by the main character
+'     <d_referential_amount>     the amount of money that the target currently gets paid, or should get paid
+'
+' out: a Double value, as a modifier: <1: easy, >1:difficult
+'
+' purpose: if one offers more money, the difficulty should not reduce linear or so, but logarithmic,
+'          and if one offers too less money, the difficulty should be reduced strongly.
+'          -to regard those facts, this function is used
+'
+' history:  14.12.1998 Alexis - created
+'
+'*****************************************************************************
+Private Function Apply_Money_Modifier_For_Hire(ByVal d_offered_amount As Double, ByVal d_referential_amount As Double) As Double
+On Local Error GoTo Apply_Money_Modifier_For_Hire_Err
+
+  Apply_Money_Modifier_For_Hire = 1
+
+  If d_referential_amount > 0 Then
+    If d_offered_amount > d_referential_amount Then          ' rise modifier slowly
+      Apply_Money_Modifier_For_Hire = cd_MODIFIER_DIFFICULTY_FOR_EACH_DOUBLING_OF_FORMER_PAYMENTS ^ (Log(d_offered_amount / d_referential_amount) / Log(2) + 1)
+    ElseIf d_offered_amount < d_referential_amount Then      ' let modifier get down strongly
+      Apply_Money_Modifier_For_Hire = (d_offered_amount / d_referential_amount) ^ cd_EXPONENT_OF_LOOSING_PROBABILITY
+    End If
+  ElseIf d_offered_amount <= 0 Then
+    Apply_Money_Modifier_For_Hire = 0
+  End If
+
+Apply_Money_Modifier_For_Hire_Exit:
+  Exit Function
+
+Apply_Money_Modifier_For_Hire_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Apply_Money_Modifier_For_Hire", , , err.Number
+  Resume Apply_Money_Modifier_For_Hire_Exit
+End Function
+'*****************************************************************************
+' name: <Hire_NPC_Probability>
+'
+' in: <l_habitation>
+'     <l_character_class>
+'
+' out: a Double value, containing a probability (refer to Hiring.Doc)
+'
+' purpose: Characters of a certain profession may not always be available in certain habitations
+'
+' history:  07.12.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Hire_NPC_Probability(l_habitation As Long, i_character_class As Integer) As Double
+On Local Error GoTo Hire_NPC_Probability_Err
+
+  Dim rs As DAO.Recordset
+
+  Dim d_frequency_class As Double
+  Dim l_persons_of_this_profession As Long
+  Dim d_sum_of_profession_category As Double
+
+  Hire_NPC_Probability = 0
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT Sum(trel_people_x_character_class.dn_frequency) AS SumOfdn_frequency " & _
+                                "FROM tfix_character_class AS tfix_character_class_1 INNER JOIN ((tkey_urban_pop_group INNER JOIN trel_people_x_character_class ON tkey_urban_pop_group.fi_people = trel_people_x_character_class.fi_people) INNER JOIN tfix_character_class ON trel_people_x_character_class.fi_character_class = tfix_character_class.id_character_class) ON tfix_character_class_1.fi_profession_category = tfix_character_class.fi_profession_category " & _
+                                "WHERE (((tkey_urban_pop_group.fi_habitation)=" & l_habitation & ") AND ((tfix_character_class_1.id_character_class)=" & i_character_class & "));", dbOpenSnapshot)
+  If rs.EOF Then
+    d_sum_of_profession_category = 0
+  Else
+    d_sum_of_profession_category = Nz(rs!SumOfdn_frequency, 0)
+  End If
+  rs.Close
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT Sum(trel_people_x_character_class.dn_frequency) AS SumOfdn_frequency " & _
+                                "FROM tkey_urban_pop_group INNER JOIN trel_people_x_character_class ON tkey_urban_pop_group.fi_people = trel_people_x_character_class.fi_people " & _
+                                "WHERE (((tkey_urban_pop_group.fi_habitation)=" & l_habitation & ") AND ((trel_people_x_character_class.fi_character_class)=" & i_character_class & "));", dbOpenSnapshot)
+  If rs.EOF Then
+    d_frequency_class = 0
+  Else
+    d_frequency_class = Nz(rs!SumOfdn_frequency, 0)
+  End If
+  rs.Close
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_urban_pop_subgroup.dl_number_of_individuals " & _
+                                "FROM tfix_character_class INNER JOIN (tkey_urban_pop_group INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group) ON tfix_character_class.fi_profession_category = trel_urban_pop_subgroup.fi_profession_category " & _
+                                "WHERE (((tkey_urban_pop_group.fi_habitation)=" & l_habitation & ") AND ((tfix_character_class.id_character_class)=" & i_character_class & "));", dbOpenSnapshot)
+  If rs.EOF Then
+    l_persons_of_this_profession = 0
+  Else
+    l_persons_of_this_profession = Nz(rs!dl_number_of_individuals, 0)
+  End If
+  rs.Close
+    
+  Hire_NPC_Probability = 1 - (1 - d_frequency_class * d_sum_of_profession_category) ^ l_persons_of_this_profession
+  
+Hire_NPC_Probability_Exit:
+  Exit Function
+
+Hire_NPC_Probability_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Hire_NPC_Probability", , , err.Number
+  Resume Hire_NPC_Probability_Exit
+End Function
+'*****************************************************************************
+' name: <Hire_NPC_Available_In_Habitation>
+'
+' in: <l_habitation>
+'     <l_character_class>
+'     <l_people>
+'
+' out: a Boolean value,
+'
+' purpose: check wether this type of npc is available in this habitation. returns also possible people type of
+'          npc
+'
+' history:  07.12.2000 Alexis - created
+'           23.04.2001 Alexis - debugged overflow
+'
+'*****************************************************************************
+Private Function Hire_NPC_Available_In_Habitation(l_habitation As Long, i_character_class As Integer, ByRef l_people As Long, Optional l_inhabitants As Long = 1) As Boolean
+On Local Error GoTo Hire_NPC_Available_In_Habitation_Err
+  Dim rs As DAO.Recordset
+      
+  Hire_NPC_Available_In_Habitation = (i_character_class = 0)
+      
+  ' check if profession if available
+  If i_character_class > 0 Then
+    Set rs = Sim_DB.OpenRecordset("SELECT trel_urban_pop_subgroup.dl_number_of_individuals " & _
+                                  "FROM tfix_character_class INNER JOIN (tkey_urban_pop_group INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group) ON tfix_character_class.fi_profession_category = trel_urban_pop_subgroup.fi_profession_category " & _
+                                  "WHERE (((tfix_character_class.id_character_class)=" & i_character_class & ") AND ((tkey_urban_pop_group.fi_habitation)=" & l_habitation & "));", dbOpenSnapshot)
+    If Not rs.EOF Then
+      Hire_NPC_Available_In_Habitation = (rs!dl_number_of_individuals > 0)
+    End If
+    rs.Close
+  End If
+  ' get people
+  If Hire_NPC_Available_In_Habitation Then
+    Set rs = Sim_DB.OpenRecordset("SELECT trel_people_x_character_class.fi_people, trel_people_x_character_class.dn_frequency " & _
+                                  "FROM tkey_urban_pop_group INNER JOIN trel_people_x_character_class ON tkey_urban_pop_group.fi_people = trel_people_x_character_class.fi_people " & _
+                                  "WHERE (((tkey_urban_pop_group.fi_habitation)=" & l_habitation & ") AND ((trel_people_x_character_class.fi_character_class)=" & i_character_class & ") AND ((trel_people_x_character_class.dn_frequency)>0));", dbOpenSnapshot)
+    If Not rs.EOF Then
+      Random_Recordmove rs, Rnd
+      l_people = rs!fi_people
+    Else
+      Hire_NPC_Available_In_Habitation = False
+    End If
+    rs.Close
+    ' now: also if character CAN be available, check if it
+    If Hire_NPC_Available_In_Habitation Then
+      Hire_NPC_Available_In_Habitation = SinToRnd(i_character_class * CDbl(l_habitation) * cl_RANDOM_HIGH_NUMBER + Log10(CDbl(l_inhabitants)) + Current_Date() / cl_RANDOM_HIGH_NUMBER2) < _
+                                         Hire_NPC_Probability(l_habitation, i_character_class)
+    End If
+  End If
+
+Hire_NPC_Available_In_Habitation_Exit:
+  Exit Function
+
+Hire_NPC_Available_In_Habitation_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Hire_NPC_Available_In_Habitation", , , err.Number
+  Resume Hire_NPC_Available_In_Habitation_Exit
+End Function
+'*****************************************************************************
+' name: <Hire_NPC_Calculate_Class_Level>
+'
+' in: <l_habitation>
+'     <l_character_class>
+'
+' out: a Double value, containing a character class level from 1 to 3
+'
+' purpose: calculates what class level a certain NPC will have, if he comes from a certain habitation
+'
+' history:  07.12.2000 Alexis - created
+'
+'*****************************************************************************
+Private Function Hire_NPC_Calculate_Class_Level(l_habitation As Long, i_character_class As Integer) As Double
+On Local Error GoTo Hire_NPC_Calculate_Class_Level_Err
+
+  Dim d(0 To 2) As Double
+  Dim d1 As Double  ' probability of getting a level 1 NPC
+  Dim d2 As Double  ' probability of getting a level 3 NPC
+  Dim rs As DAO.Recordset
+  
+  d1 = 0.95    ' more or less constant and independed of city size
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_people_x_character_class.dn_frequency*save_division(trel_urban_pop_subgroup.dl_number_of_individuals,tkey_habitation.cf_inhabitants,0) AS dn_class3_probability " & _
+                                "FROM (trel_urban_pop_subgroup INNER JOIN tfix_character_class ON trel_urban_pop_subgroup.fi_profession_category = tfix_character_class.fi_profession_category) INNER JOIN ((tkey_urban_pop_group INNER JOIN trel_people_x_character_class ON tkey_urban_pop_group.fi_people = trel_people_x_character_class.fi_people) INNER JOIN tkey_habitation ON tkey_urban_pop_group.fi_habitation = tkey_habitation.id_habitation) ON (tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group) AND (tfix_character_class.id_character_class = trel_people_x_character_class.fi_character_class) " & _
+                                "WHERE (((tkey_habitation.id_habitation)=" & l_habitation & ") AND ((trel_people_x_character_class.fi_character_class)=" & i_character_class & "));", dbOpenSnapshot)
+  If Not rs.EOF Then    ' level3 probability is the product of
+                        ' (class level frequency)*(individual of profession / #inhabitants)
+    d2 = Nz(rs!dn_class3_probability, 0)
+  Else
+    d2 = 0
+  End If
+  rs.Close
+  
+  ' for function f(x)=a2*x^2+a1*x+a0 with
+  ' - integral f(x) from x=1..3 is 1 (probability distribution)
+  ' - f(1) = d1,  f(3) = d2
+  d(2) = (-3# / 4# + 3# / 4# * d1 + 3# / 4# * d2)
+  d(1) = (3# - 7# / 2# * d1 - 5# / 2# * d2)
+  d(0) = (-9# / 4# + 15# / 4# * d1 + 7# / 4# * d2)
+  
+  ' get random value
+  Dim d_rnd As Double
+  Dim d_left As Double
+  Dim d_right As Double
+  Dim d_mid As Double
+  Dim d_help As Double
+  Dim l_security_check As Long    ' though tested enough, one can never be sure, what will happen
+                                  ' after code changes!!
+  
+  ' calculate the class level depending an the density function of the
+  ' probability distribution, without calculation the inverse of the density function
+  l_security_check = 0
+  d_left = 1
+  d_right = 3
+  d_rnd = Rnd
+  Do Until (Abs(d_left - d_right) <= gcd_EPSILON) Or (l_security_check > 1000)
+    d_mid = (d_left + d_right) / 2
+    d_help = (d(2) * (d_mid ^ 3) / 3# + d(1) * (d_mid ^ 2) / 2# + d(0) * d_mid) - _
+             (d(2) * (1 ^ 3) / 3# + d(1) * (1 ^ 2) / 2# + d(0) * 1)
+    If d_help < d_rnd Then
+      d_left = d_mid
+    Else
+      d_right = d_mid
+    End If
+    l_security_check = l_security_check + 1
+  Loop
+  
+  Hire_NPC_Calculate_Class_Level = d_left
+Hire_NPC_Calculate_Class_Level_Exit:
+  Exit Function
+
+Hire_NPC_Calculate_Class_Level_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Hire_NPC_Calculate_Class_Level", , , err.Number
+  Resume Hire_NPC_Calculate_Class_Level_Exit
+End Function
+'*****************************************************************************
+' name: <Hire_NPC_Get_Start_ID_Number>
+'
+' in: <gob_location>
+'
+' out: a Long value,
+'
+' purpose: used to get an interval of IDs in which a newly created NPC will not
+'          differ very much
+'
+' history:  07.12.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Hire_NPC_Get_Start_ID_Number(gob_location As Game_Object) As Long
+On Local Error GoTo Hire_NPC_Get_Start_ID_Number_Err
+
+Dim rs As DAO.Recordset
+
+  Select Case gob_location.type
+  Case gci_HABITATION
+    Set rs = Sim_DB.OpenRecordset("SELECT Min(tkey_character.id_character) AS dl_min_id, Max(tkey_character.id_character) AS dl_max_id " & _
+                                  "FROM tkey_character " & _
+                                  "WHERE (((tkey_character.fi_soul_in_habitation)=" & gob_location.id & ") AND ((tkey_character.fi_creation_origin)=" & cl_CREATION_ORIGIN_SCENARIO & "));", dbOpenSnapshot)
+  Case gci_AREA
+    Set rs = Sim_DB.OpenRecordset("SELECT Min(tkey_character.id_character) AS dl_min_id, Max(tkey_character.id_character) AS dl_max_id " & _
+                                  "FROM tkey_character " & _
+                                  "WHERE (((tkey_character.fi_soul_map)=" & gob_location.id & ") AND ((tkey_character.fi_soul_x_coord)=" & gob_location.id2 & ") AND ((tkey_character.fi_soul_y_coord)=" & gob_location.id3 & ") AND ((tkey_character.fi_creation_origin)=" & cl_CREATION_ORIGIN_SCENARIO & "));", dbOpenSnapshot)
+  Case gci_MAP
+    'use same algorithm as above but exclude ids <=100
+    Set rs = Sim_DB.OpenRecordset("SELECT Min(tkey_character.id_character) AS dl_min_id, Max(tkey_character.id_character) AS dl_max_id " & _
+                                  "FROM tkey_character " & _
+                                  "WHERE (((tkey_character.fi_soul_map)=" & gob_location.id & ") AND ((tkey_character.fi_creation_origin)=" & cl_CREATION_ORIGIN_SCENARIO & ")) HAVING ((tkey_character.id_character)>" & gcl_TEST_GOB_ID_MAX & ");", dbOpenSnapshot)
+    If rs.EOF Then
+      Simulation_Warning "No scenario-generated characters found on map #" & gob_location.id, "msim_character_actions_diplomatic: Hire_NPC_Get_Start_ID_Number"
+      Exit Function
+    End If
+  Case Else
+    Hire_NPC_Get_Start_ID_Number = Hire_NPC_Get_Start_ID_Number(Location_Of(gob_location))
+  End Select
+    
+  If IsNull(rs!dl_min_id) And IsNull(rs!dl_max_id) Then
+    Hire_NPC_Get_Start_ID_Number = Hire_NPC_Get_Start_ID_Number(Location_Of(gob_location))
+  Else
+    Hire_NPC_Get_Start_ID_Number = Nz(rs!dl_min_id, 0) + Int(Rnd * (Nz(rs!dl_max_id, 0) - Nz(rs!dl_min_id, 0) + 1))
+  End If
+  rs.Close
+  
+Hire_NPC_Get_Start_ID_Number_Exit:
+  Exit Function
+
+Hire_NPC_Get_Start_ID_Number_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Hire_NPC_Get_Start_ID_Number", , , err.Number
+  Resume Hire_NPC_Get_Start_ID_Number_Exit
+  
+End Function
+'*****************************************************************************
+' name: <Hire_Generate_NPC>
+'
+' in: <l_report>
+'     <l_character>                     the character doing the searching and hiring
+'     <i_character_class>               the desired character class
+'     <n_desired_character_class_level> only generated if of this character class level
+'
+'     the following are optional:
+'     <i_creation_origin>     the creation origin to be set for the generated character, usually "course of game"
+'
+' out: a Long value, set either to a character number or zero (if fail)
+'
+' purpose: generates a npc (non player character) which can be hired by a player
+'          does also checks whether this type of character is available
+'
+' history:  07.12.2000 Alexis - created
+'           07.11.2004 Channing - added limitation by character class level
+'
+'*****************************************************************************
+Private Function Hire_Generate_NPC(l_report As Long, l_character As Long, i_character_class As Integer, n_desired_character_class_level As Single, Optional i_creation_origin As Integer = gci_CREATION_ORIGIN_COURSE_OF_GAME) As Long
+On Local Error GoTo Hire_Generate_NPC_Err
+  
+  Dim rs As DAO.Recordset
+  
+  Dim gob_habitation As Game_Object
+  Dim txt_name As Text_List
+  Dim l_people As Long
+  Dim d_character_class_level As Double
+  
+  Dim l_temp As Long
+  Dim l_inhabitants As Long
+  Dim l_profession As Long
+  Dim l_start_id_number As Long
+  
+  Hire_Generate_NPC = 0
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  gob_habitation = Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_character), gci_HABITATION)
+  
+  ' check if hiring character is in habitation
+  If gob_habitation.type = gci_HABITATION Then
+    ' check size of habitation
+    l_inhabitants = Population_Of_Habitation(gob_habitation.id)
+    If l_inhabitants * Random_Variation(cd_VARIATION_OF_HABITATION_SIZE, Rnd) >= cl_MINIMUM_NUMBER_INHABITANTS_FOR_HIRING_NPCS Then
+      ' set character class if not set
+      If i_character_class = 0 Then
+        ' get profession
+        Set rs = Sim_DB.OpenRecordset("SELECT trel_urban_pop_subgroup.fi_profession_category, trel_urban_pop_subgroup.dl_number_of_individuals " & _
+                                      "FROM (tkey_urban_pop_group INNER JOIN trel_people_x_character_class ON tkey_urban_pop_group.fi_people = trel_people_x_character_class.fi_people) INNER JOIN trel_urban_pop_subgroup ON (tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group) AND (trel_people_x_character_class.fi_character_class = trel_urban_pop_subgroup.fi_profession_category) " & _
+                                      "WHERE (((tkey_urban_pop_group.fi_habitation)=" & gob_habitation.id & ") AND ((trel_people_x_character_class.dn_frequency)>0));", dbOpenSnapshot)
+        l_temp = l_inhabitants * Rnd
+        Do Until (rs.EOF) Or (l_temp < 0)
+          l_temp = l_temp - rs!dl_number_of_individuals
+          l_profession = rs!fi_profession_category
+          rs.MoveNext
+        Loop
+        rs.Close
+        ' get class
+        Set rs = Sim_DB.OpenRecordset("SELECT tfix_character_class.id_character_class From tfix_character_class WHERE (((tfix_character_class.fi_profession_category)=" & l_profession & "));", dbOpenSnapshot)
+          Random_Recordmove rs, Rnd
+          i_character_class = rs!id_character_class
+        rs.Close
+      End If
+      If Hire_NPC_Available_In_Habitation(gob_habitation.id, i_character_class, l_people, l_inhabitants) Then
+        ' finally: generate character
+        d_character_class_level = Hire_NPC_Calculate_Class_Level(gob_habitation.id, i_character_class)
+        If d_character_class_level >= n_desired_character_class_level Then
+          l_start_id_number = Hire_NPC_Get_Start_ID_Number(gob_habitation)
+          Hire_Generate_NPC = Generate_Character(l_start_id_number, gob_habitation, l_people, CInt(i_character_class), d_character_class_level, , , , , , , , , , , i_creation_origin)
+        Else
+          Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HIRE_NPC_CLASS_NOT_AVAILABLE1, cl_TEXT_HIRE_NPC_CLASS_NOT_AVAILABLE2)), _
+                                                   Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text), _
+                                                   Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german))
+        End If
+      Else
+        Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HIRE_NPC_CLASS_NOT_AVAILABLE1, cl_TEXT_HIRE_NPC_CLASS_NOT_AVAILABLE2)), _
+                                                 Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text), _
+                                                 Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german))
+      End If
+    Else
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HIRE_NPC_HABITATION_TOO_SMALL1, cl_TEXT_HIRE_NPC_HABITATION_TOO_SMALL2)), _
+                                               Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text), _
+                                               Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german))
+    End If
+  Else
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HIRE_NPC_AND_NOT_IN_HABITATION1, cl_TEXT_HIRE_NPC_AND_NOT_IN_HABITATION2)), _
+                                             Array(Datenumber_to_Fancystring(Current_Date(), gcs_ENGLISH), txt_name.text), _
+                                             Array(Datenumber_to_Fancystring(Current_Date(), gcs_GERMAN), txt_name.text_german))
+  End If
+
+Hire_Generate_NPC_Exit:
+  Exit Function
+
+Hire_Generate_NPC_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Hire_Generate_NPC", , , err.Number
+  Resume Hire_Generate_NPC_Exit
+End Function
+'*********************************************************************
+' name: <Hire>
+'
+' in: <l_report>          the id of the report that will be generated
+'     <l_character>       the id of the acting character
+'     <l_target>          the id of the target character, or 0, if a standard character shall be generated
+'     <d_days>            the number of days spent preparing and executing this action
+'
+'     the following parameters are optional:
+'     <b_urgent_order>    TRUE if the player is ordering the character with urgency
+'     <d_offer_amount>    the offer made to the other character in shillings per month
+'     <i_character_class> if hiring a standard character, then try to get one of these
+'     <n_character_class_level> if hiring a standard character, then try to get one with this level
+'
+' out: returns the execution status/level of success of the action
+'
+' purpose: executes the Hire character action
+'
+' history:  05.10.1998  Alexis - created
+'           14.12.1998  Alexis - copied code from Convince and began adapting
+'           25.01.1999  Alexis * changed way of giving exp. points
+'           05.12.2000  Alexis - implemented hiring of standard NPCs
+'           07.12.2000  Alexis - continued the above
+'           29.03.2001  Alexis - inserted new Ensure_*
+'           26.05.2001  Channing - corrected expression: l_target + l_target + l_created_character
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any 1 character or no special character
+' execution space:       anywhere
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/YES
+' while enslaved:        NO/NO
+' while inhospitalized:  NO/YES
+' while imprisoned:      NO/NO
+' need material body:    NO
+'
+' understandability:     easy
+' morality:              somewhat exemplary
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         persuasion, negotiation
+'
+' description:           used to hire a certain character or generates a character of a certain class which
+'                        maybe will be taken into service
+'
+'*********************************************************************
+Public Function Hire(l_report_id As Long, l_character As Long, l_target As Long, _
+                     d_days As Double, Optional b_urgent_order As Boolean = False, Optional d_offer_amount As Double = 1, _
+                     Optional i_character_class As Integer = 0, Optional n_character_class_level As Single) As Integer
+On Local Error GoTo Hire_Err
+
+Dim rs As DAO.Recordset
+Dim d_dislike_level As Double
+Dim d_cleverness As Double
+
+Dim d_result As Double
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+Dim txt_background As Text_List
+Dim l_target_report As Long
+Dim txt_action As Text_List
+Dim i_target_sex As Integer
+Dim i_character_sex As Integer
+      
+Dim l_created_character As Long
+      
+Dim b_changed_following As Boolean
+Dim b_left_former_following As Boolean
+Dim b_has_oustanding_payments As Boolean 'True if his old boss owes him money
+  
+Dim d_skill_level As Double
+Dim d_test_level As Double
+Dim d_modify_by_money As Double
+Dim d_money As Double
+Dim d_pay As Double
+Dim d_first_wage As Double
+Dim d_probability_of_success As Double
+  
+  'code begin...
+  txt_action = Cvt_Text_List("to hire", "anzustellen")
+  ' if hiring standard character then create new character
+  If l_target = 0 Then
+    l_created_character = Hire_Generate_NPC(l_report_id, l_character, i_character_class, n_character_class_level)
+    ' (additional amount of time is subtracted later)
+    If l_created_character = 0 Then
+      Hire = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    End If
+  Else
+    l_created_character = 0
+  End If
+  
+  ' check on correct parameters, break off if not ok
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_target + l_created_character), Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                          gci_CHARACTER, Array(gci_CHARACTER, gci_NO_GAME_OBJECT)) Then
+    Hire = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' subtract extra amount of time
+  If l_created_character > 0 Then
+    d_days = d_days - cd_ADDITIONAL_AMOUNT_OF_TIME_USED_TO_FIND_NPC * Random_Variation(cd_VARIATION_OF_TIME_AMOUNT_USED_TO_FIND_NPC, Rnd)
+  End If
+  
+  ' do not allow a sum in d_offer_amount of gcd_USE_AS_MUCH_MONEY_AS_NEEDED
+  If (d_offer_amount < 0) Then
+    txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target + l_created_character))
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CHARACTER_WILL_NOT_CHANCE_FOR_NOTHING), txt1.text, txt1.text_german)
+    Hire = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' print entry sentence
+  i_character_sex = QDLookup("fi_sex", "tkey_character", "id_character=" & l_character, 0)
+  i_target_sex = QDLookup("fi_sex", "tkey_character", "id_character=" & l_target + l_created_character, 0)
+  txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target + l_created_character))
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIPLOMATIC_ENTRY_TEXT1, cl_TEXT_DIPLOMATIC_ENTRY_TEXT2, cl_TEXT_DIPLOMATIC_ENTRY_TEXT3, cl_TEXT_DIPLOMATIC_ENTRY_TEXT4)), Array(txt_action.text, txt1.text, txt2.text), Array(txt_action.text_german, txt1.text_german, txt2.text_german))
+  
+  ' create target report
+  l_target_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+  Link_Report Cvt_Gobject(gci_CHARACTER, l_target + l_created_character), l_target_report
+  
+  ' get dislike
+  d_dislike_level = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_target + l_created_character), Cvt_Gobject(gci_CHARACTER, l_character), _
+                                  d_days >= cd_TIME_ELAPSED_TO_KNOW_EACH_OTHER, , False, False)
+  
+  ' getting skill and test level
+  d_skill_level = Multiple_Eff_Skill_Level(l_character, gci_SKILL_PERSUASION, gci_SKILL_NEGOTIATON, 1, gci_SKILL_LEADERSHIP_ORATORY)
+  d_test_level = cd_STANDARD_MODIFIER_FOR_HIRE_ACTION * _
+                 Attribute_Anti_Effect_Factor(Character_Trait_Value(l_target + l_created_character, gci_TRAIT_ARROGANT)) * _
+                 General_Diplomatic_Factor(l_character, l_target + l_created_character, txt1, txt2, d_dislike_level, d_offer_amount)
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  ' Now do the calculation on the money.
+  ' Bear in mind what the character gets now, what the main character is willing to pay and what the character would get normally.
+  d_modify_by_money = 1
+  b_has_oustanding_payments = False
+  Set rs = Sim_DB.OpenRecordset("SELECT dn_monthly_pay FROM tkey_character WHERE fi_controlling_character>0 AND id_character=" & l_target + l_created_character, dbOpenSnapshot)
+  If Not rs.EOF Then
+    ' if character is currently getting paid use a formula that decreases in a stronger way
+    '  if the payment is below current payment, and rises slowly if offer is above current payment
+    d_modify_by_money = Apply_Money_Modifier_For_Hire(d_offer_amount, Null_to_Zero(rs!dn_monthly_pay))
+    b_has_oustanding_payments = (rs!dn_payments_made < 0 And rs!dn_payments_made < -rs!dn_monthly_pay)
+  End If
+  rs.Close
+  ' check also the money value of the character
+  d_modify_by_money = d_modify_by_money * Apply_Money_Modifier_For_Hire(d_offer_amount, Expected_Wages(l_target + l_created_character) * gcn_DAYS_PER_MONTH)
+  ' apply modifier
+  d_test_level = d_test_level * d_modify_by_money
+  
+  ' get the result of social interaction
+  d_cleverness = Social_Interaction(l_character, l_target + l_created_character, d_skill_level, d_test_level, d_days, txt1, txt2, _
+                                    Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE) & " could have a better job, in which " & Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE) & " even would get more money", _
+                                                  Possessive_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE, , gci_GENDER_MALE) & " jetziger Job nicht so viel Geld einbringen würde, und daß man eine viel bessere Anstellung für " & Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE) & " hätte"), _
+                                    Cvt_Text_List("the current job doesn't pay enough and that " & Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE) & " could offer a better paid job", _
+                                                  "man die ganze Zeit unterbezahlt wäre und besser eine andere Anstellung suchen solle, zum Beispiel bei " & Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_DATIVE)))
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  'modify skill and test level by d_cleverness
+  d_test_level = d_test_level / (cd_MODIFY_HIRE_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION ^ d_cleverness)
+  
+  'make security check, if maybe applied
+  If (Not b_urgent_order) And (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) * Attribute_Exp_Effect_Factor(cd_DANGER_LEVEL_MODIFIER_PER_PRUDENT_TRAIT, Character_Trait_Value(l_character, gci_TRAIT_PRUDENT)) < cd_MINIMUM_SUCCESS_PROBABILITY_BEING_WITHOUT_DANGER) Then
+    Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES1, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES2))
+    Hire = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+  
+  ' calculate opposed_skill_test_probability
+  d_probability_of_success = Opposed_Skill_Test_Prob(d_skill_level, d_test_level)
+  
+  ' making main check
+  d_result = (d_probability_of_success - Personal_Luck(l_character))
+  ' write something about it to the report
+    ' create personal pronouns
+    txt1 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_NOMINATIVE))
+    txt2 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE))
+    ' create full texts
+    Select Case d_result
+      Case Is > cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL   ' success!
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_SUCCESS1, cl_TEXT_DID_A_SUCCESS2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_SUCCESS1, cl_TEXT_OTHER_ONE_DID_A_SUCCESS2)), txt1.text, txt1.text_german)
+      Case Is < -cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL  ' failure
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_FAILURE1, cl_TEXT_DID_A_FAILURE2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_FAILURE1, cl_TEXT_OTHER_ONE_DID_A_FAILURE2)), txt1.text, txt1.text_german)
+      Case Else                                                             ' virtually nothing changed
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH2)), txt1.text, txt1.text_german)
+    End Select
+ 
+  ' check result
+  If d_result > 0 Then
+    ' look how much money can be payed in advance
+    d_first_wage = cn_WAGE_PER_MONTHS_PAYED_IN_ADVANCE * Random_Variation(cd_VARIATION_OF_FIRST_WAGE, Rnd) * d_offer_amount
+    d_money = Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_character))
+    d_pay = Minimum(d_first_wage, d_money)
+    ' success
+    b_changed_following = Change_Following(l_target + l_created_character, l_character, txt1, txt2, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, , , _
+        IIf(b_has_oustanding_payments, gcd_MORAL_NEUTRAL, cd_MORALITY_OF_GIVING_UP_FOLLOWING), , cn_EXPECTED_NUMBER_OF_MONTHS_KEEP_JOB * d_pay / d_modify_by_money, b_left_former_following)
+    ' print to report
+    Add_Text_to_Report l_report_id, txt1
+    Add_Text_to_Report l_target_report, txt2
+    txt1 = Empty_Text_List
+    txt2 = Empty_Text_List
+    ' check success, set returned value
+    If b_changed_following Then Hire = gci_EXE_FINISHED_SUCCESSFUL
+    If Not b_changed_following And b_left_former_following Then Hire = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    If Not (b_changed_following Or b_left_former_following) Then Hire = gci_EXE_FINISHED_UNSUCCESSFUL
+    ' if character changed the following, set the new payment, as given above
+    If Hire = gci_EXE_FINISHED_SUCCESSFUL Then
+      ' now pay as much, as possible
+      Get_Money_From Cvt_Gobject(gci_CHARACTER, l_character), d_pay, txt_dummy
+      Give_Money_To Cvt_Gobject(gci_CHARACTER, l_target + l_created_character), d_pay
+      ' set new payment
+      Set rs = Sim_DB.OpenRecordset("SELECT dn_monthly_pay,dn_payments_made FROM tkey_character WHERE id_character=" & l_target + l_created_character, dbOpenDynaset, dbSeeChanges)
+      If Not rs.EOF Then
+        rs.Edit
+        rs!dn_monthly_pay = d_offer_amount
+        rs!dn_payments_made = d_pay
+        rs.Update
+      End If
+      rs.Close
+    End If
+  Else
+    ' failure
+    Hire = gci_EXE_FINISHED_UNSUCCESSFUL
+    ' create text to describe what happened
+    txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+    txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target + l_created_character))
+    txt_background = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FAILURE_IN_SOCIAL_ACTION1, cl_TEXT_FAILURE_IN_SOCIAL_ACTION2)), Array(txt1.text, txt2.text, txt_action.text), Array(txt1.text_german, txt2.text_german, txt_action.text_german))
+    ' check what is to be done now
+    Failure_In_Social_Interaction l_report_id, l_target_report, l_character, l_target, d_days, txt_background, d_result * cd_MAXIMUM_SOCIAL_FAILURE_RESULT_HIRE / cd_SOCIAL_INTERACTION_MINIMUM_RESULT
+  End If
+  
+  ' give some exp. points
+  Multiple_Try_Get_Skill_Experience_by_Doing l_character, d_test_level, True, False, gci_SKILL_PERSUASION, 1, gci_SKILL_NEGOTIATON, 1, gci_SKILL_LEADERSHIP_ORATORY, 1
+  
+Hire_Exit:
+  Exit Function
+  
+Hire_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Hire", , , err.Number
+  Resume Hire_Exit
+End Function
+'*********************************************************************
+' name: <Marry>
+'
+' in: <l_report>         the id of the report that will be generated
+'     <l_character>      the id of the acting character
+'     <l_target>         the id of the target character
+'     <d_days>           the number of days spent preparing and executing this action
+'
+'     the following parameters are optional:
+'     <b_urgent_order>   TRUE if the player is ordering the character with urgency
+'     <d_money_amount>   if zero player shall not try to use any money
+'                        if =gcd_USE_AS_MUCH_MONEY_AS_NEEDED then the character uses all the money he owns
+'                        if larger than zero than player uses up to this amount to 'bribe' the target
+'
+' out: returns the execution status/level of success of the action
+'
+' purpose: executes the Marry character action
+'
+' history:  05.10.1998  Alexis - created
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any 1 character, should be of the other sex
+' execution space:       anywhere
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO
+' while enslaved:        NO
+' while inhospitalized:  NO
+' while imprisoned:      NO
+' need material body:    NO
+'
+' understandability:     somewhat easy
+' morality:              extremely virtuous
+' legality:              legal
+' danger:                no danger
+' material gain:         possibly large loss
+' fame gain:             none
+' skill(s) used:         persuasion
+'
+' description:           used to marry two characters
+'
+'*********************************************************************
+Public Function Marry(l_report_id As Long, l_character As Long, l_target As Long, _
+                      d_days As Double, Optional b_urgent_order As Boolean = False, Optional d_money_amount As Double = gcd_USE_AS_MUCH_MONEY_AS_NEEDED) As Integer
+On Local Error GoTo Marry_Err
+
+'dim db as Database
+Dim rs As DAO.Recordset
+      
+  'code begin...
+
+  
+Marry_Exit:
+  Exit Function
+  
+Marry_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Marry", , , err.Number
+  Resume Marry_Exit
+End Function
+'*********************************************************************
+' name: <Seduce>
+'
+' in: <l_report>         the id of the report that will be generated
+'     <l_character>      the id of the acting character
+'     <l_target>         the id of the target character
+'     <d_days>           the number of days spent preparing and executing this action
+'
+'     the following parameters are optional:
+'     <b_urgent_order>   TRUE if the player is ordering the character with urgency
+'     <d_money_amount>   if zero player shall not try to use any money
+'                        if =gcd_USE_AS_MUCH_MONEY_AS_NEEDED then the character uses all the money he owns
+'                        if larger than zero than player uses up to this amount to 'bribe' the target
+'     <b_for_fun_reason_only> if TRUE, no  changes in the targets loyalty or whatever was the reason but
+'                             just the thrill
+'
+' out: returns the execution status/level of success of the action
+'
+' purpose: executes the Seduce character action
+'
+' history:  05.10.1998  Alexis - created
+'           09.11.1998  Alexis - copied code from convince and adapted where necessary
+'           07.12.1998  Alexis - made some corrections, husband surprises, pregnancy
+'           08.12.1998  Alexis - debugged
+'           25.01.1999  Alexis * changed way of giving exp. points
+'           14.08.2000  Alexis - debugged test level
+'           03.04.2001  Alexis - inserted new Ensure_*
+'           30.05.2001  Nan & Alexis - removed grammar error
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any 1 character, should be of the other sex
+' execution space:       outside spirit space
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/YES
+' while enslaved:        NO/YES
+' while inhospitalized:  NO/NO
+' while imprisoned:      NO/YES
+' need material body:    YES
+'
+' understandability:     easy
+' morality:              slightly immoral
+' legality:              possibly illegal
+' danger:                slightly dangerous
+' material gain:         none
+' fame gain:             some fame
+' skill(s) used:         persuasion
+'
+' description:           used to seduce another character
+'
+'*********************************************************************
+Public Function Seduce(l_report_id As Long, l_character As Long, l_target As Long, _
+                       d_days As Double, Optional b_urgent_order As Boolean = False, Optional d_money_amount As Double = gcd_USE_AS_MUCH_MONEY_AS_NEEDED, _
+                       Optional b_for_fun_reason_only As Boolean = True) As Integer
+On Local Error GoTo Seduce_Err
+
+Dim rs As DAO.Recordset
+      
+Dim d_dislike_level As Double
+
+Dim d_cleverness As Double
+
+Dim d_result As Double
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+Dim txt_background As Text_List
+Dim l_target_report As Long
+Dim txt_action As Text_List
+Dim i_target_sex As Integer
+Dim i_character_sex As Integer
+
+Dim i1 As Integer, i2 As Integer, d As Double
+
+Dim i_husband_sex As Integer
+Dim l_husband As Long
+      
+Dim b_changed_following As Boolean
+Dim b_left_former_following As Boolean
+  
+Dim d_skill_level As Double
+Dim d_test_level As Double
+Dim d_possibility_of_leaving2 As Double         ' if the skill failed, maybe the character will fall in love with
+                                                '  the target, and not vice-versa. So calculate that risc in this var
+Dim b_left_in_wrong_direction As Boolean        ' if -"- happened, set this to true
+  
+  'code begin...
+
+  txt_action = Cvt_Text_List("to seduce", "zu verführen")
+  b_left_in_wrong_direction = False
+  
+  ' check on correct parameters, break off if not ok
+  'If Not Ensure_Correct_Parameters(l_report_id, Cvt_GObject(gci_CHARACTER, l_character), Cvt_GObject(gci_CHARACTER, l_target), d_days, "Seduce", Array(gci_CHARACTER), Array(gci_CHARACTER), _
+                                   gci_MUST_BE_TRUE, gci_MUST_BE_TRUE, gci_MAY_NOT_BE_IMPRISONED + gci_MAY_NOT_BE_HOSPITALIZED + gci_MAY_NOT_BE_ENSLAVED, gci_MAY_NOT_BE_HOSPITALIZED) Then
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_target), Empty_Game_Object, d_days, _
+                                    Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_TRUE), _
+                                    Cvt_Check_Parameter(, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_TRUE), gci_CHARACTER, gci_CHARACTER, , , , cd_SEDUCE_MINIMUM_ABLENESS, cd_SEDUCE_MINIMUM_AGE) Then
+    Seduce = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' print entry sentence
+  i_character_sex = QDLookup("fi_sex", "tkey_character", "id_character=" & l_character, 0)
+  i_target_sex = QDLookup("fi_sex", "tkey_character", "id_character=" & l_target, 0)
+  txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIPLOMATIC_ENTRY_TEXT1, cl_TEXT_DIPLOMATIC_ENTRY_TEXT2, cl_TEXT_DIPLOMATIC_ENTRY_TEXT3, cl_TEXT_DIPLOMATIC_ENTRY_TEXT4)), Array(txt_action.text, txt1.text, txt2.text), Array(txt_action.text_german, txt1.text_german, txt2.text_german))
+  
+  ' inserted by Alexis on 5.15.2001: check bug 515
+  ' removed by Channing 8.11.2004: could not find bug 515 in bugtrack-DB
+  'Stop
+  
+  ' check on correct sexes
+  If Value_In_Set(gci_GENDER_NO_SEX, i_character_sex, i_target_sex) Or _
+    (((i_character_sex <> gci_GENDER_NEUTER) Or (i_target_sex <> gci_GENDER_NEUTER)) And (i_character_sex = i_target_sex)) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_TARGET_WAS_WRONG_GENDER1, cl_TEXT_TARGET_WAS_WRONG_GENDER2)), Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_ACCUSATIVE))
+    Seduce = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' create target report
+  l_target_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+  Link_Report Cvt_Gobject(gci_CHARACTER, l_target), l_target_report
+  
+  ' get dislike
+  d_dislike_level = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_target), Cvt_Gobject(gci_CHARACTER, l_character), _
+                                  d_days >= cd_TIME_ELAPSED_TO_KNOW_EACH_OTHER, , False, False)
+  
+  ' getting skill and test level
+  d_skill_level = Multiple_Eff_Skill_Level(l_character, gci_SKILL_PERSUASION, gci_SKILL_NEGOTIATON)
+  d_test_level = cd_STANDARD_MODIFIER_FOR_SEDUCE_ACTION * _
+                 Attribute_Anti_Effect_Factor(Character_Trait_Value(l_target, gci_TRAIT_ARROGANT)) * _
+                 General_Diplomatic_Factor(l_character, l_target, txt1, txt2, d_dislike_level, d_money_amount) * _
+                 Attribute_Effect_Factor(Null_to_Medium_Attribute(QDLookup("dn_beauty", "tkey_character", "id_character=" & l_character)))
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  ' additional modifier, if trying to seduce wrong race
+  If QDLookup("fi_race", "tkey_character", "id_character=" & l_character) <> QDLookup("fi_race", "tkey_character", "id_character=" & l_target) Then _
+    d_test_level = d_test_level * cd_MODIFIER_FOR_TEST_LEVEL_IF_DIFFERENT_RACE
+  
+  ' get result of social interaction.
+  d_cleverness = Social_Interaction(l_character, l_target, d_skill_level, d_test_level, d_days, txt1, txt2, _
+                                    Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE) & " would be the brightest star in the night and that love would be the answer", Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE) & " der hellste Stern am Himmel wäre und daß man unsterblich verliebt wäre"), _
+                                    Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE) & " is in deep love with " & Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_DATIVE) & " and that noone can stop their love", Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_NOMINATIVE) & " unsterblich verliebt wäre und unter Darbringung kleiner Geschenke versuchte sich näher zu bringen"))
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  'modify test level by d_cleverness
+  d_test_level = d_test_level / (cd_MODIFY_SEDUCE_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION ^ d_cleverness)
+  
+  'make security check, if maybe applied
+  If (Not b_urgent_order) And (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) * Attribute_Exp_Effect_Factor(cd_DANGER_LEVEL_MODIFIER_PER_PRUDENT_TRAIT, Character_Trait_Value(l_character, gci_TRAIT_PRUDENT)) < cd_MINIMUM_SUCCESS_PROBABILITY_BEING_WITHOUT_DANGER) Then
+    Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES1, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES2))
+    Seduce = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+  
+  ' making main check
+  d_result = (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) - Personal_Luck(l_character))
+  ' write something about it to the report
+    ' create personal pronouns
+    txt1 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_NOMINATIVE))
+    txt2 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE))
+    ' create full texts
+    Select Case d_result
+      Case Is > cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL   ' success!
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_SUCCESS1, cl_TEXT_DID_A_SUCCESS2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_SUCCESS1, cl_TEXT_OTHER_ONE_DID_A_SUCCESS2)), txt1.text, txt1.text_german)
+        Seduce = gci_EXE_FINISHED_SUCCESSFUL                                ' set default value to return
+      Case Is < -cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL  ' failure
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_FAILURE1, cl_TEXT_DID_A_FAILURE2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_FAILURE1, cl_TEXT_OTHER_ONE_DID_A_FAILURE2)), txt1.text, txt1.text_german)
+        Seduce = gci_EXE_FINISHED_UNSUCCESSFUL                              ' set default value to return
+      Case Else                                                             ' virtually nothing changed
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH2)), txt1.text, txt1.text_german)
+        Seduce = gci_EXE_FINISHED_HALF_SUCCESSFUL                           ' set default value to return
+    End Select
+  
+  ' now do the 'work':
+  If d_result > 0 Then
+    ' print nice text about what happened:
+    i1 = Value_In_Bounds(i_character_sex, gci_GENDER_FEMALE, gci_GENDER_MALE)
+    i2 = Value_In_Bounds(i_target_sex, gci_GENDER_FEMALE, gci_GENDER_MALE)
+    d = Rnd
+      ' print two texts, each of them from a different point of view
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(d, cl_TEXT_MAIN_TEXT_FOR_SEDUCE1, cl_TEXT_MAIN_TEXT_FOR_SEDUCE2, cl_TEXT_MAIN_TEXT_FOR_SEDUCE3, cl_TEXT_MAIN_TEXT_FOR_SEDUCE4)), i2, i2)
+      Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(1 - d, cl_TEXT_MAIN_TEXT_FOR_SEDUCE1, cl_TEXT_MAIN_TEXT_FOR_SEDUCE2, cl_TEXT_MAIN_TEXT_FOR_SEDUCE3, cl_TEXT_MAIN_TEXT_FOR_SEDUCE4)), i1, i1)
+    ' check for additional dangers:
+    ' - husband suddenly appears
+    l_husband = QDLookup("fi_married_to", "tkey_character", "id_character=" & l_target)
+    If (l_husband >= 0) And (l_husband <> l_character) And (Personal_Luck(l_character, , False) <= cd_PROBABILITY_OF_HUSBAND_ARRIVING_AT_THE_SCENE) Then
+      ' check if husband is at home
+      If Get_Near_Of_GOL(Cvt_Gobject(gci_CHARACTER, l_target), Check_For_Ableness(Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, l_husband)), False)).non_empty Then
+        ' add text to main character and target character
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HUSBAND_CAME_IN_WHILE_IN_ACTION1, cl_TEXT_HUSBAND_CAME_IN_WHILE_IN_ACTION2)), txt2.text, txt2.text_german)
+        i_husband_sex = QDLookup("fi_sex", "tkey_character", "id_character=" & l_husband)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_MY_HUSBAND_CAME_IN_WHILE_IN_ACTION1, cl_TEXT_MY_HUSBAND_CAME_IN_WHILE_IN_ACTION2)), Array(txt1.text, i_husband_sex - 1, i_character_sex - 1), Array(txt1.text_german, i_husband_sex - 1, i_character_sex - 1))
+        ' add text to husband report
+        Add_Text_to_Report Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS), Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SURPRISED_MY_HUSBAND_IN_ACTION1, cl_TEXT_SURPRISED_MY_HUSBAND_IN_ACTION2)), Array(i_target_sex - 1, i_character_sex - 1), Array(i_target_sex - 1, i_character_sex - 1))
+      End If
+    End If
+    ' - pregnancy
+    Becoming_Pregnant l_report_id, i_character_sex, l_character, i_target_sex, l_target
+    Becoming_Pregnant l_target_report, i_target_sex, l_target, i_character_sex, l_character
+    ' - sexual desease
+    Getting_Sexual_Desease l_target_report, l_target, l_character
+    Getting_Sexual_Desease l_report_id, l_character, l_target
+    ' - falling in love (wrong direction!)
+    If Not b_for_fun_reason_only Then
+      ' check is character looses current loyalty by
+      d_possibility_of_leaving2 = (1 - d_result) * cd_MODIFIER_FOR_POSSIBILITY_OF_CHARACTER_LEAVING_OWN_POSITION
+      b_left_in_wrong_direction = Change_Following(l_character, l_target, txt1, txt2, d_possibility_of_leaving2 ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, d_possibility_of_leaving2 ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, , , cd_MORALITY_OF_GIVING_UP_FOLLOWING, , 0, b_left_former_following)
+      b_left_in_wrong_direction = b_left_in_wrong_direction Or b_left_former_following
+      ' print texts if somethings happened
+      If b_left_in_wrong_direction Then
+        txt_dummy = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OWN_CHARACTER_DOESNT_COME_BACK1, cl_TEXT_OWN_CHARACTER_DOESNT_COME_BACK2)), txt_dummy.text, txt_dummy.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CHARACTER_BECAME_FOLLOWER1, cl_TEXT_CHARACTER_BECAME_FOLLOWER2)), i_character_sex - 1, i_character_sex - 1)
+      End If
+    End If
+  End If
+  
+  ' check result, if reason wasn't only the fun
+  If Not (b_for_fun_reason_only Or b_left_in_wrong_direction) Then
+    If d_result > 0 Then
+      ' success
+      b_changed_following = Change_Following(l_target, l_character, txt1, txt2, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, , , cd_MORALITY_OF_GIVING_UP_FOLLOWING, , , b_left_former_following)
+      ' print to report
+      Add_Text_to_Report l_report_id, txt1
+      Add_Text_to_Report l_target_report, txt2
+      txt1 = Empty_Text_List
+      txt2 = Empty_Text_List
+      ' check success, set returned value
+      If b_changed_following Then Seduce = gci_EXE_FINISHED_SUCCESSFUL
+      If Not b_changed_following And b_left_former_following Then Seduce = gci_EXE_FINISHED_HALF_SUCCESSFUL
+      If Not (b_changed_following Or b_left_former_following) Then Seduce = gci_EXE_FINISHED_UNSUCCESSFUL
+    Else
+      ' failure
+      Seduce = gci_EXE_FINISHED_UNSUCCESSFUL
+      ' create text to describe what happened
+      txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+      txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+      txt_background = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FAILURE_IN_SOCIAL_ACTION1, cl_TEXT_FAILURE_IN_SOCIAL_ACTION2)), Array(txt1.text, txt2.text, txt_action.text), Array(txt1.text_german, txt2.text_german, txt_action.text_german))
+      ' check what is to be done now
+      Failure_In_Social_Interaction l_report_id, l_target_report, l_character, l_target, d_days, txt_background, d_result * cd_MAXIMUM_SOCIAL_FAILURE_RESULT_SEDUCE / cd_SOCIAL_INTERACTION_MINIMUM_RESULT
+    End If
+  End If
+  
+  ' give some exp. points
+  'Get_Skill_Experience_by_Doing l_character, d_test_level, Random_Select(Rnd, gci_SKILL_PERSUASION, gci_SKILL_NEGOTIATON)
+  Multiple_Try_Get_Skill_Experience_by_Doing l_character, d_test_level, True, False, gci_SKILL_PERSUASION, 1, gci_SKILL_NEGOTIATON, 1
+
+Seduce_Exit:
+  Exit Function
+  
+Seduce_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Seduce", , , err.Number
+  Resume Seduce_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Total_Threat_Level>
+'
+' in: <l_character>      the character whom total threat value shall be determined
+'
+'     the following parameters are optional:
+'     <i_threat_type>    OUTPUT: the type of the threat delivered
+'
+' out: a Double value, representing the most threatening value
+'
+' purpose: calculates the maximum of the normal threat_value, the summed threat_value of the characters present
+'          body-guards and the threat-level of his power
+'
+' history:  13.12.1998 Alexis - created
+'
+'*****************************************************************************
+Private Function Get_Total_Threat_Level(l_character As Long, Optional ByRef i_threat_type As Integer) As Double
+On Local Error GoTo Get_Total_Threat_Level_Err
+
+Dim d_current_modifier As Double
+Dim gol_guards As Game_Object_List
+Dim i As Integer
+  
+  ' modify skill level by threating powers
+  i_threat_type = ci_THREATENING_WITH_OWN_THREAT_LEVEL
+    
+  ' own threat level
+  Get_Total_Threat_Level = Threat_Level(Cvt_Gobject(gci_CHARACTER, l_character), False, False)
+  ' bodyguards threat level
+  d_current_modifier = 0
+  gol_guards = Get_Near_Of_GOL(Cvt_Gobject(gci_CHARACTER, l_character), Check_For_Ableness(Guardians_Of(Cvt_Gobject(gci_CHARACTER, l_character), , True)))
+  If gol_guards.non_empty Then
+    For i = LBound(gol_guards.member) To UBound(gol_guards.member)
+      d_current_modifier = d_current_modifier + Threat_Level(gol_guards.member(i))
+    Next
+  End If
+  If d_current_modifier > Get_Total_Threat_Level Then
+    Get_Total_Threat_Level = d_current_modifier
+    i_threat_type = ci_THREATENING_WITH_OTHERS_THREAT_LEVEL
+  End If
+  ' power level
+  d_current_modifier = Null_to_Zero(QDLookup("cf_power", "tkey_character", "id_character=" & l_character)) / gcn_THREAT_PER_POWER_POINT
+  If d_current_modifier > Get_Total_Threat_Level Then
+      Get_Total_Threat_Level = d_current_modifier
+    i_threat_type = ci_THREATENING_WITH_POWER_LEVEL
+  End If
+  
+Get_Total_Threat_Level_Exit:
+  Exit Function
+
+Get_Total_Threat_Level_Err:
+  Simulation_Warning Error & " *", "msim_character_actions_diplomatic: Get_Total_Threat_Level", , , err.Number
+  Resume Get_Total_Threat_Level_Exit
+End Function
+'*********************************************************************
+' name: <Threaten>
+'
+' in: <l_report>         the id of the report that will be generated
+'     <l_character>      the id of the acting character
+'     <l_target>         the id of the target character
+'     <d_days>           the number of days spent preparing and executing this action
+'
+'     the following parameters are optional:
+'     <b_urgent_order>   TRUE if the player is ordering the character with urgency
+'     <d_money_amount>   if zero player shall not try to use any money
+'                        if =gcd_USE_AS_MUCH_MONEY_AS_NEEDED then the character uses all the money he owns
+'                        if larger than zero than player uses up to this amount to 'bribe' the target
+'
+' out: returns the execution status/level of success of the action
+'
+' purpose: executes the Threaten character action
+'
+' history:  05.10.1998  Alexis - created
+'           06.11.1998  Alexis - copied code from Convince and adapted where necessary
+'           07.12.1998  Alexis - only test level is changed, test level is brave trait
+'           12.12.1998  Alexis - corrected calculation of power and threat levels, output
+'           14.12.1998  Alexis - now even better output
+'           19.05.2001  Alexis - inserted new Ensure_*
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             any 1 character
+' execution space:       outside spirit space
+' execution location:    anywhere
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES
+' while enslaved:        NO/YES
+' while inhospitalized:  NO/YES
+' while imprisoned:      NO/YES
+' need material body:    YES
+'
+' understandability:     easy
+' morality:              extremly malicious
+' legality:              possibly highly illegal
+' danger:                highly dangerous
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         persuasion, maybe fighting skills
+'
+' description:           try to turn characters loyalty to another character by trying to threaten him/her
+'                        if target character doesn't follows directions, maybe a fight happens
+'
+'*********************************************************************
+Public Function Threaten(l_report_id As Long, l_character As Long, l_target As Long, _
+                         d_days As Double, Optional b_urgent_order As Boolean = False, Optional d_money_amount As Double = gcd_USE_AS_MUCH_MONEY_AS_NEEDED) As Integer
+On Local Error GoTo Threaten_Err
+
+'dim db as Database
+Dim rs As DAO.Recordset
+      
+Dim d_dislike_level As Double
+
+Dim d_cleverness As Double
+
+Dim d_result As Double
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+Dim txt_background As Text_List
+Dim txt_action As Text_List
+Dim txt_name As Text_List
+
+Dim l_target_report As Long
+Dim i_target_sex As Integer
+Dim i_character_sex As Integer
+      
+Dim b_changed_following As Boolean
+Dim b_left_former_following As Boolean
+  
+Dim d_skill_level As Double
+Dim d_test_level As Double
+Dim d_net_threat As Double
+Dim i_threatening_with As Integer
+Dim i_holding_against_with As Integer
+
+  'code begin...
+
+  txt_action = Cvt_Text_List("to threat", "mit Gewalt zu überzeugen")
+  
+  ' check on correct parameters, break off if not ok
+  'If Not Ensure_Correct_Parameters(l_report_id, Cvt_GObject(gci_CHARACTER, l_character), Cvt_GObject(gci_CHARACTER, l_target), d_days, "Threaten", Array(gci_CHARACTER), Array(gci_CHARACTER), _
+                                   gci_MUST_BE_TRUE, gci_MUST_BE_TRUE, gci_MAY_NOT_BE_IMPRISONED + gci_MAY_NOT_BE_HOSPITALIZED + gci_MAY_NOT_BE_ENSLAVED, gci_MAY_BE_EVERYTHING) Then
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_target), Empty_Game_Object, d_days, _
+                                    Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_TRUE), _
+                                    Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_TRUE), _
+                                    gci_CHARACTER, gci_CHARACTER, , , , , , , gci_CHECK_DIFFERENT_GAME_POSITION, gci_CHECK_DIFFERENT_GROUP) Then
+    Threaten = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' print entry sentence
+  i_character_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+  i_target_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_target))
+  txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIPLOMATIC_ENTRY_TEXT1, cl_TEXT_DIPLOMATIC_ENTRY_TEXT2, cl_TEXT_DIPLOMATIC_ENTRY_TEXT3, cl_TEXT_DIPLOMATIC_ENTRY_TEXT4)), Array(txt_action.text, txt1.text, txt2.text), Array(txt_action.text_german, txt1.text_german, txt2.text_german))
+  
+  ' create target report
+  l_target_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+  Link_Report Cvt_Gobject(gci_CHARACTER, l_target), l_target_report
+  
+  ' get dislike
+  d_dislike_level = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_target), Cvt_Gobject(gci_CHARACTER, l_character), _
+                                  d_days >= cd_TIME_ELAPSED_TO_KNOW_EACH_OTHER, , False, False)
+  
+  ' getting skill and test level
+  d_skill_level = Multiple_Eff_Skill_Level(l_character, gci_SKILL_PERSUASION)
+  d_net_threat = Get_Total_Threat_Level(l_target, i_holding_against_with) - Get_Total_Threat_Level(l_character, i_threatening_with)
+  d_test_level = cd_STANDARD_MODIFIER_FOR_THREATEN_ACTION * _
+                 Attribute_Anti_Effect_Factor(Character_Trait_Value(l_target, gci_TRAIT_BRAVE)) * _
+                 General_Diplomatic_Factor(l_character, l_target, txt1, txt2, d_dislike_level, d_money_amount) * _
+                 Attribute_Exp_Effect_Factor(cd_MODIFY_TEST_LEVEL_BY_THREAT_LEVEL, d_net_threat + gci_MEDIUM_ATTRIBUTE)
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  ' get result of social interaction.
+  d_cleverness = Social_Interaction(l_character, l_target, d_skill_level, d_test_level, d_days, txt1, txt2, _
+                                    Cvt_Text_List("it would be better, if " & Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE) & " changed loyalty because " & Possessive_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_GENITIVE) & Choose(i_holding_against_with, "own strength", "his guard's protection", "all of " & Possessive_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_GENITIVE) & " power") & "is not enough compared to " & Choose(i_threatening_with, "the physical power that " & txt_name.text & " can deliver", "the power we can accumulate", "our whole power"), _
+                                                  "es besser wäre die Gefolgschaft zu wechseln, weil " & Possessive_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE) & Choose(i_holding_against_with, " ganze Kraft lächerlich ist", " ganzen Wachen nichts wert sind", " ganze Macht wertlos ist") & " im Vergleich zu " & Choose(i_threatening_with, "der Macht " & Indefinite_Article(gcs_GERMAN, i_character_sex, gci_CASE_GENITIVE) & " " & txt_name.text_german, "der Durchschlagskraft unserer Schläger", "der weitreichenden Macht Eurer Hand")), _
+                                    Cvt_Text_List("one could get a lot of trouble if one wouldn't change the loyalty because " & Choose(i_threatening_with, Possessive_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_GENITIVE) & " physical power", "the power of " & Possessive_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_GENITIVE) & " guards", Possessive_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_GENITIVE) & " whole power") & " would be more mighty than " & Possessive_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_GENITIVE) & Choose(i_holding_against_with, "self", " guard's protection", " power"), _
+                                                  "man ganz schöne Probleme bekommen könnte, wenn man nicht die Gefolgschaft wechseln würde, weil " & Possessive_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE) & Choose(i_holding_against_with, " eigene Kraft", " Wachen", " ganze Macht") & " nicht annähernd so stark ist, wie " & Choose(i_threatening_with, "die Überzeugungskaft einer Tracht Prügel von " & txt_name.text_german, " die Kraft aller Schläger, die " & Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_NOMINATIVE) & " auftreiben könnte", " die Macht, die " & Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_DATIVE) & " über das ganze Land berühmt macht")))
+  Add_Text_to_Report l_report_id, txt1, , True
+  Add_Text_to_Report l_target_report, txt2, , True
+  txt1 = Empty_Text_List
+  txt2 = Empty_Text_List
+  
+  'modify skill and test level by d_cleverness
+  d_test_level = d_test_level / (cd_MODIFY_THREATEN_SKILL_LEVEL_BY_SUCCESS_OF_SOCIAL_INTERACTION ^ d_cleverness)
+  
+  'make security check, if maybe applied
+  If (Not b_urgent_order) And (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) * Attribute_Exp_Effect_Factor(cd_DANGER_LEVEL_MODIFIER_PER_PRUDENT_TRAIT, Character_Trait_Value(l_character, gci_TRAIT_PRUDENT)) < cd_MINIMUM_SUCCESS_PROBABILITY_BEING_WITHOUT_DANGER) Then
+    Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES1, cl_TEXT_STOPPED_ACTION_CAUSE_LACKING_CHANCES2))
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SUDDENLY_CHARACTER_DISAPPEARED1, cl_TEXT_SUDDENLY_CHARACTER_DISAPPEARED2)), txt_name.text, txt_name.text_german)
+    Threaten = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+  
+  ' making main check
+  d_result = (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) - Personal_Luck(l_character))
+  ' write something about it to the report
+    ' create personal pronouns
+    txt1 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_NOMINATIVE))
+    txt2 = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE))
+    ' create full texts
+    Select Case d_result
+      Case Is > cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL   ' success!
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_SUCCESS1, cl_TEXT_DID_A_SUCCESS2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_SUCCESS1, cl_TEXT_OTHER_ONE_DID_A_SUCCESS2)), txt1.text, txt1.text_german)
+      Case Is < -cd_MINIMUM_LEVEL_OF_SUCCESS_OR_FAILURE_BEING_NOT_MARGINAL  ' failure
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DID_A_FAILURE1, cl_TEXT_DID_A_FAILURE2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_DID_A_FAILURE1, cl_TEXT_OTHER_ONE_DID_A_FAILURE2)), txt1.text, txt1.text_german)
+      Case Else                                                             ' virtually nothing changed
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_I_WAS_NOT_INTERESTING_ENOUGH2)), txt2.text, txt2.text_german)
+        Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH1, cl_TEXT_OTHER_ONE_WAS_NOT_INTERESTING_ENOUGH2)), txt1.text, txt1.text_german)
+    End Select
+ 
+  ' check result
+  If d_result > 0 Then
+    ' success
+    b_changed_following = Change_Following(l_target, l_character, txt1, txt2, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, d_result ^ cd_EXPONENT_TO_MAKE_CHANGE_FOLLOWING_EASIER, , _
+      IIf(d_net_threat < 0, gci_DANGER_LEVEL_HIGHLY, gci_DANGER_LEVEL_SLIGHT), cd_MORALITY_OF_GIVING_UP_FOLLOWING, , , b_left_former_following)
+    ' print to report
+    Add_Text_to_Report l_report_id, txt1
+    Add_Text_to_Report l_target_report, txt2
+    txt1 = Empty_Text_List
+    txt2 = Empty_Text_List
+    ' check success, set returned value
+    If b_changed_following Then Threaten = gci_EXE_FINISHED_SUCCESSFUL
+    If Not b_changed_following And b_left_former_following Then Threaten = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    If Not (b_changed_following Or b_left_former_following) Then Threaten = gci_EXE_FINISHED_UNSUCCESSFUL
+  Else
+    ' failure
+    Threaten = gci_EXE_FINISHED_UNSUCCESSFUL
+    ' create text to describe what happened
+    txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+    txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+    txt_background = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FAILURE_IN_SOCIAL_ACTION1, cl_TEXT_FAILURE_IN_SOCIAL_ACTION2)), Array(txt1.text, txt2.text, txt_action.text), Array(txt1.text_german, txt2.text_german, txt_action.text_german))
+    ' check what is to be done now
+    Failure_In_Social_Interaction l_report_id, l_target_report, l_character, l_target, d_days, txt_background, d_result * cd_MAXIMUM_SOCIAL_FAILURE_RESULT_THREATEN / cd_SOCIAL_INTERACTION_MINIMUM_RESULT
+  End If
+  
+  Dim d_failure_level As Double
+  
+  d_failure_level = d_result * cd_MAXIMUM_SOCIAL_FAILURE_RESULT_THREATEN / cd_SOCIAL_INTERACTION_MINIMUM_RESULT
+  ' now test if character really goes on and fights
+  If Threaten = gci_EXE_FINISHED_UNSUCCESSFUL Then
+    If Personal_Luck(l_target) <= Opposed_Skill_Test_Prob(Attribute_Anti_Effect_Factor(Character_Trait_Value(l_character, gci_TRAIT_IRATE)) * IIf(b_urgent_order, cd_MODIFY_PROBABILITY_OF_HITTING_TARGET_IF_FAILURE_IN_SOCIAL_INTERACTION, 1), d_failure_level) Then
+      ' print to report
+      txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SUDDEN_ATTACK_OF_A_CHARACTER1, cl_TEXT_SUDDEN_ATTACK_OF_A_CHARACTER2)), Array(txt1.text, Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_ACCUSATIVE)), Array(txt1.text_german, Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_ACCUSATIVE)))
+      txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+      Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_A_CHARACTER_SUDDENLY_ATTACKS1, cl_TEXT_A_CHARACTER_SUDDENLY_ATTACKS2)), Array(txt1.text, Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE)), Array(txt1.text_german, Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE)))
+      ' go on and fight
+      Threaten = IIf(Combat_Main(Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, l_character)), Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, l_target)), d_days, 1, Situation_Of(Cvt_Gobject(gci_CHARACTER, l_target)), 0, 0, True, True, txt1, txt2, Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, l_target)) = gci_EXE_FINISHED_SUCCESSFUL, gci_EXE_FINISHED_HALF_SUCCESSFUL, gci_EXE_FINISHED_UNSUCCESSFUL)
+      Add_Text_to_Report l_report_id, txt1
+      Add_Text_to_Report l_target_report, txt2
+      txt1 = Empty_Text_List
+      txt2 = Empty_Text_List
+    End If
+  End If
+
+  ' give some exp. points
+  Get_Skill_Experience_by_Doing l_character, d_test_level, gci_SKILL_PERSUASION
+
+Threaten_Exit:
+  Exit Function
+  
+Threaten_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Threaten", , , err.Number
+  Resume Threaten_Exit
+End Function
+'*****************************************************************************
+' name: <Give_Up_Following>
+'
+' in: <l_character>             the character which could leave his leading character
+'     <txt_result>              \___ returns what happened
+'     <txt_target>              /
+'
+'     the following are optional:
+'     <d_chance_of_leaving>     maybe it's still not clear, if the character will leave, so an already
+'                               calculated chance can be judged on in the function
+'     <b_leaving_would_be_good> influences the function Personal_Luck, if called in this sub
+'
+'     <b_loyalty_check>         if FALSE, no loyalty check is done
+'       <d_danger_level>          those values are only used in the loyalty check, otherwise not
+'       <d_morality>
+'       <i_legality>
+'       <d_wealth_gain>
+'
+' out: a Boolean value, TRUE, if the character left his job
+'
+' purpose: if a character is driven so far that he wants to leave his position, this function can be called,
+'          which will check if the character looses patience and does the work of removing the character
+'          also in the database from his boss
+'
+' history:  13.10.1998 Alexis - created
+'           14.10.1998 Alexis - finished some output to the report
+'           18.10.1998 Alexis - added additional report output
+'           23.10.1998 Alexis - added more text
+'
+'*****************************************************************************
+Private Function Give_Up_Following(l_character As Long, txt_result As Text_List, txt_target As Text_List, _
+                                   Optional d_chance_of_leaving As Double = 1, Optional b_leaving_would_be_good As Boolean = True, _
+                                   Optional b_loyalty_check As Boolean = True, Optional d_danger_level As Double = 0, Optional d_morality As Double = 0, Optional i_legality As Integer = 0, Optional d_wealth_gain As Double = 0) As Boolean
+On Local Error GoTo Give_Up_Following_Err
+
+Dim rs As DAO.Recordset
+
+Dim l_former_boss As Long
+Dim i_sex As Integer
+Dim l_new_report As Long
+
+
+Dim d_item_value As Double
+Dim d_money_owed As Double          ' money owed to character by his boss
+
+  'code begin...
+
+  l_former_boss = 0
+  d_item_value = 0
+  d_money_owed = 0
+  i_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+  Give_Up_Following = False
+  
+  'check if anything can be done?
+  If Personal_Luck(l_character, , b_leaving_would_be_good) > d_chance_of_leaving Then GoTo Negative_Result
+      
+  'do a loyalty check
+  If b_loyalty_check Then
+    Give_Up_Following = Not Loyalty_Check(l_character, d_danger_level, d_morality, i_legality, d_wealth_gain, ci_PRESTIGE_GAIN_IF_GIVING_UP_FOLLOWING, False, Cvt_Text_List("to leave " & Possessive_Pronoun(gcs_ENGLISH, i_sex, gci_CASE_ACCUSATIVE, , gci_GENDER_MALE) & " boss", Possessive_Pronoun(gcs_GERMAN, i_sex, gci_CASE_ACCUSATIVE, , gci_GENDER_MALE) & " Chef zu verlassen"), txt_result, , , , , , True) 'need to invert factors because gain will only occur if character is *dis*loyal
+    ' txt_result is changed now! create negative text if character doesn't want to leave
+    If Not Give_Up_Following Then
+Negative_Result:
+      txt_result = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+      txt_result = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DOES_NOT_WANT_TO_LEAVE1, cl_TEXT_DOES_NOT_WANT_TO_LEAVE2)), _
+                                           Array(txt_result.text, Possessive_Pronoun(gcs_ENGLISH, i_sex, gci_CASE_NOMINATIVE)), Array(txt_result.text_german, Possessive_Pronoun(gcs_GERMAN, i_sex, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE)))
+      txt_target = Get_Text(Random_Select(Rnd, cl_TEXT_DONT_WANT_TO_LEAVE1, cl_TEXT_DONT_WANT_TO_LEAVE2))
+    End If
+  Else
+    Give_Up_Following = True
+    ' create new text below, after considering how happy the character is
+  End If
+  
+  'is there anything to be done in the characters record?
+  If Give_Up_Following Then
+    ' remove leading character
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_controlling_character,dn_payments_made,fi_sex FROM tkey_character WHERE id_character=" & l_character, dbOpenDynaset, dbSeeChanges)
+    If rs.EOF Then
+      Simulation_Warning "No data for character #" & l_character & "", "msim_character_actions_diplomatic: Give_Up_Following"
+    Else
+      l_former_boss = rs!fi_controlling_character
+      d_money_owed = -rs!dn_payments_made
+      i_sex = rs!fi_sex
+      rs.Edit
+      rs!fi_controlling_character = 0
+      rs.Update
+    End If
+    rs.Close
+    ' if character and controlling character are of same pame position, leave character where he is
+    If l_former_boss <> 0 Then
+      If Not Belongs_to_Same_Game_Position(Cvt_Gobject(gci_CHARACTER, l_former_boss), Cvt_Gobject(gci_CHARACTER, l_character)) Then
+        ' remove character from his current location
+        Dim b_error As Boolean
+        
+        b_error = False
+        Do While Value_In_Set(Location_Of(Cvt_Gobject(gci_CHARACTER, l_character)).type, gci_GROUP, gci_ESTATE, gci_HABITATION, gci_BUILDING) And (Not b_error)
+          b_error = Not Relocate_GObject(Cvt_Gobject(gci_CHARACTER, l_character), Location_Of(Location_Of(Cvt_Gobject(gci_CHARACTER, l_character))), False)
+        Loop
+      End If
+      ' calculate value of items and subtract from the amount of money owed to character from his chef,
+      ' if value is still positive return happy text, otherwise unhappy
+      Set rs = Sim_DB.OpenRecordset("SELECT (trel_character_x_item.dl_amount + trel_character_x_item.dn_fraction) * trel_character_x_item.dn_item_condition * tkey_item.dn_price as dn_result " & _
+                                "FROM trel_character_x_item INNER JOIN tkey_item ON trel_character_x_item.fi_item = tkey_item.id_item WHERE trel_character_x_item.fi_character=" & l_character, dbOpenSnapshot)
+      If Not rs.EOF Then d_item_value = Null_to_Zero(rs!dn_result)
+      rs.Close
+      ' now look up for difference and create text
+      txt_result = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+      txt_target = Name_Of(Cvt_Gobject(gci_CHARACTER, l_former_boss))
+      ' create text for formar boss
+      l_new_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+      Link_Report Cvt_Gobject(gci_CHARACTER, l_former_boss), l_new_report
+      Add_Text_to_Report l_new_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CHARACTER_HAS_LEFT1, cl_TEXT_CHARACTER_HAS_LEFT2)), txt_result.text, txt_result.text_german)
+      ' create text for leaving character
+      Select Case d_item_value - d_money_owed
+        Case Is > cd_SIGNIFICANT_AMOUNT_OF_MONEY_GIVEN_TO_CHARACTER       ' character is happy
+          txt_result = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_HAPPY_CHARACTER_DISMISSED1, cl_TEXT_HAPPY_CHARACTER_DISMISSED2)), txt_result.text, txt_result.text_german)
+          txt_target = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_LEAVE_FORMER_JOB_HAPPY1, cl_TEXT_LEAVE_FORMER_JOB_HAPPY2)), txt_target.text, txt_target.text_german)
+        Case Is < 0                                                       ' character is unhappy
+          txt_result = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_UNHAPPY_CHARACTER_DISMISSED1, cl_TEXT_UNHAPPY_CHARACTER_DISMISSED2)), Array(txt_result.text, Personal_Pronoun(gcs_ENGLISH, i_sex, gci_CASE_NOMINATIVE)), Array(txt_result.text_german, Personal_Pronoun(gcs_GERMAN, i_sex, gci_CASE_NOMINATIVE)))
+          txt_target = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_LEAVE_FORMER_JOB_UNHAPPY1, cl_TEXT_LEAVE_FORMER_JOB_UNHAPPY2)), txt_target.text, txt_target.text_german)
+        Case Else
+          txt_result = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CHARACTER_DISMISSED1, cl_TEXT_CHARACTER_DISMISSED2)), Array(txt_result.text, Personal_Pronoun(gcs_ENGLISH, i_sex, gci_CASE_NOMINATIVE)), Array(txt_result.text_german, Personal_Pronoun(gcs_GERMAN, i_sex, gci_CASE_NOMINATIVE)))
+          txt_target = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_LEAVE_FORMER_JOB1, cl_TEXT_LEAVE_FORMER_JOB2)), txt_target.text, txt_target.text_german)
+      End Select
+    Else
+      ' create text in case of character had no boss
+      txt_result = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+      txt_result = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FREE_CHARACTER_DOESNT_MATTER_FREEDOM1, cl_TEXT_FREE_CHARACTER_DOESNT_MATTER_FREEDOM2)), Array(txt_result.text, Personal_Pronoun(gcs_ENGLISH, i_sex, gci_CASE_NOMINATIVE)), Array(txt_result.text_german, Personal_Pronoun(gcs_GERMAN, i_sex, gci_CASE_NOMINATIVE)))
+      txt_target = Get_Text(Random_Select(Rnd, cl_TEXT_FREE_DONT_MATTER_FREEDOM1, cl_TEXT_FREE_DONT_MATTER_FREEDOM2))
+    End If
+  End If
+
+Give_Up_Following_Exit:
+  Exit Function
+
+Give_Up_Following_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Give_Up_Following", , , err.Number
+  Resume Give_Up_Following_Exit
+End Function
+'*****************************************************************************
+' name: <Change_Following>
+'
+' in: <l_character>               the character which maybe changes his following
+'     <l_new_boss>                the character which would become his boss, in case of succes
+'     <txt_result>                returns a description of what happened
+'     <txt_target>                describes what happendes from the target's view
+'
+'     the following are optional:
+'     <d_chance_of_leaving>       maybe it's still not clear, if the character will leave, so an already
+'                                 calculated chance can be judged on in the function
+'     <d_chance_of_joining>       as the above value, but it's used to check, whether the character will join the new following
+'
+'     <b_loyalty_check>         if FALSE, no loyalty check in 'Give_Up_Following' is done
+'       <d_danger_level>          those values are only used in the loyalty check, otherwise not
+'       <d_morality>
+'       <i_legality>
+'       <d_wealth_gain>
+'
+'     <b_left_former_boss>        returns in case of a not totally succesful operation, if the target character
+'                                 did at least left his original following
+'
+' out: a Boolean value, set to true, if character changed total his following
+'
+' purpose: checks whether a character changes his following and rewrites all of the records to attach the character
+'          to his new boss.
+'          Please regard if calculating the probabilities that unbound character are more likely to change
+'           to a boss than a bound character changes his following
+'
+' history:  14.10.1998 Alexis - created
+'           18.10.1998 Alexis - added additional report output
+'           22.10.1998 Alexis - programed change of following for followers
+'           23.10.1998 Alexis - continued that job
+'
+'*****************************************************************************
+Private Function Change_Following(l_character As Long, l_new_boss As Long, txt_result As Text_List, txt_target As Text_List, _
+                                  Optional d_chance_of_leaving As Double = 1, Optional d_chance_of_joining As Double = 1, _
+                                  Optional b_loyalty_check As Boolean = True, Optional d_danger_level As Double = 0, Optional d_morality As Double = 0, Optional i_legality As Integer = 0, Optional d_wealth_gain As Double = 0, _
+                                  Optional ByRef b_left_former_boss As Boolean) As Boolean
+On Local Error GoTo Change_Following_Err
+
+Dim rs As DAO.Recordset
+
+Dim l_depth As Long
+Dim l_old_boss As Long
+Dim l As Long
+
+Dim txt_loyalty As Text_List
+Dim txt As Text_List
+Dim txt1 As Text_List
+Dim l_secondary_report As Long
+
+Dim b_dummy As Boolean
+Dim i_sex As Integer
+
+  ' set some default values (assuming that character will not change)
+
+  Change_Following = False
+  b_left_former_boss = False
+  
+  ' check if function is obsolete
+  l_old_boss = Null_to_Zero(QDLookup("fi_controlling_character", "tkey_character", "id_character=" & l_character))
+  If l_new_boss = l_old_boss Then
+    ' given boss is former one: no need to change
+    Exit Function
+  End If
+  
+  ' check if character left former following (only need to check if actually has a current boss)
+  If l_old_boss > 0 Then
+    b_left_former_boss = Give_Up_Following(l_character, txt_result, txt_target, d_chance_of_leaving, , b_loyalty_check, d_danger_level, d_morality, i_legality, d_wealth_gain)
+  Else
+    b_left_former_boss = Give_Up_Following(l_character, txt_result, txt_target, d_chance_of_leaving ^ ci_EXPONENT_TO_CHANCE_IF_NO_BOSS_CURRENTLY, , False)
+  End If
+
+  ' now, if character left former position, check if he/she wants to join the new position
+Retry_Check:
+  If (b_left_former_boss) And (l_new_boss <> 0) Then
+    'check whether the new character will join
+    Change_Following = (Personal_Luck(l_character) < d_chance_of_joining)
+    ' create text for negative result, or make changes in database
+    If Not Change_Following Then
+      ' no further changes
+      i_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+      txt_loyalty = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+      txt_result = Concat_Texts(txt_result, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CHARACTER_DOESNT_WANT_TO_JOIN1, cl_TEXT_CHARACTER_DOESNT_WANT_TO_JOIN2)), _
+                                                                    Array(txt_loyalty.text, Personal_Pronoun(gcs_ENGLISH, i_sex, gci_CASE_NOMINATIVE)), Array(txt_loyalty.text_german, Personal_Pronoun(gcs_GERMAN, i_sex, gci_CASE_NOMINATIVE))))
+      txt_loyalty = Name_Of(Cvt_Gobject(gci_CHARACTER, l_new_boss))
+      txt_target = Concat_Texts(txt_target, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DONT_JOIN_NEW_POSITION1, cl_TEXT_DONT_JOIN_NEW_POSITION2)), _
+                                                                    txt_loyalty.text, txt_loyalty.text_german))
+    Else
+      ' make changes in database:
+      ' read depth of new boss in the hierachy of following, should be 1 to 3
+      l_depth = 0
+      l = l_new_boss
+      Do
+        l_depth = l_depth + 1
+        l = Null_to_Zero(QDLookup("fi_controlling_character", "tkey_character", "id_character=" & l))
+      Loop Until l = 0
+      ' check if correct value of l_depth
+      If (l_depth > cl_MAX_LEVEL_OF_CONTROLLING_TREE) Then Simulation_Warning "Character #" & l_new_boss & " is " & l_depth & " level deep in the tree of controlling characters", "msim_character_actions_diplomatic: Change_Following"
+      ' check if new character must be put in a level higher (if higher level exists)
+      If (l_depth = cl_MAX_LEVEL_OF_CONTROLLING_TREE) Then
+        ' make a check, if other character is also accepted as a new boss
+        l_new_boss = QDLookup("fi_controlling_character", "tkey_character", "id_character=" & l_new_boss)
+        GoTo Retry_Check
+      End If
+      ' rewrite data
+      If Change_Following Then
+        ' rewrite data of the character
+        Set rs = Sim_DB.OpenRecordset("SELECT fi_controlling_character FROM tkey_character WHERE id_character=" & l_character, dbOpenDynaset, dbSeeChanges)
+        If rs.EOF Then
+          Simulation_Warning "No data for character #" & l_character & "", "msim_character_actions_diplomatic: Change_Following"
+        Else
+          ' save former value
+          l = rs!fi_controlling_character
+          rs.Edit
+          rs!fi_controlling_character = l_new_boss
+          rs.Update
+        End If
+        rs.Close
+        ' rewrite data of his former followers
+        Set rs = Sim_DB.OpenRecordset("SELECT id_character,fi_controlling_character,fi_sex FROM tkey_character WHERE fi_controlling_character=" & l_character, dbOpenDynaset, dbSeeChanges)
+        Do Until rs.EOF
+          ' rewrite followers to former boss of the main character (the one they will have to make the loyalty check on)
+          rs.Edit
+          rs!fi_controlling_character = l
+          rs.Update
+          rs.MoveNext                                   ' sometimes necessary for a succesful immediate update
+          rs.MovePrevious
+          ' call this sub recursive for followers
+          If Not Change_Following(rs!id_character, l_new_boss, txt, txt1, d_chance_of_leaving, d_chance_of_joining, b_loyalty_check, d_danger_level, d_morality, i_legality, d_wealth_gain, b_dummy) Then
+            ' if they don't change the following, they are free
+            rs.Edit
+            rs!fi_controlling_character = 0
+            rs.Update
+          ElseIf l_depth < cl_MAX_LEVEL_OF_CONTROLLING_TREE - 1 Then
+            ' if they changed the following rewrite again value to main character, if enough place in tree if given
+            rs.Edit
+            rs!fi_controlling_character = l_character
+            rs.Update
+          End If
+          ' add texts to report, plus describtion for which character it happened
+          txt_loyalty = Name_Of(Cvt_Gobject(gci_CHARACTER, rs!id_character))
+          txt_result = Concat_Texts(txt_result, Concat_Texts(Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_WHAT_DID_SECONDARY_CHARACTER1, cl_TEXT_WHAT_DID_SECONDARY_CHARACTER2)), _
+                                                                                     Array(txt_loyalty.text, Personal_Pronoun(gcs_ENGLISH, rs!fi_sex, gci_CASE_NOMINATIVE)), Array(txt_loyalty.text_german, Personal_Pronoun(gcs_GERMAN, rs!fi_sex, gci_CASE_NOMINATIVE))), txt))
+          txt_target = Concat_Texts(txt_target, Concat_Texts(Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_WHAT_DID_SECONDARY_CHARACTER1, cl_TEXT_WHAT_DID_SECONDARY_CHARACTER2)), _
+                                                                                     Array(txt_loyalty.text, Personal_Pronoun(gcs_ENGLISH, rs!fi_sex, gci_CASE_NOMINATIVE)), Array(txt_loyalty.text_german, Personal_Pronoun(gcs_GERMAN, rs!fi_sex, gci_CASE_NOMINATIVE))), txt1))
+          ' add text also to following character
+          l_secondary_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+          Link_Report Cvt_Gobject(gci_CHARACTER, rs!id_character), l_secondary_report
+          Add_Text_to_Report l_secondary_report, txt_target
+          ' get next character
+          rs.MoveNext
+        Loop
+        rs.Close
+      End If
+    End If
+  End If
+
+Change_Following_Exit:
+  Exit Function
+
+Change_Following_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Change_Following", , , err.Number
+  Resume Change_Following_Exit
+End Function
+'*****************************************************************************
+' name: <Social_Interaction>
+'
+' in: <l_character>       the acting character
+'     <l_target>          the target character
+'     <d_skill_level>     the acting character's skill level
+'     <d_test_level>      the target character's skill level
+'     <d_days>            time available (should be at least some hours)
+'     <txt_character>     \__ the description, what happened
+'     <txt_target>        /
+'     <txt_active_description>   \__ contains texts about the action (from both persons views)
+'     <txt_passive_description>  /
+'
+'     the following are optional:
+'     <d_reach_level>     calculation ends, if the level of succes reaches this value, or is higher
+'     <d_time_modifier>   all values representing time are modified by this. E.g. if skill can be used twice
+'                         as often, set this value to 2
+'
+' out: a Double value, from -1 to 1, describing total failure (-1) or stunning succes (1) of the action
+'
+' purpose: main function for the social/diplomatic functions. if the skills/test levels are calculated this
+'          function calculates about success. the more time and patience is given, the more chance on succes
+'
+' history:  14.10.1998 Alexis - created
+'           18.10.1998 Alexis - some debugging
+'           30.10.1998 Alexis - again debugged
+'           01.11.1998 Alexis - added report output
+'           05.11.1998 Alexis - created even more report output
+'           06.11.1998 Alexis - report contains more details
+'           07.12.1998 Alexis - only test level is changed
+'           02.04.2003 Channing - changed use of Attribute_Anti_Effect_Factor to Attribute_Anti_Level in calmness calculation
+'                                 reduced calmness for fanatical characters
+'
+'*****************************************************************************
+Private Function Social_Interaction(l_character As Long, l_target As Long, d_skill_level As Double, d_test_level As Double, d_days As Double, _
+                                    txt_character As Text_List, txt_target As Text_List, _
+                                    txt_active_description As Text_List, txt_passive_description As Text_List, _
+                                    Optional d_reach_level As Double = 0.75, Optional d_time_modifier As Double = 1) As Double
+On Local Error GoTo Social_Interaction_Err
+
+Dim rs As DAO.Recordset
+
+Dim b_lost_patience As Boolean                          ' vars for the loop
+Dim b_target_lost_patience As Boolean
+Dim i_tries_made As Integer
+
+Dim d_calm_level_character As Double                    ' maybe one character looses patience?
+Dim d_calm_level_target As Double
+
+Dim d_timestamp As Double                               ' used for the report output
+Dim l_interval As Long
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+Dim l_greeting As Long
+Dim i As Integer
+
+  ' set default value
+
+  Social_Interaction = 0
+  b_lost_patience = False
+  b_target_lost_patience = False
+  i_tries_made = 0
+  d_timestamp = d_days
+  If d_days <= cd_MINIMUM_AMOUNT_OF_TIME_FOR_SOCIAL_ACTION / d_time_modifier Then Exit Function
+  txt_character = Empty_Text_List
+  txt_target = Empty_Text_List
+  ' correct extreme values
+  d_reach_level = Value_In_Bounds(d_reach_level, cd_SOCIAL_INTERACTION_MINIMUM_RESULT, cd_SOCIAL_INTERACTION_MAXIMUM_RESULT)
+  
+  
+  ' the beginning of each social interaction always starts with a greeting
+  If d_days >= cd_TIME_NEEDED_TO_GREET_THE_OTHER Then ' hey, at least a little time is needed for greeting
+                                                      '  are we barbarians?
+    d_days = d_days - cd_TIME_NEEDED_TO_GREET_THE_OTHER
+    ' the acting character greets
+    l_greeting = Null_to_Zero(QDLookup("fi_greeting_text", "tkey_character", "id_character=" & l_character))
+    If l_greeting <> 0 Then
+      txt1 = Get_Text(l_greeting)
+      txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+      txt_character = Concat_Texts(txt_character, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_GREETING_THE_TARGET1, cl_TEXT_GREETING_THE_TARGET2)), txt2.text, txt2.text_german))
+      txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+      txt_target = Concat_Texts(txt_target, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_THE_OTHER_ONE_GREETS1, cl_TEXT_THE_OTHER_ONE_GREETS2)), Array(txt2.text, txt1.text), Array(txt2.text_german, txt1.text_german)))
+    End If
+    ' the target character greets
+    l_greeting = Null_to_Zero(QDLookup("fi_greeting_text", "tkey_character", "id_character=" & l_target))
+    If l_greeting <> 0 Then
+      txt1 = Get_Text(l_greeting)
+      txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+      txt_character = Concat_Texts(txt_character, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_THE_OTHER_ONE_GREETS1, cl_TEXT_THE_OTHER_ONE_GREETS2)), Array(txt2.text, txt1.text), Array(txt2.text_german, txt1.text_german)))
+      txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+      txt_target = Concat_Texts(txt_target, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_GREETING_THE_CHARACTER1, cl_TEXT_GREETING_THE_CHARACTER2)), txt2.text, txt2.text_german))
+    End If
+  End If
+  
+  ' correct skill and test level by some attributes
+  Set rs = Sim_DB.OpenRecordset("SELECT dn_charisma,dn_intelligence,dn_willpower,db_fanatic FROM tkey_character WHERE id_character=" & l_character, dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "No data for character #" & l_character, "msim_character_actions_diplomatic: Social_Interaction"
+  Else
+    d_test_level = d_test_level / Attribute_Exp_Effect_Factor(cd_MODIFIER_FOR_SOCIAL_SKILLS_BY_CHARISMA, rs!dn_charisma) _
+                                / Attribute_Exp_Effect_Factor(cd_MODIFIER_FOR_SOCIAL_SKILLS_BY_WILLPOWER, rs!dn_willpower) _
+                                / Attribute_Exp_Effect_Factor(cd_MODIFIER_FOR_SOCIAL_SKILLS_BY_INTELLIGENCE, rs!dn_intelligence) _
+                                / IIf(CBool(rs!db_fanatic), cd_MODIFIER_FOR_SOCIAL_SKILLS_FOR_FANATICS, 1)
+  End If
+  ' calculate calm level
+  ' regard traits: calm, maniacal, lazy and tight lipped, fanatic
+  d_calm_level_character = Minimum(Character_Trait_Value(l_character, gci_TRAIT_CALM), Character_Trait_Value(l_character, gci_TRAIT_MANIACAL), Character_Trait_Value(l_character, gci_TRAIT_LAZY), Attribute_Anti_Level(Character_Trait_Value(l_character, gci_TRAIT_TIGHT_LIPPED)))
+  If CBool(rs!db_fanatic) Then
+    d_calm_level_character = d_calm_level_character * cd_MODIFIER_TO_CALM_BY_FANATICS
+  End If
+  rs.Close
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT dn_charisma,dn_intelligence,dn_willpower,db_fanatic FROM tkey_character WHERE id_character=" & l_target, dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "No data for character #" & l_character, "msim_character_actions_diplomatic: Social_Interaction"
+  Else
+    d_test_level = d_test_level * Attribute_Exp_Effect_Factor(cd_MODIFIER_FOR_SOCIAL_SKILLS_BY_CHARISMA, rs!dn_charisma) _
+                                * Attribute_Exp_Effect_Factor(cd_MODIFIER_FOR_SOCIAL_SKILLS_BY_WILLPOWER, rs!dn_willpower) _
+                                * Attribute_Exp_Effect_Factor(cd_MODIFIER_FOR_SOCIAL_SKILLS_BY_INTELLIGENCE, rs!dn_intelligence)
+  End If
+  ' calculate calm level
+  ' regard traits: calm, maniacal, lazy and tight lipped, fanatic
+  d_calm_level_target = Minimum(Character_Trait_Value(l_target, gci_TRAIT_CALM), Character_Trait_Value(l_target, gci_TRAIT_MANIACAL), Character_Trait_Value(l_target, gci_TRAIT_LAZY), Attribute_Anti_Level(Character_Trait_Value(l_target, gci_TRAIT_TIGHT_LIPPED)))
+  If CBool(rs!db_fanatic) Then
+    d_calm_level_character = d_calm_level_character * cd_MODIFIER_TO_CALM_BY_FANATICS
+  End If
+  rs.Close
+  
+  
+  ' repeat trying until succes or loose of patience
+  Do
+    ' take time
+    d_days = d_days - (1 / (cd_SOCIAL_SKILL_CHECKS_ALLOWED_PER_DAY * d_time_modifier)) * Random_Variation(cd_VARIATION_OF_TIME_IN_SOCIAL_INTERACTION, Rnd)
+    ' make a try
+    Social_Interaction = Social_Interaction + (Opposed_Skill_Test_Prob(d_skill_level, d_test_level) - Personal_Luck(l_character)) / cd_MINIMUM_TRIES_NEEDED_FOR_FULL_SUCCESS
+    i_tries_made = i_tries_made + 1
+    ' check if either character of target looses patience
+      ' character
+      b_lost_patience = Personal_Luck() > Unopposed_Skill_Test_Prob(Attribute_Anti_Effect_Factor(CSng(d_calm_level_character)), i_tries_made * cd_DIFFICULTY_TO_STAY_CALM_PER_TRY)
+      ' target
+      b_target_lost_patience = Personal_Luck() > Unopposed_Skill_Test_Prob(Attribute_Anti_Effect_Factor(CSng(d_calm_level_target)), i_tries_made * cd_DIFFICULTY_TO_STAY_CALM_PER_TRY)
+    ' stop, if time is over, a certain level was reached, or the most worse level is reached
+  Loop Until (d_days <= cd_MINIMUM_AMOUNT_OF_TIME_FOR_SOCIAL_ACTION / d_time_modifier) Or _
+             (Social_Interaction >= d_reach_level) Or _
+             (Social_Interaction <= cd_SOCIAL_INTERACTION_MINIMUM_RESULT) Or _
+             b_lost_patience Or b_target_lost_patience
+
+  ' create texts
+  l_interval = Maximum(Round(d_timestamp - d_days), 2)
+  txt1 = Levels_as_Standard_Text(Social_Interaction, gci_TEXT_LEVELS_BAD_TO_GOOD, -1, 1)
+  txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+  txt_character = Concat_Texts(txt_character, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_TRYING_A_SOCIAL_INTERACTION1, cl_TEXT_TRYING_A_SOCIAL_INTERACTION2)), _
+                                          Array(Number_Description(l_interval, gcs_ENGLISH), txt1.text, txt2.text, txt_active_description.text), _
+                                          Array(Number_Description(l_interval, gcs_GERMAN), txt1.text_german, txt2.text_german, txt_active_description.text_german)))
+  txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt_target = Concat_Texts(txt_target, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_BEING_TARGET_OF_A_SOCIAL_INTERACTION1, cl_TEXT_BEING_TARGET_OF_A_SOCIAL_INTERACTION2)), _
+                                       Array(Number_Description(l_interval, gcs_ENGLISH), txt1.text, txt2.text, txt_passive_description.text), _
+                                       Array(Number_Description(l_interval, gcs_GERMAN), txt1.text_german, txt2.text_german, txt_passive_description.text_german)))
+  ' add remark if one or both lost patience
+  If b_target_lost_patience Then
+    i = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_target))
+    txt_character = Concat_Texts(txt_character, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_LOST_PATIENCE1, cl_TEXT_OTHER_ONE_LOST_PATIENCE2)), _
+                                                                        Personal_Pronoun(gcs_ENGLISH, i, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i, gci_CASE_NOMINATIVE)))
+    txt_target = Concat_Texts(txt_target, Get_Text(Random_Select(Rnd, cl_TEXT_I_LOST_PATIENCE1, cl_TEXT_I_LOST_PATIENCE2)))
+  ElseIf b_lost_patience Then
+    i = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+    txt_target = Concat_Texts(txt_target, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_OTHER_ONE_LOST_PATIENCE1, cl_TEXT_OTHER_ONE_LOST_PATIENCE2)), _
+                                                                           Personal_Pronoun(gcs_ENGLISH, i, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i, gci_CASE_NOMINATIVE)))
+    txt_character = Concat_Texts(txt_character, Get_Text(Random_Select(Rnd, cl_TEXT_I_LOST_PATIENCE1, cl_TEXT_I_LOST_PATIENCE2)))
+  End If
+
+  ' correct values
+  Social_Interaction = Value_In_Bounds(Social_Interaction, cd_SOCIAL_INTERACTION_MINIMUM_RESULT, cd_SOCIAL_INTERACTION_MAXIMUM_RESULT)
+
+Social_Interaction_Exit:
+  Exit Function
+
+Social_Interaction_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Social_Interaction", , , err.Number
+  Resume Social_Interaction_Exit
+End Function
+'*****************************************************************************
+' name: <Failure_In_Social_Interaction>
+'
+' in: <l_report_id>           \__ reports to add the texts to
+'     <l_target_report>       /
+'     <l_character>           the acting character, which made the (severe) mistake
+'     <l_target>              the character which was the target of the action
+'     <d_days>
+'     <txt_background>        describes what happenes to arise this situation (used for Change_Specific_Dislike
+'                             and maybe even spread as a rumor
+'
+'     the following are optional:
+'     <d_level_of_failure>    (DEFAULT=3) a number of 1 to 5, describing how severe the mistake was
+'
+' out: --
+'
+' purpose: handles a failure in social/diplomatic actions. Reactions on this can be just some sort of
+'          increased dislike (failure level > 1), up to a real fight (or calling guardians (if not own
+'          ones are available maybe guards of the habitation)), if failure is really bad (failure level > 5)
+'
+' history:  18.10.1998 Alexis - created
+'           23.10.1998 Alexis - inserted some ideas as comments
+'           24.10.1998 Alexis - began implementing, changed parameters (now report id is used rather than a text list given back)
+'           30.10.1998 Alexis - corrected some bugs
+'
+'*****************************************************************************
+Private Sub Failure_In_Social_Interaction(l_report_id As Long, l_target_report As Long, l_character As Long, l_target As Long, d_days As Double, txt_background As Text_List, _
+                                          Optional d_level_of_failure As Double = 3)
+On Local Error GoTo Failure_In_Social_Interaction_Err
+
+'dim db as Database
+Dim rs As DAO.Recordset
+
+Dim txt1 As Text_List
+Dim txt2 As Text_List
+
+Dim i_target_sex As Integer
+Dim i_character_sex As Integer
+
+Dim b_nothing_happened As Boolean
+Dim b_no_more_actions As Boolean
+
+Dim gob_location As Game_Object                   ' this are used, if guardians are called (habitation, estate)
+Dim l_amount As Long
+
+  ' default values
+
+  i_target_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_target))
+  i_character_sex = Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_character))
+  b_nothing_happened = True
+  b_no_more_actions = False
+
+  ' the failure level was too low for something weired to be happen
+  If d_level_of_failure < cd_MINIMUM_FAILURE_LEVEL Then Exit Sub
+  ' correct level, is necessary
+  d_level_of_failure = Value_In_Bounds(d_level_of_failure, , cd_MAXIMUM_FAILURE_LEVEL)
+
+  ' at least a standard reaction: increase dislike level
+  Change_Specific_Dislike Cvt_Gobject(gci_CHARACTER, l_target), Cvt_Gobject(gci_CHARACTER, l_character), _
+                          cd_MODIFIER_FAILURE_LEVEL_TO_DISLIKE_CHANGE * d_level_of_failure, txt_background
+
+  ' check what is done as a 'revenge'. There are several possibilities:
+  
+  ' a) the target character spreads word of the characters "evil" behaviour
+  If (Not b_no_more_actions) And (Personal_Luck(l_character) <= Sharp_Jump_Probability_Curve(d_level_of_failure, cd_EVEN_CHANCE_CREATING_RUMOR, cd_EVEN_CHANCE_CREATING_RUMOR + cd_MODIFIER_EVEN_CHANCE_PROBABILITY_TO_GET_HIGH_CHANCE, cd_HIGH_CHANCE_PROBABILITY)) Then
+    b_nothing_happened = False
+    ' describe situation
+    txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+    Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DECIDED_TO_SPREAD_WORD_ABOUT_THIS_INCIDENT1, cl_TEXT_DECIDED_TO_SPREAD_WORD_ABOUT_THIS_INCIDENT2)), Array(txt1.text, Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_NOMINATIVE)), Array(txt1.text_german, Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_NOMINATIVE)))
+    txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_WHAT_DIABOLICAL_PLAN_HAS_THE_OTHER_ONE1, cl_TEXT_WHAT_DIABOLICAL_PLAN_HAS_THE_OTHER_ONE2)), txt1.text, txt1.text_german)
+    ' create rumor
+    Create_Rumor_with_new_Text txt_background, Cvt_Gobject(gci_CHARACTER, l_target), gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL, True, True
+  End If
+  
+  ' b) if the target character is allowed to arrest other characters, he will do it, otherwise he will call for
+  ' guardians to arrest the character
+  If (Not b_no_more_actions) And (Personal_Luck(l_character) <= Sharp_Jump_Probability_Curve(d_level_of_failure, cd_EVEN_CHANCE_TRYING_TO_ARREST_CHARACTER, cd_EVEN_CHANCE_TRYING_TO_ARREST_CHARACTER + cd_MODIFIER_EVEN_CHANCE_PROBABILITY_TO_GET_HIGH_CHANCE, cd_HIGH_CHANCE_PROBABILITY)) Then
+    b_nothing_happened = False
+    ' may this character arrest?
+    Select Case Arrest(l_target_report, Cvt_Gobject(gci_CHARACTER, l_target), l_character, gcd_TIME_USED_TO_ARREST_SOMEONE * 2, False, 0, True)
+      Case gci_EXE_FINISHED_UNSUCCESSFUL
+        ' main character either did: ran away, bribe or may not be relocated
+        ' in either case nothing more can be done
+        b_no_more_actions = True
+      Case gci_EXE_FINISHED_SUCCESSFUL
+        ' character is arrested, no futher actions may be done
+        b_no_more_actions = True
+      Case gci_EXE_USER_ERROR
+        ' ok, now maybe call for guardians
+        gob_location = Location_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+        Do Until Value_In_Set(gob_location.type, gci_HABITATION, gci_DUNGEON, gci_MAP, gci_AREA)
+          gob_location = Location_Of(gob_location)
+        Loop
+        ' check if guardians are here?
+        If Value_In_Set(gob_location.type, gci_HABITATION) Then
+          ' are the guardians paying attention to this?
+          Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_habitation WHERE id_habitation=" & gob_location.id, dbOpenSnapshot)
+          If rs.EOF Then
+            Simulation_Warning "No data for habitation #" & gob_location.id & "", "msim_character_actions_diplomatic: Failure_In_Social_Interaction"
+          Else
+            If Personal_Luck(l_target) <= Unopposed_Skill_Test_Prob(rs!cf_watch_value, d_level_of_failure) Then
+              ' now look how much guardians arrive
+              l_amount = Round((rs!cf_inhabitants * rs!dn_militia * cd_MODIFIER_MILITIA_STRENGTH_APPEARING) * _
+                               Random_Variation(cd_RANDOM_VARIATION_IN_APPEARING_NUMBER, Rnd))
+              ' is there at least one?
+              If l_amount > 0 Then
+                ' display text that guardians arrive
+                txt1 = Cvt_Text_List(Number_Description(l_amount, gcs_ENGLISH) & IIf(l_amount = 1, " town guard", " town guards"), _
+                                     Number_Description(l_amount, gcs_GERMAN, , "eine") & IIf(l_amount = 1, " Wache", " Wachen"))
+                txt2 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+                Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CALLING_FOR_HELP1, cl_TEXT_CALLING_FOR_HELP2)), Array(txt1.text, "came"), Array(txt1.text_german, IIf(l_amount = 1, "kam", "kamen")))
+                Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_TARGET_CALLS_FOR_HELP1, cl_TEXT_TARGET_CALLS_FOR_HELP2)), Array(txt2.text, txt1.text, "came"), Array(txt2.text_german, txt1.text_german, IIf(l_amount = 1, "kam", "kamen")))
+                ' * create standard characters as guardians, and let them do their work
+                ' * or otherwise let them arrest he villain
+              Else
+                Add_Text_to_Report l_target_report, Get_Text(Random_Select(Rnd, cl_TEXT_THERES_CURRENTLY_NO_GUARD_AVAILABLE1, cl_TEXT_THERES_CURRENTLY_NO_GUARD_AVAILABLE2))
+              End If
+            End If
+          End If
+          rs.Close
+        End If
+    End Select
+  End If
+  
+  ' c) the target character is so in rage that he even tries to kill the other character
+  '    (this is rather some sort of hot blooded situation and should be really very seldom)
+  If (Not b_no_more_actions) And (Personal_Luck(l_character) <= Sharp_Jump_Probability_Curve(d_level_of_failure, cd_EVEN_CHANCE_TRYING_TO_KILL_CHARACTER, cd_EVEN_CHANCE_TRYING_TO_KILL_CHARACTER + cd_MODIFIER_EVEN_CHANCE_PROBABILITY_TO_GET_HIGH_CHANCE, cd_HIGH_CHANCE_PROBABILITY)) Then
+    ' since this reaction is really dangerous (for both), a trait check is additionaly done
+    If Personal_Luck(l_target) > Unopposed_Skill_Test_Prob(Character_Trait_Value(l_target, gci_TRAIT_CALM), cd_TRAIT_CALM_TEST_LEVEL_BEFORE_ENGAGING) Then
+      b_nothing_happened = False
+      ' describe situation
+      txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_target))
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_A_CHARACTER_SUDDENLY_ATTACKS1, cl_TEXT_A_CHARACTER_SUDDENLY_ATTACKS2)), Array(txt1.text, Personal_Pronoun(gcs_ENGLISH, i_target_sex, gci_CASE_NOMINATIVE)), Array(txt1.text_german, Personal_Pronoun(gcs_GERMAN, i_target_sex, gci_CASE_NOMINATIVE)))
+      txt1 = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+      Add_Text_to_Report l_target_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SUDDEN_ATTACK_OF_A_CHARACTER1, cl_TEXT_SUDDEN_ATTACK_OF_A_CHARACTER2)), Array(txt1.text, Personal_Pronoun(gcs_ENGLISH, i_character_sex, gci_CASE_ACCUSATIVE)), Array(txt1.text_german, Personal_Pronoun(gcs_GERMAN, i_character_sex, gci_CASE_ACCUSATIVE)))
+      ' fight!
+      Combat_Main Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, l_target)), Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, l_character)), d_days, cd_DISTANCE_BETWEEN_SIDES, Situation_Of(Cvt_Gobject(gci_CHARACTER, l_target)), cd_PREPARATION_TIME, cd_PREPARATION_TIME, True, False, txt1, txt2, Cvt_Gobject(gci_CHARACTER, l_target), Cvt_Gobject(gci_CHARACTER, l_character), , cb_INCLUDE_TARGETS_SOLDIERS, cd_INCLUDE_MAIN_CHARACTERS_SOLDIERS
+      ' add fighting texts to reports
+      Add_Text_to_Report l_report_id, txt2
+      Add_Text_to_Report l_target_report, txt1
+    End If
+  End If
+
+  ' check if anything is happended from the view of one character and add some corresponding text, if not
+  If b_nothing_happened Then
+    Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_MAYBE_I_HAD_LUCK1, cl_TEXT_MAYBE_I_HAD_LUCK2))
+    Add_Text_to_Report l_target_report, Get_Text(Random_Select(Rnd, cl_TEXT_FORGIVE_MAIN_CHARACTER1, cl_TEXT_FORGIVE_MAIN_CHARACTER2))
+  End If
+
+Failure_In_Social_Interaction_Exit:
+  Exit Sub
+
+Failure_In_Social_Interaction_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Failure_In_Social_Interaction", , , err.Number
+  Resume Failure_In_Social_Interaction_Exit
+End Sub
+'*****************************************************************************
+' name: <General_Diplomatic_Factor>
+'
+' in: <l_character>       the acting character (mainly used to take away it's money)
+'     <l_target>          the target character
+'     <txt_character>     \__ those contain only some texts, if the main character makes gifts
+'     <txt_target>        /
+'
+'     the following are optional:
+'     <d_dislike_level>      the dislike level this character feels to the acting character
+'     <d_money_amount>       the amount of money that can be spended for small gifts &c
+'                            (note: this will only affect the result minimal)
+'                            the unused amount will be returned, the spend money is wasted
+'     <b_actually_pay_money>  if set to FALSE money will be payed later on (like e.g. in HIRE)
+'
+' out: a Double value, as a modifier: =1 : normal, <1 : easy, >1: difficult.
+'
+' purpose: describing the characters behaviour in diplomatic matters. E.g. an undead would be more
+'          difficult to deal with than a normal person.
+'          This function does not calculate such things as charisma etc.!
+'
+' history:  07.12.1998 Alexis - created
+'           18.12.1998 Alexis - added the possibility for making small gifts
+'           10.05.2001 Alexis - debugged negative values of dislike
+'
+'*****************************************************************************
+Private Function General_Diplomatic_Factor(l_character As Long, l_target As Long, ByRef txt_character As Text_List, ByRef txt_target As Text_List, _
+                                           Optional ByVal d_dislike_level As Double = 0, Optional ByRef d_money_amount As Double = gcd_USE_AS_MUCH_MONEY_AS_NEEDED, _
+                                           Optional b_actually_pay_money As Boolean = True) As Double
+On Local Error GoTo General_Diplomatic_Factor_Err
+
+Dim rs As DAO.Recordset
+
+Dim gob As Game_Object
+
+Dim d_dislike_factor As Double
+
+Dim d_modifier_for_money As Double
+Dim d_give_amount As Double
+Dim i As Integer
+Dim txt As Text_List
+
+  ' set default values
+
+  General_Diplomatic_Factor = 1
+  gob = Cvt_Gobject(gci_CHARACTER, l_target)
+  txt_character = Empty_Text_List
+  txt_target = Empty_Text_List
+  
+  ' check for undead
+  If Is_Undead(gob) Or Is_Lycanthrope(gob) Then
+    General_Diplomatic_Factor = General_Diplomatic_Factor * cd_MODIFIER_FOR_DIPLOMATIC_RATING_IF_UNDEAD
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_race.db_monster_type,tkey_character.fi_controlling_character " & _
+                            "FROM tkey_character INNER JOIN tkey_race ON tkey_character.fi_race = tkey_race.id_race " & _
+                            "WHERE (((tkey_character.id_character)=" & l_target & "));")
+  If Not rs.EOF Then
+    ' check for monster
+    If CBool(rs!db_monster_type) Then
+      General_Diplomatic_Factor = General_Diplomatic_Factor * cd_MODIFIER_FOR_DIPLOMATIC_RATING_IF_MONSTER
+    End If
+    ' check for being already bound to another person
+    If rs!fi_controlling_character = 0 Then
+      General_Diplomatic_Factor = General_Diplomatic_Factor * cd_MODIFIER_FOR_DIPLOMATIC_RATING_IF_HAS_NO_BOSS
+    Else
+      General_Diplomatic_Factor = General_Diplomatic_Factor * cd_MODIFIER_FOR_DIPLOMATIC_RATING_IF_HAS_BOSS
+    End If
+  End If
+  rs.Close
+
+  'apply dislike level
+  d_dislike_factor = cd_EXPONENT_FOR_APPLYING_DISLIKE_LEVEL ^ d_dislike_level
+  General_Diplomatic_Factor = General_Diplomatic_Factor * d_dislike_factor
+
+  ' apply modifier for money
+  If d_money_amount <> 0 Then
+    ' get difficulty factor
+    d_modifier_for_money = Estimate_Bribery_Difficulty(l_character, Cvt_Gobject(gci_CHARACTER, l_target), gci_BRIBE_FOR_STANDARD_REASON, d_money_amount, , d_dislike_level, , , d_give_amount, , b_actually_pay_money)
+    ' check whether at least some money was spent
+    If d_give_amount > 0 Then
+      ' so spend money ...
+      Dim b_payed As Boolean
+      If b_actually_pay_money Then
+        b_payed = Get_Money_From(Cvt_Gobject(gci_CHARACTER, l_character), d_give_amount, txt_dummy)
+      Else
+        b_payed = True
+      End If
+      If b_payed Then
+        ' ...and apply modifier, if money was spend
+        d_modifier_for_money = Attribute_Exp_Effect_Factor(cd_MODIFIER_FOR_GENERAL_TENDENCY_OF_LIKING_MONEY, d_modifier_for_money)
+        ' check if bad modifier and character realizes that he should better not make any gifts
+        If (d_modifier_for_money > 1) And (Personal_Luck(l_character) <= Unopposed_Skill_Test_Prob(Null_to_Medium_Attribute(QDLookup("dn_intelligence", "tkey_character", "id_character=" & l_character)), cd_DIFFICULTY_TO_REALIZE_THAT_GIFTS_ARE_NOT_WANTED)) Then d_modifier_for_money = 1
+        ' use modifier
+        General_Diplomatic_Factor = General_Diplomatic_Factor * d_modifier_for_money
+        ' make descriptions
+        If d_modifier_for_money <> 1 Then
+          i = Value_In_Bounds(Null_to_Zero(QDLookup("fi_sex", "tkey_character", "id_character=" & l_target)), gci_GENDER_FEMALE, gci_GENDER_MALE)
+          txt = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+        End If
+        If d_modifier_for_money < 1 Then
+          ' positive point of view
+          d_give_amount = Report_Round(d_give_amount, 1 + Character_Report_Exactness_Bonus(l_character))
+          txt_character = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_MADE_GIFTS_AND_SEEMED_TO_BE_OK1, cl_TEXT_MADE_GIFTS_AND_SEEMED_TO_BE_OK2)), Array(i, Number_Description(d_give_amount, gcs_ENGLISH)), Array(i, Number_Description(d_give_amount, gcs_GERMAN, "keinen", "einen")))
+          txt_target = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_GOT_GIFTS_AND_LIKED_THEM1, cl_TEXT_GOT_GIFTS_AND_LIKED_THEM2)), txt.text, txt.text_german)
+        ElseIf d_modifier_for_money > 1 Then
+          ' negative point of view
+          txt_character = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_MADE_GIFTS_AND_THINGS_BECAME_WORSE1, cl_TEXT_MADE_GIFTS_AND_THINGS_BECAME_WORSE2)), Array(i, Number_Description(d_give_amount, gcs_ENGLISH)), Array(i, Number_Description(d_give_amount, gcs_GERMAN, "keinen", "einen")))
+          txt_target = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_GOT_GIFTS_AND_DIDNT_LIKED_THEM1, cl_TEXT_GOT_GIFTS_AND_DIDNT_LIKED_THEM2)), txt.text, txt.text_german)
+        End If
+      End If
+    End If
+  End If
+
+General_Diplomatic_Factor_Exit:
+  Exit Function
+
+General_Diplomatic_Factor_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: General_Diplomatic_Factor", , , err.Number
+  Resume General_Diplomatic_Factor_Exit
+End Function
+
+Public Function Arrange_Festival(l_report_id As Long, d_days As Double, l_character As Long, d_money_spent As Double, b_public As Boolean, txt_festival_occasion As Text_List) As Integer
+Dim i_gender As Integer
+Dim d_population As Double
+Dim d_morale As Double
+Dim txt_date As Text_List
+Dim txt_name As Text_List
+Dim txt_pronoun_nom As Text_List
+Dim txt_pronoun_dat As Text_List
+Dim txt_pronoun_acc As Text_List
+Dim txt_location As Text_List
+Dim gob_location As Game_Object
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Empty_Game_Object, Location_Of_Until_Not(Cvt_Gobject(gci_CHARACTER, l_character), gci_CHARACTER, gci_BUILDING), d_days, _
+                                          Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_TRUE), Cvt_Check_Parameter(), _
+                                          Array(gci_CHARACTER), Array(), Array(gci_HABITATION, gci_ESTATE), False, , cd_ARRANGE_FESTIVAL_MINIMUM_ABLENESS, cd_ARRANGE_MINIMUM_AGE, , , , , " a festival should be arranged", "ein Fest abgehalten werden sollte") Then
+    Arrange_Festival = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_character), gcs_GERMAN)
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt_pronoun_acc = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))
+  txt_pronoun_dat = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE))
+  txt_pronoun_nom = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+  gob_location = Location_Of_Until_Not(Cvt_Gobject(gci_CHARACTER, l_character), gci_BUILDING, gci_GROUP)
+  txt_location = Name_Of(gob_location)
+  
+  ' public festival may only be hold by ruler (because it might have a negative effect on the people)
+  If b_public Then
+    If Not Value_In_Set(Owner_Of(gob_location).id, l_character, 0) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ARRAGE_FESTIVAL_NOT_RULER), _
+        Array(txt_date.text, txt_name.text, txt_location.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_location.text_german))
+      Arrange_Festival = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+      
+    If d_days < cd_ARRANGE_FESTIVAL_PUBLIC_MINIMUM_TIME * Random_Variation(cd_ARRANGE_FESTIVAL_PRIVATE_MINIMUM_TIME, Rnd) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ARRANGE_FESTIVAL_PUBLIC_SHORT_TIME), _
+        Array(txt_date.text, txt_name.text, txt_location.text), _
+        Array(txt_date.text_german, txt_name.text_german, txt_location.text_german))
+      Arrange_Festival = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    
+    If d_money_spent < cd_ARRANGE_FESTIVAL_MINIMUM_MONEY_SPENT * Random_Variation(cd_ARRANGE_FESTIVAL_MONEY_VARIATION, Rnd) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ARRANGE_FESTIVAL_UNDER_MINIMUM_MONEY), _
+        Array(txt_date.text, txt_name.text, txt_location.text, txt_pronoun_nom.text, Money_Name(gcs_GERMAN, True)), _
+        Array(txt_date.text_german, txt_name.text_german, txt_location.text_german, txt_pronoun_nom.text_german, Money_Name(gcs_GERMAN, True)))
+      Arrange_Festival = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    
+    If Money_Owned_By(gob_location) < d_money_spent Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ARRANGE_FESTIVAL_NOT_ENOUGH_MONEY), _
+        Array(txt_date.text, txt_name.text, txt_location.text, Number_Description(d_money_spent, gcs_ENGLISH) & " " & Money_Name(gcs_ENGLISH, True)), _
+        Array(txt_date.text_german, txt_name.text_german, txt_location.text_german, Number_Description(d_money_spent, gcs_GERMAN) & " " & Money_Name(gcs_GERMAN, True)))
+      Arrange_Festival = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    
+    ' calculate the effect of the festival
+    If gob_location.type = gci_HABITATION Then
+      d_population = Population_Of_Habitation(gob_location.id)
+      d_morale = Pop_Groups_Attribute(Urban_Pop_Groups_Of_Habitation(gob_location.id), "morale")
+    Else
+      d_population = Pop_Group_Population(Cvt_Gobject(gci_RURAL_POP_GROUP, gob_location.id))
+      d_morale = Pop_Groups_Attribute(Cvt_GObject_List(Cvt_Gobject(gci_RURAL_POP_GROUP, gob_location.id)), "morale")
+    End If
+    
+    
+    
+  Else
+    ' private festival (to improve prestige)
+    If d_days < cd_ARRANGE_FESTIVAL_PRIVATE_MINIMUM_TIME * Random_Variation(cd_ARRANGE_FESTIVAL_PRIVATE_MINIMUM_TIME, Rnd) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_ARRANGE_FESTIVAL_PRIVATE_SHORT_TIME), _
+        Array(txt_date.text, txt_name.text), _
+        Array(txt_date.text_german, txt_name.text_german))
+      Arrange_Festival = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    
+    ' this must be done later
+    ' first the handling prestige has to be cleared
+    
+  End If
+    
+  
+End Function
+
+
+

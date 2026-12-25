@@ -1,0 +1,2382 @@
+Attribute VB_Name = "mstd_game_object_list"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_game_object_list
+'
+' PURPOSE: supplies the special routines needed for handling game object lists
+'          the definition of this type can be found in <mstd_global_type>
+'
+' HISTORY: 19.08.1998 Channing - created
+'          14.12.1998 Alexis - added Get_Near_Of_GOL from msim_character_actions_diplomatic
+'          10.02.1999 Alexis - improved Get_Near_Of_GOL
+'          11.02.1999 Alexis - modified Cvt_GObject_to_Person_List
+'          26.03.1999 Alexis - created Check_For_Ableness
+'          27.03.1999 Alexis - created Shift_Index_in_GOL and Random_Index_From_GOL
+'          05.05.1999 Alexis - debugged Combine_GObject_List
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          11.07.2000 Alexis - debugged Combine_GObject_List
+'          01.08.2001 Nan - modified Remove_GOB_from_GOL & Cvt_GObject_To_Person_List
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- values for Choose_Leader --
+Const cn_CHOOSE_LEADER_MIN_LEVEL_DIFF = 0.25 'this minimum skill difference of leadership + authority is needed to be noticeable
+Const cn_CHOOSE_LEADER_AUTHORITY_FACTOR = 0.1 'authority multiplied to this is equivalent to leadership skill level for comparison purposes
+Const ci_CHOOSE_LEADER_NEITHER = 0 'neither gob1 nor gob2 are suitable as leader
+Const ci_CHOOSE_LEADER_GOB1 = 1 'gob1 is the better leader
+Const ci_CHOOSE_LEADER_GOB2 = 2 'gob2 is the better leader
+
+'For Gols
+Const cd_RATIO_MONSTER_GROUP As Double = 0.5
+
+'*****************************************************************************
+' name: <Cvt_GObject_List>
+'
+' in: <gob_sole_member> the sole game object of this list
+'
+'     the following is optional:
+'     <b_check_validity> if TRUE then the function Is_Proper_Game_Object will be called to check the validity of the game object
+'                        the default value is FALSE
+'
+' out: returns a variable of the data type 'Game_Object_List'
+'
+' purpose: allows conversion to this data type without needing to declare a temporary variable
+'
+' history:  25.01.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Cvt_GObject_List(gob_sole_member As Game_Object, Optional b_check_validity = False) As Game_Object_List
+On Local Error GoTo Cvt_GObject_List_Err
+
+  If b_check_validity Then
+    If Not Is_Proper_Game_Object(gob_sole_member) Then
+      Simulation_Warning "Improper game object given", "mstd_game_object: Cvt_GObject_List"
+      Exit Function
+    End If
+  End If
+
+  ReDim Cvt_GObject_List.member(0 To 0)
+  Cvt_GObject_List.member(0) = gob_sole_member
+  Cvt_GObject_List.non_empty = True
+  Cvt_GObject_List.first_gob_is_leader = True
+  Cvt_GObject_List.morale = gci_MEDIUM_ATTRIBUTE
+  
+Cvt_GObject_List_Exit:
+  Exit Function
+
+Cvt_GObject_List_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Cvt_GObject_List", , , err.Number
+  Resume Cvt_GObject_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Cvt_GObject_to_Person_List>
+'
+' in: <gob> the game object being converted to game object list containing only characters & soldiers
+'
+'     the following is optional:
+'     <b_include_subgroups>    if TRUE then all members of any subgroups will be included
+'     <v_inside_spirit_space>  give a boolean value here, if FALSE then only bodily present characters will be selected,
+'                              if TRUE or missing then the souls of the characters will be selected
+'     <b_include_soldiers>     if TRUE and game object is a group then soldiers will also be placed into the list, if FALSE then only characters;
+'                              the default value is TRUE
+'     <b_include_enslaved>     if FALSE, enslaved characters will not be placed into the the list
+'                              the default value is TRUE
+'     <b_include_imprisoned>   if FALSE, imprisoned characters will not be placed into the the list
+'                              the default value is TRUE
+'     <b_include_hospitalized> if FALSE, hospitalized characters will not be placed into the the list
+'                              the default value is TRUE
+'     <b_appoint_leader>       if FALSE, leader will not be appointed
+'     <b_silent_error_messages>if TRUE then don't give any simulation_warnings or such
+'                              the default value is FALSE
+'
+' out: returns a variable of the data type 'Game_Object_List' containing all persons within the game object
+'
+' purpose: e.g. create ad-hoc sides for combat
+'
+' history:  25.01.1998 Channing - created
+'           11.02.1999 Alexis - no more error messages for empty groups
+'           10.01.2000 Björn  - added b_include_enslaved, b_include imprisoned and b_inlcude_hospitalized
+'                               as optional parameters
+'           01.08.2001 Nan - added b_appoint_leader
+'           13.08.2001 Alexis - added b_silent_error_messages
+'           18.01.2002 Alexis - added buildings
+'
+'*****************************************************************************
+Public Function Cvt_GObject_to_Person_List(gob As Game_Object, Optional b_include_subgroups As Boolean = True, Optional v_inside_spirit_space As Variant, Optional b_include_soldiers As Boolean = True, Optional b_include_enslaved As Boolean = True, Optional b_include_imprisoned As Boolean = True, Optional b_include_hospitalized As Boolean = True, Optional b_appoint_leader As Boolean = True, Optional b_silent_error_messages As Boolean = False) As Game_Object_List
+On Local Error GoTo Cvt_GObject_to_Person_List_Err
+
+Dim rs As DAO.Recordset
+Dim l_count As Long
+Dim s_sql As String
+Dim s_sql_insert As String
+Dim gob_leader As Game_Object 'leading character
+Dim b_include As Boolean
+
+  If IsMissing(v_inside_spirit_space) Then
+    s_sql_insert = "soul_in_"
+  ElseIf v_inside_spirit_space Then
+    s_sql_insert = "soul_in_"
+  Else
+    s_sql_insert = ""
+  End If
+  
+  Select Case gob.type
+  Case gci_CHARACTER
+    b_include = True
+    If Not b_include_enslaved Or Not b_include_imprisoned Or Not b_include_hospitalized Then
+      Set rs = Sim_DB.OpenRecordset("SELECT db_enslaved, db_imprisoned, db_hospitalized FROM tkey_character WHERE id_character=" & gob.id, dbOpenSnapshot)
+    End If
+    If Not b_include_enslaved Then
+      b_include = b_include And Not CBool(rs!db_enslaved)
+    End If
+    If Not b_include_imprisoned Then
+      b_include = b_include And Not CBool(rs!db_imprisoned)
+    End If
+    If Not b_include_hospitalized Then
+      b_include = b_include And Not CBool(rs!db_hospitalized)
+    End If
+    If b_include Then
+      Cvt_GObject_to_Person_List = Cvt_GObject_List(gob)
+      Cvt_GObject_to_Person_List.first_gob_is_leader = False
+      Cvt_GObject_to_Person_List.morale = gci_MEDIUM_ATTRIBUTE
+    End If
+    If Not (rs Is Nothing) Then
+      rs.Close
+    End If
+  
+  Case gci_SOLDIER_UNIT
+    b_include = True
+    If Not b_include_imprisoned Then
+      Set rs = Sim_DB.OpenRecordset("SELECT db_prisoners FROM tkey_soldier_unit WHERE id_soldier_unit=" & gob.id, dbOpenSnapshot)
+      b_include = b_include And Not CBool(rs!db_prisoners)
+      rs.Close
+    End If
+    If b_include Then
+      Cvt_GObject_to_Person_List = Cvt_GObject_List(gob)
+      Cvt_GObject_to_Person_List.first_gob_is_leader = False
+      Cvt_GObject_to_Person_List.morale = gci_MEDIUM_ATTRIBUTE
+    End If
+    
+  Case gci_GROUP
+    If b_include_subgroups Then
+      s_sql = "SELECT tkey_character.id_character FROM tkey_character INNER JOIN tkey_group ON tkey_character.fi_" & s_sql_insert & "group = tkey_group.id_group " & _
+                            "WHERE ((((tkey_group.fi_parent_group)=" & gob.id & ")) OR (((tkey_group.id_group)=" & gob.id & "))) AND (db_imprisoned = " & CBool_SQL(b_include_imprisoned) & " OR db_imprisoned = False) AND (db_enslaved = " & CBool_SQL(b_include_enslaved) & " OR db_enslaved = False) AND (db_hospitalized = " & CBool_SQL(b_include_hospitalized) & " OR db_hospitalized = False);"
+    Else
+      s_sql = "SELECT tkey_character.id_character FROM tkey_character WHERE ((tkey_character.fi_" & s_sql_insert & "group)=" & gob.id & ") AND (db_imprisoned = " & CBool_SQL(b_include_imprisoned) & " OR db_imprisoned = False) AND (db_enslaved = " & CBool_SQL(b_include_enslaved) & " OR db_enslaved = False) AND (db_hospitalized = " & CBool_SQL(b_include_hospitalized) & " OR db_hospitalized = False);"
+    End If
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    l_count = -1
+    While Not rs.EOF
+      l_count = l_count + 1
+      ReDim Preserve Cvt_GObject_to_Person_List.member(0 To l_count)
+      Cvt_GObject_to_Person_List.member(l_count) = Cvt_Gobject(gci_CHARACTER, rs!id_character)
+      rs.MoveNext
+    Wend
+    rs.Close
+    
+    If b_include_soldiers Then
+      If b_include_subgroups Then
+        s_sql = "SELECT tkey_soldier_unit.id_soldier_unit FROM tkey_group INNER JOIN tkey_soldier_unit ON tkey_group.id_group = tkey_soldier_unit.fi_group " & _
+                "WHERE ((((tkey_soldier_unit.fi_group)=" & gob.id & ")) OR (((tkey_group.fi_parent_group)=" & gob.id & "))) AND (db_prisoners = " & CBool_SQL(b_include_imprisoned) & " OR db_prisoners = False);"
+      Else
+        s_sql = "SELECT tkey_soldier_unit.id_soldier_unit FROM tkey_soldier_unit WHERE (tkey_soldier_unit.fi_group)=" & gob.id & ";"
+      End If
+      Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+      While Not rs.EOF
+        l_count = l_count + 1
+        ReDim Preserve Cvt_GObject_to_Person_List.member(0 To l_count)
+        Cvt_GObject_to_Person_List.member(l_count) = Cvt_Gobject(gci_SOLDIER_UNIT, rs!id_soldier_unit)
+        rs.MoveNext
+      Wend
+      rs.Close
+    End If
+    
+    If l_count >= 0 Then Cvt_GObject_to_Person_List.non_empty = True
+    
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_leading_character, dd_morale FROM tkey_group WHERE (tkey_group.id_group)=" & gob.id & ";", dbOpenSnapshot)
+    If rs.EOF Then
+      If Not b_silent_error_messages Then
+        Simulation_Warning "Unknown group #" & gob.id & " given", "mstd_game_object: Cvt_GObject_to_Person_List"
+      End If
+      Exit Function
+    End If
+    
+    'get leader
+    If b_appoint_leader Then
+      Cvt_GObject_to_Person_List.first_gob_is_leader = False 'default value
+      gob_leader = Cvt_Gobject(gci_CHARACTER, rs!fi_leading_character)
+      If (gob_leader.id > 0) And (Cvt_GObject_to_Person_List.non_empty) Then
+        For l_count = LBound(Cvt_GObject_to_Person_List.member) To UBound(Cvt_GObject_to_Person_List.member)
+          If Is_Same_GObject(gob_leader, Cvt_GObject_to_Person_List.member(l_count)) Then
+            Cvt_GObject_to_Person_List.first_gob_is_leader = True
+            Switch_GOL_Members Cvt_GObject_to_Person_List, 0, l_count
+            Exit For
+          End If
+        Next
+      End If
+      'assign an ad-hoc leader if none given
+      If (Not Cvt_GObject_to_Person_List.first_gob_is_leader) And (Cvt_GObject_to_Person_List.non_empty) Then GObject_List_Get_Ad_Hoc_Leader Cvt_GObject_to_Person_List
+    End If
+        
+    'get morale
+    Cvt_GObject_to_Person_List.morale = rs!dd_morale
+      
+    rs.Close
+    
+  Case gci_DUNGEON
+    'get all characters
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_character.id_character FROM tkey_character WHERE (((tkey_character.fi_soul_in_dungeon)=" & gob.id & "));", dbOpenSnapshot)
+    l_count = -1
+    While Not rs.EOF
+      l_count = l_count + 1
+      ReDim Preserve Cvt_GObject_to_Person_List.member(0 To l_count)
+      Cvt_GObject_to_Person_List.member(l_count) = Cvt_Gobject(gci_CHARACTER, rs!id_character)
+      rs.MoveNext
+    Wend
+    rs.Close
+    If l_count >= 0 Then Cvt_GObject_to_Person_List.non_empty = True
+        
+    'get all groups
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_group.id_group FROM tkey_group WHERE (((tkey_group.fi_dungeon)=" & gob.id & "));", dbOpenSnapshot)
+    While Not rs.EOF
+      Combine_GObject_List Cvt_GObject_to_Person_List, Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, rs!id_group), True)
+      rs.MoveNext
+    Wend
+    
+  Case gci_BUILDING
+    'get all characters
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_character.id_character FROM tkey_character WHERE (((tkey_character.fi_soul_in_building)=" & gob.id & "));", dbOpenSnapshot)
+    l_count = -1
+    While Not rs.EOF
+      l_count = l_count + 1
+      ReDim Preserve Cvt_GObject_to_Person_List.member(0 To l_count)
+      Cvt_GObject_to_Person_List.member(l_count) = Cvt_Gobject(gci_CHARACTER, rs!id_character)
+      rs.MoveNext
+    Wend
+    rs.Close
+    If l_count >= 0 Then Cvt_GObject_to_Person_List.non_empty = True
+        
+    'get all groups
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_group.id_group FROM tkey_group WHERE (((tkey_group.fi_building)=" & gob.id & "));", dbOpenSnapshot)
+    While Not rs.EOF
+      Combine_GObject_List Cvt_GObject_to_Person_List, Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, rs!id_group), True)
+      rs.MoveNext
+    Wend
+    
+  Case Else
+    If Not b_silent_error_messages Then
+      Simulation_Warning "Objects of type " & Gobject_Type_Name(gob.type) & " cannot be converted into a list of person", "mstd_game_object: Cvt_Gobject_to_Person_List"
+    End If
+    
+  End Select
+  
+Cvt_GObject_to_Person_List_Exit:
+  Exit Function
+
+Cvt_GObject_to_Person_List_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Cvt_GObject_to_Person_List", , , err.Number
+  Resume Cvt_GObject_to_Person_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Combine_GObject_List>
+'
+' in: <gol1> a game object list being being combined to a larger one
+'     <gol2> another game object list being combined to a larger one
+'
+'     the following are optional:
+'     <b_determine_leader>    if TRUE then a new leader will be selected for the two GOLs
+'                             the default value is FALSE
+'     <b_recalculate_morale>  if TRUE then the morale level will be recalculated
+'                             the default value is FALSE
+'
+' out: the combination or union of the two game object lists
+'
+' purpose: create the union set of two game object lists, e.g. for ad-hoc side for combat
+'
+' history:  25.01.1998 Channing - created
+'           07.08.1998 Channing - added leader assignment and morale
+'           11.01.1999 Channing - now removes duplicate game objects
+'           05.05.1999 Alexis - security check, if l_person_count1 + l_person_count2=0
+'           11.07.2000 Alexis - now the optional parameters are used
+'
+'*****************************************************************************
+Public Function Combine_GObject_List(gol1 As Game_Object_List, gol2 As Game_Object_List, Optional b_determine_leader As Boolean = False, Optional b_recalculate_morale As Boolean = False) As Game_Object_List
+On Local Error GoTo Combine_GObject_List_Err
+
+Dim l_loop As Long
+Dim gob_temp As Game_Object
+Dim l_person_count1 As Long
+Dim l_person_count2 As Long
+
+  If gol1.non_empty And gol2.non_empty Then
+    '-- combine member lists --
+    Combine_GObject_List = gol1
+    For l_loop = LBound(gol2.member) To UBound(gol2.member)
+      If Not GObject_inside_GObject_List(gol2.member(l_loop), Combine_GObject_List) Then 'check for duplicates
+        ReDim Preserve Combine_GObject_List.member(LBound(Combine_GObject_List.member) To UBound(Combine_GObject_List.member) + 1)
+        Combine_GObject_List.member(UBound(Combine_GObject_List.member)) = gol2.member(l_loop)
+      End If
+    Next
+    Combine_GObject_List.non_empty = True
+    
+    '-- get new leader --
+    If b_determine_leader Then
+      If gol1.first_gob_is_leader And gol2.first_gob_is_leader Then
+        Select Case Choose_Leader(gol1.member(LBound(gol1.member)), gol2.member(LBound(gol2.member)))
+        Case ci_CHOOSE_LEADER_NEITHER
+          Combine_GObject_List.first_gob_is_leader = False
+        Case ci_CHOOSE_LEADER_GOB1
+          Combine_GObject_List.first_gob_is_leader = True
+        Case ci_CHOOSE_LEADER_GOB2
+          Switch_GOL_Members Combine_GObject_List, 0, GObject_List_Size(gol1) 'switch to first position
+          Combine_GObject_List.first_gob_is_leader = True
+        End Select
+      ElseIf gol1.first_gob_is_leader And Not gol2.first_gob_is_leader Then
+        Combine_GObject_List.first_gob_is_leader = True
+      ElseIf Not gol1.first_gob_is_leader And gol2.first_gob_is_leader Then
+        'switch to first position
+        Switch_GOL_Members Combine_GObject_List, 0, GObject_List_Size(gol1)
+      Else 'no leaders, assign ad-hoc leader
+        Combine_GObject_List.first_gob_is_leader = False
+        GObject_List_Get_Ad_Hoc_Leader Combine_GObject_List 'finds an ad-hoc leader
+      End If
+    End If
+    
+    '-- get morale --
+    If b_recalculate_morale Then
+      l_person_count1 = GObject_List_Person_Count(gol1)
+      l_person_count2 = GObject_List_Person_Count(gol2)
+      If (l_person_count1 + l_person_count2) <> 0 Then
+        Combine_GObject_List.morale = (gol1.morale * l_person_count1 + gol2.morale * l_person_count2) / (l_person_count1 + l_person_count2)
+      End If
+      '# TO DO: use dislike as factor? #
+    End If
+    
+  ElseIf gol1.non_empty Then
+    Combine_GObject_List = gol1
+  ElseIf gol2.non_empty Then
+    Combine_GObject_List = gol2
+  Else
+    Combine_GObject_List.non_empty = False
+  End If
+  
+Combine_GObject_List_Exit:
+  Exit Function
+
+Combine_GObject_List_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Combine_GObject_List", , , err.Number
+  Resume Combine_GObject_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Choose_Leader>
+'
+' in: <gob1> a possible leader
+'     <gob2> a possible leader
+'
+' out: a Integer value, one of the possible constants choosing either gob1, gob2 or neither
+'
+' purpose: used in ad-hoc determination of leaders for GOLs
+'
+' history:  19.08.1998 Channing - created
+'
+'*****************************************************************************
+Private Function Choose_Leader(gob1 As Game_Object, gob2 As Game_Object) As Integer
+On Local Error GoTo Choose_Leader_Err
+
+Dim gob1_leader As Game_Object
+Dim gol_group As Game_Object_List 'for choosing an ad-hoc leader of a group
+Dim rs1 As DAO.Recordset 'data on GOBs
+Dim rs2 As DAO.Recordset
+Dim d1 As Double 'leadership values
+Dim d2 As Double
+
+  Select Case gob1.type
+  Case gci_CHARACTER
+    Select Case gob2.type
+    Case gci_CHARACTER
+      'compare leadership abilities plus authority
+      
+      'get data
+      Set rs1 = Sim_DB.OpenRecordset("SELECT cf_authority, dn_charisma, db_hospitalized, db_enslaved, db_imprisoned FROM tkey_character WHERE (tkey_character.id_character)=" & gob1.id & ";", dbOpenSnapshot)
+      If rs1.EOF Then
+        Simulation_Warning "Unknown character #" & gob1.id & " given", "mstd_game_object: Choose_Leader"
+        Choose_Leader = ci_CHOOSE_LEADER_GOB2 'take second character
+        Exit Function
+      End If
+      Set rs2 = Sim_DB.OpenRecordset("SELECT cf_authority, dn_charisma, db_hospitalized, db_enslaved, db_imprisoned FROM tkey_character WHERE (tkey_character.id_character)=" & gob2.id & ";", dbOpenSnapshot)
+      If rs2.EOF Then
+        Simulation_Warning "Unknown character #" & gob2.id & " given", "mstd_game_object: Choose_Leader"
+        Choose_Leader = ci_CHOOSE_LEADER_GOB1 'take first character
+        Exit Function
+      End If
+      
+      'calculate leadership values
+      If CBool(rs1!db_hospitalized) Or CBool(rs1!db_enslaved) Or CBool(rs1!db_imprisoned) Then
+        d1 = 0 'no leadership value
+      Else
+        d1 = Eff_Skill_Level(gob1.id, gci_SKILL_LEADERSHIP_ORATORY) + rs1!cf_authority * cn_CHOOSE_LEADER_AUTHORITY_FACTOR
+      End If
+      If CBool(rs2!db_hospitalized) Or CBool(rs2!db_enslaved) Or CBool(rs2!db_imprisoned) Then
+        d2 = 0 'no leadership value
+      Else
+        d2 = Eff_Skill_Level(gob2.id, gci_SKILL_LEADERSHIP_ORATORY) + rs2!cf_authority * cn_CHOOSE_LEADER_AUTHORITY_FACTOR
+      End If
+      
+      'compare values
+      If d1 <= 0 And d2 <= 0 Then 'both not suitable
+        Choose_Leader = ci_CHOOSE_LEADER_NEITHER
+      ElseIf d2 <= 0 Then 'gob2 definitely not suitable
+        Choose_Leader = ci_CHOOSE_LEADER_GOB1
+      ElseIf d1 <= 0 Then 'gob1 definitely not suitable
+        Choose_Leader = ci_CHOOSE_LEADER_GOB2
+      ElseIf Abs(d1 - d2) < cn_CHOOSE_LEADER_MIN_LEVEL_DIFF Then 'no real difference (so far)
+        'therefore compare charisma
+        d1 = rs1!dn_charisma
+        d2 = Null_to_Zero(QDLookup("dn_charisma", "tkey_character", "[id_character]=" & gob2.id))
+        If Abs(d1 - d2) < cn_CHOOSE_LEADER_MIN_LEVEL_DIFF Then
+          'otherwise determine randomly
+          If CBool(Int(Rnd * 2) - 1) Then
+            Choose_Leader = ci_CHOOSE_LEADER_GOB1
+          Else
+            Choose_Leader = ci_CHOOSE_LEADER_GOB2
+          End If
+        Else
+          If d1 > d2 Then
+            Choose_Leader = ci_CHOOSE_LEADER_GOB1
+          Else
+            Choose_Leader = ci_CHOOSE_LEADER_GOB2
+          End If
+        End If
+      Else 'real difference, therefore leader found
+        If d1 > d2 Then
+          Choose_Leader = ci_CHOOSE_LEADER_GOB1
+        Else
+          Choose_Leader = ci_CHOOSE_LEADER_GOB2
+        End If
+      End If
+      
+    Case gci_GROUP
+      Choose_Leader = Choose_Leader(gob2, gob1) 'switch parameters
+      If Choose_Leader = ci_CHOOSE_LEADER_GOB1 Then
+        Choose_Leader = ci_CHOOSE_LEADER_GOB2
+      ElseIf Choose_Leader = ci_CHOOSE_LEADER_GOB2 Then
+        Choose_Leader = ci_CHOOSE_LEADER_GOB1
+      End If
+    
+    Case Else 'gob2 is not a character or group
+      'get data
+    
+      Set rs1 = Sim_DB.OpenRecordset("SELECT cf_authority, dn_charisma, db_hospitalized, db_enslaved, db_imprisoned FROM tkey_character WHERE (tkey_character.id_character)=" & gob1.id & ";", dbOpenSnapshot)
+      If rs1.EOF Then
+        Simulation_Warning "Unknown character #" & gob1.id & " given", "mstd_game_object: Choose_Leader"
+        Choose_Leader = ci_CHOOSE_LEADER_NEITHER 'take none
+        Exit Function
+      End If
+      If CBool(rs1!db_hospitalized) Or CBool(rs1!db_enslaved) Or CBool(rs1!db_imprisoned) Then
+        Choose_Leader = ci_CHOOSE_LEADER_NEITHER 'even gob1 is not suitable
+      Else
+        Choose_Leader = ci_CHOOSE_LEADER_GOB1 'gob1 is the better leader because characters are always preferred as leaders
+      End If
+    End Select
+    
+  Case gci_GROUP
+    gob1_leader = Cvt_Gobject(gci_CHARACTER, Group_Get_Leading_Character(gob1.id))
+    If Is_Same_GObject(gob1, Location_Of(gob1_leader), False) Then
+      Choose_Leader = Choose_Leader(gob1_leader, gob2)
+    Else
+      'try to find an ad-hoc leader
+      gol_group = Cvt_GObject_to_Person_List(gob1)
+      GObject_List_Get_Ad_Hoc_Leader gol_group
+      If gol_group.first_gob_is_leader And gol_group.non_empty Then
+        Choose_Leader = Choose_Leader(gol_group.member(LBound(gol_group.member)), gob2)
+      Else
+        Choose_Leader = Choose_Leader(Empty_Game_Object, gob2)
+      End If
+      Erase gol_group.member 'free memory
+    End If
+    
+  Case Else 'gob1 is not a character or group
+    Select Case gob2.type
+    Case gci_CHARACTER
+      'get data
+      Set rs2 = Sim_DB.OpenRecordset("SELECT cf_authority, dn_charisma, db_hospitalized, db_enslaved, db_imprisoned FROM tkey_character WHERE (tkey_character.id_character)=" & gob2.id & ";", dbOpenSnapshot)
+      If rs2.EOF Then
+        Simulation_Warning "Unknown character #" & gob2.id & " given", "mstd_game_object: Choose_Leader"
+        Choose_Leader = ci_CHOOSE_LEADER_NEITHER 'take none
+        Exit Function
+      End If
+      If CBool(rs2!db_hospitalized) Or CBool(rs2!db_enslaved) Or CBool(rs2!db_imprisoned) Then
+        Choose_Leader = ci_CHOOSE_LEADER_NEITHER 'even gob2 is not suitable
+      Else
+        Choose_Leader = ci_CHOOSE_LEADER_GOB2 'gob2 is the better leader because characters are always preferred as leaders
+      End If
+      
+    Case gci_GROUP
+      Choose_Leader = Choose_Leader(gob2, gob1) 'switch parameters
+      If Choose_Leader = ci_CHOOSE_LEADER_GOB1 Then
+        Choose_Leader = ci_CHOOSE_LEADER_GOB2
+      ElseIf Choose_Leader = ci_CHOOSE_LEADER_GOB2 Then
+        Choose_Leader = ci_CHOOSE_LEADER_GOB1
+      End If
+    
+    Case Else 'gob2 is not a character or group
+      Choose_Leader = ci_CHOOSE_LEADER_NEITHER 'no leader
+      
+    End Select
+    
+  End Select
+
+Choose_Leader_Exit:
+  Exit Function
+
+Choose_Leader_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Choose_Leader", , , err.Number
+  Resume Choose_Leader_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Switch_GOL_Members>
+'
+' in: <gol>       game object wherein a switch is being made
+'     <l_member1> a member index number
+'     <l_member2> another member index number
+'
+' out: --
+'
+' purpose: used to switch the ad-hoc leader of a GOL to the first position in the list
+'
+' history:  19.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Sub Switch_GOL_Members(gol As Game_Object_List, l_member1 As Long, l_member2 As Long)
+On Local Error GoTo Switch_GOL_Members_Err
+
+Dim gob_temp As Game_Object
+
+  If l_member1 <> l_member2 And gol.non_empty Then
+    gob_temp = gol.member(l_member1)
+    gol.member(l_member1) = gol.member(l_member2)
+    gol.member(l_member2) = gob_temp
+  End If
+
+Switch_GOL_Members_Exit:
+  Exit Sub
+
+Switch_GOL_Members_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Switch_GOL_Members", , , err.Number
+  Resume Switch_GOL_Members_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <GObject_inside_GObject_List>
+'
+' in: <gob> a game object possibly inside the game object list
+'     <gol> a game object possibly holding a certain game object
+'
+' out: TRUE if the game object is within the game object list, FALSE if not
+'
+' purpose: search the contents of a game object list
+'
+' history:  25.01.1998 Channing - created
+'           11.01.1999 Channing - returns TRUE for non-proper game objects
+'
+'*****************************************************************************
+Public Function GObject_inside_GObject_List(gob As Game_Object, gol As Game_Object_List) As Boolean
+On Local Error GoTo GObject_inside_GObject_List_Err
+
+Dim l_loop As Long
+
+  If gob.type = gci_NO_GAME_OBJECT Then 'always true for non-proper objects
+    GObject_inside_GObject_List = True
+    Exit Function
+  ElseIf Not gol.non_empty Then 'otherwise empty GOLs returns FALSE
+    GObject_inside_GObject_List = False
+    Exit Function
+  End If
+  
+  GObject_inside_GObject_List = False 'default value
+  l_loop = LBound(gol.member)
+  Do While l_loop <= UBound(gol.member)
+    If Is_Same_GObject(gob, gol.member(l_loop)) Then
+      GObject_inside_GObject_List = True
+      Exit Do
+    End If
+    l_loop = l_loop + 1
+  Loop
+  
+GObject_inside_GObject_List_Exit:
+  Exit Function
+
+GObject_inside_GObject_List_Err:
+  Simulation_Warning Error, "mstd_game_object_list: GObject_inside_GObject_List", , , err.Number
+  Resume GObject_inside_GObject_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GObject_List_Person_Count>
+'
+' in: <gol> a game object for which the number of persons will be count
+'
+'     the following is optional:
+'     <b_count_slaves> whether or not to count slaves represented as items
+'     <b_count_soldiers> whether to count soldiers or not
+'
+' out: the number of persons in the game object list
+'
+' purpose: count the actual number of persons of a game object list (NOT the number of game objects)
+'
+' history:  22.07.1998 Channing - created
+'           13.08.2001 Nan - added b_count_soldiers
+'
+'*****************************************************************************
+Public Function GObject_List_Person_Count(gol As Game_Object_List, Optional b_count_slaves As Boolean = False, Optional b_count_soldiers As Boolean = True) As Long
+On Local Error GoTo GObject_List_Person_Count_Err
+
+Dim l As Long
+
+  GObject_List_Person_Count = 0 'default value
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If ((b_count_soldiers) Or (gol.member(l).type <> gci_SOLDIER_UNIT)) Then GObject_List_Person_Count = GObject_List_Person_Count + Person_Count(gol.member(l), b_count_slaves)
+    Next
+  End If
+  
+GObject_List_Person_Count_Exit:
+  Exit Function
+
+GObject_List_Person_Count_Err:
+  Simulation_Warning Error, "mstd_game_object_list: GObject_List_Person_Count", , , err.Number
+  Resume GObject_List_Person_Count_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GObject_List_Size>
+'
+' in: <gol> a game object possibly inside the game object list
+'
+' out: the number of members in the game object list
+'
+' purpose: count the contents of a game object list
+'
+' history:  25.01.1998 Channing - created
+'
+'*****************************************************************************
+Public Function GObject_List_Size(gol As Game_Object_List) As Long
+On Local Error GoTo GObject_List_Size_Err
+
+  If gol.non_empty Then
+    GObject_List_Size = UBound(gol.member) - LBound(gol.member) + 1
+  Else
+    GObject_List_Size = 0
+  End If
+  
+GObject_List_Size_Exit:
+  Exit Function
+
+GObject_List_Size_Err:
+  Simulation_Warning Error, "mstd_game_object_list: GObject_List_Size", , , err.Number
+  Resume GObject_List_Size_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GObject_List_Get_Ad_Hoc_Leader>
+'
+' in: <gol_needing_leader> a game object list without a leader
+'
+' out: --
+'
+' purpose: used in e.g. Guardians_Of or Ad-Hoc combat groups so that these have a leader
+'
+' history:  19.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Sub GObject_List_Get_Ad_Hoc_Leader(ByRef gol_needing_leader As Game_Object_List)
+On Local Error GoTo GObject_List_Get_Ad_Hoc_Leader_Err
+
+Dim l_count As Long
+
+  For l_count = LBound(gol_needing_leader.member) To UBound(gol_needing_leader.member)
+    If Not gol_needing_leader.first_gob_is_leader Then 'if no leader found so far use this one
+      If Choose_Leader(gol_needing_leader.member(l_count), Cvt_Gobject(gci_NO_GAME_OBJECT, 0)) = ci_CHOOSE_LEADER_GOB1 Then 'find out if character is viable at all as leader
+        gol_needing_leader.first_gob_is_leader = True
+        Switch_GOL_Members gol_needing_leader, 0, l_count
+      End If
+    Else 'otherwise compare with previously found leaders
+      Select Case Choose_Leader(gol_needing_leader.member(l_count), gol_needing_leader.member(0))
+      Case ci_CHOOSE_LEADER_NEITHER
+        gol_needing_leader.first_gob_is_leader = False 'unassign leader
+      Case ci_CHOOSE_LEADER_GOB1
+        Switch_GOL_Members gol_needing_leader, 0, l_count 'assign new leader
+      Case ci_CHOOSE_LEADER_GOB2
+        'do nothing
+      End Select
+    End If
+  Next
+
+GObject_List_Get_Ad_Hoc_Leader_Exit:
+  Exit Sub
+
+GObject_List_Get_Ad_Hoc_Leader_Err:
+  Simulation_Warning Error, "mstd_game_object_list: GObject_List_Get_Ad_Hoc_Leader", , , err.Number
+  Resume GObject_List_Get_Ad_Hoc_Leader_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Remove_GOB_from_GOL>
+'
+' in: <gol> the game object loosing a member
+'     <gob> the member to be removed
+'
+'     Optional
+'     <v_index_of_gol> shortcut if index is known and only one gob is to be removed
+'
+' out: a Boolean value, TRUE if the game object was removed, FALSE if not
+'
+' purpose: used in the character action Kidnap to remove all persons who fail a loyalty check
+'
+' history:  19.08.1998 Alexis - created
+'           01.08.2001 Nan - added v_index_of_gol
+'                          - changed deleting method. Deleted field is replaced with last field.
+'           05.09.2001 Channing - optimized by use of 'Exit Function' when l exceeds upper bound of array
+'
+'*****************************************************************************
+Public Function Remove_GOB_from_GOL(ByRef gol As Game_Object_List, gob As Game_Object, Optional v_index_of_gol As Variant) As Boolean
+On Local Error GoTo Remove_GOB_from_GOL_Err
+  
+Dim l As Long 'Loop counter
+  
+  Remove_GOB_from_GOL = False
+  
+  'break
+  If Not gol.non_empty Then Exit Function
+  
+  If IsMissing(v_index_of_gol) Then
+    l = LBound(gol.member)
+    'index search
+    While (l <= UBound(gol.member)) And (Not Is_Same_GObject(gob, gol.member(l)))
+      l = l + 1
+    Wend
+    If l > UBound(gol.member) Then Exit Function
+  Else
+    l = CLng(v_index_of_gol)
+  End If
+   
+  If Is_Same_GObject(gob, gol.member(l)) Then
+    If UBound(gol.member) = LBound(gol.member) Then
+      gol.non_empty = False
+      gol.first_gob_is_leader = False
+      Erase gol.member()
+    Else
+      'Last gol.member() is filled in
+      gol.member(l) = gol.member(UBound(gol.member))
+      If l = LBound(gol.member) Then gol.first_gob_is_leader = False 'leader was removed
+      l = UBound(gol.member) - 1
+      ReDim Preserve gol.member(LBound(gol.member) To l)
+    End If
+    Remove_GOB_from_GOL = True
+  End If
+  
+Remove_GOB_from_GOL_Exit:
+  Exit Function
+
+Remove_GOB_from_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Remove_GOB_from_GOL", , , err.Number
+  Resume Remove_GOB_from_GOL_Exit
+
+End Function
+'*****************************************************************************
+' name: <Get_Near_Of_GOL>
+'
+' in: <gob_location>     a location or a game object, where something else should/can be
+'     <gol>              a list of game objects that should/can be at the other gob
+'
+'     the following is optional:
+'     <b_near_also_in_area>  the problem was: a single area is large, so are other objects in the same
+'                            area near or not. This decition is left to the caller:
+'                            TRUE (default): other objects in the same area are near
+'                            FALSE         : other objects in the same area are not near
+'
+' out: a Game_Object_List value, of gobs from the gol, which are indeed near that location/object
+'
+' purpose: get a list of gobs which are near a specific location. This function can be used to determine
+'          whether a person or some characters are e.g. at their home or boss, or if they are currently
+'          not "available" for him.
+'          near is: within same habitation, estate, dungeon or map
+'
+' history:  12.12.1998 Alexis - created
+'           10.02.1999 Alexis - added flag b_near_also_in_area
+'
+'*****************************************************************************
+Public Function Get_Near_Of_GOL(gob_location As Game_Object, gol As Game_Object_List, Optional b_near_also_in_area As Boolean = True) As Game_Object_List
+On Local Error GoTo Get_Near_Of_GOL_Err
+
+  Dim i As Integer
+  Dim gob_temp As Game_Object
+  Dim gob As Game_Object
+  
+  ' set default value
+  Get_Near_Of_GOL.non_empty = False
+  
+  ' call Location_of for the location gob, to get some real sort of location (like: estate)
+  gob_temp = gob_location
+  Do Until Value_In_Set(gob_temp.type, gci_ESTATE, gci_HABITATION, gci_AREA, gci_MAP, gci_DUNGEON)
+    gob_temp = Location_Of(gob_temp)
+  Loop
+
+  ' check whether the special case applies that object is on the map and no other objects are defined near
+  If (gob_temp.type = gci_AREA) And (Not b_near_also_in_area) Then Exit Function
+  
+  If gol.non_empty Then
+    For i = LBound(gol.member) To UBound(gol.member)
+      ' check if member is near the specific location
+      gob = gol.member(i)
+      ' get location type where this gob is currently
+      Do Until Value_In_Set(gob.type, gci_ESTATE, gci_HABITATION, gci_AREA, gci_MAP, gci_DUNGEON)
+        gob = Location_Of(gob)
+      Loop
+      ' check is location is the same
+      If Is_Same_GObject(gob_temp, gob) Then
+        ' add gob to list of gobs which are in deed near that location
+        Get_Near_Of_GOL = Combine_GObject_List(Get_Near_Of_GOL, Cvt_GObject_List(gol.member(i)))
+      End If
+    Next
+  End If
+
+Get_Near_Of_GOL_Exit:
+  Exit Function
+
+Get_Near_Of_GOL_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Get_Near_Of_GOL", , , err.Number
+  Resume Get_Near_Of_GOL_Exit
+End Function
+'*****************************************************************************
+' name: <Check_For_Ableness>
+'
+' in: <gol_to_be_checked>       a list of gobs
+'
+'     the following is optional:
+'     <b_dont_split_groups>     if set to FALSE, groups are split up in their characters and soldiers, which are
+'                               checked individually. if set to TRUE, groups are only left in the list, if at least
+'                               one in this group can act. default is FALSE
+'     <b_check_for_imprisoned>  default if TRUE
+'     <b_check_for_hospitalization>  default if TRUE
+'
+' out: a Game_Object_List value, which doesn't include game objects with an ableness <=0
+'
+' purpose: since somtimes a lot of other characters, groups and soldiers is taken in the code, and assumed,
+'          that all of them are healthy, this sub can be used to remove all of the gobs in the list which are
+'          unable for any action
+'
+' history:  26.03.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Check_For_Ableness(gol_to_be_checked As Game_Object_List, Optional b_dont_split_groups As Boolean = False, _
+                                   Optional b_check_for_imprisoned As Boolean = True, Optional b_check_for_hospitalization As Boolean = True) As Game_Object_List
+On Local Error GoTo Check_For_Ableness_Err
+
+  Dim rs As DAO.Recordset
+  Dim i As Integer
+  Dim gol_temp As Game_Object_List
+
+  Check_For_Ableness.non_empty = False
+  
+  If Not gol_to_be_checked.non_empty Then Exit Function
+  
+  For i = LBound(gol_to_be_checked.member) To UBound(gol_to_be_checked.member)
+    Select Case gol_to_be_checked.member(i).type
+      Case gci_CHARACTER
+        ' check for a character's ableness
+        Set rs = Sim_DB.OpenRecordset("SELECT db_hospitalized,db_imprisoned FROM tkey_character WHERE id_character=" & gol_to_be_checked.member(i).id, dbOpenSnapshot)
+        If Not rs.EOF Then  ' if no data is available, don't regard character
+          If Not (CBool(rs!db_hospitalized) Or CBool(rs!db_imprisoned) Or (Current_Ableness(gol_to_be_checked.member(i).id, False) < 0)) Then
+            Check_For_Ableness = Combine_GObject_List(Check_For_Ableness, Cvt_GObject_List(gol_to_be_checked.member(i)))
+          End If
+        End If
+        rs.Close
+      Case gci_SOLDIER_UNIT
+        ' check for soldier's ableness
+        Set rs = Sim_DB.OpenRecordset("SELECT db_prisoners FROM tkey_soldier_unit WHERE id_soldier_unit=" & gol_to_be_checked.member(i).id, dbOpenSnapshot)
+        If Not rs.EOF Then  ' if no data is available, don't regard soldiers
+          If Not (rs!db_prisoners Or (Soldier_Unit_Ableness(gol_to_be_checked.member(i).id) < 0)) Then
+            Check_For_Ableness = Combine_GObject_List(Check_For_Ableness, Cvt_GObject_List(gol_to_be_checked.member(i)))
+          End If
+        End If
+      Case gci_GROUP  ' check for individual's ableness
+        gol_temp = Check_For_Ableness(Cvt_GObject_to_Person_List(gol_to_be_checked.member(i)))
+        If b_dont_split_groups And gol_temp.non_empty Then
+          ' if group shall not be splitted, add group, if at least one can act
+          Check_For_Ableness = Combine_GObject_List(Check_For_Ableness, Cvt_GObject_List(gol_to_be_checked.member(i)))
+        ElseIf Not b_dont_split_groups Then ' otherwise add those, who can act
+          Check_For_Ableness = Combine_GObject_List(Check_For_Ableness, gol_temp)
+        End If
+      Case Else       ' keep it
+        Check_For_Ableness = Combine_GObject_List(Check_For_Ableness, Cvt_GObject_List(gol_to_be_checked.member(i)))
+    End Select
+  Next
+
+Check_For_Ableness_Exit:
+  Exit Function
+
+Check_For_Ableness_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Check_For_Ableness", , , err.Number
+  Resume Check_For_Ableness_Exit
+End Function
+'*****************************************************************************
+' name: <Random_Index_From_GOL>
+'
+' in: <gol>         a game object list
+'
+' out: a Variant value, NULL if the list is empty, an INTEGER value otherwise
+'
+' purpose: returns a random index of the number
+'
+' history:  27.03.1999 Alexis - created
+'           16.10.2001 Channing - converted random parameter to Double
+'
+'*****************************************************************************
+Public Function Random_Index_From_GOL(gol As Game_Object_List, Optional ByVal d_rnd As Double = 0) As Variant
+On Local Error GoTo Random_Index_From_GOL_Err
+
+  Random_Index_From_GOL = Null
+  If Not gol.non_empty Then Exit Function
+  If d_rnd = 0 Then d_rnd = Rnd
+  Random_Index_From_GOL = Random_Integer(d_rnd, LBound(gol.member), UBound(gol.member))
+
+Random_Index_From_GOL_Exit:
+  Exit Function
+
+Random_Index_From_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Random_Index_From_GOL", , , err.Number
+  Resume Random_Index_From_GOL_Exit
+End Function
+
+'*****************************************************************************
+' name: <Random_Select_From_GOL>
+'
+' in: <gol>
+'
+' out: a Game_Object value, a random member of the GOL
+'
+' purpose: randomly select an element of the GOL member list
+'
+' history:  01.12.2002 Channing - moved from msim_enter_habitation
+'
+'*****************************************************************************
+Public Function Random_Select_From_GOL(gol As Game_Object_List) As Game_Object
+On Local Error GoTo Random_Select_From_GOL_Err
+
+  If gol.non_empty Then
+    Random_Select_From_GOL = gol.member(Random_Index_From_GOL(gol))
+  End If
+
+Random_Select_From_GOL_Exit:
+  Exit Function
+
+Random_Select_From_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Random_Select_From_GOL", , , err.Number
+  Resume Random_Select_From_GOL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Randomize_GOL_Sequence>
+'
+' in: <gol> the GOL to be randomized
+'
+'     the following are optional:
+'     <d_times_list_length> increase this above 1 to make it more random
+'
+' out: --
+'
+' purpose: randomize the sequence of GOL-members through transpositions,
+'          used by msim_military_battle
+'
+' history:  04.12.2002 Channing - created
+'
+'*****************************************************************************
+Public Sub Randomize_GOL_Sequence(ByRef gol As Game_Object_List, Optional d_times_list_length As Double = 1)
+On Local Error GoTo Randomize_GOL_Sequence_Err
+
+Dim l As Long
+Dim l_rnd_index As Long
+Dim gob As Game_Object
+
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member) * d_times_list_length
+      l_rnd_index = Random_Integer(Rnd, LBound(gol.member), UBound(gol.member))
+      If l <> l_rnd_index And (l <> LBound(gol.member) Or Not gol.first_gob_is_leader) Then 'don't switch first GOB if it a leader
+        gob = gol.member(l)
+        gol.member(l) = gol.member(l_rnd_index)
+        gol.member(l_rnd_index) = gob
+      End If
+    Next
+  End If
+  
+Randomize_GOL_Sequence_Exit:
+  Exit Sub
+
+Randomize_GOL_Sequence_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Randomize_GOL_Sequence", , , err.Number
+  Resume Randomize_GOL_Sequence_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Shift_Index_in_GOL>
+'
+' in: <gol>
+'     <i_shifted>
+'
+' out: a Integer value, in the bounds of the GOL
+'
+' purpose: corrects an integer in such a way, that it can be used as an index for a GOL
+'
+' history:  27.03.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Shift_Index_in_GOL(gol As Game_Object_List, i_shifted As Integer) As Integer
+On Local Error GoTo Shift_Index_in_GOL_Err
+
+  Shift_Index_in_GOL = i_shifted Mod (UBound(gol.member) - LBound(gol.member) + 1) + LBound(gol.member)
+
+Shift_Index_in_GOL_Exit:
+  Exit Function
+
+Shift_Index_in_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Shift_Index_in_GOL", , , err.Number
+  Resume Shift_Index_in_GOL_Exit
+End Function
+
+'*****************************************************************************
+' name: <GOBs_In_Both_GOLs>
+'
+' in: <gol1>
+'     <gol2>
+'
+' out: a Game_Object_List value,
+'
+' purpose: returns a gol with gobs which are in both gols
+'
+' history:  26.06.1999 Alexis - created
+'           28.06.1999 Alexis - debugging
+'
+'*****************************************************************************
+Public Function GOBs_In_Both_GOLs(gol1 As Game_Object_List, gol2 As Game_Object_List) As Game_Object_List
+On Local Error GoTo GOBs_In_Both_GOLs_Err
+
+  Dim i As Integer
+  
+  If (Not gol1.non_empty) Or (Not gol2.non_empty) Then Exit Function
+
+  For i = LBound(gol1.member) To UBound(gol1.member)
+    If GObject_inside_GObject_List(gol1.member(i), gol2) Then
+      GOBs_In_Both_GOLs = Combine_GObject_List(GOBs_In_Both_GOLs, Cvt_GObject_List(gol1.member(i)))
+    End If
+  Next
+
+GOBs_In_Both_GOLs_Exit:
+  Exit Function
+
+GOBs_In_Both_GOLs_Err:
+  Simulation_Warning Error, "mstd_game_object_list: GOBs_In_Both_GOLs", , , err.Number
+  Resume GOBs_In_Both_GOLs_Exit
+End Function
+'*****************************************************************************
+' name: <Print_GOL>
+'
+' in: <gol>
+'
+' out: a String value
+'
+' purpose: creates a string with the contents of a GOL (for output in the debugging window)
+'
+' history:  ??.??.???? Alexis - created
+'
+'*****************************************************************************
+Public Function Print_GOL(gol As Game_Object_List) As String
+On Local Error GoTo Print_GOL_Err
+  
+Dim i As Integer
+  
+  Print_GOL = ""
+  If Not gol.non_empty Then Exit Function
+  For i = LBound(gol.member) To UBound(gol.member)
+    Print_GOL = Print_GOL & Print_GOB(gol.member(i))
+    If i < UBound(gol.member) Then Print_GOL = Print_GOL & vbCrLf
+  Next
+  
+Print_GOL_Exit:
+  Exit Function
+
+Print_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Print_GOL", , , err.Number
+  Resume Print_GOL_Exit
+End Function
+'*****************************************************************************
+' name: <Cvt_GObject_List_to_Person_List>
+'
+' in: <gol>   a GOL which possible contains some group-typed GOBs
+'
+'     the following is optional:
+'     <b_include_subgroups>    if TRUE then all members of any subgroups will be included
+'     <v_inside_spirit_space>  give a boolean value here, if FALSE then only bodily present characters will be selected,
+'                              if TRUE or missing then the souls of the characters will be selected
+'     <b_include_soldiers>     if TRUE and game object is a group then soldiers will also be placed into the list, if FALSE then only characters;
+'                              the default value is TRUE
+'     <b_include_enslaved>     if FALSE, enslaved characters will not be placed into the the list
+'                              the default value is TRUE
+'     <b_include_imprisoned>   if FALSE, imprisoned characters will not be placed into the the list
+'                              the default value is TRUE
+'     <b_include_hospitalized> if FALSE, hospitalized characters will not be placed into the the list
+'                              the default value is TRUE
+'     <b_silent_error_messages>if TRUE then don't give any simulation_warnings or such
+'                              the default value is FALSE
+'
+' out: a Game_Object_List value, which doesn't contain any group types
+'
+' purpose: used to split up groups
+'
+' history:  24.08.1999 Alexis - created
+'           10.01.2000 Björn  - added b_include_enslaved, b_include imprisoned and b_inlcude_hospitalized
+'                               as optional parameters
+'
+'*****************************************************************************
+Public Function Cvt_GObject_List_to_Person_List(gol As Game_Object_List, Optional b_include_subgroups As Boolean = True, Optional v_inside_spirit_space As Variant, Optional b_include_soldiers As Boolean = True, Optional b_include_enslaved As Boolean = True, Optional b_include_imprisoned As Boolean = True, Optional b_include_hospitalized As Boolean = True, Optional b_silent_error_messages As Boolean = False) As Game_Object_List
+On Local Error GoTo Cvt_GObject_List_to_Person_List_Err
+
+  Dim i As Integer
+  
+  Cvt_GObject_List_to_Person_List.non_empty = False
+  If Not gol.non_empty Then Exit Function
+  
+  For i = LBound(gol.member) To UBound(gol.member)
+    Cvt_GObject_List_to_Person_List = Combine_GObject_List(Cvt_GObject_List_to_Person_List, Cvt_GObject_to_Person_List(gol.member(i), b_include_subgroups, v_inside_spirit_space, b_include_soldiers, b_include_enslaved, b_include_imprisoned, b_include_hospitalized, , b_silent_error_messages))
+  Next
+
+Cvt_GObject_List_to_Person_List_Exit:
+  Exit Function
+
+Cvt_GObject_List_to_Person_List_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Cvt_GObject_List_to_Person_List", , , err.Number
+  Resume Cvt_GObject_List_to_Person_List_Exit
+End Function
+
+'*****************************************************************************
+' name: <Count_Persons_In_GOL>
+'
+' in: <gol> a game object list
+'
+' out: a Long value, the total number of characters and soldiers (not soldier units)
+'
+' purpose: get the total number of persons inside a game object list
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Count_Persons_In_GOL(gol As Game_Object_List) As Long
+On Local Error GoTo Count_Persons_In_GOL_Err
+Dim l As Long
+
+  Count_Persons_In_GOL = 0
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      Select Case gol.member(l).type
+        Case gci_CHARACTER
+          Count_Persons_In_GOL = Count_Persons_In_GOL + 1
+        Case gci_SOLDIER_UNIT
+          Count_Persons_In_GOL = Count_Persons_In_GOL + Soldier_Unit_Size(gol.member(l).id)
+      End Select
+    Next
+  End If
+
+Count_Persons_In_GOL_Exit:
+  Exit Function
+
+Count_Persons_In_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Count_Persons_In_GOL", , , err.Number
+  Resume Count_Persons_In_GOL_Exit
+ 
+End Function
+
+'*****************************************************************************
+' name: <Can_Go_Under_Surface_In_GOL>
+'
+' in: <gol> a gane object list containing characters, soldier units or groups
+'     <gol_go_underground> a list of gobs that can go underground
+'     <gol_do_not_go_underground> a list of gobs that can not go underground
+'
+' out: --
+'
+' purpose: to check whether a group can go to underground places or not
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Sub Can_Go_Under_Surface_In_GOL(gol As Game_Object_List, gol_go_underground As Game_Object_List, gol_do_not_go_underground As Game_Object_List)
+On Local Error GoTo Can_Go_Under_Surface_In_GOL_Err
+Dim l As Long
+
+  If gol.non_empty Then
+    For l = LBound(gol.member()) To UBound(gol.member())
+      If Can_Go_Under_Surface(gol.member(l)) Then
+        gol_go_underground = Combine_GObject_List(gol_go_underground, Cvt_GObject_List(gol.member(l)))
+      Else
+        gol_do_not_go_underground = Combine_GObject_List(gol_do_not_go_underground, Cvt_GObject_List(gol.member(l)))
+      End If
+    Next
+  Else
+    gol_go_underground.non_empty = False
+    gol_do_not_go_underground.non_empty = False
+  End If
+    
+Can_Go_Under_Surface_In_GOL_Exit:
+  Exit Sub
+
+Can_Go_Under_Surface_In_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Can_Go_Under_Surface_In_GOL", , , err.Number
+  Resume Can_Go_Under_Surface_In_GOL_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Can_All_Fly>
+'
+' in: <gol> a person list
+'
+' out: a Boolean value, TRUE if all members of given gol can fly
+'
+' purpose: check if a group may fly somewhere instead of walking
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Can_All_Fly(gol As Game_Object_List) As Boolean
+On Local Error GoTo Can_All_Fly_Err
+Dim l As Long
+
+  Can_All_Fly = True
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If Not Can_Fly(gol.member(l)) Then
+        Can_All_Fly = False
+        Exit Function
+      End If
+    Next l
+  Else
+    Can_All_Fly = False
+  End If
+  
+Can_All_Fly_Exit:
+  Exit Function
+
+Can_All_Fly_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Can_All_Fly", , , err.Number
+  Resume Can_All_Fly_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Characters_Of_GOL>
+'
+' in: <gol> a game object list
+'
+' out: a Game_Object_List value, containing all characters from given gol
+'                                and nothing else
+'
+' purpose: to get all characters from a gol
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Characters_Of_GOL(gol As Game_Object_List) As Game_Object_List
+On Local Error GoTo Characters_Of_GOL_Err
+Dim l As Long
+
+  Characters_Of_GOL = Empty_GOL
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If gol.member(l).type = gci_CHARACTER Then
+        Characters_Of_GOL = Combine_GObject_List(Characters_Of_GOL, Cvt_GObject_List(gol.member(l)))
+      End If
+    Next l
+  End If
+Characters_Of_GOL_Exit:
+  Exit Function
+
+Characters_Of_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Characters_Of_GOL", , , err.Number
+  Resume Characters_Of_GOL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Empty_GOL>
+'
+' in: --
+'
+' out: a Game_Object_List value, an empty one
+'
+' purpose: to empty a game object list
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Empty_GOL() As Game_Object_List
+On Local Error GoTo Empty_GOL_Err
+  
+  Empty_GOL.non_empty = False
+
+Empty_GOL_Exit:
+  Exit Function
+
+Empty_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Empty_GOL", , , err.Number
+  Resume Empty_GOL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_GOB_Popularity_In_Person_List>
+'
+' in: <gob> a character or soldier unit
+'     <gol> a person list
+'
+' out: a Double value, the popularity of given gob in given list
+'
+' purpose: to calculate a group's morale changes when a gob leaves
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Get_GOB_Popularity_In_Person_List(gob As Game_Object, gol As Game_Object_List) As Double
+On Local Error GoTo Get_GOB_Popularity_In_Person_List_Err
+
+Dim d1 As Double
+Dim d2 As Double
+Dim l As Long
+Dim d_dislike As Double
+
+  Get_GOB_Popularity_In_Person_List = 0
+  d_dislike = 0
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If Not Is_Same_GObject(gob, gol.member(l)) Then
+        d1 = Dislike_Level(gob, gol.member(l))
+        d2 = Dislike_Level(gol.member(l), gob)
+        If gol.member(l).type = gci_SOLDIER_UNIT Then
+          d_dislike = ((d1 + d2) / 2) * Soldier_Unit_Size(gol.member(l).id) / gcn_SOLDIER_DISLIKE_CONSTANT
+        ElseIf gob.type = gci_SOLDIER_UNIT Then
+          d_dislike = ((d1 + d2) / 2) * Soldier_Unit_Size(gob.id) / gcn_SOLDIER_DISLIKE_CONSTANT
+        Else
+          d_dislike = (((d1 + d2) / 2))
+        End If
+      End If
+      Get_GOB_Popularity_In_Person_List = d_dislike + Get_GOB_Popularity_In_Person_List
+    Next l
+  End If
+  
+
+Get_GOB_Popularity_In_Person_List_Exit:
+  Exit Function
+
+Get_GOB_Popularity_In_Person_List_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Get_GOB_Popularity_In_Person_List", , , err.Number
+  Resume Get_GOB_Popularity_In_Person_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Is_Same_GObject_List>
+'
+' in: <gol1> a game object list
+'     <gol2> another game object list
+'
+'     the following are optional:
+'     <b_gol2_contains_gol1> it TRUE, then TRUE will be returned if gol1 is completly inside gol2
+'
+' out: a Boolean value, TRUE if both gols are the same
+'
+' purpose: to check to gol if they are the same
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Is_Same_GObject_List(gol1 As Game_Object_List, gol2 As Game_Object_List, Optional b_gol2_contains_gol1 As Boolean = False) As Boolean
+On Local Error GoTo Is_Same_GObject_List_Err
+Dim l As Long
+
+  If Not b_gol2_contains_gol1 Then
+    If GObject_List_Size(gol1) <> GObject_List_Size(gol2) Then
+      Is_Same_GObject_List = False
+      Exit Function
+    ElseIf Not gol1.non_empty And Not gol2.non_empty Then
+      Is_Same_GObject_List = True
+      Exit Function
+    End If
+  Else
+    If GObject_List_Size(gol1) > GObject_List_Size(gol2) Then
+      Is_Same_GObject_List = False
+      Exit Function
+    ElseIf Not gol1.non_empty Then
+      Is_Same_GObject_List = True
+      Exit Function
+    End If
+  End If
+  For l = LBound(gol1.member) To UBound(gol1.member)
+    If Not GObject_inside_GObject_List(gol1.member(l), gol2) Then
+      Is_Same_GObject_List = False
+      Exit Function
+    End If
+  Next l
+  Is_Same_GObject_List = True
+
+Is_Same_GObject_List_Exit:
+  Exit Function
+
+Is_Same_GObject_List_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Is_Same_GObject_List", , , err.Number
+  Resume Is_Same_GObject_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Threat_Level_Of_GOL>
+'
+' in: <gol_threatening> a game object list
+'
+'     the following are optional:
+'     <b_include_subgroups> if TRUE, then subgroups are included in the calculation
+'     <b_include_soldiers> if TRUEm then soldiers are included in the calculation
+'
+' out: a Double value, the threat of the game object list
+'
+' purpose: to sum the Threat_Level Of game objects
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Threat_Level_Of_GOL(gol_threatening As Game_Object_List, Optional b_include_subgroups As Boolean = True, Optional b_include_soldiers As Boolean = True) As Double
+On Local Error GoTo Threat_Level_Of_GOL_Err
+Dim l As Long
+
+  If gol_threatening.non_empty Then
+    For l = LBound(gol_threatening.member()) To UBound(gol_threatening.member())
+      Threat_Level_Of_GOL = Threat_Level(gol_threatening.member(l)) + Threat_Level_Of_GOL
+    Next
+  Else
+    Threat_Level_Of_GOL = 0
+  End If
+
+Threat_Level_Of_GOL_Exit:
+  Exit Function
+
+Threat_Level_Of_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Threat_Level_Of_GOL", , , err.Number
+  Resume Threat_Level_Of_GOL_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Quickness_Of_GOL>
+'
+' in: <gol> a game object list, usually a person list
+'
+'     the following are optional:
+'     <i_count_what> gci_QUICKNESS_OF_COUNT_AVERAGE the average quickness
+'                    (each soldier counts as one character), default value
+'                    gci_QUICKNESS_OF_COUNT_MAXIMUM the maximum quickness
+'                    gci_QUICKNESS_OF_COUNT_MINIMUM the minimum quickness
+'
+' out: a Double value, the list's quickness
+'
+' purpose: get a gol's quickness (i.g. guardian's quickness)to compare gobs or gols
+' to see who's faster, i.g. when running away
+'
+' history:  11.08.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Quickness_Of_GOL(gol As Game_Object_List, Optional i_count_what As Integer = gci_QUICKNESS_OF_COUNT_AVERAGE) As Double
+On Local Error GoTo Quickness_Of_GOL_Err
+Dim l As Long
+Dim l_members As Long
+Dim l_members_sum As Long
+
+  l_members_sum = 0
+  If Not gol.non_empty Then
+    Quickness_Of_GOL = 0
+  Else
+    Select Case i_count_what
+      Case gci_QUICKNESS_OF_COUNT_AVERAGE
+        Quickness_Of_GOL = 0
+        For l = LBound(gol.member) To UBound(gol.member)
+          If gol.member(l).type = gci_SOLDIER_UNIT Then
+            l_members = Soldier_Unit_Size(gol.member(l).id)
+            l_members_sum = l_members_sum + l_members
+            Quickness_Of_GOL = Quickness_Of(gol.member(l)) * l_members + Quickness_Of_GOL
+          Else
+            l_members_sum = l_members_sum + 1
+            Quickness_Of_GOL = Quickness_Of(gol.member(l)) + Quickness_Of_GOL
+          End If
+        Next l
+        Quickness_Of_GOL = Quickness_Of_GOL / l_members_sum
+      Case gci_QUICKNESS_OF_COUNT_MAXIMUM
+        Quickness_Of_GOL = 0
+        For l = LBound(gol.member) To UBound(gol.member)
+          Quickness_Of_GOL = Maximum(Quickness_Of(gol.member(l)), Quickness_Of_GOL)
+        Next l
+      Case gci_QUICKNESS_OF_COUNT_MINIMUM
+        For l = LBound(gol.member) To UBound(gol.member)
+          If l = LBound(gol.member) Then
+            Quickness_Of_GOL = Quickness_Of(gol.member(l))
+          Else
+            Quickness_Of_GOL = Minimum(Quickness_Of(gol.member(l)), Quickness_Of_GOL)
+          End If
+        Next l
+    End Select
+    
+  End If
+
+Quickness_Of_GOL_Exit:
+  Exit Function
+
+Quickness_Of_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Quickness_Of_GOL", , , err.Number
+  Resume Quickness_Of_GOL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Belong_All_to_Same_Game_Position>
+'
+' in: <gol> a list of game objects being compared
+'
+' out: returns TRUE if all game objects belong to the same game position,
+'      FALSE if they belong to different game positions or at least one belongs to no player (position #0)
+'      if the list is empty, FALSE will be returned, if the list contains only one game object, TRUE will be returned
+'
+' purpose: if some game objects belong to the same player
+'
+' history:  25.07.2000 Björn - created, based on Belongs_To_Same_Game_Position
+'
+'*****************************************************************************
+Public Function Belong_All_to_Same_Game_Position(gol As Game_Object_List, Optional v_game As Variant) As Boolean
+On Local Error GoTo Belong_All_to_Same_Game_Position_Err
+
+Dim gob As Game_Object
+Dim l As Long
+Dim l_game_position1 As Long
+Dim l_game_position2 As Long
+
+  If IsMissing(v_game) Then
+    v_game = Current_Game
+  End If
+  
+  If gol.non_empty Then
+    l_game_position1 = Game_Position_Of(gol.member(LBound(gol.member)))
+    For l = LBound(gol.member) To UBound(gol.member)
+      l_game_position2 = Game_Position_Of(gol.member(l))
+      If (Not l_game_position2 = l_game_position1) Or (l_game_position2 = 0) Then
+        Belong_All_to_Same_Game_Position = False
+        Exit Function
+      End If
+    Next l
+  Else
+    Belong_All_to_Same_Game_Position = False
+  End If
+
+  
+Belong_All_to_Same_Game_Position_Exit:
+  Exit Function
+  
+Belong_All_to_Same_Game_Position_Err:
+  Simulation_Warning Error, "mstd_game_object: Belong_All_to_Same_Game_Position", , , err.Number
+  GoTo Belong_All_to_Same_Game_Position_Exit:
+End Function
+
+'*****************************************************************************
+' name: <Remove_Prisoners_From_Gol>
+'
+' in: <byref gol>
+'
+' out: --
+'
+' purpose: to remove prisoners from given gol and return changed gol
+'
+' history:  30.07.2001 Nan - created
+'
+'*****************************************************************************
+Public Function Remove_Prisoners_From_Gol(ByRef gol As Game_Object_List)
+On Local Error GoTo Remove_Prisoners_From_Gol_Err
+
+Dim l_counter As Long 'Loop counter
+
+If gol.non_empty Then
+  For l_counter = UBound(gol.member()) To LBound(gol.member()) Step -1
+    If gol.member(l_counter).type = gci_CHARACTER Then
+      If QDLookup("db_imprisoned", "tkey_character", "id_character = " & gol.member(l_counter).id) Then Remove_GOB_from_GOL gol, gol.member(l_counter), l_counter
+    ElseIf gol.member(l_counter).type = gci_SOLDIER_UNIT Then
+      If QDLookup("db_prisoners", "tkey_soldier_unit", "id_soldier_unit = " & gol.member(l_counter).id) Then Remove_GOB_from_GOL gol, gol.member(l_counter), l_counter
+    End If
+  Next
+End If
+
+Remove_Prisoners_From_Gol_Exit:
+  Exit Function
+
+Remove_Prisoners_From_Gol_Err:
+  Simulation_Warning Error, "mstd_description: Remove_Prisoners_From_Gol", , , err.Number
+  Resume Remove_Prisoners_From_Gol_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Soldiers_Of_GOL>
+'
+' in: <gol>
+'
+' out: a Game_Object_List value, containing only soldier units
+'
+' purpose: To create a gol containing only soldier-gobs out of a given gol
+'
+' history:  27.07.2001 Nan - created
+'
+'*****************************************************************************
+Public Function Soldiers_Of_GOL(gol As Game_Object_List) As Game_Object_List
+On Local Error GoTo Soldiers_Of_GOL_Err
+
+Dim l As Long
+
+Soldiers_Of_GOL = Empty_GOL 'Default
+If gol.non_empty Then
+  For l = LBound(gol.member) To UBound(gol.member)
+    If gol.member(l).type = gci_SOLDIER_UNIT Then
+      Soldiers_Of_GOL = Combine_GObject_List(Soldiers_Of_GOL, Cvt_GObject_List(gol.member(l)))
+    End If
+  Next
+End If
+
+Soldiers_Of_GOL_Exit:
+  Exit Function
+  
+Soldiers_Of_GOL_Err:
+  Simulation_Warning Error, "mstd_description: Soldiers_Of_GOL", , , err.Number
+  Resume Soldiers_Of_GOL_Exit
+  
+End Function
+
+Public Function Replace_GOB_In_GOL(gol As Game_Object_List, gob_being_replaced As Game_Object, gob_being_inserted As Game_Object, Optional b_insert_if_GOB_being_replaced_Not_In_GOL As Boolean = False) As Game_Object_List
+
+Dim l As Long
+
+  Replace_GOB_In_GOL = gol
+  If Replace_GOB_In_GOL.non_empty Then
+    For l = LBound(Replace_GOB_In_GOL.member) To UBound(Replace_GOB_In_GOL.member)
+      If Is_Same_GObject(Replace_GOB_In_GOL.member(l), gob_being_replaced) Then
+        Replace_GOB_In_GOL.member(l) = gob_being_inserted
+        Exit Function
+      End If
+    Next l
+    If b_insert_if_GOB_being_replaced_Not_In_GOL Then
+      Replace_GOB_In_GOL = Cvt_GObject_List(gob_being_inserted)
+    End If
+  Else
+    If b_insert_if_GOB_being_replaced_Not_In_GOL Then
+      Replace_GOB_In_GOL = Cvt_GObject_List(gob_being_inserted)
+    End If
+  End If
+
+End Function
+
+Public Function GOL_Is_Single_Character(gol As Game_Object_List, ByRef l_character_id As Long) As Boolean
+Dim l As Long
+  
+  GOL_Is_Single_Character = False
+  l_character_id = 0
+  If gol.non_empty Then
+    If LBound(gol.member) = UBound(gol.member) Then
+      If gol.member(LBound(gol.member)).type = gci_CHARACTER Then
+        GOL_Is_Single_Character = True
+        l_character_id = gol.member(LBound(gol.member)).id
+      End If
+    End If
+  End If
+  
+End Function
+
+Public Function Get_Skill_Experience_by_Doing_GOL(gol As Game_Object_List, n_test_skill_level As Single, i_skill As Integer, Optional ByVal d_factor_to_exp_given As Double = 1, Optional b_spellcasting As Boolean = False, Optional b_opposed_skill_test As Boolean = False, Optional ByVal d_multiple_day As Double = 1, Optional b_inside_dungeon As Boolean = False, Optional b_combat_action As Boolean = False, Optional v_brilliance_karmic_indicator As Variant, Optional v_salvation_karmic_indicator As Variant, Optional v_infamy_karmic_indicator As Variant, Optional v_wealth_karmic_indicator As Variant, Optional v_domination_karmic_indicator As Variant, Optional v_wisdom_karmic_indicator As Variant) As Boolean
+
+Dim l As Long
+Dim l_size As Long
+
+  If gol.non_empty Then
+    Get_Skill_Experience_by_Doing_GOL = True
+    l_size = Count_Persons_In_GOL(gol)
+    For l = LBound(gol.member) To UBound(gol.member)
+      If gol.member(l).type = gci_CHARACTER Then
+        Get_Skill_Experience_by_Doing_GOL = (Get_Skill_Experience_by_Doing(gol.member(l).id, n_test_skill_level, i_skill, d_factor_to_exp_given / l_size, b_spellcasting, b_opposed_skill_test, d_multiple_day, b_inside_dungeon, b_combat_action, v_brilliance_karmic_indicator, v_salvation_karmic_indicator, v_infamy_karmic_indicator, v_wealth_karmic_indicator, v_domination_karmic_indicator, v_wisdom_karmic_indicator) And Get_Skill_Experience_by_Doing_GOL)
+      End If
+    Next l
+  End If
+  
+End Function
+
+Public Function Remove_GOL_from_GOL(gol_removed_from As Game_Object_List, gol_being_removed As Game_Object_List) As Game_Object_List
+Dim l1 As Long
+
+  For l1 = LBound(gol_removed_from.member) To UBound(gol_removed_from.member)
+    If Not GObject_inside_GObject_List(gol_removed_from.member(l1), gol_being_removed) Then
+      Remove_GOL_from_GOL = Combine_GObject_List(Remove_GOL_from_GOL, Cvt_GObject_List(gol_removed_from.member(l1)))
+    End If
+  Next
+
+End Function
+
+
+'*****************************************************************************
+' name: <Can_Breathe_GOL>
+'
+' in: <gol> a game object list, containing characters, groups and soldier units
+'                               "illegal" Game Objects are added to gol_non_breather
+'     <gol_breather> a list of all gobs that could breathe underwater or above water
+'     <gol_non_breather> a list of all gobs that could not breathe underwater or above water
+'
+'     the following are optional:
+'     <b_underwater> if TRUE, underwater breathing is checked, otherwise above water breathing
+'
+' out: --
+'
+' purpose: to get to know which game objects can breathe underwater or above water
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Sub Can_Breathe_GOL(gol As Game_Object_List, gol_breather As Game_Object_List, gol_non_breather As Game_Object_List, Optional b_underwater As Boolean = True)
+On Local Error GoTo Can_Breathe_GOL_Err
+
+Dim l As Long
+
+  gol_breather = Empty_GOL
+  gol_non_breather = Empty_GOL
+  
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      ' loop through the list
+      
+      If gol.member(l).type = gci_CHARACTER Or gol.member(l).type = gci_GROUP Or gol.member(l).type = gci_SOLDIER_UNIT Then
+        ' game obbject can be checked
+        
+        If b_underwater Then
+          ' underwater breathing
+          If Can_Breathe_Underwater(gol.member(l)) Then
+            gol_breather = Combine_GObject_List(gol_breather, Cvt_GObject_List(gol.member(l)))
+          Else
+            gol_non_breather = Combine_GObject_List(gol_non_breather, Cvt_GObject_List(gol.member(l)))
+          End If
+          
+        Else
+          ' above water breathing
+          
+          If Can_Breathe_Above_Water(gol.member(l)) Then
+            gol_breather = Combine_GObject_List(gol_breather, Cvt_GObject_List(gol.member(l)))
+          Else
+            gol_non_breather = Combine_GObject_List(gol_non_breather, Cvt_GObject_List(gol.member(l)))
+          End If
+        End If
+        
+      Else
+        ' wrong game object
+        gol_non_breather = Combine_GObject_List(gol_non_breather, Cvt_GObject_List(gol.member(l)))
+      End If
+      
+    Next l
+    
+  End If
+  
+Can_Breathe_GOL_Exit:
+  Exit Sub
+
+Can_Breathe_GOL_Err:
+  Simulation_Warning Error, "mstd_group: Can_Breathe_GOL", , , err.Number
+  Resume Can_Breathe_GOL_Exit
+
+End Sub
+
+
+Public Function Position_Of_GOB_In_GOL(gob As Game_Object, gol As Game_Object_List) As Long
+Dim l As Long
+  
+  Position_Of_GOB_In_GOL = 0
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      Position_Of_GOB_In_GOL = Position_Of_GOB_In_GOL + 1
+      If Is_Same_GObject(gob, gol.member(l)) Then
+        Exit Function
+      End If
+    Next l
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Insert_GOL_At_Position>
+'
+' in: <gol_insert>   a GOL, will be inserted in gol_main
+'     <gol_main>     a GOL
+'     <l_position>   the position, where gol_insert will be insert
+'
+' out: a Game_Object_List value, the combination of the two lists
+'
+' purpose: to sort a GOL
+'
+' history:  11.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Insert_GOL_At_Position(gol_insert As Game_Object_List, gol_main As Game_Object_List, l_position As Long) As Game_Object_List
+On Local Error GoTo Insert_GOL_At_Position_Err
+Dim l As Long
+Dim l_size As Long
+Dim l_size_added As Long
+    
+  l_size = GObject_List_Size(gol_main)
+  l_size_added = GObject_List_Size(gol_insert)
+  
+  If gol_insert.non_empty Then
+    If gol_main.non_empty Then
+      If l_position > l_size Then
+        ' just add the second gol at the end of the other
+        Insert_GOL_At_Position = Combine_GObject_List(gol_main, gol_insert)
+      Else
+        ReDim Preserve gol_main.member(LBound(gol_main.member) To UBound(gol_main.member) + l_size_added)
+        For l = 1 To l_size_added
+          gol_main.member(LBound(gol_main.member) + l_position - 1 + l_size_added) = gol_main.member(LBound(gol_main.member) + l_position - 1)
+        Next l
+        For l = 1 To l_size_added
+          gol_main.member(LBound(gol_main.member) + l_position - 1) = gol_insert.member(LBound(gol_main.member) + l - 1)
+        Next l
+        Insert_GOL_At_Position = gol_main
+      End If
+    Else
+      Insert_GOL_At_Position = gol_insert
+    End If
+  Else
+    Insert_GOL_At_Position = gol_main
+  End If
+
+Insert_GOL_At_Position_Exit:
+  Exit Function
+
+Insert_GOL_At_Position_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Insert_GOL_At_Position", , , err.Number
+  Resume Insert_GOL_At_Position_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_GOB_At_Position>
+'
+' in: <gol>         as game object list
+'     <l_position>  a number
+'
+' out: a Game_Object value, the "l_position"th game object of the list
+'
+' purpose: to sort a GOL
+'
+' history:  11.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Get_GOB_At_Position(gol As Game_Object_List, l_position As Long) As Game_Object
+On Local Error GoTo Get_GOB_At_Position_Err
+Dim l As Long
+  
+  Get_GOB_At_Position = gol.member(LBound(gol.member) + (l_position - 1))
+  
+Get_GOB_At_Position_Exit:
+  Exit Function
+
+Get_GOB_At_Position_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Get_GOB_At_Position", , , err.Number
+  Resume Get_GOB_At_Position_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Replace_GOB_At_Position>
+'
+' in: <gob>        a game object
+'     <gol>        a game object list
+'     <l_position> a number
+'
+' out: --
+'
+' purpose: add the game object as the "l_position"th spot in the list - to sort a list
+'
+' history:  11.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Sub Replace_GOB_At_Position(gob As Game_Object, ByRef gol As Game_Object_List, l_position As Long)
+On Local Error GoTo Replace_GOB_At_Position_Err
+  
+  If UBound(gol.member) - LBound(gol.member) > l_position - 1 Then
+    ' gol has enough members
+    gol.member(LBound(gol.member) + (l_position - 1)) = gob
+  Else
+    ' gob is added at the end of the gol
+    ReDim Preserve gol.member(LBound(gol.member) To UBound(gol.member) + 1)
+    gol.member(UBound(gol.member)) = gob
+  End If
+  
+Replace_GOB_At_Position_Exit:
+  Exit Sub
+
+Replace_GOB_At_Position_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Replace_GOB_At_Position", , , err.Number
+  Resume Replace_GOB_At_Position_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Insert_GOL_After_GOB>
+'
+' in: <gol_inserted>  a game object list to be added
+'     <gol_main>      a game object list to which the first Gol will be added
+'     <gob_preceding> a game object, after which the first gol will be inserted
+'
+' out: a Game_Object_List value, the combined gol
+'
+' purpose: to sort a game object list
+'
+' history:  15.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Insert_GOL_After_GOB(gol_inserted As Game_Object_List, gol_main As Game_Object_List, gob_preceding As Game_Object) As Game_Object_List
+On Local Error GoTo Insert_GOL_After_GOB_Err
+Dim l As Long
+
+  If gol_inserted.non_empty Then
+    If gol_main.non_empty Then
+    
+      For l = LBound(gol_main.member) To UBound(gol_main.member)
+        
+        If Is_Same_GObject(gol_main.member(l), gob_preceding) Then
+          Insert_GOL_After_GOB = Insert_GOL_At_Position(gol_inserted, gol_main, l - LBound(gol_main.member) + 2)
+          Exit Function
+        End If
+        Insert_GOL_After_GOB = Combine_GObject_List(gol_main, gol_inserted)
+      Next l
+    
+    Else
+      Insert_GOL_After_GOB = gol_inserted
+    End If
+    
+  Else
+    Insert_GOL_After_GOB = gol_main
+  End If
+  
+Insert_GOL_After_GOB_Exit:
+  Exit Function
+
+Insert_GOL_After_GOB_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Insert_GOL_After_GOB", , , err.Number
+  Resume Insert_GOL_After_GOB_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GOB_Type_In_GOL>
+'
+' in: <gol>    a game object list
+'     <i_type> a game object type
+'
+' out: a Game_Object_List value, all GOB of the given gol of the given type
+'
+' purpose: to do something only with a special part of a GOL
+'
+' history:  22.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function GOB_Type_In_GOL(gol As Game_Object_List, i_type As Integer) As Game_Object_List
+On Local Error GoTo GOB_Type_In_GOL_Err
+Dim l As Long
+
+  GOB_Type_In_GOL = gol
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If gol.member(l).type <> i_type Then
+        Remove_GOB_from_GOL GOB_Type_In_GOL, gol.member(l)
+      End If
+    Next l
+  End If
+  
+GOB_Type_In_GOL_Exit:
+  Exit Function
+
+GOB_Type_In_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: GOB_Type_In_GOL", , , err.Number
+  Resume GOB_Type_In_GOL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GOL_In_Location>
+'
+' in: <gol>           the GOL being checked
+'     <gob_location>  the location the GOBs of the GOL need to be in
+'
+' the following are optional:
+'     <b_use_physical_location> if True, then will check the *physical* location of the GOB,
+'                               if False, then will check the direct location
+'
+' out: a Game_Object_List value, containing only those GOBs that are in the given location
+'
+' purpose: sort out game-objects that are not in a certain location
+'
+' history:  01.12.2000 Björn - created
+'
+'*****************************************************************************
+Public Function GOL_In_Location(gol As Game_Object_List, gob_location As Game_Object, Optional b_use_physical_location As Boolean = False) As Game_Object_List
+On Local Error GoTo GOL_In_Location_Err
+Dim l As Long
+
+  GOL_In_Location.non_empty = False
+  GOL_In_Location.morale = gol.morale
+  GOL_In_Location.first_gob_is_leader = gol.first_gob_is_leader
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If b_use_physical_location Then
+        If Is_Same_GObject(Physical_Location_Of(gol.member(l)), gob_location) Then
+          GOL_In_Location = Combine_GObject_List(GOL_In_Location, Cvt_GObject_List(gol.member(l)), True)
+        ElseIf l = LBound(gol.member) Then
+          GOL_In_Location.first_gob_is_leader = False 'leader was removed
+        End If
+      Else
+        If Is_Same_GObject(Location_Of(gol.member(l)), gob_location) Then
+          GOL_In_Location = Combine_GObject_List(GOL_In_Location, Cvt_GObject_List(gol.member(l)), True)
+        ElseIf l = LBound(gol.member) Then
+          GOL_In_Location.first_gob_is_leader = False 'leader was removed
+        End If
+      End If
+    Next
+  End If
+  
+GOL_In_Location_Exit:
+  Exit Function
+
+GOL_In_Location_Err:
+  Simulation_Warning Error, "mstd_game_object_list: GOL_In_Location", , , err.Number
+  Resume GOL_In_Location_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GOL_In_Spirit_Space>
+'
+' in: <gol>                    the GOL being checked
+'     <b_inside_spirit_space>  if True, the GOBs need to be inside spirit space, if False then outside spirit space
+'
+' out: a Game_Object_List value, containing only those GOBs that are either inside or outside of spirit space
+'
+' purpose: sort out game-objects that are inside or outside of spirit space,
+'          e.g. needed when ad-hoc GOLs are created in defense of habitations
+'
+' history:  02.12.2000 Channing - created
+'
+'*****************************************************************************
+Public Function GOL_In_Spirit_Space(gol As Game_Object_List, b_inside_spirit_space As Boolean) As Game_Object_List
+On Local Error GoTo GOL_In_Spirit_Space_Err
+Dim l As Long
+
+  GOL_In_Spirit_Space.non_empty = False
+  GOL_In_Spirit_Space.morale = gol.morale
+  GOL_In_Spirit_Space.first_gob_is_leader = gol.first_gob_is_leader
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If b_inside_spirit_space = Is_Inside_Spirit_Space(gol.member(l)) Then
+        GOL_In_Spirit_Space = Combine_GObject_List(GOL_In_Spirit_Space, Cvt_GObject_List(gol.member(l)), False)
+      ElseIf l = LBound(gol.member) Then
+        GOL_In_Spirit_Space.first_gob_is_leader = False 'leader was removed
+      End If
+    Next
+  End If
+  
+GOL_In_Spirit_Space_Exit:
+  Exit Function
+
+GOL_In_Spirit_Space_Err:
+  Simulation_Warning Error, "mstd_game_object_list: GOL_In_Spirit_Space", , , err.Number
+  Resume GOL_In_Spirit_Space_Exit
+
+End Function
+'*****************************************************************************
+' name: <Get_GOB_Representative_for_GOL>
+'
+' in: <gol>
+'
+' out: a Game_Object value,
+'
+' purpose: used to get a GOB-value which represents the GOL as good as possible
+'          (used for routines which can't operate with GOLs)
+'
+' history:  09.12.2002 Alexis - created
+'
+'*****************************************************************************
+Public Function Get_GOB_Representative_for_GOL(gol As Game_Object_List) As Game_Object
+On Local Error GoTo Get_GOB_Representative_for_GOL_Err
+  
+  ' just some temporary fill up, needs to be replaced
+  Get_GOB_Representative_for_GOL = Random_Select_From_GOL(gol)
+
+Get_GOB_Representative_for_GOL_Exit:
+  Exit Function
+
+Get_GOB_Representative_for_GOL_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Get_GOB_Representative_for_GOL", , , err.Number
+  Resume Get_GOB_Representative_for_GOL_Exit
+End Function
+
+'*****************************************************************************
+' name: <Add_to_GOL>
+'
+' in: <gob_location>
+'     <gol>
+'     <i_type>
+'     <b_include_location>
+'     <b_use_soul_location>
+'
+' out: --
+'
+' purpose: go through each GOB within another GOB and add it to a list (GOL)
+'
+' history:  02.06.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Add_to_GOL(gob_location As Game_Object, gol As Game_Object_List, i_type As Integer, b_include_location As Boolean, b_use_soul_location As Boolean)
+On Local Error GoTo Add_to_GOL_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim s_gob_type_name As String
+
+  s_gob_type_name = Replace_Str(Gobject_Type_Name(i_type), " ", "_")
+  If i_type = gci_CHARACTER Then
+    If gob_location.type = gci_AREA Then
+      s_sql = "SELECT id_character AS id FROM tkey_character WHERE fi_" & IIf(b_use_soul_location, "soul_", "body_") & "map=" & gob_location.id & _
+        " AND fi_" & IIf(b_use_soul_location, "soul_", "body_") & "x_coord=" & gob_location.id2 & _
+        " AND fi_" & IIf(b_use_soul_location, "soul_", "body_") & "y_coord=" & gob_location.id3
+    Else
+      s_sql = "SELECT id_character AS id FROM tkey_character WHERE fi_" & IIf(b_use_soul_location, "soul_in_", "") & Gobject_Type_Name(gob_location.type) & "=" & gob_location.id
+    End If
+  Else
+    If gob_location.type = gci_AREA Then
+      s_sql = "SELECT id_" & s_gob_type_name & " AS id FROM tkey_" & s_gob_type_name & " WHERE fi_map=" & gob_location.id & _
+        " AND fi_x_coord=" & gob_location.id2 & _
+        " AND fi_y_coord=" & gob_location.id3
+    Else
+      s_sql = "SELECT id_" & s_gob_type_name & " AS id FROM tkey_" & s_gob_type_name & " WHERE fi_" & Gobject_Type_Name(gob_location.type) & "=" & gob_location.id
+    End If
+  End If
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Do While Not rs.EOF
+    Select Case i_type
+    Case gci_CHARACTER, gci_SOLDIER_UNIT
+      gol = Combine_GObject_List(gol, Cvt_GObject_List(Cvt_Gobject(i_type, rs!id)))
+    Case Else
+      gol = Combine_GObject_List(gol, All_GOBs_within_Location(Cvt_Gobject(i_type, rs!id), b_include_location, b_use_soul_location))
+    End Select
+    rs.MoveNext
+  Loop
+
+Add_to_GOL_Exit:
+  Exit Sub
+
+Add_to_GOL_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Add_to_GOL", , , err.Number
+  Resume Add_to_GOL_Exit
+
+End Sub
+'*****************************************************************************
+' name: <All_GOBs_within_Location>
+'
+' in: <gob_location>
+'
+'     the following are optional:
+'     <b_include_location>
+'     <b_use_soul_location>
+'     <v_gob_type_restrictions>     if set (to a variant array), return only those GOB-types
+'
+' out: a Game_Object_List value,
+'
+' purpose: returns a list of GOBs which currently are inside the given location
+'
+' history:  ??.??.2002 Channing - created
+'           18.12.2002 Alexis - expanded
+'
+'*****************************************************************************
+Public Function All_GOBs_within_Location(gob_location As Game_Object, Optional b_include_location As Boolean = False, Optional b_use_soul_location As Boolean = True, Optional v_gob_type_restrictions) As Game_Object_List
+On Local Error GoTo All_GOBs_within_Location_Err
+
+  If IsMissing(v_gob_type_restrictions) Then
+    v_gob_type_restrictions = Array(gci_CHARACTER, gci_GROUP, gci_BUILDING, gci_SOLDIER_UNIT, gci_DUNGEON, gci_HABITATION)
+  End If
+  If Not IsArray(v_gob_type_restrictions) Then
+    v_gob_type_restrictions = Array(v_gob_type_restrictions)
+  End If
+
+  If b_include_location Then
+    All_GOBs_within_Location = Combine_GObject_List(All_GOBs_within_Location, Cvt_GObject_List(gob_location))
+  End If
+  
+  Select Case gob_location.type
+  Case gci_GROUP
+    If Value_In_Variant_Set(gci_CHARACTER, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_CHARACTER, b_include_location, b_use_soul_location
+    End If
+    If Value_In_Variant_Set(gci_SOLDIER_UNIT, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_SOLDIER_UNIT, b_include_location, b_use_soul_location
+    End If
+  Case gci_DUNGEON
+    If Value_In_Variant_Set(gci_GROUP, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_GROUP, b_include_location, b_use_soul_location
+    End If
+    If Value_In_Variant_Set(gci_CHARACTER, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_CHARACTER, b_include_location, b_use_soul_location
+    End If
+  Case gci_BUILDING
+    If Value_In_Variant_Set(gci_GROUP, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_GROUP, b_include_location, b_use_soul_location
+    End If
+    If Value_In_Variant_Set(gci_CHARACTER, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_CHARACTER, b_include_location, b_use_soul_location
+    End If
+    If Value_In_Variant_Set(gci_DUNGEON, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_DUNGEON, b_include_location, b_use_soul_location
+    End If
+  Case gci_ESTATE
+    If Value_In_Variant_Set(gci_BUILDING, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_BUILDING, b_include_location, b_use_soul_location
+    End If
+  Case gci_HABITATION
+    If Value_In_Variant_Set(gci_BUILDING, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_BUILDING, b_include_location, b_use_soul_location
+    End If
+    If Value_In_Variant_Set(gci_GROUP, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_GROUP, b_include_location, b_use_soul_location
+    End If
+    If Value_In_Variant_Set(gci_CHARACTER, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_CHARACTER, b_include_location, b_use_soul_location
+    End If
+  Case gci_AREA
+    If Value_In_Variant_Set(gci_HABITATION, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_HABITATION, b_include_location, b_use_soul_location
+    End If
+    If Value_In_Variant_Set(gci_BUILDING, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_BUILDING, b_include_location, b_use_soul_location
+    End If
+    If Value_In_Variant_Set(gci_GROUP, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_GROUP, b_include_location, b_use_soul_location
+    End If
+    If Value_In_Variant_Set(gci_CHARACTER, v_gob_type_restrictions) Then
+      Add_to_GOL gob_location, All_GOBs_within_Location, gci_CHARACTER, b_include_location, b_use_soul_location
+    End If
+  End Select
+  
+All_GOBs_within_Location_Exit:
+  Exit Function
+
+All_GOBs_within_Location_Err:
+  Simulation_Warning Error, "mstd_game_object_list: All_GOBs_within_Location", , , err.Number
+  Resume All_GOBs_within_Location_Exit
+End Function
+
+'*****************************************************************************
+' name: <Is_Monster_GOL>
+'
+' in: <gol> gol to be checked
+'
+'     the following are optional:
+'     <l_amount_GOL> accelerates process by omiting count_person_in_gol()
+'
+' out: a Boolean value, stating whether a gol can be considered to be a monster group or not
+'
+' purpose: to state whether gol is a monster group or not.
+'
+' history:  17.05.2002 Nan - moved from mstd_description()
+'
+'*****************************************************************************
+Public Function Is_Monster_GOL(gol As Game_Object_List, Optional l_amount_GOL As Long = 0) As Boolean
+On Local Error GoTo Is_Monster_GOL_Err
+
+Dim l_amount_monster As Long
+Dim l_counter As Long
+
+If l_amount_GOL = 0 Then l_amount_GOL = Count_Persons_In_GOL(gol)
+
+If gol.non_empty Then
+  For l_counter = LBound(gol.member) To UBound(gol.member)
+    If Is_Monster(gol.member(l_counter)) Then l_amount_monster = l_amount_monster + Person_Count(gol.member(l_counter), True)
+  Next
+  If cd_RATIO_MONSTER_GROUP < l_amount_monster / l_amount_GOL Then
+    Is_Monster_GOL = True
+  Else
+    Is_Monster_GOL = False
+  End If
+Else
+  Simulation_Warning "Empty GOL.", "Mstd_Description: Is_Monster_GOL."
+End If
+
+Is_Monster_GOL_Exit:
+  Exit Function
+
+Is_Monster_GOL_Err:
+  Simulation_Warning Error, "Nan_Usefuls: Is_Monster_GOL", , , err.Number
+  Resume Is_Monster_GOL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GOL_Members_SQL>
+'
+' in: <gol>
+'
+' out: a String value, useable for sql queries
+'
+' purpose: allows to apply gol on query by transforming it to (a,b,c,...) -> use In ()
+'
+' history:  17.05.2002 Nan - moved from mstd_description
+'
+'*****************************************************************************
+Public Function GOL_Members_SQL(gol As Game_Object_List) As String
+On Local Error GoTo GOL_Members_SQL_Err
+
+Dim l_counter As Long
+
+GOL_Members_SQL = ""
+If gol.non_empty Then
+  For l_counter = LBound(gol.member) To UBound(gol.member)
+    GOL_Members_SQL = GOL_Members_SQL & gol.member(l_counter).id & ", "
+  Next
+  GOL_Members_SQL = String_In_Brackets(Left(GOL_Members_SQL, Len(GOL_Members_SQL) - 2))
+End If
+  
+GOL_Members_SQL_Exit:
+  Exit Function
+
+GOL_Members_SQL_Err:
+  Simulation_Warning Error, "Nan_Usefuls: GOL_Members_SQL", , , err.Number
+  Resume GOL_Members_SQL_Exit
+
+End Function

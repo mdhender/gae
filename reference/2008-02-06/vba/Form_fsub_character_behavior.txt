@@ -1,0 +1,60 @@
+Attribute VB_Name = "Form_fsub_character_behavior"
+Attribute VB_Base = "0{9CF9CEAC-F5B5-41B4-B112-48B9B56A06FF}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_add_tactic_insid_Click()
+On Local Error GoTo Err_cmd_add_tactic_inside_group_Click
+
+    
+    Dim rs As DAO.Recordset
+
+  
+    Set rs = Sim_DB.OpenRecordset("trel_character_tactic_inside_group")
+    
+    rs.AddNew
+    rs![fi_character] = Me![id_character]
+    rs![fi_group] = 0
+        
+    
+    rs.Update
+    rs.Close
+    Me![lst_tactic_inside_group].Requery
+    Me![lst_tactic_inside_group] = 0
+    
+    
+Exit_cmd_add_tactic_inside_group_Click:
+    Exit Sub
+Err_cmd_add_tactic_inside_group_Click:
+    Warning Error, "Form_fsub_character_behavior: cmd_add_tactic_inside_group_Click"
+    Resume Exit_cmd_add_tactic_inside_group_Click
+End Sub
+
+Private Sub cmd_sub_tactic_insid_Click()
+On Local Error GoTo Err_cmd_sub_tactic_inside_group_Click
+
+    
+    Dim rs As DAO.Recordset
+
+  
+    Set rs = Sim_DB.OpenRecordset("trel_character_tactic_inside_group", dbOpenDynaset, dbSeeChanges)
+    
+    rs.FindFirst "[fi_character]=" & Me![id_character] & " And [fi_group]=" & Me![lst_tactic_inside_group]
+    If Not rs.NoMatch Then rs.Delete
+    rs.Close
+    Me![lst_tactic_inside_group].Requery
+    Me![lst_tactic_inside_group] = Me![lst_tactic_inside_group].ItemData(0)
+    
+    
+Exit_cmd_sub_tactic_inside_group_Click:
+    Exit Sub
+Err_cmd_sub_tactic_inside_group_Click:
+    Warning Error, "Form_fsub_character_behavior: cmd_sub_tactic_inside_group_Click"
+    Resume Exit_cmd_sub_tactic_inside_group_Click
+End Sub
+

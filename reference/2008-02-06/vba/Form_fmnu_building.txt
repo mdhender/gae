@@ -1,0 +1,26 @@
+Attribute VB_Name = "Form_fmnu_building"
+Attribute VB_Base = "0{9BB7D9F1-95A7-47EF-A5D1-CA2C04186769}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub cmd_edit_Click()
+   Select Case grp_behaviour
+   Case 1
+        DoCmd.OpenForm "fdlg_building", , , , A_EDIT ', acDialog
+   Case 2
+        DoCmd.OpenForm "fdlg_building", , , "fi_estate<>0", A_EDIT ', A_DIALOG
+   Case 3
+        DoCmd.OpenForm "fdlg_building", , , "fi_map<>0 and NOT(fi_map=1 and fi_x_coord=" & gci_MAP_PLACEMENT_DEFAULT_X & " and fi_y_coord=" & gci_MAP_PLACEMENT_DEFAULT_Y & ")", A_EDIT ', A_DIALOG
+   Case 4
+        DoCmd.OpenForm "fdlg_building", , , "fi_habitation<>0", A_EDIT ', A_DIALOG
+   Case 5
+        DoCmd.OpenForm "fdlg_building", , , "fi_habitation=0 And fi_map=1 and fi_x_coord=1 and fi_y_coord=1 And fi_estate=0", A_EDIT ', A_DIALOG
+   
+   End Select
+   DoCmd.Close A_FORM, "fmnu_building"
+End Sub
+

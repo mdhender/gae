@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_building_x_item"
+Attribute VB_Base = "0{5AB24909-BE61-430E-8A90-DE232266EF29}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+ Me.Parent!lst_building_x_item.Requery
+End Sub

@@ -1,0 +1,15 @@
+Attribute VB_Name = "Form_fsub_symbol_generic_target"
+Attribute VB_Base = "0{41ABD948-C94A-4411-B36C-5976937565B8}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_generic_targets.Requery
+  
+End Sub
+

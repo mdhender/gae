@@ -1,0 +1,551 @@
+Attribute VB_Name = "mstd_global_constants"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_global_constants
+'
+' PURPOSE: general global constants for use with the simulation
+'
+' HISTORY: 18.11.1996 Channing - created
+'          15.08.1998 Channing - moved global character constants to <mstd_character_constants>
+'          21.06.1999 Alexis - created gob-types skill and language
+'          24.06.1999 Alexis - created more time consts
+'          14.07.2000 Alexis - added simulation status constants
+'          21.07.2000 Alexis - added gci_ORDER_EXECUTION_*
+'          07.08.2000 Alexis - added gcl_ORDER_PARAMETER_TYPE_*
+'          18.08.2000 Alexis - added some tfix_order consts
+'          29.08.2000 Alexis - updated building types
+'          30.11.2000 Alexis - added gcn_MAXIMUM_WORKING_HOURS
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'---- Mysticora DATABASES ----
+Global Const gcs_COMPANY_DATABASE = "Seajay.mdb" 'the file name of the company database (assume it is central application directory)
+Global Const gcs_PICTURE_DATABASE = "Myr_Pics.mdb" 'the file name of the picture database
+Global Const gcs_SETUP_FRONT_DATABASE = "Myr_Setup_front.mdb" 'the file name of the setup front database (holds remapping ids!)
+Global Const gcs_ORIG_DATABASE_KEYWORD = "orig" 'the key word in 'orginal' database names marking it as such
+
+Global Const gcs_PROGRAMNAME = "Mysticora"
+Global Const gcs_PROGRAMNAME_GERMAN = "Mysticora"
+Global Const gcs_PROGRAMNAME_SHORT = "Mys"
+'---- Mysticora DATABASES End ----
+
+'-- the standard postfix used for german language variants of fields and tables --
+Global Const gcs_GERMAN_POSTFIX = "_german"
+
+Global Const gci_SQL_TRUE = 1 'the value for True in SQL-statements (MSSQL-Server 2000)
+Global Const gci_SQL_FALSE = 0 'the value for False in SQL-statements (MSSQL-Server 2000)
+
+'-- personal map editor options --
+Global Const gci_MAP_X_START = 3
+Global Const gci_MAP_Y_START = 3
+
+'-- the id of the default map for editing to be set by initialization routine --
+Global Const gci_MAP_EDITOR_DEFAULT_MAP = 1
+Global Const gci_MAP_PLACEMENT_DEFAULT_X = 0 'the coordinates where initial buildings et al. will be placed
+Global Const gci_MAP_PLACEMENT_DEFAULT_Y = 0
+
+' -- moving direction for recordset --
+Global Const gci_FORWARD = 0
+Global Const gci_BACKWARD = 1
+
+'-- current game object types --
+Global Const gci_NO_GAME_OBJECT = 0
+Global Const gci_SIMULATION = 0
+Global Const gci_ADVANCEMENT = 1
+Global Const gci_AILMENT = 2
+Global Const gci_ALLIANCE = 3
+Global Const gci_AREA = 4 'id=map, id2=x-coordinate, id3=y-coordinate
+Global Const gci_BUILDING = 5
+Global Const gci_CHARACTER = 6
+Global Const gci_CIVILIZATION = 7
+Global Const gci_DUNGEON = 8 'id=dungeon, id2=dungeon-level
+Global Const gci_DUTY = 9
+Global Const gci_ESTATE = 10
+Global Const gci_FAITH = 11
+Global Const gci_GROUP = 12
+Global Const gci_HABITATION = 13
+Global Const gci_ITEM = 14
+Global Const gci_MAP = 15
+Global Const gci_MUTATION = 16
+Global Const gci_PEOPLE = 17
+Global Const gci_PLANE = 18
+Global Const gci_POSITION = 19 'id=position no., id2=game (optional)
+Global Const gci_RACE = 20
+Global Const gci_REALM = 21
+Global Const gci_REGION = 22
+Global Const gci_RUMOR = 23
+Global Const gci_RURAL_POP_GROUP = 24
+Global Const gci_SOLDIER_UNIT = 25
+Global Const gci_SPELL_SYMBOL = 26
+Global Const gci_STORY = 27
+Global Const gci_TITLE = 28
+Global Const gci_URBAN_POP_GROUP = 29
+Global Const gci_DEED = 30
+Global Const gci_SKILL = 31
+Global Const gci_LANGUAGE = 32
+Global Const gci_TRAP = 33
+Global Const gci_CHARACTER_CLASS = 34
+Global Const gci_SPECIAL_ATTACK = 35
+Global Const gci_SPECIAL_ABILITY = 36
+Global Const gci_CHARACTER_TRAIT = 37
+Global Const gci_DAYTIME = 38
+Global Const gci_PHYSICAL_ATTACK = 39
+'<--- insert new game objects here
+Global Const gci_MAX_GAME_OBJECT_TYPE_ID = 39 'make sure this value is changed each time a game object type is added
+
+'-- simulation execution results/statuses --
+Global Const gci_EXE_PENDING_FIRST_TRY = 0        'don't return this value
+Global Const gci_EXE_SYSTEM_ERROR = 1             'no retries or repeats - return this value if an unrecoverable program error occurs
+Global Const gci_EXE_USER_ERROR = 2               'attempt retries - user has entered bad data or situation is wrong
+Global Const gci_EXE_REVOKED = 3                  'order has been canceled by setting [dl_earlimost_order_date]
+Global Const gci_EXE_BEGUN_BUT_NOT_FINISHED = 4   'use this for interruptions in multiple cycle orders
+Global Const gci_EXE_FINISHED_UNSUCCESSFUL = 5    'execution finished but is considered to have failed - continue with repeats
+Global Const gci_EXE_FINISHED_HALF_SUCCESSFUL = 6 'execution finished and is considered to be a 50% success - continue with repeats
+Global Const gci_EXE_FINISHED_SUCCESSFUL = 7      'execution finished and is considered to be a full success - continue with repeats
+
+  '-- simulation error codes (in case of gci_EXE_USER_ERROR)
+  Global Const gci_EXE_USER_ERROR_OTHER_OR_NO_ERROR = 0 'fill gi_Order_Returned_Error_Code with these
+  Global Const gci_EXE_USER_ERROR_NOT_ENOUGH_TIME = 1
+  ' still needed to be implemented
+  Global Const gci_EXE_USER_ERROR_DONT_OWN_ACTING_GOB = 2
+  Global Const gci_EXE_USER_ERROR_NO_OR_WRONG_TARGET = 3
+  Global Const gci_EXE_USER_ERROR_WRONG_LOCATION = 4
+
+'-- order execution statuses --
+Global Const gci_ORDER_EXECUTION_COMPILE = 0
+Global Const gci_ORDER_EXECUTION_EXECUTE = 1
+Global Const gci_ORDER_EXECUTION_GET_EXECUTOR = 2
+
+'-- for player reports --
+Global Const gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH = 90
+
+'-- report types --
+Global Const gci_REPORT_TYPE_NO_REPORT_TYPE = 0
+Global Const gci_REPORT_TYPE_PLAYER_ACCOUNT = 1
+Global Const gci_REPORT_TYPE_ORDER_COMPILATION = 2
+Global Const gci_REPORT_TYPE_POSITIONAL_ORDER_EXECUTION = 3
+Global Const gci_REPORT_TYPE_CHARACTER_EVENTS = 4
+Global Const gci_REPORT_TYPE_BUILDING_EVENTS = 5
+Global Const gci_REPORT_TYPE_ESTATE_EVENTS = 6
+Global Const gci_REPORT_TYPE_GROUP_EVENTS = 7
+Global Const gci_REPORT_TYPE_HABITATION_EVENTS = 8
+Global Const gci_REPORT_TYPE_BATTLES = 9
+Global Const gci_REPORT_TYPE_PRODUCTION = 10
+Global Const gci_REPORT_TYPE_SETUP_LOCALITY_KNOWLEDGE = 11
+Global Const gci_REPORT_TYPE_SPECIAL_ORDER_RESULTS = 12
+Global Const gci_REPORT_TYPE_GAME_WORLD_NEWS = 13
+Global Const gci_REPORT_TYPE_COMPANY_NEWS = 14
+
+'-- the maximum number of levels in the character control tree --
+Global Const gci_MAX_CHARACTER_CONTROL_TREE_DEPTH = 2
+
+'-- the id range for test objects (i.e. not used for proper game objects) --
+Global Const gcl_TEST_GOB_ID_MAX = 100
+
+'-- local magic flux (mstd_terrain_and_area) --
+'-- areas with this flux level (or lower) have absolutely no magic --
+Global Const gcn_NONMAGIC_FLUX_LEVEL = 0
+
+'-- excactness of single floating point operations (mstd_math) --
+Global Const gci_SNG_EXACT = 6
+
+'-- the market value of spell energy in items --
+Global Const gcn_PRICE_PER_SPELL_ENERGY = 10
+
+'-- the value of items with module importance
+Global Const gcd_VALUE_MINOR_IMPORTANCE = 10000
+Global Const gcd_VALUE_MAJOR_IMPORTANCE = 100000
+Global Const gcd_VALUE_ESSENTIAL_IMPORTANCE = 1000000
+
+'-- the approximate threat level per power point, to be multplied with the power level of a character --
+Global Const gcn_THREAT_PER_POWER_POINT = gci_MEDIUM_ATTRIBUTE * 10
+'note: this does not represent the effective force that can be delivered, but rather a lower value since the threat is somewhat abstract and not so obvious
+
+'-- sighting (mstd_movement) --
+Global Const gcn_MAX_SIGHT_RANGE = 10! 'the maximum distance in KM that can be viewed on a perfectly clear day
+
+'-- minimum income per day (in shilling) to maintain a subsistence/minimal living standard --
+Global Const gcn_SUBSISTENCE_INCOME = 0.5
+
+'-- length of day/work day --
+Global Const gcn_SECONDS_PER_MINUTE As Single = 60   'the number of seconds in a game world minute
+Global Const gcn_MINUTES_PER_HOUR As Single = 60     'the number of minutes in a game world hour
+Global Const gcn_HOURS_PER_DAY = 24                  'the number of hours in a game world day
+Global Const gcn_MINUTES_PER_DAY As Single = gcn_MINUTES_PER_HOUR * gcn_HOURS_PER_DAY     'the number of minutes in a game world day
+Global Const gcn_SECONDS_PER_DAY As Single = gcn_SECONDS_PER_MINUTE * gcn_MINUTES_PER_DAY    'the number of seconds in a game world day
+Global Const gcn_WORKING_HOURS = 10 'the standard number of hours a person works per day
+Global Const gcn_SECONDS_PER_WORK_DAY As Single = gcn_SECONDS_PER_MINUTE * gcn_MINUTES_PER_HOUR * gcn_WORKING_HOURS
+Global Const gcn_MINUTES_PER_WORK_DAY As Single = gcn_MINUTES_PER_HOUR * gcn_WORKING_HOURS
+Global Const gcn_TRAVEL_HOURS = 8 'the standard number of hours a person travels per day (exception: sailing)
+Global Const gcn_MAXIMUM_WORKING_HOURS = 20 'the maximum number of hours a person works per day
+
+Global Const gcn_DAYS_PER_MONTH = 30                  ' standard amount of days per month
+Global Const gcn_MONTHS_PER_YEAR = 12                 ' standard amount of months per year
+Global Const gcn_DAYS_PER_YEAR = gcn_MONTHS_PER_YEAR * gcn_DAYS_PER_MONTH + 1   ' standard amount of days per year
+Global Const gcn_DAYS_PER_WEEK = 7
+
+'-- common measures --
+' length and weight names
+Global Const gcs_LENGTH_CM = "finger"
+Global Const gcs_LENGTH_CM_PLURAL = "fingers"
+Global Const gcs_LENGTH_CM_GERMAN = "Finger"
+Global Const gcs_LENGTH_CM_GERMAN_PLURAL = "Finger"
+Global Const gcs_LENGTH_M = "stride"
+Global Const gcs_LENGTH_M_PLURAL = "strides"
+Global Const gcs_LENGTH_M_GERMAN = "Schritt"
+Global Const gcs_LENGTH_M_GERMAN_PLURAL = "Schritte"
+Global Const gcs_LENGTH_KM = "short-walk"
+Global Const gcs_LENGTH_KM_PLURAL = "short-walks"
+Global Const gcs_LENGTH_KM_GERMAN = "Kurzer Lauf"
+Global Const gcs_LENGTH_KM_GERMAN_PLURAL = "Kurze Läufe"
+Global Const gcs_WEIGHT_G = "pebble"
+Global Const gcs_WEIGHT_G_PLURAL = "pebbles"
+Global Const gcs_WEIGHT_G_GERMAN = "Kiesel"
+Global Const gcs_WEIGHT_G_GERMAN_PLURAL = "Kiesel"
+Global Const gcs_WEIGHT_KG = "stone"
+Global Const gcs_WEIGHT_KG_PLURAL = "stones"
+Global Const gcs_WEIGHT_KG_GERMAN = "Stein"
+Global Const gcs_WEIGHT_KG_GERMAN_PLURAL = "Steine"
+Global Const gcs_WEIGHT_50KG = "man-load"
+Global Const gcs_WEIGHT_50KG_PLURAL = "man-loads"
+Global Const gcs_WEIGHT_50KG_GERMAN = "Mannlast"
+Global Const gcs_WEIGHT_50KG_GERMAN_PLURAL = "Mannlast"
+Global Const gcs_WEIGHT_T = "boat-load"
+Global Const gcs_WEIGHT_T_PLURAL = "boat-loads"
+Global Const gcs_WEIGHT_T_GERMAN = "Bootslast"
+Global Const gcs_WEIGHT_T_GERMAN_PLURAL = "Bootslasten"
+'conversion constants
+Global Const gcn_CM_PER_METER = 100
+Global Const gcn_GRAMS_PER_KILO = 1000
+Global Const gcn_KILOS_PER_50KILO = 50
+Global Const gcn_KILOS_PER_TON = 1000
+
+'-- common items --
+Global Const gcl_ITEM_SHILLING = 1
+Global Const gcl_ITEM_FOOD = 2
+Global Const gcl_ITEM_TIMBER = 3
+Global Const gcl_ITEM_IRON = 4
+Global Const gcl_ITEM_STONE = 5
+Global Const gcl_ITEM_ARTWORK = 31
+Global Const gcl_ITEM_CLOTH = 32
+Global Const gcl_ITEM_LEATHER = 38
+Global Const gcl_ITEM_OIL = 40
+Global Const gcl_ITEM_RAW_FIBER = 42
+Global Const gcl_ITEM_WOOL = 49
+Global Const gcl_ITEM_GILDLING = 50
+Global Const gcl_ITEM_TRAVEL_RATION = 70
+
+'-- minerals --
+Global Const gcl_ITEM_ADAMANT = 11
+Global Const gcl_ITEM_ALUM = 12
+Global Const gcl_ITEM_COAL = 13
+Global Const gcl_ITEM_COPPER = 14
+Global Const gcl_ITEM_ESSENCE_CRYSTAL = 15
+Global Const gcl_ITEM_GEMS = 16
+Global Const gcl_ITEM_GOLD = 17
+Global Const gcl_ITEM_MARBLE = 18
+Global Const gcl_ITEM_MITHRIL = 19
+Global Const gcl_ITEM_SALT = 20
+Global Const gcl_ITEM_SEMIPRECIOUS_GEMS = 21
+Global Const gcl_ITEM_SILVER = 22
+Global Const gcl_ITEM_SULPHUR = 23
+Global Const gcl_ITEM_TIN = 24
+
+'-- tillage types --
+Global Const gci_TILLAGE_TYPE_NO_TILLAGE_TYPE = 0
+Global Const gci_TILLAGE_TYPE_HERDING = 1
+Global Const gci_TILLAGE_TYPE_MIXTURE_OF_CROPS_AND_HERDING = 2
+Global Const gci_TILLAGE_TYPE_EXTENSIVE_CROPS = 3
+Global Const gci_TILLAGE_TYPE_FISHING_AND_SOME_FARMING = 4
+Global Const gci_TILLAGE_TYPE_FISHING = 5
+Global Const gci_TILLAGE_TYPE_HUNTING = 6
+
+'-- movement directions --
+Global Const gci_DIRECTION_NONE = 0
+Global Const gci_DIRECTION_NORTH = 1
+Global Const gci_DIRECTION_NORTH_EAST = 2
+Global Const gci_DIRECTION_EAST = 3
+Global Const gci_DIRECTION_SOUTH_EAST = 4
+Global Const gci_DIRECTION_SOUTH = 5
+Global Const gci_DIRECTION_SOUTH_WEST = 6
+Global Const gci_DIRECTION_WEST = 7
+Global Const gci_DIRECTION_NORTH_WEST = 8
+
+'-- unit conversion factors --
+Global Const gcn_LITRES_IN_CUBICMETRES As Single = 1000
+Global Const gcn_HECTARS_PER_SQUARE_KM As Single = 100
+Global Const gcn_METERS_PER_KM As Single = 1000
+
+'-- real-world currency --
+Global Const gcs_CURRENCY_FORMAT = "0.00 €" 'gamemaster currency
+Global Const gcs_CURRENCY_FORMAT_USD = "0.00 $" 'alternative currency (US-Dollars)
+
+'-- report languages --
+Global Const gcs_ENGLISH = "ENGLISH"
+Global Const gcs_GERMAN = "GERMAN"
+
+'-- length of file extensions --
+Global Const gci_EXTENSION_LENGTH = 3
+
+'-- title for all message boxes of the simulation --
+Global Const gcs_SIM_MSGBOX_TITLE = gcs_PROGRAMNAME & " Simulation"
+
+'-- delimiter used in inside a map-coordinate string --
+Global Const gcs_MAP_COORDINATE_DELIMITER = "/"
+
+'-- used for grammar functions?? --
+Global Const gcs_GERMAN_VERB_PLURAL_ENDING = "en"
+
+'-- number of guards per town/city inhabitant on average --
+Global Const gcn_GUARDS_PER_INHABITANT_AVERAGE = 1 / 150
+
+'-- the origin of creation of e.g. texts --
+Global Const gci_CREATION_ORIGIN_SYSTEM = 0
+Global Const gci_CREATION_ORIGIN_SCENARIO = 1
+Global Const gci_CREATION_ORIGIN_GAME_MASTER = 2
+Global Const gci_CREATION_ORIGIN_PLAYER = 3
+Global Const gci_CREATION_ORIGIN_COURSE_OF_GAME = 4
+
+'-- types of civilizations --
+Global Const gci_CIVILIZATION_ANTIQUE = 1
+Global Const gci_CIVILIZATION_BARBARIAN = 2
+Global Const gci_CIVILIZATION_MEDIEVAL = 3
+Global Const gci_CIVILIZATION_RENAISSANCE = 4
+Global Const gci_CIVILIZATION_ORIENTAL = 5
+
+'-- duty types --
+Global Const gci_DUTY_TYPE_NOT_A_DUTY_TYPE = 0
+Global Const gci_DUTY_TYPE_BESIEGE = 1
+Global Const gci_DUTY_TYPE_SCOUT = 2
+Global Const gci_DUTY_TYPE_GUIDE = 3
+Global Const gci_DUTY_TYPE_GUARD = 4
+Global Const gci_DUTY_TYPE_GARRISON = 5
+Global Const gci_DUTY_TYPE_PATROL = 6
+Global Const gci_DUTY_TYPE_PATROL_AND_SALLY = 7
+Global Const gci_DUTY_TYPE_REAR_GUARD = 8
+Global Const gci_DUTY_TYPE_VANGUARD = 9
+Global Const gci_DUTY_TYPE_COLLECT_PASSAGE_TOLL = 10
+Global Const gci_DUTY_TYPE_COLLECT_TAXES = 11
+Global Const gci_DUTY_TYPE_CONSTRUCT = 12 'for construction work on buildings and habitations
+
+'-- climate zones --
+Global Const gci_CLIMATE_ZONE_NO_ZONE = 0
+Global Const gci_CLIMATE_ZONE_NORTH_POLAR = 1
+Global Const gci_CLIMATE_ZONE_NORTH_TEMPERATE = 2
+Global Const gci_CLIMATE_ZONE_NORTH_MEDITERRANEAN = 3
+Global Const gci_CLIMATE_ZONE_NORTH_SUBTROPICAL = 4
+Global Const gci_CLIMATE_ZONE_TROPICAL = 5
+Global Const gci_CLIMATE_ZONE_SUPER_TROPICAL = 6
+Global Const gci_CLIMATE_ZONE_SOUTH_SUBTROPICAL = 7
+Global Const gci_CLIMATE_ZONE_SOUTH_MEDITERRANEAN = 8
+Global Const gci_CLIMATE_ZONE_SOUTH_TEMPERATE = 9
+Global Const gci_CLIMATE_ZONE_SOUTH_POLAR = 10
+
+'-- seasons --
+Global Const gci_NUMBER_OF_SEASONS = 12 '=Null_to_Zero(DCount("id_season", "tfix_season", "[id_season]>0"))
+'divide each spring/summer/fall/winter-season into 3 parts (see below)
+Global Const gci_SEASON_EARLY_SPRING = 1
+Global Const gci_SEASON_SPRING = 2
+Global Const gci_SEASON_LATE_SPRING = 3
+Global Const gci_SEASON_EARLY_SUMMER = 4
+Global Const gci_SEASON_SUMMER = 5
+Global Const gci_SEASON_LATE_SUMMER = 6
+Global Const gci_SEASON_EARLY_FALL = 7
+Global Const gci_SEASON_FALL = 8
+Global Const gci_SEASON_LATE_FALL = 9
+Global Const gci_SEASON_EARLY_WINTER = 10
+Global Const gci_SEASON_WINTER = 11
+Global Const gci_SEASON_LATE_WINTER = 12
+
+'-- temperatures --
+Global Const gci_TEMPERATURE_INTOLERABLE_COLD = 0
+Global Const gci_TEMPERATURE_EXTREME_COLD = 1
+Global Const gci_TEMPERATURE_COLD = 2
+Global Const gci_TEMPERATURE_COOL = 3
+Global Const gci_TEMPERATURE_MILD = 4
+Global Const gci_TEMPERATURE_WARM = 5
+Global Const gci_TEMPERATURE_HOT = 6
+Global Const gci_TEMPERATURE_EXTREME_HEAT = 7
+Global Const gci_TEMPERATURE_INTOLERABLE_HEAT = 8
+
+'-- building types --
+Global Const gci_BUILDING_TYPE_NO_BUILDING_TYPE = 0
+Global Const gci_BUILDING_TYPE_TOWER = 1
+Global Const gci_BUILDING_TYPE_TOWN_HALL = 2
+Global Const gci_BUILDING_TYPE_PALACE = 3
+Global Const gci_BUILDING_TYPE_CITADEL = 4
+Global Const gci_BUILDING_TYPE_SHRINE = 5
+Global Const gci_BUILDING_TYPE_TEMPLE = 6
+Global Const gci_BUILDING_TYPE_BASILICA = 7
+Global Const gci_BUILDING_TYPE_CATHEDRAL = 8
+Global Const gci_BUILDING_TYPE_CLOISTER = 9
+Global Const gci_BUILDING_TYPE_LIBRARY = 10
+Global Const gci_BUILDING_TYPE_PHILOSOPHERS_SCHOOL = 11
+Global Const gci_BUILDING_TYPE_UNIVERSITY = 12
+Global Const gci_BUILDING_TYPE_THEATER = 13
+Global Const gci_BUILDING_TYPE_GYMNASIUM = 14
+Global Const gci_BUILDING_TYPE_STADIUM = 15
+Global Const gci_BUILDING_TYPE_COLISEUM = 16
+Global Const gci_BUILDING_TYPE_AQUEDUCT = 17
+Global Const gci_BUILDING_TYPE_STATUE = 18
+Global Const gci_BUILDING_TYPE_ARCH = 19
+Global Const gci_BUILDING_TYPE_CLOCK = 20
+Global Const gci_BUILDING_TYPE_PUBLIC_BATHS = 21
+Global Const gci_BUILDING_TYPE_BARRACKS = 22
+Global Const gci_BUILDING_TYPE_LARGE_BARRACKS = 23
+Global Const gci_BUILDING_TYPE_SMALL_HARBOR = 24
+Global Const gci_BUILDING_TYPE_HARBOR = 25
+Global Const gci_BUILDING_TYPE_LARGE_HARBOR = 26
+Global Const gci_BUILDING_TYPE_BESTIARY = 27
+Global Const gci_BUILDING_TYPE_ORACLE = 28
+Global Const gci_BUILDING_TYPE_WIZARDS_TOWER = 29
+Global Const gci_BUILDING_TYPE_GARDENS = 30
+Global Const gci_BUILDING_TYPE_CEMETARY = 31
+Global Const gci_BUILDING_TYPE_CASTLE_ON_HILLTOP = 32
+Global Const gci_BUILDING_TYPE_CASTLE = 33
+Global Const gci_BUILDING_TYPE_CASTLE_WITH_MOAT = 34
+Global Const gci_BUILDING_TYPE_ROYAL_PALACE = 35
+Global Const gci_BUILDING_TYPE_ROYAL_CITADEL = 36
+Global Const gci_BUILDING_TYPE_MAGIC_FOUNTAIN = 37
+Global Const gci_BUILDING_TYPE_BATTLEFIELD = 38
+Global Const gci_BUILDING_TYPE_ANCIENT_BATTLEFIELD = 39
+Global Const gci_BUILDING_TYPE_MERCHANTS_GUILD = 40
+Global Const gci_BUILDING_TYPE_FAMOUS_TAVERN = 41
+Global Const gci_BUILDING_TYPE_FAMOUS_INN = 42
+Global Const gci_BUILDING_TYPE_TOWN_HOUSE = 43
+Global Const gci_BUILDING_TYPE_GREAT_LONGHOUSE = 44
+Global Const gci_BUILDING_TYPE_MOTTE_AND_BAILEY = 45
+Global Const gci_BUILDING_TYPE_TOWER_AND_MARKETPLACE = 46
+Global Const gci_BUILDING_TYPE_HARBOR_TOWER = 47
+Global Const gci_BUILDING_TYPE_PIXIE_PALACE = 48
+Global Const gci_BUILDING_TYPE_STONE_CIRCLE = 49
+Global Const gci_BUILDING_TYPE_BARDS_SCHOOL = 50
+Global Const gci_BUILDING_TYPE_GIANT_STATUE_LIGHT_HOUSE = 51
+Global Const gci_BUILDING_TYPE_MARKETPLACE = 52
+Global Const gci_BUILDING_TYPE_FORGERY = 53
+Global Const gci_BUILDING_TYPE_PRACTICE_ARENA = 54
+Global Const gci_BUILDING_TYPE_MANOR = 55
+Global Const gci_BUILDING_TYPE_MINE = 57
+Global Const gci_BUILDING_TYPE_WORKSHOP = 58
+Global Const gci_BUILDING_TYPE_BANK = 59
+Global Const gci_BUILDING_TYPE_MILL = 60
+Global Const gci_BUILDING_TYPE_HUT = 61
+Global Const gci_BUILDING_TYPE_PYRAMID = 62
+Global Const gci_BUILDING_TYPE_BRIDGE = 63
+Global Const gci_BUILDING_TYPE_TENT = 64
+Global Const gci_BUILDING_TYPE_PLACE = 65
+Global Const gci_BUILDING_TYPE_FOREST = 66
+Global Const gci_BUILDING_TYPE_LONGHOUSE = 67
+Global Const gci_BUILDING_TYPE_LANDSTED = 68
+Global Const gci_BUILDING_TYPE_DAIPETH = 69
+Global Const gci_BUILDING_TYPE_TELLTA = 70
+Global Const gci_BUILDING_TYPE_DESMOIKIA = 71
+Global Const gci_BUILDING_TYPE_FAMOUS_STORE = 72
+Global Const gci_BUILDING_TYPE_CHURCH = 73
+Global Const gci_BUILDING_TYPE_MUSEUM = 74
+Global Const gci_BUILDING_TYPE_CHIEFS_TENT = 3000
+Global Const gci_BUILDING_TYPE_TREEHOUSE = 3003
+Global Const gci_BUILDING_TYPE_HALFLINGS_HUT = 4100
+Global Const gci_BUILDING_TYPE_DARK_TEMPLE = 5000
+Global Const gci_BUILDING_TYPE_TEMPLE_PYRAMID = 7300
+Global Const gci_BUILDING_TYPE_DRAGONTEMPLE = 7301
+Global Const gci_BUILDING_TYPE_HOUSE_OF_GUARDS = 7302
+Global Const gci_BUILDING_TYPE_LIZARDS_TEMPLE = 7303
+Global Const gci_BUILDING_TYPE_CHIEFS_HUT = 7304
+Global Const gci_BUILDING_TYPE_DWARVEN_CASTLE = 8000
+Global Const gci_BUILDING_TYPE_HALL_OF_HERSENIERS = 8001
+
+Global Const gci_FAITH_ALIGNMENT_NO_ALIGNMENT = 0
+Global Const gci_FAITH_ALIGNMENT_EVIL = 1
+Global Const gci_FAITH_ALIGNMENT_TENDENCY_TOWARDS_EVIL = 2
+Global Const gci_FAITH_ALIGNMENT_NEUTRAL = 3
+Global Const gci_FAITH_ALIGNMENT_TENDENCY_TOWARDS_GOOD = 4
+Global Const gci_FAITH_ALIGNMENT_GOOD = 5
+
+'-- simulation status constants
+Global Const gci_SIMULATION_STATUS_NO_SIMULATION_RUNNING = 0
+Global Const gci_SIMULATION_STATUS_SIMULATION_RUNNING = 1
+Global Const gci_SIMULATION_STATUS_PARALLEL_ORDER_SIMULATION_RUNNING = 2
+Global Const gci_SIMULATION_STATUS_PARALLEL_DAY_BEGIN = 3                       ' added 25.09.2000
+Global Const gci_SIMULATION_STATUS_PARALLEL_DAY_END = 4
+
+'--- consts used for executing myr_* functions
+Global Const gcl_ORDER_PARAMETER_TYPE_UNKNOWN = 0         ' refer to table tfix_order_additional_parameter_type
+Global Const gcl_ORDER_PARAMETER_TYPE_GOB = 1
+Global Const gcl_ORDER_PARAMETER_TYPE_DOUBLE = 2
+Global Const gcl_ORDER_PARAMETER_TYPE_BOOLEAN = 3
+Global Const gcl_ORDER_PARAMETER_TYPE_LONG = 4
+Global Const gcl_ORDER_PARAMETER_TYPE_STRING = 5
+Global Const gcl_ORDER_PARAMETER_TYPE_ITEM = 6
+Global Const gcl_ORDER_PARAMETER_TYPE_CHARACTER = 7
+Global Const gcl_ORDER_PARAMETER_TYPE_GOL = 8
+Global Const gcl_ORDER_PARAMETER_TYPE_SKILL = 9
+Global Const gcl_ORDER_PARAMETER_TYPE_PREP_TIME = 10
+Global Const gcl_ORDER_PARAMETER_TYPE_POL = 11
+Global Const gcl_ORDER_PARAMETER_TYPE_GROUP = 12
+Global Const gcl_ORDER_PARAMETER_TYPE_DUNGEON = 13
+Global Const gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP = 14
+Global Const gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING = 15
+Global Const gcl_ORDER_PARAMETER_TYPE_BUILDING = 16
+Global Const gcl_ORDER_PARAMETER_TYPE_SKILL_OR_LANGUAGE = 17
+Global Const gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP_OR_SOLDIER_UNIT = 18
+Global Const gcl_ORDER_PARAMETER_TYPE_DATE = 19         ' added 17.08.2000 , Alexis
+Global Const gcl_ORDER_PARAMETER_TYPE_HABITATION = 20         ' added 29.08.2000 , Alexis
+Global Const gcl_ORDER_PARAMETER_TYPE_CHARACTER_CLASS = 21                  ' added 04.12.2002, Channing
+Global Const gcl_ORDER_PARAMETER_TYPE_ESTATE_HABITATION_REGION = 22         ' added 04.12.2002, Channing
+Global Const gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD_ESTATE_HAB = 23      ' added 04.12.2002, Channing
+Global Const gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD = 24                 ' added 28.03.2003, Channing
+Global Const gcl_ORDER_PARAMETER_TYPE_SOLDIER_UNIT = 25                     ' added 02.08.2003, Alexis
+
+' --- consts for tfix_order
+Global Const gcs_ORDER_CODE_TEACH = "TEAC"
+Global Const gcs_ORDER_CODE_TRAIN = "TRN"
+Global Const gcs_ORDER_CODE_EXPLORE_DUNGEON = "EXDU"
+Global Const gcs_ORDER_CODE_EXIT_DUNGEON = "EXID"       ' added 22.08.2000, Alexis
+Global Const gcs_ORDER_CODE_MOVE = "MOV"                ' added 20.10.2003, Channing
+Global Const gcs_ORDER_CODE_MOVE_TO = "MOVT"            ' added 20.10.2003, Channing
+
+' --- const for ailments
+Global Const gcl_AILMENT_BLINDNESS = 50
+Global Const gcl_AILMENT_MISSING_LEFT_HAND = 24
+Global Const gcl_AILMENT_MISSING_RIGHT_HAND = 25
+
+'-- used for Check Ailments --
+Global Const gci_NO_AILMENT = 0
+
+'-- used for Parent_Group_of --
+Global Const gci_NO_GROUP = 0
+
+'-- results of Check_Item_Name --
+Global Const gci_NO_PLURAL = 1
+Global Const gci_PLURAL_SAME_AS_SINGULAR = 2
+Global Const gci_PLURAL_DIFFERENT_TO_SINGULAR = 3
+Global Const gci_CHECK_ITEM_NAME_ERROR = 0
+
+'-- scale power & prestige --
+Global Const gcd_POWER_MAXIMUM = 100 'the usually not surpassable maximum power level
+Global Const gcd_PRESTIGE_MAXIMUM = 100 'the usually not surpassable maximum prestige level
+
+'-- constants for the loyalty check --
+Global Const gcd_MORAL_NEUTRAL = 0
+Global Const gcd_PRESTIGE_GAIN_NONE = 0
+
+'-- daytimes --
+Global Const gci_DAYTIME_DAY = 1
+Global Const gci_DAYTIME_NIGHT = 2
+
+'------------------------ text ids ------------------------
+'-- player text id range --
+Global Const gcl_PLAYER_TEXT_ID_START = 100000
+
+'-- report segment titles --
+Global Const gcl_TEXT_COMPILATION_RPT_TITLE = 509
+
+'-- generating groups in dungeons --
+Global Const gcl_TEXT_GENERATE_LAIR_GROUP_NAME1 = 380
+Global Const gcl_TEXT_GENERATE_LAIR_GROUP_NAME_LAST = 387 'all texts in between are taken
+
+Global Const gcl_TEXT_LEFT_BEHIND_GROUP_NAME1 = 60
+Global Const gcl_TEXT_LEFT_BEHIND_GROUP_NAME2 = 61

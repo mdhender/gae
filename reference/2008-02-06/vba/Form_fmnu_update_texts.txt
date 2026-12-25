@@ -1,0 +1,148 @@
+Attribute VB_Name = "Form_fmnu_update_texts"
+Attribute VB_Base = "0{83F3CF7B-994B-4B47-8712-24E37BF927DE}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const ci_DO_GERMAN = 1
+Const ci_DO_ENGLISH = 2
+Const ci_DO_BOTH = 3
+
+Private Sub cmd_edit_table_Click()
+
+  DoCmd.OpenTable Me!txt_new_text_table
+  
+End Sub
+
+Private Sub cmd_execute_update_Click()
+
+Dim rs_new_texts As DAO.Recordset
+Dim rs_old_texts As DAO.Recordset
+Dim l_overwritten As Long
+Dim l_new As Long
+Dim l_start_id As Long
+Dim l_end_id As Long
+Dim b_text_changed As Boolean
+Dim b_text_german_changed As Boolean
+Dim b_query As Boolean
+Dim b_matching_text As Boolean
+
+  Hourglass_On
+  
+  b_query = Me!chk_query_before_replacing.Value
+  If IsNull(Me!txt_from_text_id) Then
+    l_start_id = DMin("id_text", Me!txt_new_text_table)
+  Else
+    l_start_id = Me!txt_from_text_id
+  End If
+  If IsNull(Me!txt_to_text_id) Then
+    l_end_id = DMax("id_text", Me!txt_new_text_table)
+  Else
+    l_end_id = Me!txt_to_text_id
+  End If
+  
+  Set rs_new_texts = Sim_DB.OpenRecordset("SELECT " & Me!txt_new_text_table & ".* FROM " & Me!txt_new_text_table & " WHERE (" & _
+    Me!txt_new_text_table & ".id_text)>=" & l_start_id & " And (" & Me!txt_new_text_table & ".id_text)<=" & l_end_id & ";", dbOpenSnapshot)
+
+  If rs_new_texts.EOF Then
+    Hourglass_Off
+    MsgBox "No texts found in " & Me!txt_new_text_table & " within specified range.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+  Else
+    Set rs_old_texts = Sim_DB.OpenRecordset("SELECT tkey_text.* FROM tkey_text WHERE (" & _
+    "tkey_text.id_text)>=" & l_start_id & " And (tkey_text.id_text)<=" & l_end_id & ";", dbOpenDynaset, dbSeeChanges)
+    l_new = 0
+    l_overwritten = 0
+    
+    Do While Not rs_new_texts.EOF
+      If Not rs_old_texts.EOF Then
+        rs_old_texts.FindFirst "[id_text]=" & rs_new_texts!id_text
+        b_matching_text = Not rs_old_texts.NoMatch
+      Else
+        b_matching_text = False
+      End If
+      If Not b_matching_text Then
+        rs_old_texts.AddNew
+        rs_old_texts!id_text = rs_new_texts!id_text
+        If Null_to_Empty_String(rs_new_texts!dm_text) <> "" And (Me!fra_languages = ci_DO_ENGLISH Or Me!fra_languages = ci_DO_BOTH) Then
+          rs_old_texts!dm_text = rs_new_texts!dm_text
+        End If
+        If Null_to_Empty_String(rs_new_texts!dm_text_german) <> "" And (Me!fra_languages = ci_DO_GERMAN Or Me!fra_languages = ci_DO_BOTH) Then
+          rs_old_texts!dm_text_german = rs_new_texts!dm_text_german
+        End If
+        rs_old_texts!db_template_text = rs_new_texts!db_template_text
+        rs_old_texts.Update
+        l_new = l_new + 1
+      ElseIf Me!chk_overwrite_existing_texts.Value <> False Then 'explicit comparison done purposely because of bug
+        b_text_changed = False
+        rs_old_texts.Edit
+        If Nz(rs_new_texts!dm_text, "") <> "" And _
+           Nz(rs_old_texts!dm_text, "") <> Nz(rs_new_texts!dm_text, "") And _
+           (Me!fra_languages = ci_DO_ENGLISH Or Me!fra_languages = ci_DO_BOTH) Then
+          If b_query And Trim(Nz(rs_old_texts!dm_text, "")) <> "" Then
+            Select Case MsgBox("Text #" & rs_new_texts!id_text & ":" & vbCrLf & "Replace old text:" & vbCrLf & rs_old_texts!dm_text & vbCrLf & "with new text:" & vbCrLf & rs_new_texts!dm_text, vbYesNoCancel)
+            Case vbYes
+              rs_old_texts!dm_text = rs_new_texts!dm_text
+              b_text_changed = True
+            Case vbCancel
+              Exit Do
+            End Select
+          Else
+            rs_old_texts!dm_text = rs_new_texts!dm_text
+            b_text_changed = True
+          End If
+        End If
+        If Nz(rs_new_texts!dm_text_german, "") <> "" And _
+           Nz(rs_old_texts!dm_text_german, "") <> Nz(rs_new_texts!dm_text_german, "") And _
+           (Me!fra_languages = ci_DO_GERMAN Or Me!fra_languages = ci_DO_BOTH) Then
+          If b_query And Trim(Nz(rs_old_texts!dm_text_german, "")) <> "" Then
+            Select Case MsgBox("Text #" & rs_new_texts!id_text & ":" & vbCrLf & "Replace old german text:" & vbCrLf & rs_old_texts!dm_text_german & vbCrLf & "with new german text:" & vbCrLf & rs_new_texts!dm_text_german, vbYesNoCancel)
+            Case vbYes
+              rs_old_texts!dm_text_german = rs_new_texts!dm_text_german
+              b_text_german_changed = True
+            Case vbCancel
+              Exit Do
+            End Select
+          Else
+            rs_old_texts!dm_text_german = rs_new_texts!dm_text_german
+            b_text_german_changed = True
+          End If
+        End If
+        rs_old_texts!db_template_text = (Nz(InStr(1, rs_old_texts!dm_text, "<#"), 0) > 0 Or Nz(InStr(1, rs_old_texts!dm_text_german, "<#"), 0) > 0)
+        rs_old_texts.Update
+        If b_text_changed Then l_overwritten = l_overwritten + 1
+      End If
+      
+      rs_new_texts.MoveNext
+    Loop
+    Hourglass_Off
+    MsgBox l_overwritten & " existing texts were updated." & vbCrLf & l_new & " new texts were added.", vbOKOnly, gcs_PROGRAMNAME
+    
+  End If
+
+  
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+
+  Set_Min_Max
+  
+End Sub
+
+Private Sub txt_new_text_table_AfterUpdate()
+
+  Set_Min_Max
+  
+End Sub
+
+Private Sub Set_Min_Max()
+
+  If Table_Exists(Me!txt_new_text_table.Value) Then
+    Me.txt_from_text_id = DMin("id_text", Me!txt_new_text_table.Value)
+    Me.txt_to_text_id = DMax("id_text", Me!txt_new_text_table.Value)
+  End If
+  
+End Sub

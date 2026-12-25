@@ -1,0 +1,754 @@
+Attribute VB_Name = "Form_fdlg_people"
+Attribute VB_Base = "0{D4093087-0DDA-4896-9D11-E2809B4DBBBE}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cbo_fi_civilization_AfterUpdate()
+
+  If MsgBox("Use population density and urbanization level of new civilization?", vbYesNo + vbQuestion + vbDefaultButton1, gcs_PROGRAMNAME) = vbYes Then
+    Me!txt_dn_population_density = Null_to_Zero(QDLookup("dn_population_density", "tfix_civilization", "[id_civilization]=" & Me!cbo_fi_civilization))
+    Me!txt_dn_urbanization_level = Null_to_Zero(QDLookup("dn_urbanization_level", "tfix_civilization", "[id_civilization]=" & Me!cbo_fi_civilization))
+  End If
+  
+End Sub
+
+Private Sub cbo_fi_std_melee_soldier_type_AfterUpdate()
+
+  If Not CBool(QDLookup("db_levy_possible", "tkey_soldier_type", "id_soldier_type=" & Me!cbo_fi_std_melee_soldier_type)) Then
+    If MsgBox("This type of soldier unit cannot be levied. Please set the appropriate flag in the soldier type form, or choose a diferent soldier type." & vbCrLf & _
+      "Do you want to change the setting in the soldier type?", vbYesNo, gcs_PROGRAMNAME) = vbYes Then
+      DoCmd.OpenForm "fdlg_soldier_type", , , "id_soldier_type=" & Me!cbo_fi_std_melee_soldier_type
+    End If
+  End If
+  
+End Sub
+
+Private Sub cbo_fi_std_missile_soldier_type_AfterUpdate()
+  
+  If Not CBool(QDLookup("db_levy_possible", "tkey_soldier_type", "id_soldier_type=" & Me!cbo_fi_std_missile_soldier_type)) Then
+    If MsgBox("This type of soldier unit cannot be levied. Please set the appropriate flag in the soldier type form, or choose a diferent soldier type." & vbCrLf & _
+      "Do you want to change the setting in the soldier type?", vbYesNo, gcs_PROGRAMNAME) = vbYes Then
+      DoCmd.OpenForm "fdlg_soldier_type", , , "id_soldier_type=" & Me!cbo_fi_std_missile_soldier_type
+    End If
+  End If
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+  Apply_Filter "id_people", , Me!txt_id_people, -2
+End Sub
+
+Private Sub cmd_character_names_Click()
+  DoCmd.OpenQuery "qsel_common_character_names_for_people"
+End Sub
+
+Private Sub cmd_copy_from_other_people_Click()
+
+Dim l_other_people As Long
+
+  l_other_people = Nz(InputBox("Enter other people's id from which to copy & overwrite:", gcs_PROGRAMNAME), 0)
+  If l_other_people > 0 Then
+    Sim_DB.Execute "DELETE * FROM trel_item_representation_for_standard_supply WHERE fi_people=" & Me!txt_id_people
+    Sim_DB.Execute "INSERT INTO trel_item_representation_for_standard_supply ( fi_people, fi_item, dn_arms_supply_percentage, dn_food_supply_percentage, dn_manufactured_supply_percentage, dn_raw_materials_supply_percentage, dn_luxury_supply_percentage, dn_frequency_traditional, dn_frequency_production ) " & _
+      "SELECT " & Me!txt_id_people & " AS Expr1, trel_item_representation_for_standard_supply.fi_item, trel_item_representation_for_standard_supply.dn_arms_supply_percentage, trel_item_representation_for_standard_supply.dn_food_supply_percentage, trel_item_representation_for_standard_supply.dn_manufactured_supply_percentage, trel_item_representation_for_standard_supply.dn_raw_materials_supply_percentage, trel_item_representation_for_standard_supply.dn_luxury_supply_percentage, trel_item_representation_for_standard_supply.dn_frequency_traditional, trel_item_representation_for_standard_supply.dn_frequency_production " & _
+      "FROM trel_item_representation_for_standard_supply WHERE (((trel_item_representation_for_standard_supply.fi_people)=" & l_other_people & "));"
+    Me!lst_item_standard_supply.Requery
+  End If
+  
+End Sub
+
+Private Sub cmd_del_item_standard_supply_Click()
+
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_item_standard_supply].Column(1) & "?", vbYesNo, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then Exit Sub
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_item_representation_for_standard_supply WHERE fi_people=" & Me!txt_id_people & _
+                 " AND fi_item=" & Me!lst_item_standard_supply
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me!lst_item_standard_supply
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+End Sub
+
+Private Sub cmd_del_people_dislike_Click()
+On Local Error GoTo cmd_del_people_dislike_Click_err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_people_dislike].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_people_dislike_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_people_dislike WHERE fi_disliking_people=" & Me!txt_id_people & _
+                 " AND fi_disliked_people=" & Me!lst_people_dislike
+  
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_people_dislike
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_people_dislike_Click_Exit:
+  Exit Sub
+cmd_del_people_dislike_Click_err:
+  Warning Error, "cmd_del_people_dislike_Click"
+  Resume cmd_del_people_dislike_Click_Exit
+End Sub
+
+Private Sub cmd_del_people_x_advancement_Click()
+On Local Error GoTo cmd_del_people_x_advancement_Click_err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_people_x_advancement].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_people_x_advancement_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_people_x_advancement WHERE fi_people=" & Me!txt_id_people & _
+                 " AND fi_advancement=" & Me!lst_people_x_advancement
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_people_x_advancement
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_people_x_advancement_Click_Exit:
+  Exit Sub
+cmd_del_people_x_advancement_Click_err:
+  Warning Error, "cmd_del_people_x_advancement_Click"
+  Resume cmd_del_people_x_advancement_Click_Exit
+End Sub
+
+Private Sub cmd_del_people_x_charater_class_Click()
+On Local Error GoTo cmd_del_people_x_character_class_Click_err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_people_x_character_class].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_people_x_character_class_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_people_x_character_class WHERE fi_people=" & Me!txt_id_people & _
+                 " AND fi_character_class=" & Me!lst_people_x_character_class
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_people_x_character_class
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_people_x_character_class_Click_Exit:
+  Exit Sub
+cmd_del_people_x_character_class_Click_err:
+  Warning Error, "cmd_del_people_x_character_class_Click"
+  Resume cmd_del_people_x_character_class_Click_Exit
+End Sub
+
+Private Sub cmd_del_people_x_profession_category_Click()
+On Local Error GoTo cmd_del_people_x_profession_category_Click_err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_people_x_profession_category].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_people_x_profession_category_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_people_x_profession_category WHERE fi_people=" & Me!txt_id_people & _
+                 " AND fi_profession_category=" & Me!lst_people_x_profession_category
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_people_x_profession_category
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_people_x_profession_category_Click_Exit:
+  Exit Sub
+cmd_del_people_x_profession_category_Click_err:
+  Warning Error, "cmd_del_people_x_profession_category_Click"
+  Resume cmd_del_people_x_profession_category_Click_Exit
+End Sub
+
+Private Sub cmd_del_people_x_rural_social_classes_Click()
+On Local Error GoTo cmd_del_people_x_rural_social_classes_Click_err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_people_x_rural_social_classes].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_people_x_rural_social_classes_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_people_x_rural_social_classes WHERE fi_people=" & Me!txt_id_people & _
+                 " AND fi_social_class=" & Me!lst_people_x_rural_social_classes
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_people_x_rural_social_classes
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_people_x_rural_social_classes_Click_Exit:
+  Exit Sub
+cmd_del_people_x_rural_social_classes_Click_err:
+  Warning Error, "cmd_del_people_x_rural_social_classes_Click"
+  Resume cmd_del_people_x_rural_social_classes_Click_Exit
+End Sub
+
+Private Sub cmd_del_people_x_soldier_type_Click()
+On Local Error GoTo cmd_del_people_x_soldier_type_Click_err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_people_x_soldier_type].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_people_x_soldier_type_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_people_x_soldier_type WHERE fi_people=" & Me!txt_id_people & _
+                 " AND fi_soldier_type=" & Me!lst_people_x_soldier_type
+  
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_people_x_soldier_type
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_people_x_soldier_type_Click_Exit:
+  Exit Sub
+cmd_del_people_x_soldier_type_Click_err:
+  Warning Error, "cmd_del_people_x_soldier_type_Click"
+  Resume cmd_del_people_x_soldier_type_Click_Exit
+End Sub
+
+Private Sub cmd_del_people_x_tillage_type_Click()
+On Local Error GoTo cmd_del_people_x_tillage_type_Click_err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_people_x_tillage_type].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_people_x_tillage_type_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_item_representation_for_standard_supply WHERE fi_people=" & Me!txt_id_people & _
+                 " AND fi_tillage_type=" & Me!lst_people_x_tillage_type
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_people_x_tillage_type
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_people_x_tillage_type_Click_Exit:
+  Exit Sub
+cmd_del_people_x_tillage_type_Click_err:
+  Warning Error, "cmd_del_people_x_tillage_type_Click"
+  Resume cmd_del_people_x_tillage_type_Click_Exit
+End Sub
+
+Private Sub cmd_estate_names_Click()
+  DoCmd.OpenQuery "qsel_common_estate_names_for_people"
+End Sub
+
+Private Sub cmd_generate_all_Click()
+
+Dim rs As DAO.Recordset
+Dim ctl As Control
+
+  Set ctl = Me!lst_people_x_profession_category
+  If ctl.ListCount > 1 Then 'counting header row
+    If MsgBox("All existing profession category records for this people will be deleted." & vbCrLf & "Do you wish to continue?", vbDefaultButton2 + vbYesNo, gcs_PROGRAMNAME) = vbNo Then
+      Exit Sub
+    End If
+  End If
+
+  Sim_DB.Execute "DELETE * FROM trel_people_x_profession_category WHERE fi_people = " & Null_to_Zero(Me!txt_id_people)
+  Sim_DB.Execute "INSERT INTO trel_people_x_profession_category ( fi_profession_category, fi_people ) " & _
+    "SELECT tfix_profession_category.id_profession_category, " & Null_to_Zero(Me!txt_id_people) & " AS id_people FROM tfix_profession_category " & _
+    "WHERE (((tfix_profession_category.id_profession_category)>0));"
+  
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  lst_people_x_profession_category_AfterUpdate
+  
+End Sub
+
+Private Sub cmd_generate_all_social_classes_Click()
+
+Dim rs As DAO.Recordset
+Dim ctl As Control
+
+  Set ctl = Me!lst_people_x_rural_social_classes
+  If ctl.ListCount > 1 Then 'counting header row
+    If MsgBox("All existing profession category records for this people will be deleted." & vbCrLf & "Do you wish to continue?", vbDefaultButton2 + vbYesNo, gcs_PROGRAMNAME) = vbNo Then
+      Exit Sub
+    End If
+  End If
+  
+
+  Sim_DB.Execute "DELETE * FROM trel_people_x_rural_social_classes WHERE fi_people = " & Null_to_Zero(Me!txt_id_people)
+  Sim_DB.Execute "INSERT INTO trel_people_x_rural_social_classes ( fi_people, fi_social_class, " & _
+    "dn_frequency ) SELECT " & Null_to_Zero(Me!txt_id_people) & " AS id_people, tfix_social_class.id_social_class, tfix_social_class.dn_standard_rural_frequency " & _
+    "FROM tfix_social_class WHERE (((tfix_social_class.id_social_class)>0));"
+  
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  lst_people_x_rural_social_classes_AfterUpdate
+  
+End Sub
+
+Private Sub cmd_generate_char_classes_Click()
+
+Dim rs As DAO.Recordset
+
+Dim ctl As Control
+
+  If Me!lst_people_x_profession_category.ListCount <= 1 Then
+    MsgBox "Profession category frequencies (see next page) need to be determined first before executing this functionality.", vbExclamation + vbOKOnly, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  
+  Set ctl = Me!lst_people_x_character_class
+  If ctl.ListCount > 1 Then 'counting header row
+    If MsgBox("All existing character class records for this people will be deleted." & vbCrLf & "Do you wish to continue?", vbDefaultButton2 + vbYesNo, gcs_PROGRAMNAME) = vbNo Then
+      Exit Sub
+    End If
+  End If
+  
+
+  Sim_DB.Execute "DELETE * FROM trel_people_x_character_class WHERE fi_people=" & Me!txt_id_people
+  
+  'create standard frequencies based profession category settings
+  Warnings_Off
+  DoCmd.OpenQuery "qupd_people_standard_class_frequency"
+  Warnings_On
+  
+  'reduce frequencies of classless and engineer (because otherwise they would be too high)
+  Sim_DB.Execute "UPDATE trel_people_x_character_class SET trel_people_x_character_class.dn_frequency = [dn_frequency]/10 " & _
+    "WHERE (((trel_people_x_character_class.fi_people)=" & Me!txt_id_people & ") AND ((trel_people_x_character_class.fi_character_class)=34)) OR (((trel_people_x_character_class.fi_character_class)=99)) OR (((trel_people_x_character_class.fi_character_class)=9));"
+
+  'increase frequencies of warriors (because otherwise they would be too low)
+  Sim_DB.Execute "UPDATE trel_people_x_character_class SET trel_people_x_character_class.dn_frequency = [dn_frequency]*15 " & _
+    "WHERE (((trel_people_x_character_class.fi_people)=" & Me!txt_id_people & ") AND ((trel_people_x_character_class.fi_character_class)=30));"
+  
+  'remove wrong priest classes (a guess only)
+  Select Case Null_to_Zero(QDLookup("fi_alignment", "tkey_faith", "id_faith=" & Me!cbo_fi_dominant_faith))
+  Case gci_FAITH_ALIGNMENT_EVIL
+    Sim_DB.Execute "DELETE * FROM trel_people_x_character_class WHERE fi_people=" & Me!txt_id_people & " AND fi_character_class IN (20,24)"
+  Case gci_FAITH_ALIGNMENT_TENDENCY_TOWARDS_EVIL
+    Sim_DB.Execute "DELETE * FROM trel_people_x_character_class WHERE fi_people=" & Me!txt_id_people & " AND fi_character_class=20"
+  Case gci_FAITH_ALIGNMENT_TENDENCY_TOWARDS_GOOD
+    Sim_DB.Execute "DELETE * FROM trel_people_x_character_class WHERE fi_people=" & Me!txt_id_people & " AND fi_character_class=10"
+  Case gci_FAITH_ALIGNMENT_GOOD
+    Sim_DB.Execute "DELETE * FROM trel_people_x_character_class WHERE fi_people=" & Me!txt_id_people & " AND fi_character_class IN (10,24)"
+  End Select
+  
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  lst_people_x_character_class_AfterUpdate
+  
+  'normalize
+  cmd_normalize_classes_Click
+  
+End Sub
+
+Private Sub cmd_new_item_standard_supply_Click()
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_item_representation_for_standard_supply")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_people = Me!txt_id_people
+  rs!fi_item = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_item_standard_supply, , 0
+
+End Sub
+
+Private Sub cmd_new_people_dislike_Click()
+On Local Error GoTo cmd_new_people_dislike_Click_Err
+    
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_people_dislike")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_disliking_people = Me!txt_id_people
+  rs!fi_disliked_people = 0
+  rs!fi_background_text = 0
+  rs!dn_amount_of_dislike = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me!lst_people_dislike
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_people_dislike_Click_Exit:
+  Exit Sub
+cmd_new_people_dislike_Click_Err:
+  Warning Error, "fdlg_people: cmd_new_people_dislike_Click"
+  Resume cmd_new_people_dislike_Click_Exit
+End Sub
+
+Private Sub cmd_new_people_x_advancement_Click()
+On Local Error GoTo cmd_new_people_x_advancement_Click_Err
+    
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_people_x_advancement")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_people = Me!txt_id_people
+  rs!fi_advancement = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me!lst_people_x_advancement
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_people_x_advancement_Click_Exit:
+  Exit Sub
+cmd_new_people_x_advancement_Click_Err:
+  Warning Error, "fdlg_people: cmd_new_people_x_advancement_Click"
+  Resume cmd_new_people_x_advancement_Click_Exit
+End Sub
+
+Private Sub cmd_new_people_x_character_class_Click()
+On Local Error GoTo cmd_new_people_x_character_class_Click_Err
+    
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_people_x_character_class")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_people = Me!txt_id_people
+  rs!fi_character_class = 0
+  rs!dn_frequency = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me!lst_people_x_character_class
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_people_x_character_class_Click_Exit:
+  Exit Sub
+cmd_new_people_x_character_class_Click_Err:
+  Warning Error, "fdlg_people: cmd_new_people_x_character_class_Click"
+  Resume cmd_new_people_x_character_class_Click_Exit
+End Sub
+
+Private Sub cmd_new_people_x_profession_category_Click()
+On Local Error GoTo cmd_new_people_x_profession_category_Click_Err
+    
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_people_x_profession_category")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_people = Me!txt_id_people
+  rs!fi_profession_category = 0
+  rs!dn_frequency_factor = 0
+  rs!dn_income_factor = 1
+  rs!dn_wealth_factor = 1
+  rs!dn_productivity_factor = 1
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me!lst_people_x_profession_category
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_people_x_profession_category_Click_Exit:
+  Exit Sub
+cmd_new_people_x_profession_category_Click_Err:
+  Warning Error, "fdlg_people: cmd_new_people_x_profession_category_Click"
+  Resume cmd_new_people_x_profession_category_Click_Exit
+End Sub
+
+Private Sub cmd_new_people_x_rural_social_classes_Click()
+On Local Error GoTo cmd_new_people_x_rural_social_classes_Click_Err
+    
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_people_x_rural_social_classes")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_people = Me!txt_id_people
+  rs!fi_social_class = 1
+  rs!dn_frequency = 1
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me!lst_people_x_rural_social_classes
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_people_x_rural_social_classes_Click_Exit:
+  Exit Sub
+cmd_new_people_x_rural_social_classes_Click_Err:
+  Warning Error, "fdlg_people: cmd_new_people_x_rural_social_classes_Click"
+  Resume cmd_new_people_x_rural_social_classes_Click_Exit
+End Sub
+
+Private Sub cmd_new_people_x_soldier_type_Click()
+On Local Error GoTo cmd_new_people_x_soldier_type_Click_Err
+    
+  Sim_DB.Execute "INSERT INTO trel_people_x_soldier_type ( fi_people, fi_soldier_type ) SELECT " & Me!txt_id_people & " AS Expr1, 0 AS Expr2;"
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_people_x_soldier_type, , 0
+
+cmd_new_people_x_soldier_type_Click_Exit:
+  Exit Sub
+cmd_new_people_x_soldier_type_Click_Err:
+  Warning Error, "fdlg_people: cmd_new_people_x_soldier_type_Click"
+  Resume cmd_new_people_x_soldier_type_Click_Exit
+End Sub
+
+Private Sub cmd_new_people_x_tillage_type_Click()
+On Local Error GoTo cmd_new_people_x_tillage_type_Click_Err
+    
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_people_x_tillage_type")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_people = Me!txt_id_people
+  rs!fi_tillage_type = 1
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me!lst_people_x_tillage_type
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_people_x_tillage_type_Click_Exit:
+  Exit Sub
+cmd_new_people_x_tillage_type_Click_Err:
+  Warning Error, "fdlg_people: cmd_new_people_x_tillage_type_Click"
+  Resume cmd_new_people_x_tillage_type_Click_Exit
+End Sub
+
+Private Sub cmd_normalize_classes_Click()
+
+
+Dim rs As DAO.Recordset
+Dim d_percent As Double
+
+  d_percent = Null_to_Zero(Me!txt_sum_of_percentage_classes)
+  If d_percent > 0 Then
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT dn_frequency FROM trel_people_x_character_class WHERE fi_people=" & Me!txt_id_people, dbOpenDynaset, dbSeeChanges)
+    While Not rs.EOF
+      rs.Edit
+      rs!dn_frequency = rs!dn_frequency / d_percent
+      rs.Update
+      rs.MoveNext
+    Wend
+    rs.Close
+    Me!lst_people_x_character_class.Requery
+    lst_people_x_character_class_AfterUpdate
+  End If
+
+End Sub
+
+Private Sub cmd_normalize_Click()
+
+
+Dim rs As DAO.Recordset
+Dim d_percent As Double
+
+  d_percent = Null_to_Zero(Me!txt_sum_of_percentage)
+  If d_percent > 0 Then
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT dn_frequency_factor FROM trel_people_x_profession_category WHERE fi_people=" & Me!txt_id_people, dbOpenDynaset, dbSeeChanges)
+    While Not rs.EOF
+      rs.Edit
+      rs!dn_frequency_factor = rs!dn_frequency_factor / d_percent
+      rs.Update
+      rs.MoveNext
+    Wend
+    rs.Close
+    Me!lst_people_x_profession_category.Requery
+    lst_people_x_profession_category_AfterUpdate
+  End If
+  
+End Sub
+
+Private Sub cmd_normalize_item_standard_supply_Click()
+
+Dim d As Double
+
+  d = Nz(DSum("dn_arms_supply_percentage", "trel_item_representation_for_standard_supply", "fi_people=" & Me!txt_id_people), 0)
+  If d > 0 Then Sim_DB.Execute "UPDATE trel_item_representation_for_standard_supply SET trel_item_representation_for_standard_supply.dn_arms_supply_percentage = [dn_arms_supply_percentage]/" & Str(d) & " WHERE (((trel_item_representation_for_standard_supply.fi_people)=" & Me!txt_id_people & "));"
+  d = Nz(DSum("dn_food_supply_percentage", "trel_item_representation_for_standard_supply", "fi_people=" & Me!txt_id_people), 0)
+  If d > 0 Then Sim_DB.Execute "UPDATE trel_item_representation_for_standard_supply SET trel_item_representation_for_standard_supply.dn_food_supply_percentage = [dn_food_supply_percentage]/" & Str(d) & " WHERE (((trel_item_representation_for_standard_supply.fi_people)=" & Me!txt_id_people & "));"
+  d = Nz(DSum("dn_manufactured_supply_percentage", "trel_item_representation_for_standard_supply", "fi_people=" & Me!txt_id_people), 0)
+  If d > 0 Then Sim_DB.Execute "UPDATE trel_item_representation_for_standard_supply SET trel_item_representation_for_standard_supply.dn_manufactured_supply_percentage = [dn_manufactured_supply_percentage]/" & Str(d) & " WHERE (((trel_item_representation_for_standard_supply.fi_people)=" & Me!txt_id_people & "));"
+  d = Nz(DSum("dn_luxury_supply_percentage", "trel_item_representation_for_standard_supply", "fi_people=" & Me!txt_id_people), 0)
+  If d > 0 Then Sim_DB.Execute "UPDATE trel_item_representation_for_standard_supply SET trel_item_representation_for_standard_supply.dn_luxury_supply_percentage = [dn_luxury_supply_percentage]/" & Str(d) & " WHERE (((trel_item_representation_for_standard_supply.fi_people)=" & Me!txt_id_people & "));"
+  d = Nz(DSum("dn_raw_materials_supply_percentage", "trel_item_representation_for_standard_supply", "fi_people=" & Me!txt_id_people), 0)
+  If d > 0 Then Sim_DB.Execute "UPDATE trel_item_representation_for_standard_supply SET trel_item_representation_for_standard_supply.dn_raw_materials_supply_percentage = [dn_raw_materials_supply_percentage]/" & Str(d) & " WHERE (((trel_item_representation_for_standard_supply.fi_people)=" & Me!txt_id_people & "));"
+  Me!lst_item_standard_supply.Requery
+  
+End Sub
+
+Private Sub cmd_recalculate_exactness_Click()
+
+Dim rs As DAO.Recordset
+Dim d_exactness As Double
+
+  'sum for exactness of necessary advancements
+  Set rs = Sim_DB.OpenRecordset("SELECT Sum(tfix_advancement.dd_numeric_exactness) AS numeric_exactness_sum " & _
+                            "FROM tfix_advancement INNER JOIN trel_advancement_x_civilization ON tfix_advancement.id_advancement = trel_advancement_x_civilization.fi_advancement " & _
+                            "WHERE (((trel_advancement_x_civilization.fi_civilization)=" & Me!cbo_fi_civilization & "));", dbOpenSnapshot)
+  d_exactness = Null_to_Zero(rs!numeric_exactness_sum)
+  rs.Close
+  
+  'sum for exactness of necessary advancements
+  Set rs = Sim_DB.OpenRecordset("SELECT Sum(tfix_advancement.dd_numeric_exactness) AS numeric_exactness_sum " & _
+                            "FROM tfix_advancement INNER JOIN trel_people_x_advancement ON tfix_advancement.id_advancement = trel_people_x_advancement.fi_advancement " & _
+                            "WHERE (((trel_people_x_advancement.fi_people)=" & Me!txt_id_people & "));", dbOpenSnapshot)
+  d_exactness = d_exactness + Null_to_Zero(rs!numeric_exactness_sum)
+  rs.Close
+  
+  Me!txt_cf_numeric_exactness_total = d_exactness
+  
+End Sub
+
+Private Sub Form_Current()
+Dim ctl As Control
+
+  Set ctl = Me!lst_people_dislike
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+  Set ctl = Me!lst_people_x_character_class
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = Me!lst_people_x_profession_category
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = Me!lst_people_x_rural_social_classes
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = Me!lst_people_x_advancement
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = Me!lst_people_x_soldier_type
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = Me!lst_people_x_tillage_type
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = Me!lst_item_standard_supply
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  lst_people_x_profession_category_AfterUpdate
+  lst_people_x_rural_social_classes_AfterUpdate
+  lst_people_x_character_class_AfterUpdate
+  
+End Sub
+
+Private Sub lst_people_x_character_class_AfterUpdate()
+  
+Dim d_sum As Double
+Dim i As Integer
+Dim co As Control
+
+  Set co = Me!lst_people_x_character_class
+  d_sum = 0
+  For i = 1 To co.ListCount
+    d_sum = d_sum + Null_to_Zero(co.Column(2, i))
+  Next
+  Me!txt_sum_of_percentage_classes = d_sum
+
+End Sub
+
+Private Sub lst_people_x_profession_category_AfterUpdate()
+  
+Dim d_sum As Double
+Dim i As Integer
+Dim co As Control
+
+  Set co = Me!lst_people_x_profession_category
+  d_sum = 0
+  For i = 1 To co.ListCount
+    d_sum = d_sum + Null_to_Zero(co.Column(4, i))
+  Next
+  Me!txt_sum_of_percentage = d_sum
+  
+End Sub
+
+Private Sub lst_people_x_rural_social_classes_AfterUpdate()
+
+Dim d_sum As Double
+Dim i As Integer
+Dim co As Control
+
+  Set co = Me!lst_people_x_rural_social_classes
+  d_sum = 0
+  For i = 1 To co.ListCount - 1
+    d_sum = d_sum + Null_to_Zero(co.Column(3, i))
+  Next
+  Me!txt_sum_of_percent2 = d_sum
+  
+End Sub

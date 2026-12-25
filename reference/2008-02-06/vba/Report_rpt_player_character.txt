@@ -1,0 +1,64 @@
+Attribute VB_Name = "Report_rpt_player_character"
+Attribute VB_Base = "0{B0F0097B-84EB-42A2-A2E2-2D0ED352A1B7}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Format(Cancel As Integer, FormatCount As Integer)
+On Local Error GoTo Detail_Format_Err
+
+  If FormatCount = 1 Then
+    If Me!txt_cf_carry_capacity_left < 0 Then
+      Me!lbl_overburdened.Caption = Replace_Str(Me!lbl_overburdened.Caption, "overburdened", Burden_Description(Me!txt_cf_carry_capacity - Me!txt_cf_carry_capacity_left, Me!txt_cf_carry_capacity, gcs_ENGLISH))
+      Me!lbl_overburdened.Visible = True
+      Me!txt_cf_carry_capacity_left.Properties("ForeColor").Value = vbRed
+    Else
+      Me!lbl_overburdened.Visible = False
+      Me!txt_cf_carry_capacity_left.Properties("ForeColor").Value = vbBlack
+    End If
+  End If
+  
+Detail_Format_Exit:
+  Exit Sub
+
+Detail_Format_Err:
+  If err.Number <> 2427 Then 'this error occurs when there is no data
+    Simulation_Warning Error, "Report_rpt_player_character_german: Detail_Format", , , err.Number
+  End If
+  Resume Detail_Format_Exit
+
+End Sub
+
+Private Sub Report_Close()
+
+  gci_Report_Page_Count = Me.Pages
+
+End Sub
+
+Private Sub Report_NoData(Cancel As Integer)
+
+Dim ctl As Control
+
+  For Each ctl In Me.Detail.Controls
+    ctl.Visible = False
+  Next
+  Me!lbl_character_id_bottom.Visible = False
+  Me!txt_id_character_bottom.Visible = False
+  Me!lbl_no_characters.Visible = True
+  
+End Sub
+
+Private Sub Report_Open(Cancel As Integer)
+
+  If gl_Position_Being_Played > 0 Then
+    If Not CBool(QDLookup("db_sort_objects_by_id", "tkey_Mystic_Realms_position", "id_position=" & gl_Position_Being_Played, False)) Then
+      Me.GroupLevel(0).ControlSource = "cf_name_presented"
+    End If
+  End If
+  
+End Sub
+

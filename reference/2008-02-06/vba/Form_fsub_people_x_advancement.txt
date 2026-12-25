@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_people_x_advancement"
+Attribute VB_Base = "0{C59819AE-A009-4874-B297-2454B5C8FFEF}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+ Me.Parent!lst_people_x_advancement.Requery
+End Sub

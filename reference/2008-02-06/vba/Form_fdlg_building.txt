@@ -1,0 +1,595 @@
+Attribute VB_Name = "Form_fdlg_building"
+Attribute VB_Base = "0{BF0ABBE3-BB1F-418C-8EAD-93791401E488}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim b_new_record_added As Boolean
+
+Private Sub cbo_fi_building_type_AfterUpdate()
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_default_entry_text, fi_default_appearance_picture, fi_default_building_site, " & _
+    "fi_default_appearance_text FROM tfix_building_type WHERE (((tfix_building_type.id_building_type)=" & Me!cbo_fi_building_type & "));", dbOpenSnapshot)
+    
+  If Null_to_Zero(Me!cbo_fi_appearance_picture) = 0 Then
+    Me!cbo_fi_appearance_picture = rs!fi_default_appearance_picture
+  ElseIf rs!fi_default_appearance_picture > 0 Then
+    If MsgBox("Change picture to default for the new building type?", vbYesNo + vbDefaultButton1, gcs_PROGRAMNAME) = vbYes Then
+      Me!cbo_fi_appearance_picture = rs!fi_default_appearance_picture
+    End If
+  End If
+  If Null_to_Zero(Me!cbo_fi_appearance_text) = 0 Then Me!cbo_fi_appearance_text = rs!fi_default_appearance_text
+  If Null_to_Zero(Me!cbo_entry_text) = 0 Then Me!cbo_entry_text = rs!fi_default_entry_text
+  If Null_to_Zero(Me!cbo_fi_site) = 0 Then Me!cbo_fi_site = rs!fi_default_building_site
+  rs.Close
+  
+End Sub
+
+Private Sub cbo_fi_estate_AfterUpdate()
+
+  'set other locations to 0 if a proper estate is selected
+  If Me!cbo_fi_estate > 0 Then
+    Me!cbo_fi_map = 0
+    Me!txt_fi_x_coord = 0
+    Me!txt_fi_y_coord = 0
+    Me!cbo_fi_habitation = 0
+  End If
+  
+End Sub
+
+Private Sub cbo_fi_habitation_AfterUpdate()
+
+  'set other locations to 0 if a proper habitation selected
+  If Me!cbo_fi_habitation > 0 Then
+    Me!cbo_fi_map = 0
+    Me!txt_fi_x_coord = 0
+    Me!txt_fi_y_coord = 0
+    Me!cbo_fi_estate = 0
+  End If
+
+End Sub
+
+Private Sub cbo_fi_map_AfterUpdate()
+  
+  'set other locations to 0 if a proper area selected
+  If Me!cbo_fi_map > 0 Then
+    Me!cbo_fi_habitation = 0
+    Me!cbo_fi_estate = 0
+  End If
+
+End Sub
+
+Private Sub cmd_add_Click()
+
+ Open_New_GOB Right(Me.name, Len(Me.name) - 5)
+ b_new_record_added = True
+ 
+End Sub
+
+Private Sub cmd_add_dungeon_Click()
+
+  DoCmd.OpenForm "fmnu_hab_bld_new_dungeon", , , , , , "building"
+
+End Sub
+
+Private Sub cmd_add_group_Click()
+
+  DoCmd.OpenForm "fmnu_hab_bld_new_group", , , , , , "building"
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+  
+  DoCmd.ApplyFilter , "[id_building]>=" & l_lower_bound & " AND " & "[id_building]<=" & l_upper_bound
+
+End Sub
+
+Private Sub cmd_calc_position_Click()
+
+Dim gob_building As Game_Object
+Dim i_map As Integer
+
+  gob_building = Cvt_Gobject(gci_BUILDING, Me!txt_id_building)
+  i_map = Location_Of_Until(gob_building, gci_AREA).id
+  Me!txt_cf_physical_game = QDLookup("fi_game", "tkey_map", "id_map=" & i_map, 0)
+  Me!txt_cf_ordering_game_position = Game_Position_Of(gob_building, False)
+  Me!txt_cf_ordering_game = QDLookup("fi_game", "tkey_Mystic_Realms_position", "id_position=" & Me!txt_cf_ordering_game_position, 0)
+  
+End Sub
+
+Private Sub cmd_close_Click()
+
+  DoCmd.Close acForm, "fmnu_hab_bld_new_character"
+  DoCmd.Close
+
+End Sub
+
+Private Sub cmd_del_item_Click()
+On Local Error GoTo cmd_del_item_Click_Err
+
+Dim i_answer As Integer
+Dim ctl As Control
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_building_x_item].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_item_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_building_x_item WHERE fi_building=" & Me!txt_id_building & " AND fi_item=" & Me!lst_building_x_item
+
+  ' -- refresh the listbox --
+  Set ctl = lst_building_x_item
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_item_Click_Exit:
+  Exit Sub
+cmd_del_item_Click_Err:
+  Warning Error, "building form: cmd_del_item_Click"
+  Resume cmd_del_item_Click_Exit
+End Sub
+
+Private Sub cmd_del_skill_Click()
+On Local Error GoTo cmd_del_skill_Click_err
+
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_skill].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_skill_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_building_x_skill WHERE fi_building=" & Me!txt_id_building & " AND fi_skill=" & Me!lst_skill
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_skill
+
+cmd_del_skill_Click_Exit:
+  Exit Sub
+cmd_del_skill_Click_err:
+  Warning Error, "building form: cmd_del_skill_Click"
+  Resume cmd_del_skill_Click_Exit
+  
+End Sub
+
+Private Sub cmd_del_spell_symbol_Click()
+On Local Error GoTo cmd_del_spell_symbol_Click_err
+  
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_building_x_spell_symbol].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_spell_symbol_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_building_x_spell_symbol WHERE fi_building=" & Me!txt_id_building & " AND fi_spell_symbol=" & Me!lst_building_x_spell_symbol
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_building_x_spell_symbol
+
+cmd_del_spell_symbol_Click_Exit:
+  Exit Sub
+cmd_del_spell_symbol_Click_err:
+  Warning Error, "building form: cmd_del_spell_symbol_Click"
+  Resume cmd_del_spell_symbol_Click_Exit
+End Sub
+
+Private Sub cmd_del_story_Click()
+On Local Error GoTo cmd_del_story_Click_Err
+  
+Dim i_answer As Integer
+  
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_building_x_story].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_story_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_building_x_story WHERE fi_building=" & Me!txt_id_building & " AND fi_story=" & Me!lst_building_x_story
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_building_x_story
+
+cmd_del_story_Click_Exit:
+  Exit Sub
+cmd_del_story_Click_Err:
+  Warning Error, "building form: cmd_del_story_Click"
+  Resume cmd_del_story_Click_Exit
+End Sub
+
+Private Sub cmd_del_trap_Click()
+On Local Error GoTo cmd_del_trap_Click_Err
+  
+Dim i_answer As Integer
+  
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_building_x_trap].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_trap_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_building_x_trap WHERE fi_building=" & Me!txt_id_building & " AND fi_trap=" & Me!lst_building_x_trap
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_building_x_trap
+
+cmd_del_trap_Click_Exit:
+  Exit Sub
+cmd_del_trap_Click_Err:
+  Warning Error, "building form: cmd_del_trap_Click"
+  Resume cmd_del_trap_Click_Exit
+End Sub
+
+Private Sub cmd_edit_character_Click()
+
+  If Not IsNull(Me!lst_characters) Then
+    DoCmd.OpenForm "fdlg_character", acNormal, , "[id_character]=" & Me!lst_characters, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_edit_dungeon_Click()
+    
+  If Not IsNull(Me!lst_dungeons) Then
+    DoCmd.OpenForm "fdlg_dungeon", acNormal, , "[id_dungeon]=" & Me!lst_dungeons, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_edit_group_Click()
+
+  If Not IsNull(Me!lst_groups) Then
+    DoCmd.OpenForm "fdlg_group", acNormal, , "[id_group]=" & Me!lst_groups, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_new_character_Click()
+
+  gob_Generate_Character_Location = Cvt_Gobject(gci_BUILDING, Me!txt_id_building)
+  DoCmd.OpenForm "fmnu_generate_character"
+  
+End Sub
+
+Private Sub cmd_new_group_Click()
+
+  gob_Generate_Soldier_Group_Location = Cvt_Gobject(gci_BUILDING, Me!txt_id_building)
+  DoCmd.OpenForm "fmnu_generate_soldier_group"
+  
+End Sub
+
+Private Sub cmd_new_item_Click()
+On Local Error GoTo cmd_new_item_Click_Err
+  
+  
+  
+  Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_building_x_item")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_item = 0
+  rs!fi_building = Me!id_building
+  rs!fi_extra_trap = 0
+  rs!dl_amount = 1
+  rs!dn_fraction = 0
+  rs!dn_hiddeness = 0
+  rs!dn_extra_trap_hiddeness = 0
+  rs!dn_item_condition = 1
+  
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_building_x_item
+
+  ctl.Requery
+  ctl = 0
+  
+cmd_new_item_Click_Exit:
+  Exit Sub
+cmd_new_item_Click_Err:
+  Warning Error, "building form: cmd_new_item_Click"
+  Resume cmd_new_item_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_skill_Click()
+On Local Error GoTo Err_
+
+  Dim rs As DAO.Recordset
+      
+  Set rs = Sim_DB.OpenRecordset("trel_building_x_skill")
+  rs.AddNew
+  rs!fi_building = Me!id_building
+  rs!fi_skill = 0
+  rs.Update
+  rs.Close
+  Me!lst_skill.Requery
+  Me!lst_skill = 0
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_new_skill_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_new_spell_symbol_Click()
+On Local Error GoTo cmd_new_spell_symbol_Click_Err
+  
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("trel_building_x_spell_symbol")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_spell_symbol = 0
+  rs!fi_building = Me!txt_id_building
+  rs!dn_daily_charge = 1
+  rs!db_inherent_tutors = 0
+  rs!db_written = 1
+  
+  rs.Update
+  rs.Close
+  
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_building_x_spell_symbol, , 0
+  
+cmd_new_spell_symbol_Click_Exit:
+  Exit Sub
+cmd_new_spell_symbol_Click_Err:
+  Warning Error, "building form: cmd_new_spell_symbol_Click"
+  Resume cmd_new_spell_symbol_Click_Exit
+
+
+End Sub
+
+Private Sub cmd_new_story_Click()
+On Local Error GoTo cmd_new_story_Click_Err
+  
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_building_x_story", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_story = 0
+  rs!fi_building = Me!id_building
+  rs!fi_language = 0
+  rs!fi_revelation_text = 0
+  rs!fi_secrecy_level = 0
+  rs!db_is_lying = False
+  rs!db_written = False
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_building_x_story, , 0
+  
+cmd_new_story_Click_Exit:
+  Exit Sub
+cmd_new_story_Click_Err:
+  Warning Error, "building form: cmd_new_story_Click"
+  Resume cmd_new_story_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_trap_Click()
+On Local Error GoTo cmd_new_trap_Click_Err
+  
+  Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_building_x_trap")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_trap = 0
+  rs!fi_building = Me!id_building
+  rs!dl_amount = 0
+  rs!dn_fraction = 0
+  rs!dn_hiddeness = 0
+
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_building_x_trap, , 0
+  
+cmd_new_trap_Click_Exit:
+  Exit Sub
+cmd_new_trap_Click_Err:
+  Warning Error, "building form: cmd_new_trap_Click"
+  Resume cmd_new_trap_Click_Exit
+
+End Sub
+
+Private Sub cmd_sub_skill_Click()
+On Local Error GoTo Err_
+
+  Sim_DB.Execute "DELETE * FROM trel_building_x_skill WHERE fi_building=" & Me!txt_id_building & " AND fi_skill=" & Me!lst_skill
+  Listbox_Requery Me!lst_skill
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": cmd_sub_skill_Click"
+       Resume Exit_
+End Sub
+
+Private Sub cmd_relocate_dungeon_Click()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_dungeons
+  
+  If IsNull(ctl) Then
+    MsgBox "Please select a dungeon for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_DUNGEON, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "dungeon " & ctl & " was relocated to area 1/0/0.", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    Listbox_Requery ctl
+  End If
+  
+End Sub
+
+Private Sub cmd_relocate_group_Click()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_groups
+  
+  If IsNull(ctl) Then
+    MsgBox "Please select a group for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_GROUP, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "Group " & ctl & " was relocated to area 1/0/0.", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    Listbox_Requery ctl
+  End If
+
+End Sub
+
+Private Sub cmd_total_del_Click()
+
+  If MsgBox("You are about to delete *everything* inside this building." & vbCrLf & _
+    "Including all characters, groups, soldiers and titles!" & vbCrLf & _
+    "Are you sure you want to do this?", vbYesNo + vbDefaultButton1 + vbExclamation, gcs_PROGRAMNAME) = vbYes Then
+    Delete_GOB Cvt_Gobject(gci_BUILDING, Me!txt_id_building)
+    Me.Requery
+  End If
+
+End Sub
+
+Private Sub cmd_unapply_filter_Click()
+  DoCmd.ShowAllRecords
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  If b_new_record_added Then
+    Refresh_All_Combo_Boxes "tkey_building"
+    b_new_record_added = False
+  End If
+  
+End Sub
+
+Private Sub Form_Current()
+
+  Listbox_Requery Me!lst_characters
+  Listbox_Requery Me!lst_dungeons
+  Listbox_Requery Me!lst_skill
+  Listbox_Requery Me!lst_building_x_item
+  Listbox_Requery Me!lst_building_x_spell_symbol
+  Listbox_Requery Me!lst_building_x_story
+  Listbox_Requery Me!lst_building_x_trap
+  Listbox_Requery Me!lst_groups
+  
+End Sub
+
+'*****************************************************************************
+' name: <Form_Open>
+'
+' in:  <Cancel>
+' out: --
+'
+' purpose: check if <openargs> equals a number, and if so go to record with that id
+'          if <openargs> = "new", then set the coordinates of the current record
+'          if <openargs> = "", then do nothing
+'
+' history: 15.06.1996 Channing - created
+'
+'*****************************************************************************
+Private Sub Form_Open(Cancel As Integer)
+On Local Error GoTo Form_Open_Err
+  
+Dim s_building_id As String
+
+  If Forms!fdlg_building.OpenArgs <> "" Then
+
+    '-- when OpenArgs <>"" then form is being opened from map editor --
+    s_building_id = Forms!fdlg_building.OpenArgs
+    If s_building_id <> "new" Then
+      DoCmd.GoToControl "txt_id_building"
+      DoCmd.FindRecord s_building_id, , , , , , True
+    End If
+    Me!cbo_fi_map.DefaultValue = Forms!fdlg_map_editor!fi_map
+    Me!txt_fi_x_coord.DefaultValue = Forms!fdlg_map_editor!id_x_coord
+    Me!txt_fi_y_coord.DefaultValue = Forms!fdlg_map_editor!id_y_coord
+  End If
+
+  Exit Sub
+Form_Open_Err:
+  Warning Error, "Building Form Open"
+  Exit Sub
+
+End Sub
+
+Private Sub cmd_add_character_Click()
+On Local Error GoTo Err_cmd_add_character_Click
+
+    DoCmd.OpenForm "fmnu_hab_bld_grp_new_character", , , , , , "building"
+
+Exit_cmd_add_character_Click:
+    Exit Sub
+Err_cmd_add_character_Click:
+    Warning Error, "Form_fdlg_building: cmd_add_character_Click"
+    Resume Exit_cmd_add_character_Click
+End Sub
+
+Private Sub cmd_relocate_character_Click()
+On Local Error GoTo cmd_relocate_character_Click_Err
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_characters
+  
+  If ctl.ItemsSelected.count <= 0 Then
+    MsgBox "Please select a character for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_CHARACTER, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "Character " & ctl & " was relocated to area " & gci_MAP_EDITOR_DEFAULT_MAP & "/" & gci_MAP_PLACEMENT_DEFAULT_X & "/" & gci_MAP_PLACEMENT_DEFAULT_Y & ".", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    Listbox_Requery ctl
+  End If
+  
+cmd_relocate_character_Click_Exit:
+  Exit Sub
+cmd_relocate_character_Click_Err:
+  Warning Error, "Form_fdlg_building: cmd_relocate_character_Click"
+  Resume cmd_relocate_character_Click_Exit
+End Sub
+
+Private Sub lst_characters_DblClick(Cancel As Integer)
+  
+  cmd_edit_character_Click
+  
+End Sub
+
+Private Sub lst_dungeons_DblClick(Cancel As Integer)
+
+  cmd_edit_dungeon_Click
+  
+End Sub
+
+Private Sub lst_groups_DblClick(Cancel As Integer)
+
+  cmd_edit_group_Click
+  
+End Sub

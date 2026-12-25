@@ -1,0 +1,230 @@
+Attribute VB_Name = "Form_fdlg_character_quickedit"
+Attribute VB_Base = "0{37306E01-59F6-4905-8CA5-4D126FB2D6F5}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim b_new_record_added As Boolean
+
+Private Sub cbo_fi_body_map_AfterUpdate()
+
+  Me!cbo_fi_habitation = 0
+  Me!cbo_fi_building = 0
+  Me!cbo_fi_dungeon = 0
+  Me!cbo_fi_dungeon_level = 0
+  Me!cbo_fi_group = 0
+  
+  Synchronize_Soul_Location
+  
+End Sub
+
+Private Sub cbo_fi_building_AfterUpdate()
+
+  Me!cbo_fi_habitation = 0
+  Me!cbo_fi_group = 0
+  Me!cbo_fi_dungeon = 0
+  Me!cbo_fi_dungeon_level = 0
+  Me!cbo_fi_body_map = 0
+  Me!txt_fi_body_x_coord = 0
+  Me!txt_fi_body_y_coord = 0
+  
+End Sub
+
+Private Sub cbo_fi_dungeon_AfterUpdate()
+
+  Me!cbo_fi_habitation = 0
+  Me!cbo_fi_building = 0
+  Me!cbo_fi_group = 0
+  Me!cbo_fi_body_map = 0
+  Me!txt_fi_body_x_coord = 0
+  Me!txt_fi_body_y_coord = 0
+
+End Sub
+
+Private Sub cbo_fi_group_AfterUpdate()
+
+  Me!cbo_fi_habitation = 0
+  Me!cbo_fi_building = 0
+  Me!cbo_fi_dungeon = 0
+  Me!cbo_fi_dungeon_level = 0
+  Me!cbo_fi_body_map = 0
+  Me!txt_fi_body_x_coord = 0
+  Me!txt_fi_body_y_coord = 0
+  
+End Sub
+
+Private Sub cbo_fi_habitation_AfterUpdate()
+
+  Me!cbo_fi_group = 0
+  Me!cbo_fi_building = 0
+  Me!cbo_fi_dungeon = 0
+  Me!cbo_fi_dungeon_level = 0
+  Me!cbo_fi_body_map = 0
+  Me!txt_fi_body_x_coord = 0
+  Me!txt_fi_body_y_coord = 0
+
+End Sub
+
+Private Sub cmd_add_Click()
+
+  Open_New_GOB "character", "fdlg_character_quickedit"
+  b_new_record_added = True
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+
+  DoCmd.ApplyFilter , "[id_character]>=" & l_lower_bound & " AND " & "[id_character]<=" & l_upper_bound
+
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "fdlg_character_quickedit: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+    
+End Sub
+
+Private Sub cmd_delete_Click()
+
+  Rec_Save
+  Rec_Delete
+  
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  If b_new_record_added Then
+    Refresh_All_Combo_Boxes "tkey_character"
+    b_new_record_added = False
+  End If
+
+End Sub
+
+Private Sub Form_BeforeUpdate(Cancel As Integer)
+
+  '-- change current location to soul location if body doesn't exist anymore --
+  If Not (CBool(Me!db_separated_soul.Value) And Me!dd_current_health > -1) Then
+    Me!fi_soul_in_group = Me!cbo_fi_group
+    Me!fi_soul_in_habitation = Me!cbo_fi_habitation
+    Me!fi_soul_in_dungeon = Me!cbo_fi_dungeon
+    Me!fi_soul_in_dungeon_level = Me!cbo_fi_dungeon_level
+    Me!fi_soul_in_building = Me!cbo_fi_building
+    Me!fi_soul_map = Me!cbo_fi_body_map
+    Me!fi_soul_x_coord = Me!txt_fi_body_x_coord
+    Me!fi_soul_y_coord = Me!txt_fi_body_y_coord
+  End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Form_Open>
+'
+' in:  <Cancel>
+'
+' out: --
+'
+' purpose: check if <openargs> equals a number, and if so go to record with that id
+'          if <openargs> = "new", then set the coordinates of the current record
+'          if <openargs> = "", then do nothing
+'
+' history: 22.06.1996 Channing - created
+'
+'*****************************************************************************
+Private Sub Form_Open(Cancel As Integer)
+On Local Error GoTo Form_Open_Err
+  
+Dim s_char_qedit_id As String
+Dim frm As Form
+
+  If Null_to_Empty_String(Me.OpenArgs) <> "" Then
+    '-- when OpenArgs <>"" then form is being opened from map editor --
+    s_char_qedit_id = Me.OpenArgs
+    If s_char_qedit_id <> "new" Then
+      DoCmd.GoToControl "txt_id_character"
+      DoCmd.FindRecord s_char_qedit_id, , , , , , True
+    End If
+    Me![cbo_fi_body_map].DefaultValue = Forms![fdlg_map_editor]![fi_map]
+    Me![txt_fi_body_x_coord].DefaultValue = Forms![fdlg_map_editor]![id_x_coord]
+    Me![txt_fi_body_y_coord].DefaultValue = Forms![fdlg_map_editor]![id_y_coord]
+  End If
+
+Form_Open_Exit:
+  Exit Sub
+  
+Form_Open_Err:
+  Warning Error, "fdlg_character_quickedit: Character Quick Edit Form Open"
+  Exit Sub
+
+End Sub
+
+Private Sub txt_dd_traverse_point_AfterUpdate()
+
+  Synchronize_Soul_Location
+  
+End Sub
+
+Private Sub txt_dy_half_axis_AfterUpdate()
+
+  Synchronize_Soul_Location
+
+End Sub
+
+Private Sub txt_fi_body_x_coord_AfterUpdate()
+
+  Synchronize_Soul_Location
+  
+End Sub
+
+Private Sub txt_fi_body_y_coord_AfterUpdate()
+
+  Synchronize_Soul_Location
+
+End Sub
+
+Private Sub txt_id_character_BeforeUpdate(Cancel As Integer)
+  
+  '-- change current location to soul location if body doesn't exist anymore --
+  If Not (CBool(Me!db_separated_soul.Value) And Me!dd_current_health > -1) Then
+    Me!fi_soul_in_group = Me!fi_group
+    Me!fi_soul_in_habitation = Me!fi_habitation
+    Me!fi_soul_in_dungeon = Me!fi_dungeon
+    Me!fi_soul_in_dungeon_level = Me!fi_dungeon_level
+    Me!fi_soul_in_building = Me!fi_building
+    Me!fi_soul_map = Me!fi_body_map
+    Me!fi_soul_x_coord = Me!fi_body_x_coord
+    Me!fi_soul_y_coord = Me!fi_body_y_coord
+  End If
+    
+End Sub
+
+Private Sub Synchronize_Soul_Location()
+
+  Me!txt_soul_map = Me!cbo_fi_body_map
+  Me!txt_soul_x_coord = Me!txt_fi_body_x_coord
+  Me!txt_soul_y_coord = Me!txt_fi_body_y_coord
+  Me!txt_soul_half_axis = Me!txt_dy_half_axis
+  Me!txt_soul_traverse_point = Me!txt_dd_traverse_point
+  
+End Sub
+

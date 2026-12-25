@@ -1,0 +1,2380 @@
+Attribute VB_Name = "msim_magic_generator_target"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_magic_generator_target
+'
+' PURPOSE: puts de-symbolized spells into effect
+'          using the player input, also known as
+'
+'          universal magic generator - UMG
+'
+' HISTORY: 04.03.2001 Channing - created
+'          11.06.2001 Channing - added main functions
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global Const gcd_SPELL_EFFECT_DURATION_PERMANENT = -1 'spell effect is not temporary
+Global Const gcs_SPELL_EFFECT_DELETE_CROSS_RECORD = "<delete>" 'spell effect is to delete the targeted cross-table record
+Global Const gcs_SPELL_EFFECT_RANDOM_NUMBER = "<random>" 'spell effect is to delete the targeted cross-table record
+Global Const gcl_SPELL_EFFECT_TARGET_ALL_CROSS_RECORDS = -1 'spell effect is to target all cross-table records
+Global Const gcl_SPELL_EFFECT_TARGET_CASTER = -2 'spell effect is to use the caster id (character) to target cross-table records
+
+Const cd_SPELL_EFFECT_DURATION_DYNAMIC = 0 'spell effect duration is calculated by available magic energy
+Const cs_TEMPORARINESS_KEY_WORD = "db_momentarily_"
+
+Const ci_OPERATION_MULTIPLICATION = 1
+Const ci_OPERATION_ADDITION = 2
+Const ci_OPERATION_SET = 3
+
+'-- spell subtarget value calculation --
+Const cd_SPELL_SUBTARGET_ASYMPTOTIC_LIMIT_BEGIN = 0.95 'asymptotic limits begin at 95% of value of limit
+Const cd_SPELL_SUBTARGET_ASYMPTOTIC_ZERO_LIMIT_BEGIN = -0.1 'if upper limit is 0 then this is where the asymptotic function begins
+
+'-- cross-table targeting --
+Global Const gci_GAME_OBJECT_CROSS_TABLE_NO_TABLE = 0
+Global Const gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_ITEM = 1
+Global Const gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_SPECIAL_ATTACK = 2
+Global Const gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_AILMENT = 3
+Global Const gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_MUTATION = 4
+Global Const gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_DISLIKE = 21
+
+'-- information report --
+Const cb_USE_TYPE_NAME_FOR_CROSS_TABLE_GOB As Boolean = True
+
+'-- text --
+Const cl_TEXT_CAST_SPELL_NO_ENERGY = 433
+Const cl_TEXT_CAST_SPELL_TOO_SHORTLIVED = 436
+Const cl_TEXT_CAST_SPELL_TARGET_RESISTED = 437
+Const cl_TEXT_INFORMATION_SPELL_PARAMETER_LINE = 439
+Const cl_TEXT_INFORMATION_SPELL_INTRO = 440
+Const cl_TEXT_INFORMATION_SPELL_HAS_NOTHING = 441
+Const cl_TEXT_INFORMATION_SPELL_HAS_NOTHING_NO_VALUE = 442
+Const cl_TEXT_INFORMATION_SPELL_HAS_NO_POSSESSIONS = 443
+Const cl_TEXT_CAST_SPELL_RECORD_ALREADY_EXISTS = 444
+Const cl_TEXT_INFORMATION_SPELL_HAS_NO_POSSESSIONS_OF_THIS_TYPE = 450
+Const cl_TEXT_INFORMATION_SPELL_OWNS_ITEM = 451
+Const cl_TEXT_INFORMATION_SPELL_HAS_CROSS_TABLE_PROPERTY = 452
+Const cl_TEXT_INFORMATION_SPELL_PARAMETER_LINE_FOR_CROSS_TABLE = 453
+Const cl_TEXT_CAST_SPELL_TARGETED_ITEM_NOT_PRESENT = 454
+Const cl_TEXT_CAST_SPELL_TARGET_TYPE_NOT_PRESENT = 455
+
+Private Type Spell_Subtarget_Value
+  b_fixed_effect As Integer       'either fixed, effect minimally, or effect maximally
+  i_operation As Integer          'one of the possible spell subtarget arithmetical operations: additive, multiplicative, set
+  b_beneficial_effect As Boolean  'if True (and applicable), the value will be to used improve the gob's condition (otherwise disimprove)
+  v_value As Variant              'absolute effect value: may be a single value, or an array of values
+End Type
+
+Private Type Spell_Subtarget_Table
+  i_target_game_object As Integer 'the type of targeted game object
+  l_game_object_cross_table As Long
+  s_spell_subtarget_name As String
+  s_spell_subtarget_name_german As String
+  s_target_field_name As String
+  s_target_field_name2 As String
+  b_allow_addition As Boolean
+  b_allow_multiplication As Boolean
+  b_allow_set As Boolean
+  b_higher_is_better_for_target As Boolean
+  n_resistance_factor As Single
+  b_use_upper_limit As Boolean
+  d_upper_limit As Double
+  b_reach_upper_limit As Boolean
+  b_use_lower_limit As Boolean
+  d_lower_limit As Double
+  b_reach_lower_limit As Boolean
+  d_addition_base_value As Double
+  s_information_format As String
+  i_information_gob As Integer 'type of GOB referred to by foreign key
+  s_information_table As String 'if not a GOB then this is the foreign table referred to
+  i_name_gender_german As Integer
+End Type
+
+Private Type Spell_Effect_Atomic
+  sst_data As Spell_Subtarget_Table     'the subtarget data (same as table [tfix_spell_subtarget])
+  ssv_to_apply As Spell_Subtarget_Value 'used to calculate the new DB-value
+  l_spell_effect_used As Long           'the spell effect that was used to create this atomic effect
+  gob_cross_table_target As Game_Object 'the other target in the case of a cross-table
+  d_relative_energy_portion As Double   'the relative (i.e. whole target=1) portion of energy to apply
+  s_target_SQL_condition As String      'SQL string, that restricts the spell target, goes behind any imaginary Where-statement
+End Type
+
+Public Type Spell_Effect_Data
+  l_spell_effect_id As Long
+  b_effect_beneficial_to_target As Boolean 'if True then target has to gain from the effect
+  d_energy_portion As Double   'this is the portion of the available spell energy that is reserved for this spell effect
+  d_count_subtargets As Double 'the number of subtargets being target by this effect
+  l_max_GOB_count As Long      'the maximum number of persons/GOBs that may be targeted
+  b_information_spell As Boolean 'if True the point of the spell is just to report in the data in the targeted fields
+  n_energy_factor As Single    'special factor to energy inherent to spell effect (does not affect aura used)
+
+  'the following can be overridden by spell symbols:
+  b_indirect_effect As Boolean 'if False, then use isolator resistance, otherwise resist *3
+  d_effect_duration_rounded As Double 'the effect duration rounded to a whole day (i.e. multiple of 86400)
+  d_effect_duration As Double  'the effect duration in seconds
+  d_range As Double            'the spell range in meters
+  d_effect_radius As Double    'the spell effect radius in meters
+End Type
+
+Public Type Spell_Effect_List
+  sed_spell_effects() As Spell_Effect_Data
+  non_empty As Boolean
+End Type
+
+Public Type Spell_Target_Data
+  gob_target As Game_Object
+  sea_to_apply() As Spell_Effect_Atomic
+  l_sea_count As Long
+  l_spell_stack_id As Long          'in case the 'spell stack' is needed (i.e. an entry in [tdta_spell_into_effect])
+  d_energy_portion_calcd As Double  'the calculated energy portion that is to be applied to this spell target
+  d_energy_portion_calcd_indirect As Double  'the calculated energy portion that is to be applied to this spell target that is of indirect effect
+  b_short_term As Boolean           'the target is being/can be affected by a short-term spell
+End Type
+
+Public Type Spell_Target_List
+  st_specific_spell_targets() As Spell_Target_Data
+  non_empty As Boolean
+  subtargets_loaded As Boolean      'if True, then the subtargets have been loaded, if not this still needs to be done
+  energy_portions_loaded As Boolean 'if True, then the subtarget energy portions have been loaded, if not this still needs to be done
+  d_resistance_factor As Double     'factor to resistance due to sub-targets
+End Type
+
+Private Type Spell_Stack_Data 'the data necessary to fill the spell stack (i.e. an entry in [tdta_spell_into_effect])
+  l_spell_stack_id As Long
+  gob_target As Game_Object
+  d_effect_duration As Double
+  v_old_value As Variant
+  v_new_value As Variant
+  v_operand_value As Variant
+  i_operation As Integer
+  i_magic_skill As Integer
+  b_record_created As Boolean
+End Type
+
+'*****************************************************************************
+' name: <Spell_into_Effect>
+'
+' in: <l_report_id>         the report to which the spellcasting event text shall be added
+'     <l_main_caster>       the solitary caster (or magic artifact user) or the master of a ritual
+'     <sel_effect>          the spell effect(s) being casted,
+'                           must include all effect-ids of spell-effect-collections (collections will *not* be searched)!
+'     <stl_target>          the target of the spell effects (need only game-object property filled)
+'     <sit_spellcasting>    the current situation of the spellcaster
+'     <d_spell_energy>      give the available spell energy here AND
+'                           RETURNS the remaining, unused spell energy
+'     <i_magic_skill>       the magic skill being used to implement this effect
+'     <b_short_term>        set to TRUE if cast during combat or a dungeon adventure, False otherwise
+'
+' the following are optional:
+'     <d_effect_relation_desired> if a certain effect relation is desired (usu. close to effect factor)
+'                                 then give it here, otherwise the effect will be maximized
+'
+' out: a Boolean value, True if spell was cast (and at least partially realized), False if total failure
+'
+' purpose: generate a spell effect using the internal spellcasting system
+'
+' history:  26.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Spell_into_Effect(l_report_id As Long, l_main_caster As Long, ByRef sel_effect As Spell_Effect_List, stl_target As Spell_Target_List, ByRef d_spell_energy As Double, i_magic_skill As Integer, Optional d_effect_relation_desired As Double = 0, Optional d_effect_relation_exponent = 1) As Boolean
+On Local Error GoTo Spell_into_Effect_Err
+
+Dim sed As Spell_Effect_Data
+Dim d_spell_target_resist As Double
+Dim d_spell_effect_relation As Double
+Dim d_spell_energy_change_factor As Double 'portion of spell energy to remove/add when all calculation done
+Dim d_success_probability As Double 'additional to probability due to desired effect
+Dim d_success_probability_modified As Double 'modified for use with information magic
+Dim d_success_probability_final As Double 'the total success probability per target
+Dim d_portions_fixed As Double
+Dim d As Double
+Dim l_target_index As Long 'index over target array
+Dim l_sea_index As Long    'index over atomic spell effects
+Dim l_sel_index As Long
+Dim b_multiple_effects As Boolean
+Dim b_effects_beneficial_to_target As Boolean 'whether the effects are beneficial or detrimental
+Dim b_effects_all_equally_beneficial As Boolean 'if True, all effects are either beneficial or detrimental, if False, they are mixed (i.e. b_effects_beneficial_to_target is ignored)
+
+  Spell_into_Effect = False 'default
+  
+  '-- get subtargets --
+  If Not stl_target.subtargets_loaded Then
+    Spell_Target_List_Load_Subtargets l_main_caster, sel_effect, stl_target
+  End If
+  '-- distribute magic energy portions --
+  If Not stl_target.energy_portions_loaded Then
+    Spell_Target_List_Calc_Energy_Portions l_main_caster, sel_effect, stl_target
+  End If
+  
+  '-- calculate resulting relation energy/resistance --
+  d_spell_target_resist = Spell_Target_Resist_Calculation(l_report_id, stl_target, Cvt_Gobject(gci_CHARACTER, l_main_caster))
+  d_spell_effect_relation = Spell_Effect_Relation(d_spell_energy, d_spell_target_resist) ^ d_effect_relation_exponent
+If gb_Debug_Output_Spellcast Then '###
+Debug.Print "spell relation= " & Round(d_spell_effect_relation, 2) & " (" & Round(d_spell_energy, 1) & " / " & Round(d_spell_target_resist, 1) & ")"
+End If '###
+  d_success_probability = 1 'default value: 100% chance of success
+  d_spell_energy_change_factor = 1 'default value: all energy used up
+  If d_effect_relation_desired > 0 Then '0 means no specific relation desired
+    If d_spell_effect_relation < d_effect_relation_desired Then
+      d_success_probability = d_spell_effect_relation / d_effect_relation_desired
+    Else
+      d_spell_energy_change_factor = d_effect_relation_desired / d_spell_effect_relation 'some spell energy left
+    End If
+    d_spell_effect_relation = d_effect_relation_desired 'get desired effect relation
+  End If
+    
+  '---- 1st atomic spell effect call for energy calc only & operand value calculation ----
+  d_portions_fixed = 0 'default
+  For l_target_index = LBound(stl_target.st_specific_spell_targets) To UBound(stl_target.st_specific_spell_targets)
+    For l_sea_index = LBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply) To UBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply)
+      d = 1 'initialize
+      sed = Spell_Effect_Data_Find(sel_effect, stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).l_spell_effect_used)
+      If Apply_Spell_Effect_Atomic_Energy_Calc(stl_target.st_specific_spell_targets(l_target_index).gob_target, _
+                                                stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index), _
+                                                sed.d_effect_duration, _
+                                                d, sed.b_information_spell) Then
+        With stl_target.st_specific_spell_targets(l_target_index)
+          If .sea_to_apply(l_sea_index).ssv_to_apply.b_fixed_effect Or .sea_to_apply(l_sea_index).ssv_to_apply.i_operation = ci_OPERATION_SET Then
+            Select Case .sea_to_apply(l_sea_index).ssv_to_apply.i_operation
+            Case ci_OPERATION_ADDITION
+              d = d * Cvt_Addend_to_Relation(CDbl(.sea_to_apply(l_sea_index).ssv_to_apply.v_value), .sea_to_apply(l_sea_index).sst_data.d_addition_base_value) / d_spell_effect_relation
+            Case ci_OPERATION_MULTIPLICATION
+              d = d * Cvt_Factor_to_Relation(CDbl(.sea_to_apply(l_sea_index).ssv_to_apply.v_value)) / d_spell_effect_relation
+            Case ci_OPERATION_SET
+              If d_spell_effect_relation > 1 Then
+                d = d / d_spell_effect_relation 'any effect relation above 1 is "waste" (no need probability >100%) and can therefore be used to reduce energy
+              End If
+            End Select
+            d_portions_fixed = d_portions_fixed + .d_energy_portion_calcd * .sea_to_apply(l_sea_index).d_relative_energy_portion
+          End If
+          If d <> 1 Then d_spell_energy_change_factor = New_Spell_Effect_Factor(d_spell_energy_change_factor, .d_energy_portion_calcd * .sea_to_apply(l_sea_index).d_relative_energy_portion, d)
+        End With
+      Else
+        Simulation_Warning "Could not apply atomic spell effect during 1st loop", "msim_magic_generator_target: Spell_into_Effect"
+      End If
+    Next
+  Next
+  If d_portions_fixed > 1 Then
+    Simulation_Warning "Sum of fixed portions exceeding 1 with: " & d_portions_fixed & ". Now set to 1", "msim_magic_generator_target: Spell_into_Effect"
+    d_portions_fixed = 1
+  End If
+  '-- 1st atomic spell effect call end --
+
+  '-- if less energy available than needed then store probability <1 or reduce effect factor --
+  If d_effect_relation_desired > 0 Then
+    'modify the success probability since effect factor cannot be changed
+    If d_spell_energy_change_factor > 1 Then
+      'need more energy than available so apply reduced probability of success
+      d_success_probability = d_success_probability / d_spell_energy_change_factor
+      d_spell_energy_change_factor = 1 'use up all available energy
+    End If
+  Else
+    'if no specific effect relation desired, then just reduce/increase the effect (no energy/aura loss reduction)
+    If d_spell_energy_change_factor < 1 And d_portions_fixed < 1 Then
+      d_spell_effect_relation = d_spell_effect_relation / d_spell_energy_change_factor 'change effect relation
+      d_spell_energy_change_factor = 1 'use up all available energy
+    ElseIf d_spell_energy_change_factor > 1 Then
+      If d_portions_fixed < 1 Then
+        d_spell_effect_relation = d_spell_effect_relation / d_spell_energy_change_factor 'reduce effect relation
+      Else
+        d_success_probability = d_success_probability / d_spell_energy_change_factor 'reduce probability of success
+      End If
+      d_spell_energy_change_factor = 1 'use up all available energy
+    End If
+  End If
+  If d_spell_effect_relation <= 0 Then
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_CAST_SPELL_NO_ENERGY)
+    Exit Function
+  End If
+    
+  '-- round durations to full days (if not short-term cast) --
+  For l_sel_index = LBound(sel_effect.sed_spell_effects) To UBound(sel_effect.sed_spell_effects)
+    If sel_effect.sed_spell_effects((l_sel_index)).d_effect_duration > 0 Then
+      sel_effect.sed_spell_effects(l_sel_index).d_effect_duration_rounded = Random_Round(sel_effect.sed_spell_effects((l_sel_index)).d_effect_duration / gcn_SECONDS_PER_DAY, Random_Roll) * gcn_SECONDS_PER_DAY
+    Else
+      sel_effect.sed_spell_effects(l_sel_index).d_effect_duration_rounded = sel_effect.sed_spell_effects((l_sel_index)).d_effect_duration 'just copy for permanent effect
+    End If
+  Next
+  
+If gb_Debug_Output_Spellcast Then '###
+Debug.Print "spell effect factor final= " & Spell_Effect_Factor(d_spell_effect_relation, True, True)
+End If '###
+  
+  '---- 2nd atomic spell effect call for final realization ----
+  For l_target_index = LBound(stl_target.st_specific_spell_targets) To UBound(stl_target.st_specific_spell_targets)
+    d_success_probability_final = 0 'initialize for new target
+    'check if sum of portions is 1
+    d = 0
+    For l_sea_index = LBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply) To UBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply)
+      d = d + stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).d_relative_energy_portion
+    Next
+    If d <> 1 Then
+      Simulation_Warning "Sum of energy portions for target " & Print_GOB(stl_target.st_specific_spell_targets(l_target_index).gob_target) & " equals " & d & " (not equal to 1).", "msim_magic_generator_target: Spell_into_Effect"
+    End If
+    
+    '-- loop over each spell effect, add the success probabilites and determine beneficial/detrimental --
+    For l_sea_index = LBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply) To UBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply)
+      sed = Spell_Effect_Data_Find(sel_effect, stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).l_spell_effect_used)
+      If l_sea_index = LBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply) Then
+        b_effects_beneficial_to_target = Spell_Effect_Data_Find(sel_effect, stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).l_spell_effect_used).b_effect_beneficial_to_target
+        b_effects_all_equally_beneficial = True
+      Else
+        If b_effects_beneficial_to_target <> Spell_Effect_Data_Find(sel_effect, stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).l_spell_effect_used).b_effect_beneficial_to_target Then
+          b_effects_all_equally_beneficial = False
+        End If
+      End If
+      'get modified probability for information spells and SET operation
+      If sed.b_information_spell Or stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.i_operation = ci_OPERATION_SET Then
+        d_success_probability_modified = d_success_probability * d_spell_effect_relation 'if effect relation <1 then all or nothing (i.e. desired effect relation = 1)
+      Else
+        d_success_probability_modified = d_success_probability 'unchanged value
+      End If
+      d_success_probability_final = d_success_probability_final + d_success_probability_modified * stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).d_relative_energy_portion
+    Next
+        
+    '-- if successful, loop over each spell effect and apply if apply --
+    'possibly get a random number per target
+    If d_success_probability_final < 1 Then
+      If stl_target.st_specific_spell_targets(l_target_index).gob_target.type = gci_CHARACTER And b_effects_all_equally_beneficial Then
+        d = Personal_Luck(stl_target.st_specific_spell_targets(l_target_index).gob_target.id, , b_effects_beneficial_to_target)
+      Else
+        d = Random_Roll 'ignore personal luck if target not character or effects are mixed (i.e. beneficial & detrimental)
+      End If
+    End If
+    'success roll
+    If d < d_success_probability_final Or d_success_probability_final >= 1 Then
+      'apply each effect
+      For l_sea_index = LBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply) To UBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply)
+        sed = Spell_Effect_Data_Find(sel_effect, stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).l_spell_effect_used)
+        If Not stl_target.st_specific_spell_targets(l_target_index).b_short_term Then 'use rounded value if not a 'short-term' effect
+          sed.d_effect_duration = sed.d_effect_duration_rounded
+        End If
+        If sed.d_effect_duration <> 0 Then 'only apply if duration >0 because may have been rounded down to 0
+          If Apply_Spell_Effect_Atomic(l_report_id, Cvt_Gobject(gci_CHARACTER, l_main_caster), stl_target.st_specific_spell_targets(l_target_index).gob_target, _
+                                        stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index), _
+                                        sed.d_effect_duration, _
+                                        stl_target.st_specific_spell_targets(l_target_index).l_spell_stack_id, _
+                                        sed.b_effect_beneficial_to_target, _
+                                        d_spell_effect_relation, i_magic_skill, sed.b_information_spell) Then
+            Spell_into_Effect = True
+          Else
+            Simulation_Warning "Could not apply atomic spell effect during 2nd loop", "msim_magic_generator_target: Spell_into_Effect"
+          End If
+        Else
+          'spell unsuccessful
+          b_multiple_effects = (UBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply) - LBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply) + 1 > 1)
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_TOO_SHORTLIVED), IIf(b_multiple_effects, 2, 1), IIf(b_multiple_effects, 2, 1))
+        End If
+      Next
+    Else
+      'target resisted spell
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_TARGET_RESISTED), _
+        Report_GOB_Name(stl_target.st_specific_spell_targets(l_target_index).gob_target, gcs_ENGLISH, , , , False, True), _
+        Report_GOB_Name(stl_target.st_specific_spell_targets(l_target_index).gob_target, gcs_GERMAN, , , , False, True))
+If gb_Debug_Output_Spellcast Then '###
+Debug.Print "Target, " & Print_GOB(stl_target.st_specific_spell_targets(l_target_index).gob_target) & ", resisted spell effect #" & sed.l_spell_effect_id & " (" & Round(d_success_probability_final * 100) & "% spell success chance)"
+End If '###
+    End If
+  Next 'next target
+  '-- 2nd atomic spell effect call end --
+  
+  d_spell_energy = d_spell_energy - d_spell_energy * d_spell_energy_change_factor 'reduce final amount
+  
+Spell_into_Effect_Exit:
+  Exit Function
+
+Spell_into_Effect_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Spell_into_Effect", , , err.Number
+  Stop
+  Resume
+  Resume Spell_into_Effect_Exit
+
+End Function
+
+Public Function Spell_Target_List_Load_Subtargets(l_main_caster As Long, sel_effect As Spell_Effect_List, ByRef stl_target As Spell_Target_List) As Boolean
+'loads spell subtarget data into stl_target (including some atomic spell effect data)
+'also load information-spell flag
+
+Dim l_effect_index As Long 'index over spell effects array
+Dim l_target_index As Long 'index over target array
+Dim l_sea_index As Long    'index over atomic spell effects
+Dim l_sea_index_start As Long  'the lowest index over the atomic spell effects for the current spell effect
+Dim d_sea_resistance_sum As Double
+Dim rs_spell_effect As DAO.Recordset
+Dim rs_subtarget As DAO.Recordset
+Dim d_energy As Double
+Dim d_sum As Double
+
+  'loop over all spell effects
+  For l_effect_index = LBound(sel_effect.sed_spell_effects) To UBound(sel_effect.sed_spell_effects)
+    Set rs_spell_effect = Sim_DB.OpenRecordset("SELECT tkey_spell_effect.* FROM tkey_spell_effect WHERE (((tkey_spell_effect.id_spell_effect)=" & sel_effect.sed_spell_effects(l_effect_index).l_spell_effect_id & "));", dbOpenSnapshot)
+    If rs_spell_effect.EOF Then
+      Simulation_Warning "Spell effect #" & sel_effect.sed_spell_effects(l_effect_index).l_spell_effect_id & " not found. Could not put spell into effect", "msim_magic_generator_target: Spell_into_Effect"
+      Exit Function
+    End If
+    'determining if spell is actually an information spell
+    sel_effect.sed_spell_effects(l_effect_index).b_information_spell = rs_spell_effect!db_information_spell
+    'loop over all targets
+    For l_target_index = LBound(stl_target.st_specific_spell_targets) To UBound(stl_target.st_specific_spell_targets)
+      Set rs_subtarget = Sim_DB.OpenRecordset("SELECT tfix_spell_subtarget.*, trel_spell_effect_x_spell_subtarget.ds_target_SQL_condition FROM tfix_spell_subtarget " & _
+        "INNER JOIN trel_spell_effect_x_spell_subtarget ON tfix_spell_subtarget.id_spell_subtarget " & _
+        "= trel_spell_effect_x_spell_subtarget.fi_spell_subtarget WHERE (((tfix_spell_subtarget.fi_target_game_object)=" & stl_target.st_specific_spell_targets(l_target_index).gob_target.type & ") " & _
+        "AND ((trel_spell_effect_x_spell_subtarget.fi_spell_effect)=" & sel_effect.sed_spell_effects(l_effect_index).l_spell_effect_id & ")) ORDER BY trel_spell_effect_x_spell_subtarget.di_sequence;", dbOpenSnapshot)
+      If rs_subtarget.EOF Then
+        Simulation_Remark "Spell effect #" & sel_effect.sed_spell_effects(l_effect_index).l_spell_effect_id & " does not affect game objects of type " & Gobject_Type_Name(stl_target.st_specific_spell_targets(l_target_index).gob_target.type) & ". " & _
+          "This is not an error for some spell effects because they cannot be constructed otherwise", "msim_magic_generator_target: Spell_into_Effect"
+      Else
+        d_sea_resistance_sum = 0
+        If Not rs_subtarget.EOF Then
+          l_sea_index_start = stl_target.st_specific_spell_targets(l_target_index).l_sea_count + 1 'original start of new array elements for this effect loop
+          'loop over all spell subtargets
+          While Not rs_subtarget.EOF
+            l_sea_index = stl_target.st_specific_spell_targets(l_target_index).l_sea_count + 1
+            stl_target.st_specific_spell_targets(l_target_index).l_sea_count = l_sea_index 'increased index by 1
+            ReDim Preserve stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(1 To l_sea_index)
+            stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).l_spell_effect_used = sel_effect.sed_spell_effects(l_effect_index).l_spell_effect_id
+            stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).sst_data = Cvt_SST(rs_subtarget)  'copy recordset into sst-structure
+            stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).s_target_SQL_condition = Nz(rs_subtarget!ds_target_SQL_condition, "")
+            d_sea_resistance_sum = d_sea_resistance_sum + stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).sst_data.n_resistance_factor
+            If stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).sst_data.l_game_object_cross_table > 0 Then 'get cross-table GOB targeted
+              stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).gob_cross_table_target.type = QDLookup("fi_other_game_object", "tfix_game_object_cross_table", "id_game_object_cross_table=" & stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).sst_data.l_game_object_cross_table, 0)
+              If rs_spell_effect!dl_cross_table_index = gcl_SPELL_EFFECT_TARGET_CASTER Then
+                stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).gob_cross_table_target.id = l_main_caster
+              Else
+                stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).gob_cross_table_target.id = rs_spell_effect!dl_cross_table_index
+              End If
+              stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).gob_cross_table_target.id2 = rs_spell_effect!dl_cross_table_index2
+              stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).gob_cross_table_target.id3 = rs_spell_effect!dl_cross_table_index3
+            End If
+            If Not sel_effect.sed_spell_effects(l_effect_index).b_information_spell Then
+              Select Case CInt(rs_spell_effect!fi_effect_arithmetic_operation)
+              Case ci_OPERATION_MULTIPLICATION
+                If CBool(rs_subtarget!db_allow_multiplication) Then
+                  stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.i_operation = ci_OPERATION_MULTIPLICATION
+                Else
+                  Simulation_Warning "Spell effect #" & sel_effect.sed_spell_effects(l_effect_index).l_spell_effect_id & " wants to apply multiplication which is not allowed for subtarget #" & rs_subtarget!id_spell_subtarget & "", "msim_magic_generator_target: Spell_into_Effect"
+                  Exit Function
+                End If
+              Case ci_OPERATION_ADDITION
+                If CBool(rs_subtarget!db_allow_addition) Then
+                  stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.i_operation = ci_OPERATION_ADDITION
+                Else
+                  Simulation_Warning "Spell effect #" & sel_effect.sed_spell_effects(l_effect_index).l_spell_effect_id & " wants to apply addition which is not allowed for subtarget #" & rs_subtarget!id_spell_subtarget & "", "msim_magic_generator_target: Spell_into_Effect"
+                  Exit Function
+                End If
+              Case ci_OPERATION_SET
+                If CBool(rs_subtarget!db_allow_set) Then
+                  stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.i_operation = ci_OPERATION_SET
+                Else
+                  Simulation_Warning "Spell effect #" & sel_effect.sed_spell_effects(l_effect_index).l_spell_effect_id & " wants to apply 'setting' which is not allowed for subtarget #" & rs_subtarget!id_spell_subtarget & "", "msim_magic_generator_target: Spell_into_Effect"
+                  Exit Function
+                End If
+              Case Else
+                Simulation_Warning "Unknown spell effect operation #" & rs_spell_effect!fi_effect_arithmetic_operation & "", "msim_magic_generator_target: Spell_into_Effect"
+                Exit Function
+              End Select
+              'old: stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.b_beneficial_effect = rs_subtarget!db_higher_is_better_for_target 'causes automatic reversal if lower is better
+              stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.b_beneficial_effect = sel_effect.sed_spell_effects(l_effect_index).b_effect_beneficial_to_target 'causes automatic reversal if lower is better
+              If CBool(rs_spell_effect!db_fixed_effect) Then
+                stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.b_fixed_effect = True
+                If InStr(Nz(rs_spell_effect!ds_fixed_effect_string, ""), gcs_SPELL_EFFECT_RANDOM_NUMBER) > 0 Then
+                  'create random number
+                  stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.v_value = Eval(Replace_Str(rs_spell_effect!ds_fixed_effect_string, gcs_SPELL_EFFECT_RANDOM_NUMBER, Format_Number(Random_Roll, gcs_ENGLISH)))
+                ElseIf Nz(rs_spell_effect!ds_fixed_effect_string, "") <> "" Then
+                  stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.v_value = rs_spell_effect!ds_fixed_effect_string
+                Else
+                  stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.v_value = rs_spell_effect!dd_fixed_effect_numeric
+                End If
+              Else 'minimally/maximally value effect
+                stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).ssv_to_apply.b_fixed_effect = False
+                'actual value will be loaded later
+              End If
+            End If
+            rs_subtarget.MoveNext
+          Wend 'subtargets loop
+          '2nd subtargets loop to calculate portions relative to each target
+          For l_sea_index = l_sea_index_start To UBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply)
+            stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).d_relative_energy_portion = stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).sst_data.n_resistance_factor / d_sea_resistance_sum
+          Next '2nd subtargets loop
+        End If
+      End If
+      rs_subtarget.Close
+      Set rs_subtarget = Nothing
+    Next 'targets looop
+    rs_spell_effect.Close
+    Set rs_spell_effect = Nothing
+  Next 'spell effects loop
+  stl_target.subtargets_loaded = True
+  
+  'normalize the relative portions for each target (i.e. sum for each target must be =1)
+  For l_target_index = LBound(stl_target.st_specific_spell_targets) To UBound(stl_target.st_specific_spell_targets)
+    d_sum = 0
+    For l_sea_index = LBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply) To UBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply)
+      d_sum = d_sum + stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).d_relative_energy_portion
+    Next
+    If d_sum = 0 Then
+      Simulation_Warning "Sum of relative portions is 0 for target " & Print_GOB(stl_target.st_specific_spell_targets(l_target_index).gob_target), "msim_magic_generator_target: Spell_into_Effect"
+    ElseIf d_sum <> 1 Then
+      For l_sea_index = LBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply) To UBound(stl_target.st_specific_spell_targets(l_target_index).sea_to_apply)
+        stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).d_relative_energy_portion = stl_target.st_specific_spell_targets(l_target_index).sea_to_apply(l_sea_index).d_relative_energy_portion / d_sum
+      Next
+    End If
+  Next
+  
+  Spell_Target_List_Load_Subtargets = True
+  
+
+End Function
+
+Public Function Spell_Target_List_Calc_Energy_Portions(l_main_caster As Long, sel As Spell_Effect_List, ByRef stl As Spell_Target_List) As Boolean
+
+Dim l_index_target As Long
+Dim l_index_subtarget As Long
+Dim l_index_subtarget2 As Long
+Dim l_spell_effect_id As Long
+Dim d_energy_portion_sum As Double
+Dim d_energy_portion_indirect_sum As Double
+Dim d_resistance_factor As Double
+Dim sed As Spell_Effect_Data
+
+  If Not stl.subtargets_loaded Then
+    Spell_Target_List_Load_Subtargets l_main_caster, sel, stl
+  End If
+  If stl.non_empty Then
+    For l_index_target = LBound(stl.st_specific_spell_targets) To UBound(stl.st_specific_spell_targets)
+      d_energy_portion_sum = 0 'initialize
+      d_energy_portion_indirect_sum = 0 'initialize
+      For l_index_subtarget = LBound(stl.st_specific_spell_targets(l_index_target).sea_to_apply) To UBound(stl.st_specific_spell_targets(l_index_target).sea_to_apply)
+        l_spell_effect_id = stl.st_specific_spell_targets(l_index_target).sea_to_apply(l_index_subtarget).l_spell_effect_used
+        sed = Spell_Effect_Data_Find(sel, l_spell_effect_id)
+        If sed.d_energy_portion <= 0 Then
+          Simulation_Warning "Invalid energy portion of " & sed.d_energy_portion & " in spell effect list", "msim_magic_generator_target: Energy_Portion_of_Spell_Effect"
+          Exit Function
+        End If
+        d_energy_portion_sum = d_energy_portion_sum + sed.d_energy_portion / Count_Subtargets_of_Spell_Effect(sel, l_spell_effect_id, stl)
+        If sed.b_indirect_effect Then
+          d_energy_portion_indirect_sum = d_energy_portion_indirect_sum + sed.d_energy_portion
+        End If
+      Next
+      stl.st_specific_spell_targets(l_index_target).d_energy_portion_calcd = d_energy_portion_sum
+      stl.st_specific_spell_targets(l_index_target).d_energy_portion_calcd_indirect = d_energy_portion_indirect_sum
+    Next
+    
+    '-- normalize if sum of portions is <1 or >1 --
+    stl.d_resistance_factor = 1 'default value
+    d_energy_portion_sum = 0 'initialize
+    For l_index_target = LBound(stl.st_specific_spell_targets) To UBound(stl.st_specific_spell_targets)
+      d_energy_portion_sum = d_energy_portion_sum + stl.st_specific_spell_targets(l_index_target).d_energy_portion_calcd
+    Next
+    If d_energy_portion_sum <> 1 Then
+      'change existing target portions if necessary
+      stl.d_resistance_factor = 1 / d_energy_portion_sum
+      For l_index_target = LBound(stl.st_specific_spell_targets) To UBound(stl.st_specific_spell_targets)
+        stl.st_specific_spell_targets(l_index_target).d_energy_portion_calcd = stl.st_specific_spell_targets(l_index_target).d_energy_portion_calcd / d_energy_portion_sum
+      Next
+    End If
+    
+  Else
+    Simulation_Warning "Empty spell target list given", "msim_magic_generator_target: Spell_Target_List_Calc_Energy_Portions"
+  End If
+  
+  stl.energy_portions_loaded = True
+  Spell_Target_List_Calc_Energy_Portions = True
+  
+End Function
+
+Private Function Spell_Effect_Data_Find(sel As Spell_Effect_List, l_spell_effect_id As Long) As Spell_Effect_Data
+
+Dim l_index As Long
+
+  If sel.non_empty Then
+    For l_index = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+      If l_spell_effect_id = sel.sed_spell_effects(l_index).l_spell_effect_id Then
+        Spell_Effect_Data_Find = sel.sed_spell_effects(l_index)
+        Exit For
+      End If
+    Next
+  Else
+    Simulation_Warning "Empty spell effect list given", "msim_magic_generator_target: Energy_Portion_of_Spell_Effect"
+  End If
+  
+End Function
+
+Private Function New_Spell_Effect_Factor(d_spell_effect_factor_old As Double, d_portion_new As Double, d_spell_effect_factor_new As Double) As Double
+'calculates new energy level factor by reduction of superfluous energy of a certain portion
+
+  New_Spell_Effect_Factor = (1 - d_portion_new) * d_spell_effect_factor_old + d_portion_new * d_spell_effect_factor_new
+  
+End Function
+
+Private Function Count_Subtargets_of_Spell_Effect(ByRef sel As Spell_Effect_List, l_spell_effect_id As Long, stl As Spell_Target_List) As Double
+
+Dim l_index_effect As Long
+Dim l_index_subtarget1 As Long
+Dim l_index_subtarget2 As Long
+
+  If sel.non_empty Then
+    For l_index_effect = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+      If l_spell_effect_id = sel.sed_spell_effects(l_index_effect).l_spell_effect_id Then
+        If sel.sed_spell_effects(l_index_effect).d_count_subtargets > 0 Then
+          Count_Subtargets_of_Spell_Effect = sel.sed_spell_effects(l_index_effect).d_count_subtargets
+        Else
+          Count_Subtargets_of_Spell_Effect = 0
+          For l_index_subtarget1 = LBound(stl.st_specific_spell_targets) To UBound(stl.st_specific_spell_targets)
+            For l_index_subtarget2 = LBound(stl.st_specific_spell_targets(l_index_subtarget1).sea_to_apply) To UBound(stl.st_specific_spell_targets(l_index_subtarget1).sea_to_apply)
+              If stl.st_specific_spell_targets(l_index_subtarget1).sea_to_apply(l_index_subtarget2).l_spell_effect_used = l_spell_effect_id Then
+                  If stl.st_specific_spell_targets(l_index_subtarget1).sea_to_apply(l_index_subtarget2).sst_data.i_target_game_object = stl.st_specific_spell_targets(l_index_subtarget1).gob_target.type Then
+                    Count_Subtargets_of_Spell_Effect = Count_Subtargets_of_Spell_Effect + stl.st_specific_spell_targets(l_index_subtarget1).sea_to_apply(l_index_subtarget2).sst_data.n_resistance_factor
+                  End If
+              End If
+            Next
+          Next
+          If Count_Subtargets_of_Spell_Effect <= 0 Then
+            Simulation_Warning "Spell effect #" & l_spell_effect_id & " has no subtargets", "msim_magic_generator_target: Count_Subtargets_of_Spell_Effect"
+          Else
+            sel.sed_spell_effects(l_index_effect).d_count_subtargets = Count_Subtargets_of_Spell_Effect
+          End If
+          Exit For
+        End If
+      End If
+    Next
+  Else
+    Simulation_Warning "Empty spell effect list given", "msim_magic_generator_target: Count_Subtargets_of_Spell_Effect"
+  End If
+  
+End Function
+
+Private Function Cvt_SST(rs_subtarget As DAO.Recordset) As Spell_Subtarget_Table
+
+  With Cvt_SST
+    .i_target_game_object = rs_subtarget!fi_target_game_object
+    .l_game_object_cross_table = rs_subtarget!fi_game_object_cross_table
+    .s_spell_subtarget_name = Nz(rs_subtarget!ds_spell_subtarget_name, "")
+    .s_spell_subtarget_name_german = Nz(rs_subtarget!ds_spell_subtarget_name_german, "")
+    .s_target_field_name = Nz(rs_subtarget!ds_target_field_name, "")
+    .s_target_field_name2 = Nz(rs_subtarget!ds_target_field_name2, "")
+    .b_allow_addition = rs_subtarget!db_allow_addition
+    .b_allow_multiplication = rs_subtarget!db_allow_multiplication
+    .b_allow_set = rs_subtarget!db_allow_set
+    .b_higher_is_better_for_target = rs_subtarget!db_higher_is_better_for_target
+    .n_resistance_factor = rs_subtarget!dn_resistance_factor
+    .b_use_upper_limit = rs_subtarget!db_use_upper_limit
+    .d_upper_limit = rs_subtarget!dd_upper_limit
+    .b_reach_upper_limit = rs_subtarget!db_reach_upper_limit
+    .b_use_lower_limit = rs_subtarget!db_use_lower_limit
+    .d_lower_limit = rs_subtarget!dd_lower_limit
+    .b_reach_lower_limit = rs_subtarget!db_reach_lower_limit
+    .d_addition_base_value = Nz(rs_subtarget!dd_addition_base_value, 0)
+    .s_information_format = RTrim(Nz(rs_subtarget!ds_information_format, ""))  'need to trim because of strange bug with trailing spaces when doing query update
+    .i_information_gob = Nz(rs_subtarget!fi_information_gob, 0)
+    .s_information_table = Nz(rs_subtarget!ds_information_table, "")
+    .i_name_gender_german = Nz(rs_subtarget!fi_name_gender_german, 0)
+  End With
+  
+End Function
+
+'----------------------------------------------------------------------------------------------
+'                                DATABASE CHANGE LAYER
+'----------------------------------------------------------------------------------------------
+'*****************************************************************************
+' name: <Apply_Spell_Effect_Atomic>
+'
+' in: <l_report_id>                   the caster's report (used for information spells)
+'     <gob_target>                    the target of the atomic spell effect
+'     <gob_main_caster>               the main caster casting this spell (or using the magic item)
+'     <sea_to_apply>                  the atomic spell effect to apply
+'     <d_effect_duration>             the duration of the effect in seconds
+'     <l_spell_stack_id>              RETURNS a spell stack record that is to be used
+'     <b_effect_beneficial_to_target> if the effect of the spell is beneficial
+'                                     this is needed only for minimally/maximally type spell effect, i.e. without fixed effect
+'     <d_spell_effect_relation>       the resulting spell effect from which to get spell effect factor & addend
+'                                     this is needed only for minimally/maximally type spell effect, i.e. without fixed effect
+'     <b_information_spell>           if True then this is an information spell
+'
+' out: a Boolean value, True if successful (i.e. no program error)
+'
+' purpose: make the actual changes to the table fields
+'
+' history:  04.09.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Apply_Spell_Effect_Atomic(l_report_id As Long, gob_main_caster As Game_Object, gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, d_effect_duration As Double, ByRef l_spell_stack_id As Long, b_effect_beneficial_to_target As Boolean, d_spell_effect_relation As Double, i_magic_skill As Integer, b_information_spell As Boolean) As Boolean
+On Local Error GoTo Apply_Spell_Effect_Atomic_Err
+
+Dim b_temporary_effect As Boolean
+Dim rs_table_info As DAO.Recordset
+Dim rs_table_apply As DAO.Recordset
+Dim ssd_entry As Spell_Stack_Data 'the data necessary to fill the the spell-stack (i.e. [tdta_spell_in_effect])
+
+'so that information header is not repeated:
+Dim b_skip_information_report_intro As Boolean
+Static l_previous_report_id As Long
+Static i_previous_target_type As Integer
+Static l_previous_target_id As Long
+
+  '-- initialize --
+  Apply_Spell_Effect_Atomic = False 'default value
+  b_temporary_effect = (d_effect_duration <> gcd_SPELL_EFFECT_DURATION_PERMANENT And Not b_information_spell)
+  sea_to_apply.sst_data.s_target_field_name = Nz(sea_to_apply.sst_data.s_target_field_name, "")
+  
+  If gob_target.type <> sea_to_apply.sst_data.i_target_game_object Then
+    Simulation_Warning "Target gob-type of " & Gobject_Type_Name(gob_target.type) & " is not equal to spell effect subtarget gob-type of " & Gobject_Type_Name(sea_to_apply.sst_data.i_target_game_object) & "", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+    Exit Function
+  End If
+  
+  'calling information spell here (generate totally different report)
+  If b_information_spell Then
+    If l_previous_report_id > 0 And l_previous_report_id = l_report_id Then
+      b_skip_information_report_intro = Is_Same_GObject(Cvt_Gobject(i_previous_target_type, l_previous_target_id), gob_target)
+    Else
+      b_skip_information_report_intro = False
+    End If
+    Apply_Spell_Effect_Atomic = Information_Spell(l_report_id, gob_main_caster, gob_target, sea_to_apply, d_effect_duration, b_effect_beneficial_to_target, d_spell_effect_relation, i_magic_skill, b_skip_information_report_intro)
+    GoSub Load_Previous_Static_Variables 'store so that new information report intro is generated
+    Exit Function
+  End If
+  GoSub Load_Previous_Static_Variables 'store so that new information report intro is generated
+
+  If sea_to_apply.sst_data.l_game_object_cross_table > 0 Then 'get cross-table if so indicated
+    Set rs_table_info = Sim_DB.OpenRecordset("SELECT * FROM tfix_game_object_cross_table WHERE id_game_object_cross_table=" & sea_to_apply.sst_data.l_game_object_cross_table, dbOpenSnapshot)
+  Else
+    Set rs_table_info = Sim_DB.OpenRecordset("SELECT * FROM tfix_game_object_table WHERE fi_game_object=" & sea_to_apply.sst_data.i_target_game_object, dbOpenSnapshot)
+  End If
+    
+  If b_temporary_effect And CBool(rs_table_info!db_only_permanent_effects) Then 'energy required must be increased because spell effect must be permanent after all
+    b_temporary_effect = False 'effect must be permanent after all
+  End If
+    
+  'get record of appropriate table
+  Set rs_table_apply = Sim_DB.OpenRecordset(SQL_of_Atomic_Effect(gob_main_caster, gob_target, sea_to_apply, rs_table_info), dbOpenDynaset, dbSeeChanges)
+  
+  '---- either add, delete or modify record(s) ----
+  '-- add record (& possibly subsequently modify) --
+  If rs_table_apply.EOF Then
+    'report that nothing was targeted to player (because of filter SQL condition?)
+    If sea_to_apply.s_target_SQL_condition <> "" Then
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_CAST_SPELL_TARGET_TYPE_NOT_PRESENT)
+      Apply_Spell_Effect_Atomic = True
+    Else
+      If sea_to_apply.sst_data.l_game_object_cross_table > 0 Then
+        '-- if operation is 'set' or 'addition' or there is no field name then create new record --
+        If Value_In_Set(sea_to_apply.ssv_to_apply.i_operation, ci_OPERATION_ADDITION, ci_OPERATION_SET) Or _
+              sea_to_apply.sst_data.s_target_field_name = "" Then
+          If Left(sea_to_apply.sst_data.s_target_field_name, Len(cs_TEMPORARINESS_KEY_WORD)) <> cs_TEMPORARINESS_KEY_WORD And sea_to_apply.ssv_to_apply.v_value <> gcs_SPELL_EFFECT_DELETE_CROSS_RECORD Then
+                'do not add a records when targeting a '*momentarily*' field because this field is for program purposes only
+                'and do not add a record that was intended for deletion either
+            If sea_to_apply.gob_cross_table_target.type = gci_ITEM And sea_to_apply.sst_data.s_target_field_name <> "dl_amount" Then
+              'report that nothing was targeted to player because no item (of this type?) in possession
+              Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_CAST_SPELL_TARGETED_ITEM_NOT_PRESENT)
+              Apply_Spell_Effect_Atomic = True
+            Else
+              Apply_Spell_Effect_Atomic = Apply_Spell_Effect_Atomic_Add(rs_table_info, rs_table_apply, gob_target, sea_to_apply, b_temporary_effect, d_effect_duration, i_magic_skill, ssd_entry, l_spell_stack_id)
+              If Apply_Spell_Effect_Atomic And sea_to_apply.sst_data.s_target_field_name <> "" Then 'continue if field is to be modified too
+                Apply_Spell_Effect_Atomic = Apply_Spell_Effect_Atomic_Modify(gob_main_caster, rs_table_info, rs_table_apply, gob_target, sea_to_apply, b_temporary_effect, d_effect_duration, i_magic_skill, ssd_entry, l_spell_stack_id, d_spell_effect_relation, b_effect_beneficial_to_target)
+              End If
+            End If
+          ElseIf sea_to_apply.sst_data.l_game_object_cross_table = gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_AILMENT And _
+            sea_to_apply.ssv_to_apply.v_value = gcs_SPELL_EFFECT_DELETE_CROSS_RECORD Then 'remove ailments even if no records found because
+                                                                                          'there could be "included-by" ailments
+            Apply_Spell_Effect_Atomic = Apply_Spell_Effect_Atomic_Delete(rs_table_info, rs_table_apply, gob_target, sea_to_apply, b_temporary_effect, d_effect_duration, i_magic_skill, ssd_entry, l_spell_stack_id)
+          Else
+            Apply_Spell_Effect_Atomic = True 'spell counts as successful even if there no record to target
+          End If
+        Else
+          Simulation_Warning "Cross-table target GOB " & Print_GOB(sea_to_apply.gob_cross_table_target) & " may not be part of main GOB " & Print_GOB(gob_target) & " OR target gob-type of " & Gobject_Type_Name(gob_target.type) & " is not equal to spell effect subtarget gob-type of " & Gobject_Type_Name(sea_to_apply.sst_data.i_target_game_object) & "", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+        End If
+      Else
+        Simulation_Warning "Target gob-type of " & Gobject_Type_Name(gob_target.type) & " is not equal to spell effect subtarget gob-type of " & Gobject_Type_Name(sea_to_apply.sst_data.i_target_game_object) & "", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+      End If
+    End If
+    
+  Else 'record not empty
+    If sea_to_apply.sst_data.l_game_object_cross_table > 0 And sea_to_apply.sst_data.s_target_field_name = "" And sea_to_apply.ssv_to_apply.v_value <> gcs_SPELL_EFFECT_DELETE_CROSS_RECORD Then '-- if no field name given then only new record was to be created - but it already exists - unless it was to be deleted
+      'just add to spell stack if effect already exists on this record (possibly prolonging the duration of a temporary spell) ##
+      ssd_entry.l_spell_stack_id = l_spell_stack_id 'prepare spell stack
+      ssd_entry.gob_target = gob_target
+      ssd_entry.d_effect_duration = d_effect_duration
+      ssd_entry.i_magic_skill = i_magic_skill
+      If b_temporary_effect Or Field_has_Spell_Stack_Entry(ssd_entry.gob_target, sea_to_apply.sst_data.l_game_object_cross_table, "*") Then
+        If Not Add_to_Spell_Stack(ssd_entry, sea_to_apply) Then
+          Simulation_Warning "Could not add deleted record entry to spell stack", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+        End If
+      End If
+      l_spell_stack_id = ssd_entry.l_spell_stack_id 'return value for possible next atomic effect
+      Apply_Spell_Effect_Atomic = True
+    Else 'record is to be modified or deleted
+      Do
+        '-- delete record --
+        If sea_to_apply.ssv_to_apply.v_value = gcs_SPELL_EFFECT_DELETE_CROSS_RECORD Then
+          Apply_Spell_Effect_Atomic = Apply_Spell_Effect_Atomic_Delete(rs_table_info, rs_table_apply, gob_target, sea_to_apply, b_temporary_effect, d_effect_duration, i_magic_skill, ssd_entry, l_spell_stack_id)
+          
+        '-- modify record --
+        Else
+          Apply_Spell_Effect_Atomic = Apply_Spell_Effect_Atomic_Modify(gob_main_caster, rs_table_info, rs_table_apply, gob_target, sea_to_apply, b_temporary_effect, d_effect_duration, i_magic_skill, ssd_entry, l_spell_stack_id, d_spell_effect_relation, b_effect_beneficial_to_target)
+          
+        End If
+        rs_table_apply.MoveNext
+      Loop Until rs_table_apply.EOF
+    End If
+  End If
+    
+  GoTo Apply_Spell_Effect_Atomic_Exit
+  
+Load_Previous_Static_Variables:
+  l_previous_report_id = l_report_id
+  i_previous_target_type = gob_target.type
+  l_previous_target_id = gob_target.id
+  Return
+  
+Apply_Spell_Effect_Atomic_Exit:
+  Exit Function
+
+Apply_Spell_Effect_Atomic_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Apply_Spell_Effect_Atomic", , , err.Number
+  Stop
+  Resume
+  Resume Apply_Spell_Effect_Atomic_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Apply_Spell_Effect_Atomic_Energy_Calc>
+'
+' in: <gob_target>                    the target of the atomic spell effect
+'     <sea_to_apply>                  the atomic spell effect to apply
+'     <d_effect_duration>             the duration of the effect in seconds
+'     <d_spell_energy_change_factor>  RETURNS a factor to be applied to the spell effect/energy
+'     <b_information_spell>           if True, the spell is an information spell (always permanent effect)
+'
+' out: a Boolean value, True if calculation was successful
+'
+' purpose: similar routine to Apply_Spell_Effect_Atomic() but does only energy change factor calculation
+'
+' history:  13.09.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Apply_Spell_Effect_Atomic_Energy_Calc(gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, d_effect_duration As Double, ByRef d_spell_energy_change_factor As Double, b_information_spell As Boolean) As Boolean
+On Local Error GoTo Apply_Spell_Effect_Atomic_Energy_Calc_Err
+
+Dim rs_table_info As DAO.Recordset
+
+  Apply_Spell_Effect_Atomic_Energy_Calc = False 'default value
+  
+  If gob_target.type <> sea_to_apply.sst_data.i_target_game_object Then
+    Simulation_Warning "Target gob-type of " & Gobject_Type_Name(gob_target.type) & " is not equal to spell effect subtarget gob-type of " & Gobject_Type_Name(sea_to_apply.sst_data.i_target_game_object) & "", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+    Exit Function
+  End If
+  
+  If sea_to_apply.sst_data.l_game_object_cross_table > 0 Then 'get cross-table if so indicated
+    Set rs_table_info = Sim_DB.OpenRecordset("SELECT * FROM tfix_game_object_cross_table WHERE id_game_object_cross_table=" & sea_to_apply.sst_data.l_game_object_cross_table, dbOpenSnapshot)
+  Else
+    Set rs_table_info = Sim_DB.OpenRecordset("SELECT * FROM tfix_game_object_table WHERE fi_game_object=" & sea_to_apply.sst_data.i_target_game_object, dbOpenSnapshot)
+  End If
+    
+  d_spell_energy_change_factor = 1 'default: no change in energy needed
+  If d_effect_duration <> gcd_SPELL_EFFECT_DURATION_PERMANENT Then 'energy required might be increased because spell effect could be permanent after all
+    If CBool(rs_table_info!db_only_permanent_effects) Or b_information_spell Then
+      d_spell_energy_change_factor = 1 / Spell_Duration_Factor(d_effect_duration) 'increased amount of energy needed
+    ElseIf sea_to_apply.sst_data.l_game_object_cross_table > 0 And CStr(sea_to_apply.ssv_to_apply.v_value) = gcs_SPELL_EFFECT_DELETE_CROSS_RECORD Then
+      If Not Table_Allows_Temporary_Deletions(rs_table_info!ds_table_name) Then
+        d_spell_energy_change_factor = 1 / Spell_Duration_Factor(d_effect_duration) 'increased amount of energy needed
+      End If
+    End If
+  End If
+    
+  rs_table_info.Close
+  Apply_Spell_Effect_Atomic_Energy_Calc = True
+  
+Apply_Spell_Effect_Atomic_Energy_Calc_Exit:
+  Exit Function
+
+Apply_Spell_Effect_Atomic_Energy_Calc_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Apply_Spell_Effect_Atomic_Energy_Calc", , , err.Number
+  Resume Apply_Spell_Effect_Atomic_Energy_Calc_Exit
+
+End Function
+
+Private Function Apply_Spell_Effect_Atomic_Delete(rs_table_info As DAO.Recordset, rs_table_apply As DAO.Recordset, gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, b_temporary_effect As Boolean, d_effect_duration As Double, i_magic_skill As Integer, ByRef ssd_entry As Spell_Stack_Data, ByRef l_spell_stack_id As Long) As Boolean
+
+Dim sea_to_apply_deleted As Spell_Effect_Atomic 'modified data necessary for a temporarily deleted record
+Dim s_temporary_deletion_flag As String 'for deleting cross-record, then name of the field flag indicating temporary ineffectiveness
+Dim rs As DAO.Recordset
+
+  s_temporary_deletion_flag = ""
+
+  If Not CBool(rs_table_info!db_allow_record_delete) Then
+    Simulation_Warning "Cross-table #" & sea_to_apply.sst_data.l_game_object_cross_table & " does not allow deletion of records", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+    Exit Function
+  End If
+  If Not Table_Allows_Temporary_Deletions(rs_table_info!ds_table_name, s_temporary_deletion_flag) And b_temporary_effect Then  'only allow temporary record deletions on certain tables
+    b_temporary_effect = False 'effect must be permanent after all
+  End If
+  sea_to_apply_deleted = sea_to_apply
+  If s_temporary_deletion_flag <> "" Then
+    sea_to_apply_deleted.sst_data.s_target_field_name = s_temporary_deletion_flag
+    sea_to_apply_deleted.sst_data.s_target_field_name2 = ""
+    sea_to_apply_deleted.ssv_to_apply.b_fixed_effect = True
+    sea_to_apply_deleted.ssv_to_apply.i_operation = ci_OPERATION_SET
+    sea_to_apply_deleted.ssv_to_apply.v_value = True
+  End If
+  'some special cases (cannot simply delete because of interdepencies)
+  Select Case sea_to_apply.sst_data.l_game_object_cross_table
+  Case gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_AILMENT   'ailments
+    Unapply_Ailment gob_target.id, sea_to_apply.gob_cross_table_target.id, True, b_temporary_effect
+  Case gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_MUTATION  'mutations
+    Unapply_Mutation gob_target.id, sea_to_apply.gob_cross_table_target.id, b_temporary_effect
+  Case Else
+    Set rs_table_apply = Sim_DB.OpenRecordset(SQL_of_Cross_Table_to_Add(gob_target, sea_to_apply_deleted, rs_table_info), dbOpenDynaset, dbSeeChanges)
+    If b_temporary_effect Then
+      rs_table_apply.Edit
+      rs_table_apply(s_temporary_deletion_flag) = sea_to_apply_deleted.ssv_to_apply.v_value
+      rs_table_apply.Update
+    Else
+      rs_table_apply.Delete
+    End If
+  End Select
+  
+  'prepare spell stack
+  ssd_entry.l_spell_stack_id = l_spell_stack_id
+  ssd_entry.gob_target = gob_target
+  ssd_entry.d_effect_duration = d_effect_duration
+  ssd_entry.i_magic_skill = i_magic_skill
+    
+  If b_temporary_effect Or Field_has_Spell_Stack_Entry(ssd_entry.gob_target, sea_to_apply.sst_data.l_game_object_cross_table, "*") Then
+    If Not Add_to_Spell_Stack(ssd_entry, sea_to_apply_deleted) Then
+      Simulation_Warning "Could not add deleted record entry to spell stack", "msim_magic_generator_target: Apply_Spell_Effect_Atomic_Delete"
+    End If
+  End If
+  l_spell_stack_id = ssd_entry.l_spell_stack_id 'return value for possible next atomic effect
+  Apply_Spell_Effect_Atomic_Delete = True 'successful - record was deleted
+  
+End Function
+
+Private Function Apply_Spell_Effect_Atomic_Add(rs_table_info As DAO.Recordset, rs_table_apply As DAO.Recordset, gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, b_temporary_effect As Boolean, d_effect_duration As Double, i_magic_skill As Integer, ByRef ssd_entry As Spell_Stack_Data, ByRef l_spell_stack_id As Long) As Boolean
+
+  If Not CBool(rs_table_info!db_allow_new_record) Then
+    Simulation_Warning "Cross-table #" & sea_to_apply.sst_data.l_game_object_cross_table & " does not allow creation of new records", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+    Exit Function
+  End If
+
+  rs_table_apply.Close
+  'some special cases (cannot simply add because of interdepencies)
+  Select Case sea_to_apply.sst_data.l_game_object_cross_table
+  Case gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_AILMENT   'ailments
+    Apply_Ailment gob_target.id, sea_to_apply.gob_cross_table_target.id
+    Set rs_table_apply = Sim_DB.OpenRecordset(SQL_of_Cross_Table_to_Add(gob_target, sea_to_apply, rs_table_info), dbOpenDynaset, dbSeeChanges)
+  Case gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_MUTATION  'mutations
+    Apply_Mutation gob_target.id, sea_to_apply.gob_cross_table_target.id
+    Set rs_table_apply = Sim_DB.OpenRecordset(SQL_of_Cross_Table_to_Add(gob_target, sea_to_apply, rs_table_info), dbOpenDynaset, dbSeeChanges)
+  Case Else                                                  'standard case
+    Set rs_table_apply = Sim_DB.OpenRecordset(SQL_of_Cross_Table_to_Add(gob_target, sea_to_apply, rs_table_info), dbOpenDynaset, dbSeeChanges)
+    rs_table_apply.AddNew
+    'set the indexes
+    Select Case gob_target.type
+    Case gci_AREA
+      rs_table_apply!fi_map = gob_target.id
+      rs_table_apply!fi_x_coord = gob_target.id2
+      rs_table_apply!fi_y_coord = gob_target.id3
+    Case Else 'standard cross-table gob-type
+      rs_table_apply(Cross_Table_Foreign_Index_Field_Other(gob_target.type, sea_to_apply.sst_data.l_game_object_cross_table)) = gob_target.id
+    End Select
+    rs_table_apply(Cross_Table_Foreign_Index_Field_Other(sea_to_apply.gob_cross_table_target.type, sea_to_apply.sst_data.l_game_object_cross_table)) = sea_to_apply.gob_cross_table_target.id
+    NZ_Foreign_Indexes rs_table_apply 'in case any other foreign indexes exist
+    rs_table_apply.Update
+    rs_table_apply.Bookmark = rs_table_apply.LastModified
+  End Select
+  ssd_entry.b_record_created = True
+
+  'prepare spell stack
+  ssd_entry.l_spell_stack_id = l_spell_stack_id
+  ssd_entry.gob_target = gob_target
+  ssd_entry.d_effect_duration = d_effect_duration
+  ssd_entry.i_magic_skill = i_magic_skill
+    
+  If b_temporary_effect Or Field_has_Spell_Stack_Entry(ssd_entry.gob_target, sea_to_apply.sst_data.l_game_object_cross_table, sea_to_apply.sst_data.s_target_field_name, sea_to_apply.sst_data.s_target_field_name2) Then
+    If Not Add_to_Spell_Stack(ssd_entry, sea_to_apply) Then
+      Simulation_Warning "Could not add empty field entry to spell stack", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+    End If
+  End If
+  l_spell_stack_id = ssd_entry.l_spell_stack_id 'return value for possible next atomic effect
+  Apply_Spell_Effect_Atomic_Add = True 'successful - record was created or else already existed
+    
+End Function
+
+'*****************************************************************************
+' name: <Apply_Spell_Effect_Atomic_Modify>
+'
+' in: <gob_main_caster>
+'     <rs_table_info>
+'     <rs_table_apply>                modifies target data
+'     <gob_target>
+'     <sea_to_apply>
+'     <b_temporary_effect>
+'     <d_effect_duration>
+'     <i_magic_skill>
+'     <ssd_entry>                     returns magic stack information
+'     <l_spell_stack_id>              returns magic stack information
+'     <d_spell_effect_relation>
+'     <b_effect_beneficial_to_target>
+'
+' out: a Boolean value, True if successfully modified target
+'
+' purpose: subroutine of Apply_Spell_Effect_Atomic() that is called for modifying existing data
+'          (i.e. not adding or deleting records)
+'
+' history:  25.09.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Apply_Spell_Effect_Atomic_Modify(gob_main_caster As Game_Object, ByRef rs_table_info As DAO.Recordset, ByRef rs_table_apply As DAO.Recordset, gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, b_temporary_effect As Boolean, d_effect_duration As Double, i_magic_skill As Integer, ByRef ssd_entry As Spell_Stack_Data, ByRef l_spell_stack_id As Long, d_spell_effect_relation As Double, b_effect_beneficial_to_target As Boolean) As Boolean
+On Local Error GoTo Apply_Spell_Effect_Atomic_Modify_Err
+
+  'prepare spell stack
+  ssd_entry.l_spell_stack_id = l_spell_stack_id
+  ssd_entry.gob_target = gob_target
+  ssd_entry.d_effect_duration = d_effect_duration
+  ssd_entry.i_magic_skill = i_magic_skill
+    
+  If sea_to_apply.sst_data.s_target_field_name = "" Then
+    Simulation_Warning "Empty target field name given", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+    Exit Function
+  End If
+    
+  'get value for minmally/maximally effect types (this property should be empty for these SSVs)
+  If IsEmpty(sea_to_apply.ssv_to_apply.v_value) Then
+    Select Case sea_to_apply.ssv_to_apply.i_operation
+    Case ci_OPERATION_ADDITION
+      sea_to_apply.ssv_to_apply.v_value = Spell_Effect_Addend(d_spell_effect_relation, sea_to_apply.sst_data.d_addition_base_value, b_effect_beneficial_to_target, True) 'use higher-is-better=True here because it will be taken into account later anyway
+    Case ci_OPERATION_MULTIPLICATION
+      sea_to_apply.ssv_to_apply.v_value = Spell_Effect_Factor(d_spell_effect_relation, b_effect_beneficial_to_target, True) 'use higher-is-better=True here because it will be taken into account later anyway
+    Case Else
+      Simulation_Warning "Empty or unknown value given for set operation given for spell effect #" & sea_to_apply.l_spell_effect_used & "", "msim_magic_generator_target: Apply_Spell_Effect_Atomic"
+    End Select
+  End If
+  
+  'calculate & store value(s)
+  If Spell_Subtarget_Apply_Values(gob_main_caster, gob_target, sea_to_apply, rs_table_apply, b_temporary_effect, ssd_entry, rs_table_info) Then
+    Apply_Spell_Effect_Atomic_Modify = True 'application of atomic spell successful
+  Else
+    Apply_Spell_Effect_Atomic_Modify = False 'application of atomic spell unsuccessful
+  End If
+  l_spell_stack_id = ssd_entry.l_spell_stack_id 'return value for possible next atomic effect
+    
+Apply_Spell_Effect_Atomic_Modify_Exit:
+  Exit Function
+
+Apply_Spell_Effect_Atomic_Modify_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Apply_Spell_Effect_Atomic_Modify", , , err.Number
+  Resume Apply_Spell_Effect_Atomic_Modify_Exit
+
+End Function
+
+Private Function SQL_of_Atomic_Effect(gob_main_caster As Game_Object, gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, rs_table_info As DAO.Recordset, Optional b_add_alternative_field_variants As Boolean = False, Optional b_select_all_fields As Boolean = False) As String
+
+Const cs_WHERE_KEYWORD = "WHERE"
+Const cs_AND_KEYWORD = "AND"
+Const cs_INNER_JOIN_KEYWORD = "INNER JOIN"
+
+Dim s_sql As String
+Dim s_alternative_field As String
+Dim s_alternative_field2 As String
+Dim s_where_string As String
+Dim s_target_restriction As String
+Dim tdf As TableDef
+Dim b_using_inner_join As Boolean
+
+  'prepare possible target restriction by removing where keyword
+  s_target_restriction = Nz(sea_to_apply.s_target_SQL_condition, "")
+  If s_target_restriction <> "" Then
+    s_target_restriction = Trim(s_target_restriction)
+    If Left(s_target_restriction, Len(cs_WHERE_KEYWORD)) = cs_WHERE_KEYWORD Then 'remove leftmost WHERE statement
+      s_target_restriction = Trim(Mid(s_target_restriction, Len(cs_WHERE_KEYWORD) + 1))
+    End If
+    b_using_inner_join = False 'default
+    If Left(s_target_restriction, Len(cs_INNER_JOIN_KEYWORD)) = cs_INNER_JOIN_KEYWORD Then 'if INNER JOIN then append AND or WHERE if missing
+      If InStr(1, s_target_restriction, " " & cs_WHERE_KEYWORD) = 0 And InStr(1, s_target_restriction, cs_WHERE_KEYWORD & " ") = 0 Then
+        s_target_restriction = s_target_restriction & " " & cs_WHERE_KEYWORD & " "
+      Else
+        If Right(s_target_restriction, Len(cs_AND_KEYWORD)) <> cs_AND_KEYWORD Then
+          s_target_restriction = s_target_restriction & " " & cs_AND_KEYWORD & " "
+        End If
+      End If
+      b_using_inner_join = True
+    ElseIf Left(s_target_restriction, Len(cs_AND_KEYWORD)) <> cs_AND_KEYWORD Then
+      s_target_restriction = " " & cs_AND_KEYWORD & " (" & s_target_restriction & ")"
+    Else
+      s_target_restriction = "(" & s_target_restriction & ")"
+    End If
+  End If
+  
+  With sea_to_apply
+    'main SQL part
+    s_alternative_field = "" 'default value
+    s_alternative_field2 = "" 'default value
+    If b_select_all_fields Then
+      s_sql = "SELECT * FROM " & rs_table_info!ds_table_name
+    Else
+      ' field name check if '_german'-Variant exists & use that for german reports
+      If b_add_alternative_field_variants And .sst_data.s_target_field_name <> "" Then
+        Set tdf = Sim_DB.TableDefs(CStr(rs_table_info!ds_table_name))
+        s_alternative_field = Find_Alternative_Language_Field_Variant(tdf.Fields, .sst_data.s_target_field_name)
+        If s_alternative_field <> .sst_data.s_target_field_name Then
+          s_alternative_field = "," & s_alternative_field
+        Else
+          s_alternative_field = ""
+        End If
+      End If
+      If Nz(.sst_data.s_target_field_name2, "") <> "" Then '2nd field is given
+        If b_add_alternative_field_variants Then
+          s_alternative_field2 = Find_Alternative_Language_Field_Variant(tdf.Fields, .sst_data.s_target_field_name2)
+          If s_alternative_field2 <> .sst_data.s_target_field_name2 Then
+            s_alternative_field2 = "," & s_alternative_field2
+          Else
+            s_alternative_field2 = ""
+          End If
+        End If
+        s_sql = "SELECT " & .sst_data.s_target_field_name & "," & .sst_data.s_target_field_name2 & _
+                s_alternative_field & s_alternative_field2 & " FROM " & rs_table_info!ds_table_name
+      ElseIf Nz(.sst_data.s_target_field_name, "") <> "" Then 'only a 1st field is given
+        s_sql = "SELECT " & .sst_data.s_target_field_name & s_alternative_field & " FROM " & rs_table_info!ds_table_name
+      Else 'no field name given
+        s_sql = "SELECT * FROM " & rs_table_info!ds_table_name
+      End If
+    End If
+    
+    'where condition
+    s_where_string = ""
+    If .sst_data.l_game_object_cross_table > 0 Then 'if cross-table
+      Select Case gob_target.type
+      Case gci_ITEM
+        s_where_string = s_where_string & Cross_Table_Foreign_Index_Field_GOB(gob_target.type, .sst_data.l_game_object_cross_table) & "=" & gob_target.id
+        If .gob_cross_table_target.id <> gcl_SPELL_EFFECT_TARGET_ALL_CROSS_RECORDS Then  'only if not all cross-table records
+          s_where_string = s_where_string & " AND " & Cross_Table_Foreign_Index_Field_Other(Correct_Target_GOB(.gob_cross_table_target, gob_main_caster).type, .sst_data.l_game_object_cross_table) & "=" & .gob_cross_table_target.id
+        End If
+      Case gci_AREA
+        s_where_string = s_where_string & "fi_map=" & gob_target.id & " AND fi_x_coord=" & gob_target.id2 & " AND fi_y_coord=" & gob_target.id3
+      Case Else 'standard cross-table gob-type
+        s_where_string = s_where_string & Cross_Table_Foreign_Index_Field_GOB(gob_target.type, .sst_data.l_game_object_cross_table) & "=" & gob_target.id
+        If .gob_cross_table_target.id <> gcl_SPELL_EFFECT_TARGET_ALL_CROSS_RECORDS Then  'only if not all cross-table records
+          s_where_string = s_where_string & " AND " & Cross_Table_Foreign_Index_Field_Other(.gob_cross_table_target.type, .sst_data.l_game_object_cross_table) & "=" & .gob_cross_table_target.id
+        End If
+      End Select
+
+    Else 'otherwise main table
+      Select Case gob_target.type
+      Case gci_AREA
+        s_where_string = s_where_string & "id_map=" & gob_target.id & " AND fi_x_coord=" & gob_target.id2 & " AND fi_y_coord=" & gob_target.id3
+      Case Else 'standard gob-type with a single index field
+        s_where_string = s_where_string & "id_" & Replace_Str(Gobject_Type_Name(gob_target.type), " ", "_") & "=" & gob_target.id
+      End Select
+    End If
+    If s_target_restriction <> "" Then 'add special target restrictions
+      If b_using_inner_join Then
+        s_sql = s_sql & " " & s_target_restriction & " " & s_where_string
+      Else
+        s_sql = s_sql & "  " & cs_WHERE_KEYWORD & " " & s_where_string & s_target_restriction
+      End If
+    Else
+      s_sql = s_sql & "  " & cs_WHERE_KEYWORD & " " & s_where_string
+    End If
+    
+  End With
+  
+  SQL_of_Atomic_Effect = s_sql
+  
+End Function
+
+Private Function SQL_of_Cross_Table_to_Add(gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, rs_table_info As DAO.Recordset) As String
+
+Const cs_FIRST_PART_OF_SQL = "SELECT "
+Const cs_WHERE_KEYWORD = "WHERE"
+
+Dim s_sql As String
+Dim s_target_restriction As String
+
+  s_target_restriction = Nz(sea_to_apply.s_target_SQL_condition, "")
+  If s_target_restriction <> "" Then
+    s_target_restriction = Trim(s_target_restriction)
+    If Left(s_target_restriction, Len(cs_WHERE_KEYWORD)) = cs_WHERE_KEYWORD Then
+      s_target_restriction = Trim(Mid(s_target_restriction, Len(cs_WHERE_KEYWORD) + 1))
+    End If
+  End If
+  
+  With sea_to_apply
+    'fields to be changed
+    s_sql = cs_FIRST_PART_OF_SQL & .sst_data.s_target_field_name
+    If Nz(.sst_data.s_target_field_name2, "") <> "" Then
+      If s_sql <> cs_FIRST_PART_OF_SQL Then s_sql = s_sql & "," 'if a field name was given
+      s_sql = s_sql & .sst_data.s_target_field_name2
+    End If
+    
+    'foreign index fields
+    Select Case gob_target.type
+    Case gci_AREA
+      If s_sql <> cs_FIRST_PART_OF_SQL Then s_sql = s_sql & "," 'if a field name was given
+      s_sql = s_sql & "fi_map,fi_x_coord,fi_y_coord"
+    Case Else 'standard cross-table gob-type
+      If s_sql <> cs_FIRST_PART_OF_SQL Then s_sql = s_sql & "," 'if a field name was given
+      s_sql = s_sql & Cross_Table_Foreign_Index_Field_GOB(gob_target.type, .sst_data.l_game_object_cross_table)
+      s_sql = s_sql & "," & Cross_Table_Foreign_Index_Field_Other(sea_to_apply.gob_cross_table_target.type, .sst_data.l_game_object_cross_table)
+    End Select
+    
+    s_sql = s_sql & " FROM " & rs_table_info!ds_table_name & " " & cs_WHERE_KEYWORD & " "
+    
+    'add gob_target restriction
+    s_sql = s_sql & Cross_Table_Foreign_Index_Field_GOB(gob_target.type, .sst_data.l_game_object_cross_table) & "=" & gob_target.id
+    
+  End With
+  
+  If s_target_restriction <> "" Then 'special target restrictions
+    If InStr(s_sql, " " & cs_WHERE_KEYWORD) > 0 Then
+      s_sql = s_sql & " AND " & s_target_restriction
+    Else
+      s_sql = s_sql & " " & s_target_restriction
+    End If
+  End If
+  
+  SQL_of_Cross_Table_to_Add = s_sql
+  
+End Function
+
+'*****************************************************************************
+' name: <Spell_Subtarget_Apply_Values>
+'
+' in: <gob_main_caster>     the main caster of this spell (or user of magic item)
+'     <gob_target>          only necessary for special cases such as character ailments & mutations
+'     <sea_to_apply>
+'     <rs_table_apply>
+'     <b_temporary_effect>
+'     <ssd_entry>           the data necessary for new 'spell-stack' records
+'
+' out: a Boolean value, True if successful
+'
+' purpose: make the changes to a single field (or two combined fields);
+'          checks the limitations of the spell subtarget and calculates the result field value(s) appropriately
+'          if multiple fields then function returns an array
+'
+' history:  04.09.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Spell_Subtarget_Apply_Values(gob_main_caster As Game_Object, gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, rs_table_apply As DAO.Recordset, b_temporary_effect As Boolean, ByRef ssd_entry As Spell_Stack_Data, rs_table_info As DAO.Recordset) As Boolean
+On Local Error GoTo Spell_Subtarget_Apply_Values_Err
+
+Dim v_old_value As Variant
+Dim v_new_value As Variant
+Dim v_operand_value As Variant
+Dim b_spell_stack_entry_on_these_fields As Boolean
+Dim b_store_value As Boolean
+Dim b_applied As Boolean
+Dim b_deleted As Boolean
+
+  b_store_value = False 'default value
+  b_applied = False 'default value
+  b_deleted = False 'default value
+  rs_table_apply.Edit
+  If Nz(sea_to_apply.sst_data.s_target_field_name, "") <> "" And Nz(sea_to_apply.sst_data.s_target_field_name2, "") <> "" Then
+    'apply for two fields (go through all the special cases here!)
+    Spell_Subtarget_Apply_For_Two_Fields sea_to_apply, rs_table_apply, b_temporary_effect, ssd_entry, b_spell_stack_entry_on_these_fields, v_old_value, v_new_value, v_operand_value, b_store_value, b_applied
+  Else
+    '-- otherwise only a single field --
+    b_spell_stack_entry_on_these_fields = Field_has_Spell_Stack_Entry(ssd_entry.gob_target, sea_to_apply.sst_data.l_game_object_cross_table, sea_to_apply.sst_data.s_target_field_name)
+    
+    'special case fields
+    If sea_to_apply.sst_data.l_game_object_cross_table > 0 Then
+      
+      If rs_table_apply.Fields(0).name Like "fi_*" Then 'special case foreign index field
+        'if this foreign index is already used then possibly combine the two records
+        Spell_Subtarget_Apply_Combine_Records gob_main_caster, gob_target, sea_to_apply, rs_table_apply, rs_table_info, b_spell_stack_entry_on_these_fields, b_deleted
+      
+      ElseIf (sea_to_apply.sst_data.s_target_field_name Like "db_*forgotten" Or sea_to_apply.sst_data.s_target_field_name Like "db_*ineffective") _
+            And CBool(sea_to_apply.ssv_to_apply.v_value) _
+            And Not b_temporary_effect Then
+        If CBool(QDLookup("db_allow_record_delete", "tfix_game_object_cross_table", "id_game_object_cross_table=" & sea_to_apply.sst_data.l_game_object_cross_table)) Then
+          '-- remove record --
+          'some special cases (cannot simply delete because of interdepencies)
+          Select Case sea_to_apply.sst_data.l_game_object_cross_table
+          Case gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_AILMENT   'ailments
+            If Not b_spell_stack_entry_on_these_fields Then rs_table_apply.Close
+            Unapply_Ailment gob_target.id, sea_to_apply.gob_cross_table_target.id, True, b_spell_stack_entry_on_these_fields
+            If b_spell_stack_entry_on_these_fields Then rs_table_apply.Requery
+          Case gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_X_MUTATION  'mutations
+            If Not b_spell_stack_entry_on_these_fields Then rs_table_apply.Close
+            Unapply_Mutation gob_target.id, sea_to_apply.gob_cross_table_target.id, b_spell_stack_entry_on_these_fields
+            If b_spell_stack_entry_on_these_fields Then rs_table_apply.Requery
+          Case Else                                                  'standard case
+            If Not b_spell_stack_entry_on_these_fields Then
+              rs_table_apply.Delete
+              b_deleted = True
+            End If
+          End Select
+        Else
+          Simulation_Warning "Cross-table #" & sea_to_apply.sst_data.l_game_object_cross_table & " does not allow record deletions", "msim_magic_generator_target: Spell_Subtarget_Apply_Values"
+          Spell_Subtarget_Apply_Values = False 'unsuccessful - record could not be removed because cross-table forbids it
+          Exit Function
+        End If
+      End If
+    End If
+  End If
+  
+  If b_deleted Then
+    Spell_Subtarget_Apply_Values = True
+  ElseIf b_applied Then
+    Spell_Subtarget_Apply_Values = True
+    rs_table_apply.Update
+  ElseIf Not IsNothing(rs_table_apply) Then
+    v_old_value = rs_table_apply.Fields(0).Value
+    v_new_value = Spell_Subtarget_Calc_Value(sea_to_apply, v_old_value, v_operand_value)
+    Possibly_Add_to_Spell_Stack b_temporary_effect, b_spell_stack_entry_on_these_fields, ssd_entry, b_store_value, v_new_value, v_old_value, v_operand_value, sea_to_apply
+    If b_store_value Then
+      rs_table_apply.Fields(0).Value = v_new_value
+      rs_table_apply.Update
+      Spell_Subtarget_Apply_Values = True
+    Else
+      Spell_Subtarget_Apply_Values = False
+    End If
+  End If
+    
+Spell_Subtarget_Apply_Values_Exit:
+  Exit Function
+
+Spell_Subtarget_Apply_Values_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Spell_Subtarget_Apply_Values", , , err.Number
+  Stop
+  Resume
+  Resume Spell_Subtarget_Apply_Values_Exit
+  
+End Function
+
+Private Sub Possibly_Add_to_Spell_Stack(b_temporary_effect As Boolean, b_spell_stack_entry_on_these_fields As Boolean, ByRef ssd_entry As Spell_Stack_Data, ByRef b_store_value As Boolean, v_new_value As Variant, v_old_value As Variant, v_operand_value As Variant, sea_to_apply As Spell_Effect_Atomic)
+'just used by the above routine, Spell_Subtarget_Apply_Values
+
+  If b_temporary_effect Or b_spell_stack_entry_on_these_fields Then
+    ssd_entry.v_new_value = v_new_value
+    ssd_entry.v_old_value = v_old_value
+    ssd_entry.v_operand_value = v_operand_value
+    ssd_entry.i_operation = sea_to_apply.ssv_to_apply.i_operation
+    If Add_to_Spell_Stack(ssd_entry, sea_to_apply) Then
+      b_store_value = True
+    End If
+  Else
+    b_store_value = True
+  End If
+
+End Sub
+
+Private Sub Spell_Subtarget_Apply_For_Two_Fields(sea_to_apply As Spell_Effect_Atomic, rs_table_apply As DAO.Recordset, b_temporary_effect As Boolean, ByRef ssd_entry As Spell_Stack_Data, ByRef b_spell_stack_entry_on_these_fields As Boolean, ByRef v_old_value As Variant, ByRef v_new_value As Variant, ByRef v_operand_value As Variant, ByRef b_store_value As Boolean, ByRef b_applied As Boolean)
+ 
+ '-- if two fields are to be modified then must check these special cases first --
+  b_spell_stack_entry_on_these_fields = Field_has_Spell_Stack_Entry(ssd_entry.gob_target, sea_to_apply.sst_data.l_game_object_cross_table, sea_to_apply.sst_data.s_target_field_name, sea_to_apply.sst_data.s_target_field_name2)
+  'special case of possession amount
+  If rs_table_apply.Fields(0).name = "dl_amount" And rs_table_apply.Fields(1).name = "dn_fraction" Then
+    v_old_value = rs_table_apply.Fields(0).Value + rs_table_apply.Fields(1).Value
+    v_new_value = Spell_Subtarget_Calc_Value(sea_to_apply, v_old_value, v_operand_value)
+    Possibly_Add_to_Spell_Stack b_temporary_effect, b_spell_stack_entry_on_these_fields, ssd_entry, b_store_value, v_new_value, v_old_value, v_operand_value, sea_to_apply
+    If b_store_value Then
+      rs_table_apply.Fields(0) = Fix(v_new_value)
+      rs_table_apply.Fields(1) = Frac(v_new_value)
+      b_applied = True
+    End If
+    
+  'special case of health & separated soul for characters
+  ElseIf rs_table_apply.Fields(0).name = "dd_current_health" And rs_table_apply.Fields(1).name = "db_separated_soul" Then
+    If Not CBool(rs_table_apply.Fields(1).Value) Then 'only apply if soul not separated
+      v_old_value = rs_table_apply.Fields(0).Value
+      v_new_value = Spell_Subtarget_Calc_Value(sea_to_apply, v_old_value, v_operand_value)
+      Possibly_Add_to_Spell_Stack b_temporary_effect, b_spell_stack_entry_on_these_fields, ssd_entry, b_store_value, v_new_value, v_old_value, v_operand_value, sea_to_apply
+      If b_store_value Then
+        rs_table_apply.Fields(0).Value = v_new_value
+        b_applied = True
+      End If
+    End If
+    
+  'special case of health & separated soul for soldier units
+  ElseIf rs_table_apply.Fields(0).name = "dn_unwounded" And rs_table_apply.Fields(1).name = "fi_soldier_type" Then
+    If Not CBool(QDLookup("db_separated_soul", "tkey_soldier_type", "id_soldier_type=" & rs_table_apply.Fields(1).Value, False)) Then 'only apply if soul not separated
+      v_old_value = rs_table_apply.Fields(0).Value
+      v_new_value = Spell_Subtarget_Calc_Value(sea_to_apply, v_old_value, v_operand_value)
+      Possibly_Add_to_Spell_Stack b_temporary_effect, b_spell_stack_entry_on_these_fields, ssd_entry, b_store_value, v_new_value, v_old_value, v_operand_value, sea_to_apply
+      If b_store_value Then
+        rs_table_apply.Fields(0).Value = v_new_value
+        b_applied = True
+      End If
+    End If
+  
+  '-- otherwise, no special case --
+  Else
+    v_old_value = rs_table_apply.Fields(0).Value
+    v_new_value = Spell_Subtarget_Calc_Value(sea_to_apply, v_old_value, v_operand_value)
+    Possibly_Add_to_Spell_Stack b_temporary_effect, b_spell_stack_entry_on_these_fields, ssd_entry, b_store_value, v_new_value, v_old_value, v_operand_value, sea_to_apply
+    If b_store_value Then
+      rs_table_apply.Fields(0).Value = v_new_value
+      b_applied = True
+    End If
+    v_old_value = rs_table_apply.Fields(1).Value
+    v_new_value = Spell_Subtarget_Calc_Value(sea_to_apply, v_old_value, v_operand_value)
+    Possibly_Add_to_Spell_Stack b_temporary_effect, b_spell_stack_entry_on_these_fields, ssd_entry, b_store_value, v_new_value, v_old_value, v_operand_value, sea_to_apply
+    If b_store_value Then
+      rs_table_apply.Fields(1).Value = v_new_value
+      b_applied = True
+    End If
+  End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Spell_Subtarget_Apply_Combine_Records>
+'
+' in: <gob_main_caster>
+'     <gob_target>
+'     <sea_to_apply>
+'     <rs_table_apply>
+'     <rs_table_info>
+'     <b_spell_stack_entry_on_these_fields>
+'     <b_deleted>
+'
+' out: --
+'
+' purpose: checks if there is a conflict with an existing cross-table record and if so,
+'          combines the two records
+'          returns b_deleted - whether the originally targeted record was deleted or not
+'
+' history:  22.10.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Spell_Subtarget_Apply_Combine_Records(gob_main_caster As Game_Object, gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, rs_table_apply As DAO.Recordset, rs_table_info As DAO.Recordset, b_spell_stack_entry_on_these_fields As Boolean, ByRef b_deleted As Boolean)
+On Local Error GoTo Spell_Subtarget_Apply_Combine_Records_Err
+Dim rs_table_apply_other As DAO.Recordset
+Dim rs_table_apply_all_fields As DAO.Recordset
+Dim sea_to_apply_other As Spell_Effect_Atomic
+Dim n_item_condition As Single
+Dim s_field_name As String
+Dim v_operand_value As Variant
+Dim i As Integer
+
+  'check if not an area or other table type with more than just 2 foreign/primary index fields
+  If sea_to_apply.gob_cross_table_target.type = gci_AREA Then
+    Simulation_Warning "Cross table target type of Area not possible yet", "msim_magic_generator_target: Spell_Subtarget_Apply_Combine_Records"
+    Exit Sub
+  Else
+    
+    sea_to_apply_other = sea_to_apply 'copy structure
+    'get the value of the other foreign index field in rs_table_apply
+    sea_to_apply_other.gob_cross_table_target.id = Spell_Subtarget_Calc_Value(sea_to_apply_other, rs_table_apply.Fields(0).Value, v_operand_value) 'just change the cross-table index
+    'lookup if there is another records with this foreign/primary key combination (using the targeted value)
+    Set rs_table_apply_other = Sim_DB.OpenRecordset(SQL_of_Atomic_Effect(gob_main_caster, gob_target, sea_to_apply_other, rs_table_info, , True), dbOpenDynaset, dbSeeChanges)
+    If Not rs_table_apply_other.EOF Then
+      Set rs_table_apply_all_fields = Sim_DB.OpenRecordset(SQL_of_Atomic_Effect(gob_main_caster, gob_target, sea_to_apply, rs_table_info, , True), dbOpenSnapshot) 'possibly insert dbSeeChanges here
+      If rs_table_apply_all_fields.EOF Then
+        Simulation_Warning "Could not reopen target records although previously possible", "msim_magic_generator_target: Spell_Subtarget_Apply_Combine_Records"
+        Exit Sub
+      Else
+        'now combine the two records
+        If sea_to_apply.gob_cross_table_target.type = gci_ITEM Then 'for possession lists
+          If b_spell_stack_entry_on_these_fields Then
+            Simulation_Warning "Possession cross-tables should not have temporary effects on them", "msim_magic_generator_target: Spell_Subtarget_Apply_Combine_Records"
+            Exit Sub
+          End If
+          n_item_condition = New_Item_Condition(rs_table_apply_all_fields!dl_amount + rs_table_apply_all_fields!dn_fraction, rs_table_apply_all_fields!dn_item_condition, rs_table_apply_other!dl_amount + rs_table_apply_other!dn_fraction, rs_table_apply_other!dn_item_condition)
+          rs_table_apply_other.Edit
+          Change_Item_Amount rs_table_apply_other, rs_table_apply_all_fields!dl_amount + rs_table_apply_all_fields!dn_fraction, False
+          rs_table_apply_other!dn_item_condition = n_item_condition
+          rs_table_apply_other.Update
+        Else 'for all other types of cross-tables
+          rs_table_apply_other.Edit
+          For i = 0 To rs_table_apply_other.Fields.count - 1
+            s_field_name = rs_table_apply_other.Fields(i).name
+            Select Case Left(s_field_name, 3)
+            Case "dn_", "dd_", "dl_", "di_" 'numeric data type field
+              rs_table_apply_other(s_field_name).Value = rs_table_apply_other(s_field_name).Value + rs_table_apply_all_fields(s_field_name).Value 'add values of numeric data type fields
+            End Select
+          Next
+          rs_table_apply_other.Update
+        End If
+        rs_table_apply.Delete 'delete the originally targeted record
+        b_deleted = True
+      End If
+      rs_table_apply_all_fields.Close
+    End If
+    rs_table_apply_other.Close
+  
+  End If
+  
+Spell_Subtarget_Apply_Combine_Records_Exit:
+  Exit Sub
+
+Spell_Subtarget_Apply_Combine_Records_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Spell_Subtarget_Apply_Combine_Records", , , err.Number
+  Resume Spell_Subtarget_Apply_Combine_Records_Exit
+
+End Sub
+
+Private Function Spell_Subtarget_Calc_Value(sea_to_apply As Spell_Effect_Atomic, ByVal v_old_value As Variant, ByRef v_true_operand_value As Variant) As Variant
+
+Dim d_new_value As Double
+
+  If IsEmpty(sea_to_apply.ssv_to_apply.v_value) Then
+    Simulation_Warning "Operand value not determined for spell effect #" & sea_to_apply.l_spell_effect_used & "", "msim_magic_generator_target: Spell_Subtarget_Calc_Value"
+    Exit Function
+  ElseIf sea_to_apply.ssv_to_apply.v_value = 0 And sea_to_apply.ssv_to_apply.i_operation <> ci_OPERATION_SET Then
+    Simulation_Warning "Invalid operand value of 0 given for spell effect #" & sea_to_apply.l_spell_effect_used & "", "msim_magic_generator_target: Spell_Subtarget_Calc_Value"
+    Exit Function
+  End If
+  
+  'if value is outside range to begin with then then don't allow changing
+  If Spell_Subtarget_Value_Outside_Range(sea_to_apply.sst_data, CDbl(Nz(v_old_value, 0))) Then
+    Exit Function
+  End If
+    
+  v_true_operand_value = sea_to_apply.ssv_to_apply.v_value
+  
+  Select Case sea_to_apply.ssv_to_apply.i_operation
+  Case ci_OPERATION_MULTIPLICATION
+    v_old_value = Nz(v_old_value, 0)
+    If sea_to_apply.sst_data.b_allow_multiplication Then
+      If sea_to_apply.ssv_to_apply.b_beneficial_effect = sea_to_apply.sst_data.b_higher_is_better_for_target Then
+        d_new_value = v_old_value * Cvt_Number_Greater_1(sea_to_apply.ssv_to_apply.v_value)
+        v_true_operand_value = Cvt_Number_Greater_1(v_true_operand_value)
+      Else
+        d_new_value = v_old_value / Cvt_Number_Greater_1(sea_to_apply.ssv_to_apply.v_value)
+        v_true_operand_value = 1 / Cvt_Number_Greater_1(v_true_operand_value)
+      End If
+      Spell_Subtarget_Calc_Value = Spell_Subtarget_Limit_Value(sea_to_apply, d_new_value)
+    Else
+      Simulation_Warning "Operation of type 'multiplication' is not allowed on the spell subtarget '" & sea_to_apply.sst_data.s_spell_subtarget_name & "'. Field value remains unchanged", "msim_magic_generator_target: Spell_Subtarget_Calc_Value"
+      Spell_Subtarget_Calc_Value = v_old_value
+      Exit Function
+    End If
+    
+  Case ci_OPERATION_ADDITION
+    v_old_value = Nz(v_old_value, 0)
+    If sea_to_apply.sst_data.b_allow_addition Then
+      If sea_to_apply.ssv_to_apply.b_beneficial_effect = sea_to_apply.sst_data.b_higher_is_better_for_target Then
+        d_new_value = v_old_value + Abs(sea_to_apply.ssv_to_apply.v_value)
+        v_true_operand_value = Abs(v_true_operand_value)
+      Else
+        d_new_value = v_old_value - Abs(sea_to_apply.ssv_to_apply.v_value)
+        v_true_operand_value = -Abs(v_true_operand_value)
+      End If
+      Spell_Subtarget_Calc_Value = Spell_Subtarget_Limit_Value(sea_to_apply, d_new_value)
+    Else
+      Simulation_Warning "Operation of type 'addition' is not allowed on the spell subtarget '" & sea_to_apply.sst_data.s_spell_subtarget_name & "'. Field value remains unchanged", "msim_magic_generator_target: Spell_Subtarget_Calc_Value"
+      Spell_Subtarget_Calc_Value = v_old_value
+      Exit Function
+    End If
+    
+  Case ci_OPERATION_SET
+    If sea_to_apply.sst_data.b_allow_set Then
+      Spell_Subtarget_Calc_Value = sea_to_apply.ssv_to_apply.v_value
+    Else
+      Simulation_Warning "Operation of type 'set' is not allowed on the spell subtarget '" & sea_to_apply.sst_data.s_spell_subtarget_name & "'. Field value remains unchanged", "msim_magic_generator_target: Spell_Subtarget_Calc_Value"
+      Spell_Subtarget_Calc_Value = v_old_value
+      Exit Function
+    End If
+    
+  End Select
+  
+End Function
+
+Private Function Cvt_Number_Greater_1(ByVal d_number As Double) As Double
+  
+  If Abs(d_number) < 1 And d_number <> 0 Then
+    Cvt_Number_Greater_1 = Sgn(d_number) / Abs(d_number)
+  Else
+    Cvt_Number_Greater_1 = d_number 'unchanged
+  End If
+    
+End Function
+Private Function Spell_Subtarget_Value_Outside_Range(sst_data As Spell_Subtarget_Table, d_value As Double) As Boolean
+
+  Spell_Subtarget_Value_Outside_Range = False 'default value
+  If sst_data.b_use_upper_limit Then
+    If sst_data.b_reach_upper_limit Then
+      If d_value > sst_data.d_upper_limit Then
+        Spell_Subtarget_Value_Outside_Range = True
+        Exit Function
+      End If
+    Else
+      If d_value >= sst_data.d_upper_limit Then
+        Spell_Subtarget_Value_Outside_Range = True
+        Exit Function
+      End If
+    End If
+  End If
+  
+  'lower limit
+  If sst_data.b_use_lower_limit Then
+    If sst_data.b_reach_lower_limit Then
+      If d_value < sst_data.d_lower_limit Then
+        Spell_Subtarget_Value_Outside_Range = True
+        Exit Function
+      End If
+    Else
+      If d_value <= sst_data.d_lower_limit Then
+        Spell_Subtarget_Value_Outside_Range = True
+        Exit Function
+      End If
+    End If
+  End If
+
+End Function
+
+Private Function Spell_Subtarget_Limit_Value(sea_to_apply As Spell_Effect_Atomic, d_value As Double) As Double
+
+  Spell_Subtarget_Limit_Value = d_value 'default to original value
+  
+  'upper limit
+  If sea_to_apply.sst_data.b_use_upper_limit Then
+    If sea_to_apply.sst_data.b_reach_upper_limit Then 'can simply cap value
+      If d_value > sea_to_apply.sst_data.d_upper_limit Then
+        Spell_Subtarget_Limit_Value = sea_to_apply.sst_data.d_upper_limit
+        Exit Function
+      End If
+    Else
+      If (d_value > sea_to_apply.sst_data.d_upper_limit * cd_SPELL_SUBTARGET_ASYMPTOTIC_LIMIT_BEGIN) Or (d_value > cd_SPELL_SUBTARGET_ASYMPTOTIC_ZERO_LIMIT_BEGIN And sea_to_apply.sst_data.d_upper_limit = 0) Then 'otherwise move asymptotically towards limit
+        Spell_Subtarget_Limit_Value = Asymptotic_Function(d_value, sea_to_apply.sst_data.d_upper_limit, True)
+        Exit Function
+      End If
+    End If
+  End If
+  
+  'lower limit
+  If sea_to_apply.sst_data.b_use_lower_limit Then
+    If sea_to_apply.sst_data.b_reach_lower_limit Then 'can simply cap value
+      Spell_Subtarget_Limit_Value = Maximum(d_value, sea_to_apply.sst_data.d_lower_limit)
+    Else
+      If d_value < sea_to_apply.sst_data.d_lower_limit * cd_SPELL_SUBTARGET_ASYMPTOTIC_LIMIT_BEGIN Then 'otherwise move asymptotically towards limit
+        Spell_Subtarget_Limit_Value = Asymptotic_Function(d_value, sea_to_apply.sst_data.d_lower_limit, False)
+      End If
+    End If
+  End If
+  
+End Function
+
+Private Function Asymptotic_Function(ByVal d_orig_value As Double, ByVal d_limit As Double, d_is_upper_limit As Boolean) As Double
+
+Dim d_rescale_add As Double
+Dim d_rescale_mult As Double
+
+  If d_is_upper_limit Then
+    d_rescale_mult = 1 'indicates that there is no rescaling by multiplication
+  Else
+    d_rescale_mult = -1
+    d_limit = d_limit * d_rescale_mult
+    d_orig_value = d_orig_value * d_rescale_mult
+  End If
+  
+  If d_limit = 0 Then
+    d_rescale_add = -cd_SPELL_SUBTARGET_ASYMPTOTIC_ZERO_LIMIT_BEGIN / (1 - cd_SPELL_SUBTARGET_ASYMPTOTIC_LIMIT_BEGIN)
+    d_limit = d_limit + d_rescale_add
+    d_orig_value = d_orig_value + d_rescale_add
+  ElseIf d_limit < 0 Then
+    d_rescale_add = 2 * Abs(d_limit)
+    d_limit = d_limit + d_rescale_add
+    d_orig_value = d_orig_value + d_rescale_add
+  Else
+    d_rescale_add = 0 'indicates that there is no rescaling by addition
+  End If
+  
+  Asymptotic_Function = d_limit * ((1 - cd_SPELL_SUBTARGET_ASYMPTOTIC_LIMIT_BEGIN) * (1 - 1 / ((d_orig_value - cd_SPELL_SUBTARGET_ASYMPTOTIC_LIMIT_BEGIN * d_limit) / d_limit + 1)) + cd_SPELL_SUBTARGET_ASYMPTOTIC_LIMIT_BEGIN)
+  
+  If d_rescale_add <> 0 Then
+    Asymptotic_Function = Asymptotic_Function - d_rescale_add
+  End If
+  If d_rescale_mult <> 1 Then
+    Asymptotic_Function = Asymptotic_Function / d_rescale_mult
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Add_to_Spell_Stack>
+'
+' in: <ssd_entry>   spell stack data
+'     <sea_effect>  spell effect data
+'
+' out: a Boolean value, True if a spell stack entry was created
+'
+' purpose: add a spell stack entry
+'
+' history:  23.09.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Add_to_Spell_Stack(ssd_entry As Spell_Stack_Data, sea_effect As Spell_Effect_Atomic) As Boolean
+On Local Error GoTo Add_to_Spell_Stack_Err
+
+Dim rs_spell_stack As DAO.Recordset
+Dim rs_spell_substack As DAO.Recordset
+Dim b_short_term As Boolean
+Dim i_start As Integer, i As Integer
+
+  'effect duration is in seconds
+  b_short_term = (ssd_entry.d_effect_duration < gcn_SECONDS_PER_DAY And ssd_entry.d_effect_duration <> gcd_SPELL_EFFECT_DURATION_PERMANENT) 'consider it short-term if less than a full day
+
+  Add_to_Spell_Stack = False 'default
+  
+  '-- get spell stack record --
+  With ssd_entry
+    'create new record if l_spell_stack_id=0
+    If .l_spell_stack_id = 0 Then
+      Set rs_spell_stack = Sim_DB.OpenRecordset("tdta_spell_in_effect", dbOpenDynaset, dbSeeChanges)
+      rs_spell_stack.AddNew
+      rs_spell_stack!fi_magic_skill_used = .i_magic_skill
+      rs_spell_stack!fi_game_object = .gob_target.type
+      rs_spell_stack!dl_game_object_id = .gob_target.id
+      rs_spell_stack!dl_game_object_id2 = .gob_target.id2
+      rs_spell_stack!dl_game_object_id3 = .gob_target.id3
+      '-- determine effect duration --
+      rs_spell_stack!dl_effect_begin_day = Current_Date()
+      If .d_effect_duration = 0 Then
+        Simulation_Warning "Invalid effect duration of 0 given", "msim_magic_generator_target: Add_to_Spell_Stack"
+        Exit Function
+      ElseIf .d_effect_duration = gcd_SPELL_EFFECT_DURATION_PERMANENT Then
+        If b_short_term Then
+          Simulation_Warning "Permanent effect has short-term parameter set to True", "msim_magic_generator_target: Add_to_Spell_Stack"
+        End If
+        rs_spell_stack!db_permanent = True
+        rs_spell_stack!dd_short_term_remaining_seconds = 0
+        rs_spell_stack!dl_effect_end_day = 0
+      ElseIf b_short_term Then
+        rs_spell_stack!db_permanent = False
+        rs_spell_stack!dd_short_term_remaining_seconds = .d_effect_duration
+        rs_spell_stack!dl_effect_end_day = Current_Date()
+      Else
+        rs_spell_stack!db_permanent = False
+        rs_spell_stack!dl_effect_end_day = Current_Date() + Round(.d_effect_duration / gcn_SECONDS_PER_DAY) - 1 'subtract one day so that ending day is the same as starting day
+      End If
+      NZ_Foreign_Indexes rs_spell_stack
+      rs_spell_stack.Update
+      rs_spell_stack.Bookmark = rs_spell_stack.LastModified
+      .l_spell_stack_id = rs_spell_stack!id_spell_in_effect 'hand up new id for later use
+    Else 'use existing entry in spell stack
+      Set rs_spell_stack = Sim_DB.OpenRecordset("SELECT * FROM tdta_spell_in_effect WHERE id_spell_in_effect=" & .l_spell_stack_id, dbOpenSnapshot)
+    End If
+    
+    '-- add subeffect record --
+    Set rs_spell_substack = Sim_DB.OpenRecordset("tdta_spell_in_effect_subeffect", dbOpenDynaset, dbSeeChanges)
+    rs_spell_substack.AddNew
+    rs_spell_substack!fi_spell_in_effect = rs_spell_stack!id_spell_in_effect
+    If sea_effect.sst_data.l_game_object_cross_table > 0 Then
+      rs_spell_substack!fi_game_object_cross_table = sea_effect.sst_data.l_game_object_cross_table
+    Else
+      rs_spell_substack!fi_game_object_table = QDLookup("fi_main_table", "tfix_game_object", "id_game_object=" & .gob_target.type)
+    End If
+    rs_spell_substack!fi_operation_used = .i_operation
+    If sea_effect.sst_data.s_target_field_name <> "" Then rs_spell_substack!ds_field_effected = sea_effect.sst_data.s_target_field_name
+    If sea_effect.sst_data.s_target_field_name2 <> "" Then rs_spell_substack!ds_field_effected2 = sea_effect.sst_data.s_target_field_name2
+    rs_spell_substack!dl_table_index1 = ssd_entry.gob_target.id
+    rs_spell_substack!dl_table_index2 = .gob_target.id2
+    rs_spell_substack!dl_table_index3 = .gob_target.id3
+    If sea_effect.sst_data.l_game_object_cross_table > 0 Then
+      If .gob_target.id3 > 0 Then 'determine which index field# to start with
+        rs_spell_substack!dl_table_index4 = sea_effect.gob_cross_table_target.id
+      ElseIf .gob_target.id2 > 0 Then
+        rs_spell_substack!dl_table_index4 = sea_effect.gob_cross_table_target.id
+        rs_spell_substack!dl_table_index3 = sea_effect.gob_cross_table_target.id2
+      Else
+        rs_spell_substack!dl_table_index4 = sea_effect.gob_cross_table_target.id
+        rs_spell_substack!dl_table_index3 = sea_effect.gob_cross_table_target.id2
+        rs_spell_substack!dl_table_index2 = sea_effect.gob_cross_table_target.id3
+      End If
+    End If
+    If IsNumeric(.v_old_value) And IsNumeric(.v_new_value) Then
+      rs_spell_substack!db_is_numeric = True
+      rs_spell_substack!dd_old_value_numeric = .v_old_value
+      rs_spell_substack!dd_operand_value_numeric = .v_operand_value
+      rs_spell_substack!dd_new_value_numeric = .v_new_value
+    Else
+      rs_spell_substack!db_is_numeric = False
+      rs_spell_substack!ds_old_value = .v_old_value
+      rs_spell_substack!ds_operand_value = .v_operand_value
+      rs_spell_substack!ds_new_value = .v_new_value
+    End If
+    rs_spell_substack!db_delete_record = .b_record_created
+    NZ_Foreign_Indexes rs_spell_substack
+    rs_spell_substack.Update
+  End With
+  
+  rs_spell_substack.Close
+  rs_spell_stack.Close
+  Add_to_Spell_Stack = True
+  
+Add_to_Spell_Stack_Exit:
+  Exit Function
+
+Add_to_Spell_Stack_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Add_to_Spell_Stack", , , err.Number
+  Resume Add_to_Spell_Stack_Exit
+
+End Function
+
+Private Function Field_has_Spell_Stack_Entry(gob_target As Game_Object, l_game_object_cross_table As Long, s_field As String, Optional s_field2 As String = "") As Boolean
+
+'uses LIKE operator to check field names!
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_spell_in_effect.id_spell_in_effect FROM tdta_spell_in_effect INNER JOIN " & _
+    "tdta_spell_in_effect_subeffect ON tdta_spell_in_effect.id_spell_in_effect = tdta_spell_in_effect_subeffect.fi_spell_in_effect " & _
+    "WHERE (((Nz(tdta_spell_in_effect_subeffect.ds_field_effected,'') LIKE '" & s_field & "') OR (Nz(tdta_spell_in_effect_subeffect.ds_field_effected2,'') LIKE '" & s_field & "')) " & _
+    "AND ((tdta_spell_in_effect.fi_game_object)=" & gob_target.type & ") AND ((tdta_spell_in_effect.dl_game_object_id)=" & gob_target.id & ") " & _
+    "AND ((tdta_spell_in_effect.dl_game_object_id2)=" & gob_target.id2 & ") AND ((tdta_spell_in_effect.dl_game_object_id3)=" & gob_target.id3 & ") " & _
+    "AND ((tdta_spell_in_effect_subeffect.fi_game_object_cross_table)=" & l_game_object_cross_table & "));", dbOpenSnapshot)
+  If rs.EOF Then
+    If s_field2 <> "" Then
+      rs.Close
+      Set rs = Sim_DB.OpenRecordset("SELECT tdta_spell_in_effect.id_spell_in_effect FROM tdta_spell_in_effect INNER JOIN " & _
+        "tdta_spell_in_effect_subeffect ON tdta_spell_in_effect.id_spell_in_effect = tdta_spell_in_effect_subeffect.fi_spell_in_effect " & _
+        "WHERE ((((tdta_spell_in_effect_subeffect.ds_field_effected) LIKE '" & s_field2 & "') OR ((tdta_spell_in_effect_subeffect.ds_field_effected2) LIKE '" & s_field2 & "')) " & _
+        "AND ((tdta_spell_in_effect.fi_game_object)=" & gob_target.type & ") AND ((tdta_spell_in_effect.dl_game_object_id)=" & gob_target.id & ") " & _
+        "AND ((tdta_spell_in_effect.dl_game_object_id2)=" & gob_target.id2 & ") AND ((tdta_spell_in_effect.dl_game_object_id3)=" & gob_target.id3 & ") " & _
+        "AND ((tdta_spell_in_effect_subeffect.fi_game_object_cross_table)=" & l_game_object_cross_table & "));", dbOpenSnapshot)
+      Field_has_Spell_Stack_Entry = Not rs.EOF
+    Else
+      Field_has_Spell_Stack_Entry = False
+    End If
+  Else
+    Field_has_Spell_Stack_Entry = True
+  End If
+  rs.Close
+
+End Function
+
+'*****************************************************************************
+' name: <Information_Spell>
+'
+' in: <l_report_id>
+'     <gob_main_caster>
+'     <gob_target>
+'     <sea_to_apply>
+'     <d_effect_duration>
+'     <b_effect_beneficial_to_target>
+'     <d_spell_effect_relation>
+'     <i_magic_skill>
+'     <b_skip_information_report_intro>
+'
+' out: a Boolean value, True if successful
+'
+' purpose: note: exactness of number depends upon d_spell_effect_relation
+'
+' history:  17.06.2003 Channing - created
+'
+'*****************************************************************************
+Private Function Information_Spell(l_report_id As Long, gob_main_caster As Game_Object, gob_target As Game_Object, sea_to_apply As Spell_Effect_Atomic, d_effect_duration As Double, b_effect_beneficial_to_target As Boolean, d_spell_effect_relation As Double, i_magic_skill As Integer, b_skip_information_report_intro As Boolean) As Boolean
+On Local Error GoTo Information_Spell_Err
+
+Dim rs_table_info As DAO.Recordset
+Dim rs_table_target As DAO.Recordset
+Dim rs_report As DAO.Recordset
+Dim txt As Text_List
+Dim txt_game_object_type_name As Text_List
+Dim s_field_names() As String
+Dim s As String
+Dim i As Integer
+Dim i_count_fields As Integer
+
+  txt_game_object_type_name = Cvt_Text_List(Gobject_Type_Name(gob_target.type, gcs_ENGLISH), Gobject_Type_Name(gob_target.type, gcs_GERMAN))
+  If sea_to_apply.sst_data.l_game_object_cross_table > 0 Then 'get cross-table if so indicated
+    Set rs_table_info = Sim_DB.OpenRecordset("SELECT * FROM tfix_game_object_cross_table WHERE id_game_object_cross_table=" & sea_to_apply.sst_data.l_game_object_cross_table, dbOpenSnapshot)
+  Else
+    Set rs_table_info = Sim_DB.OpenRecordset("SELECT * FROM tfix_game_object_table WHERE fi_game_object=" & sea_to_apply.sst_data.i_target_game_object, dbOpenSnapshot)
+  End If
+    
+  'get record of appropriate table
+  Set rs_table_target = Sim_DB.OpenRecordset(SQL_of_Atomic_Effect(gob_main_caster, gob_target, sea_to_apply, rs_table_info, True, True), dbOpenDynaset, dbSeeChanges)
+  
+  '---- no data found ----
+  If rs_table_target.EOF Then
+    If sea_to_apply.sst_data.l_game_object_cross_table > 0 Then
+      If Nz(sea_to_apply.sst_data.s_target_field_name, "") = "" Then
+      
+        '-- report that this GOB has 'nothing such as this' --
+        txt.text = Gobject_Type_Name(QDLookup("fi_other_game_object", "tfix_game_object_cross_table", "id_game_object_cross_table=" & sea_to_apply.sst_data.l_game_object_cross_table), gcs_ENGLISH, False)
+        txt.text_german = Gobject_Type_Name(QDLookup("fi_other_game_object", "tfix_game_object_cross_table", "id_game_object_cross_table=" & sea_to_apply.sst_data.l_game_object_cross_table), gcs_GERMAN, False)
+        txt = Fill_Template_Text_List(Get_Text(cl_TEXT_INFORMATION_SPELL_HAS_NOTHING), _
+                Array(Personal_Pronoun(gcs_ENGLISH, Get_Gramatical_Gender(gob_target, gcs_ENGLISH), gci_CASE_NOMINATIVE, True), txt.text), _
+                Array(Personal_Pronoun(gcs_GERMAN, Get_Gramatical_Gender(gob_target, gcs_GERMAN), gci_CASE_NOMINATIVE, True), txt.text_german))
+        Append_CR_To_Report l_report_id
+        Add_Text_to_Report l_report_id, txt
+        
+      Else
+      
+        '-- report that this GOB has 'nothing such as this' and therefore no value for this parameter --
+        If sea_to_apply.sst_data.s_target_field_name = "dl_amount" And sea_to_apply.sst_data.s_target_field_name2 = "dn_fraction" Then
+          'special case: 'dl_amount' and 'dn_fraction' therefore use word 'possession' in text
+          If sea_to_apply.s_target_SQL_condition <> "" Then
+            txt = Get_Text(cl_TEXT_INFORMATION_SPELL_HAS_NO_POSSESSIONS_OF_THIS_TYPE)
+          Else
+            txt = Get_Text(cl_TEXT_INFORMATION_SPELL_HAS_NO_POSSESSIONS)
+          End If
+          txt = Fill_Template_Text_List(txt, Personal_Pronoun(gcs_ENGLISH, Get_Gramatical_Gender(gob_target, gcs_ENGLISH), gci_CASE_NOMINATIVE, True), _
+                  Personal_Pronoun(gcs_GERMAN, Get_Gramatical_Gender(gob_target, gcs_GERMAN), gci_CASE_NOMINATIVE, True))
+        Else
+          txt.text = Gobject_Type_Name(QDLookup("fi_other_game_object", "tfix_game_object_cross_table", "id_game_object_cross_table=" & sea_to_apply.sst_data.l_game_object_cross_table), gcs_ENGLISH, False)
+          txt.text_german = Gobject_Type_Name(QDLookup("fi_other_game_object", "tfix_game_object_cross_table", "id_game_object_cross_table=" & sea_to_apply.sst_data.l_game_object_cross_table), gcs_GERMAN, False)
+          txt = Fill_Template_Text_List(Get_Text(cl_TEXT_INFORMATION_SPELL_HAS_NOTHING_NO_VALUE), _
+                  Array(Personal_Pronoun(gcs_ENGLISH, Get_Gramatical_Gender(gob_target, gcs_ENGLISH), gci_CASE_NOMINATIVE, True), txt.text, Format_Parameter_Name(sea_to_apply.sst_data.s_spell_subtarget_name, gcs_ENGLISH, txt_game_object_type_name.text)), _
+                  Array(Personal_Pronoun(gcs_GERMAN, Get_Gramatical_Gender(gob_target, gcs_GERMAN), gci_CASE_NOMINATIVE, True), txt.text_german, Format_Parameter_Name(sea_to_apply.sst_data.s_target_field_name, gcs_GERMAN, txt_game_object_type_name.text_german)))
+        End If
+        Append_CR_To_Report l_report_id
+        Add_Text_to_Report l_report_id, txt
+        
+      End If
+    Else
+      If sea_to_apply.s_target_SQL_condition = "" Then
+        Simulation_Warning "Information Spell Target " & Report_GOB_Name(gob_target) & " not found", "msim_magic_generator_target: Information_Spell"
+        Exit Function
+      Else
+        'report that nothing was targeted to player (because of filter SQL condition)
+        txt = Get_Text(cl_TEXT_CAST_SPELL_TARGET_TYPE_NOT_PRESENT)
+        Set rs_report = Sim_DB.OpenRecordset("SELECT tdta_report.dm_text,tdta_report.dm_text_german FROM tdta_report WHERE (tdta_report.id_report)=" & l_report_id & ";", dbOpenSnapshot)
+        If Right(rs_report!dm_text, Len(txt.text)) <> txt.text Or Right(rs_report!dm_text_german, Len(txt.text_german)) <> txt.text_german Then 'to avoid duplicate sentences
+          Add_Text_to_Report l_report_id, txt
+        End If
+        Set rs_report = Nothing
+        Information_Spell = True 'to avoid internal error warning
+        Exit Function
+      End If
+    End If
+    
+  '---- data was found ----
+  Else
+    sea_to_apply.sst_data.s_target_field_name = Nz(sea_to_apply.sst_data.s_target_field_name, "")
+    If sea_to_apply.sst_data.l_game_object_cross_table > 0 Then
+      If sea_to_apply.sst_data.s_target_field_name = "" Then 'check if empty field name
+      
+        '-- report *all* fields on this cross-table (except for the primary foreign index fields): --
+        i_count_fields = 0
+        Erase s_field_names
+        For i = 0 To rs_table_target.Fields.count - 1
+          If rs_table_target.Fields(i).name <> Cross_Table_Foreign_Index_Field_GOB(gob_target.type, sea_to_apply.sst_data.l_game_object_cross_table) Then
+            If rs_table_target.Fields(i).name <> Cross_Table_Foreign_Index_Field_Other(sea_to_apply.gob_cross_table_target.type, sea_to_apply.sst_data.l_game_object_cross_table) Then
+              'don't show "momentarily"-flag fields (this is just for internal use)
+              If Left(rs_table_target.Fields(i).name, Len(cs_TEMPORARINESS_KEY_WORD)) <> cs_TEMPORARINESS_KEY_WORD Then
+                s = rs_table_target.Fields(i).name
+                GoSub Add_Field_Name_to_Array
+              End If
+            End If
+          End If
+        Next
+        Add_Text_to_Report l_report_id, Information_Report(gob_target, rs_table_target, sea_to_apply, s_field_names, txt_game_object_type_name, d_spell_effect_relation, b_skip_information_report_intro)
+        
+      Else 'report specific field(s) of this cross-table
+      
+        '-- report the given 1-2 fields on this cross-table --
+        i_count_fields = 0
+        Erase s_field_names
+        s = sea_to_apply.sst_data.s_target_field_name
+        If s <> "" And s <> Cross_Table_Foreign_Index_Field_GOB(gob_target.type, sea_to_apply.sst_data.l_game_object_cross_table) Then
+          GoSub Add_Field_Name_to_Array
+        End If
+        s = sea_to_apply.sst_data.s_target_field_name2
+        If s <> "" And s <> Cross_Table_Foreign_Index_Field_GOB(gob_target.type, sea_to_apply.sst_data.l_game_object_cross_table) Then
+          GoSub Add_Field_Name_to_Array
+        End If
+        Add_Text_to_Report l_report_id, Information_Report(gob_target, rs_table_target, sea_to_apply, s_field_names, txt_game_object_type_name, d_spell_effect_relation, b_skip_information_report_intro)
+        
+      End If
+    ElseIf sea_to_apply.sst_data.s_target_field_name = "" Then 'check if empty field name
+      Simulation_Warning "Empty target field name given", "msim_magic_generator_target: Information_Spell"
+      Exit Function
+    Else '-- report specific field(s) of directly this table --
+      i_count_fields = 0
+      Erase s_field_names
+      s = sea_to_apply.sst_data.s_target_field_name
+      If s <> "" Then
+        GoSub Add_Field_Name_to_Array
+      End If
+      s = sea_to_apply.sst_data.s_target_field_name2
+      If s <> "" Then
+        GoSub Add_Field_Name_to_Array
+      End If
+      Add_Text_to_Report l_report_id, Information_Report(gob_target, rs_table_target, sea_to_apply, s_field_names, txt_game_object_type_name, d_spell_effect_relation, b_skip_information_report_intro)
+    End If
+  End If
+  
+  Information_Spell = True 'success
+  Exit Function
+  
+Add_Field_Name_to_Array:
+  ReDim Preserve s_field_names(0 To i_count_fields)
+  s_field_names(i_count_fields) = s
+  i_count_fields = i_count_fields + 1
+  Return
+  
+Information_Spell_Exit:
+  Exit Function
+
+Information_Spell_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Information_Spell", , , err.Number
+  Resume Information_Spell_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Information_Report>
+'
+' in: <gob_target>
+'     <rs_table_target>
+'     <sea>
+'     <s_field_names>
+'     <txt_game_object_type_name>
+'     <d_spell_effect_relation>
+'     <b_skip_information_report_intro>
+'
+' out: a Text_List value,
+'
+' purpose: actual generation of information spell report text
+'          example:
+'                  The caster had visions of Heinz Mustermann (character #1):
+'                  strength is 2.34
+'                  controling character is #123
+'                  current health is 3.12
+'
+' history:  17.06.2003 Channing - created
+'
+'*****************************************************************************
+Private Function Information_Report(gob_target As Game_Object, rs_table_target As DAO.Recordset, sea As Spell_Effect_Atomic, ByRef s_field_names() As String, txt_game_object_type_name As Text_List, d_spell_effect_relation As Double, b_skip_information_report_intro As Boolean) As Text_List
+On Local Error GoTo Information_Report_Err
+
+Const cs_RECORD_DIVIDER = "--------------------"
+
+Dim sst As Spell_Subtarget_Table
+Dim txt_param_list As Text_List
+Dim txt_target_name As Text_List
+Dim txt_cross_table_gob_name As Text_List
+Dim txt_personal_pronoun As Text_List
+Dim txt_posessive_pronoun As Text_List
+Dim s_parameter_name As String
+Dim s_parameter_name_german As String
+Dim s_value As String
+Dim s_value_german As String
+Dim s_cross_table_index_field_name As String
+Dim i_target_gender As Integer
+Dim i_target_gender_german As Integer
+Dim l As Long
+
+  sst = sea.sst_data
+  i_target_gender = Get_Gramatical_Gender(gob_target, gcs_ENGLISH)
+  i_target_gender_german = Get_Gramatical_Gender(gob_target, gcs_GERMAN)
+  If sst.l_game_object_cross_table > 0 Then
+    s_cross_table_index_field_name = Cross_Table_Foreign_Index_Field_Other(sea.gob_cross_table_target.type, sst.l_game_object_cross_table)
+  Else
+    s_cross_table_index_field_name = ""
+  End If
+  
+  Do 'loop over all records in case multiple ones
+    If sst.l_game_object_cross_table = 0 Or Not Record_Momentarily_Ineffective(rs_table_target) Then 'skip momentarily ineffective records of cross-tables
+      '-- special case of cross-table record without specific field name --
+      If IsEmptyDynamicStringArray(s_field_names) And sst.l_game_object_cross_table > 0 Then
+        If Is_Empty_Text_List(txt_personal_pronoun) Then
+          txt_personal_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_gender, gci_CASE_NOMINATIVE, True), _
+                                    Personal_Pronoun(gcs_GERMAN, i_target_gender_german, gci_CASE_NOMINATIVE, True))
+        End If
+        s_parameter_name = Format_Parameter_Name(sst.s_spell_subtarget_name, gcs_ENGLISH, txt_game_object_type_name.text)
+        s_parameter_name_german = Format_Parameter_Name(sst.s_spell_subtarget_name_german, gcs_GERMAN, txt_game_object_type_name.text_german)
+        If Not Is_Empty_Text_List(txt_param_list) Then Text_List_Insert_CR txt_param_list
+        txt_cross_table_gob_name.text = Report_GOB_Name(Cvt_Gobject(sea.gob_cross_table_target.type, rs_table_target(s_cross_table_index_field_name)), gcs_ENGLISH, False, , , True)
+        txt_cross_table_gob_name.text_german = Report_GOB_Name(Cvt_Gobject(sea.gob_cross_table_target.type, rs_table_target(s_cross_table_index_field_name)), gcs_GERMAN, False, , , True)
+        txt_param_list = Concat_Texts(txt_param_list, Fill_Template_Text_List(Get_Text(cl_TEXT_INFORMATION_SPELL_HAS_CROSS_TABLE_PROPERTY), _
+                          Array(txt_personal_pronoun.text, s_parameter_name, txt_cross_table_gob_name.text), _
+                          Array(txt_personal_pronoun.text_german, Definite_Article(gcs_GERMAN, sst.i_name_gender_german, gci_CASE_ACCUSATIVE, True) & " " & s_parameter_name_german, txt_cross_table_gob_name.text_german), False))
+  
+      '-- special case of item possessions --
+      ElseIf sst.s_target_field_name = "dl_amount" And sst.s_target_field_name2 = "dn_fraction" Then
+        If Is_Empty_Text_List(txt_personal_pronoun) Then
+          txt_personal_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_target_gender, gci_CASE_NOMINATIVE, True), _
+                                    Personal_Pronoun(gcs_GERMAN, i_target_gender_german, gci_CASE_NOMINATIVE, True))
+        End If
+        s_value = Format_Parameter_Value(rs_table_target, IIf(rs_table_target!dn_fraction > 0, "dn_fraction", "dl_amount"), sst, gcs_ENGLISH, d_spell_effect_relation, rs_table_target!dl_amount + rs_table_target!dn_fraction)
+        s_value_german = Format_Parameter_Value(rs_table_target, IIf(rs_table_target!dn_fraction > 0, "dn_fraction", "dl_amount"), sst, gcs_GERMAN, d_spell_effect_relation, rs_table_target!dl_amount + rs_table_target!dn_fraction)
+        txt_cross_table_gob_name.text = Report_GOB_Name(Cvt_Gobject(sea.gob_cross_table_target.type, rs_table_target(s_cross_table_index_field_name)), gcs_ENGLISH, cb_USE_TYPE_NAME_FOR_CROSS_TABLE_GOB, , , (rs_table_target!dl_amount + rs_table_target!dn_fraction <> 1))
+        txt_cross_table_gob_name.text_german = Report_GOB_Name(Cvt_Gobject(sea.gob_cross_table_target.type, rs_table_target(s_cross_table_index_field_name)), gcs_GERMAN, cb_USE_TYPE_NAME_FOR_CROSS_TABLE_GOB, , , (rs_table_target!dl_amount + rs_table_target!dn_fraction <> 1))
+        If Not Is_Empty_Text_List(txt_param_list) Then Text_List_Insert_CR txt_param_list
+        txt_param_list = Concat_Texts(txt_param_list, Fill_Template_Text_List(Get_Text(cl_TEXT_INFORMATION_SPELL_OWNS_ITEM), _
+                          Array(txt_posessive_pronoun.text, s_value, txt_cross_table_gob_name.text), _
+                          Array(txt_posessive_pronoun.text_german, s_value_german, txt_cross_table_gob_name.text_german), False))
+                          
+      '-- standard case --
+      Else
+        If Is_Empty_Text_List(txt_posessive_pronoun) Then
+          txt_posessive_pronoun = Cvt_Text_List(Possessive_Pronoun(gcs_ENGLISH, i_target_gender, gci_CASE_NOMINATIVE, True), _
+                                      Possessive_Pronoun(gcs_GERMAN, i_target_gender_german, gci_CASE_NOMINATIVE, True, sst.i_name_gender_german))
+        End If
+        For l = LBound(s_field_names) To UBound(s_field_names)
+          If s_field_names(l) <> "" And (s_cross_table_index_field_name = "" Or s_cross_table_index_field_name <> s_field_names(l)) Then
+            s_parameter_name = Format_Parameter_Name(sst.s_spell_subtarget_name, gcs_ENGLISH, txt_game_object_type_name.text)
+            s_parameter_name_german = Format_Parameter_Name(sst.s_spell_subtarget_name_german, gcs_GERMAN, txt_game_object_type_name.text_german)
+            s_value = Format_Parameter_Value(rs_table_target, s_field_names(l), sst, gcs_ENGLISH, d_spell_effect_relation)
+            s_value_german = Format_Parameter_Value(rs_table_target, Find_Alternative_Language_Field_Variant(rs_table_target.Fields, CStr(s_field_names(l))), sst, gcs_GERMAN, d_spell_effect_relation)
+            If Not Is_Empty_Text_List(txt_param_list) Then Text_List_Insert_CR txt_param_list
+            If sst.l_game_object_cross_table > 0 And s_cross_table_index_field_name <> "" Then 'need to mention game object cross-table referenced by (cross-table foreign index)
+              txt_cross_table_gob_name.text = Report_GOB_Name(Cvt_Gobject(sea.gob_cross_table_target.type, rs_table_target(s_cross_table_index_field_name)), gcs_ENGLISH, cb_USE_TYPE_NAME_FOR_CROSS_TABLE_GOB, , , True)
+              txt_cross_table_gob_name.text_german = Report_GOB_Name(Cvt_Gobject(sea.gob_cross_table_target.type, rs_table_target(s_cross_table_index_field_name)), gcs_GERMAN, cb_USE_TYPE_NAME_FOR_CROSS_TABLE_GOB, , , True)
+              txt_param_list = Concat_Texts(txt_param_list, Fill_Template_Text_List(Get_Text(cl_TEXT_INFORMATION_SPELL_PARAMETER_LINE_FOR_CROSS_TABLE), _
+                                Array(txt_posessive_pronoun.text & " " & s_parameter_name, s_value, txt_cross_table_gob_name.text), _
+                                Array(txt_posessive_pronoun.text_german & " " & s_parameter_name_german, s_value_german, txt_cross_table_gob_name.text_german), False))
+            Else
+              txt_param_list = Concat_Texts(txt_param_list, Fill_Template_Text_List(Get_Text(cl_TEXT_INFORMATION_SPELL_PARAMETER_LINE), _
+                                Array(txt_posessive_pronoun.text & " " & s_parameter_name, s_value), _
+                                Array(txt_posessive_pronoun.text_german & " " & s_parameter_name_german, s_value_german), False))
+            End If
+          End If
+        Next
+      End If
+    End If
+    rs_table_target.MoveNext
+    If Not rs_table_target.EOF Then 'insert divider between records (needed only for multi-record targets, i.e. cross-tables)
+      Text_List_Insert_CR txt_param_list
+      txt_param_list.text = txt_param_list.text & cs_RECORD_DIVIDER
+      txt_param_list.text_german = txt_param_list.text_german & cs_RECORD_DIVIDER
+    End If
+  Loop Until rs_table_target.EOF
+  rs_table_target.MoveFirst
+  txt_target_name.text = Report_GOB_Name(gob_target, gcs_ENGLISH, True)
+  txt_target_name.text_german = Report_GOB_Name(gob_target, gcs_GERMAN, True)
+  If Not b_skip_information_report_intro Then
+    Information_Report = Fill_Template_Text_List(Get_Text(cl_TEXT_INFORMATION_SPELL_INTRO), Array(txt_target_name.text), Array(txt_target_name.text_german))
+  End If
+  Text_List_Insert_CR Information_Report
+  Information_Report = Concat_Texts(Information_Report, txt_param_list)
+  
+Information_Report_Exit:
+  Exit Function
+
+Information_Report_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Information_Report", , , err.Number
+  Resume Information_Report_Exit
+
+End Function
+
+Private Function Record_Momentarily_Ineffective(rs As DAO.Recordset) As Boolean
+'finds any "momentarily"-flag fields and checks if is set
+'returns True if record is non-existant for player, False otherwise
+
+Dim i As Integer
+
+  Record_Momentarily_Ineffective = False 'default value
+  For i = 0 To rs.Fields.count - 1
+    If Left(rs.Fields(i).name, Len(cs_TEMPORARINESS_KEY_WORD)) = cs_TEMPORARINESS_KEY_WORD Then
+      Record_Momentarily_Ineffective = rs.Fields(i).Value
+      Exit For
+    End If
+  Next
+  
+End Function
+
+Private Function Find_Name_Field(flds As Fields) As String
+
+Dim l As Long
+
+  For l = 0 To flds.count - 1
+    If flds(l).name Like "*_name*" Then
+      If Not (flds(l).name Like "*" & gcs_GERMAN_POSTFIX) Then
+        Find_Name_Field = flds(l).name
+        Exit Function
+      End If
+    End If
+  Next
+  For l = 0 To flds.count - 1
+    If flds(l).name Like "*_description*" Then
+      If Not (flds(l).name Like "*" & gcs_GERMAN_POSTFIX) Then
+        Find_Name_Field = flds(l).name
+        Exit Function
+      End If
+    End If
+  Next
+  Simulation_Warning "Could not find name field in this collection of fields: " & flds(0).name & ",.", "msim_magic_generator: Find_Name_Field"
+  
+End Function
+
+Private Function Find_Alternative_Language_Field_Variant(flds As Fields, s_field_english As String) As String
+'i.e. german language field variants (having '_german' at end of name)
+
+Dim l As Long
+
+  For l = 0 To flds.count - 1
+    If flds(l).name = s_field_english & gcs_GERMAN_POSTFIX Then
+      Find_Alternative_Language_Field_Variant = flds(l).name
+      Exit Function
+    End If
+  Next
+  Find_Alternative_Language_Field_Variant = s_field_english 'default to english name
+  
+End Function
+
+Private Function Format_Parameter_Name(s_subtarget_name As String, s_language As String, s_gob_type_name As String) As String
+
+  If Left(s_subtarget_name, Len(s_gob_type_name)) = s_gob_type_name Then 'often subtarget names start with gob type descriptor, must remove this
+    Format_Parameter_Name = Trim(Mid(s_subtarget_name, InStr(1, s_subtarget_name, s_gob_type_name) + Len(s_gob_type_name)))
+    If s_language = gcs_GERMAN Then
+      Format_Parameter_Name = Capitalize_Words(Format_Parameter_Name)
+    End If
+  Else
+    Format_Parameter_Name = Trim(s_subtarget_name)
+  End If
+  
+End Function
+
+Private Function Format_Parameter_Value(rs_table_target As DAO.Recordset, s_field_name, sst As Spell_Subtarget_Table, s_language As String, d_spell_effect_relation As Double, Optional v_value As Variant) As String
+
+Dim s_value As String
+Dim s_foreign_table_name_field As String
+Dim gob As Game_Object
+Dim tdf As TableDef
+Dim txt As Text_List
+
+  If IsMissing(v_value) Then
+    v_value = rs_table_target(s_field_name)
+  End If
+  s_value = v_value
+  
+  If Left(s_field_name, 3) = "fi_" And IsNumeric(s_value) Then 'must get data from other table
+    'using GOB
+    gob = Cvt_Gobject(sst.i_information_gob, CLng(s_value))
+    If Is_Proper_Game_Object(gob, False, True) Then
+      If gob.type = gci_STORY Then 'if a story then give full recount of story
+        txt = Name_Of(gob)
+        txt = Cvt_Text_List("'" & txt.text & "': ", "'" & txt.text_german & "': ")
+        s_value = Choose_Text(s_language, Concat_Texts(txt, Get_Text(QDLookup("fi_full_text", "tkey_story", "id_story=" & gob.id, ""))))
+      Else
+        s_value = Report_GOB_Name(gob, s_language, True)
+      End If
+    ElseIf Nz(sst.s_information_table, "") <> "" Then 'must use table name given
+      'figure out master-table (which can be 'auto-generated!') and get name
+      Set tdf = Sim_DB.TableDefs(sst.s_information_table)
+      If sst.s_information_table = "tkey_text" Then
+        s_foreign_table_name_field = "dm_text"
+      Else
+        s_foreign_table_name_field = Find_Name_Field(tdf.Fields)
+      End If
+      If s_language = gcs_GERMAN Then
+        s_foreign_table_name_field = Find_Alternative_Language_Field_Variant(tdf.Fields, s_foreign_table_name_field)
+      End If
+      s_value = QDLookup(s_foreign_table_name_field, sst.s_information_table, Table_Primary_Index_Fields(sst.s_information_table)(0) & "=" & rs_table_target(s_field_name).Value)  'assume index #0 is primary key
+    Else 'leave value unchanged
+      s_value = Report_ID_Format(CLng(s_value), s_language, , True)
+      Simulation_Warning "Foreign index field '" & s_field_name & "' has neither GOB nor table reference in spell subtarget information data", "msim_magic_generator_target: Format_Parameter_Value"
+    End If
+    If Nz(sst.s_information_format, "") <> "" Then
+      s_value = Format(s_value, sst.s_information_format)
+    End If
+  
+  ElseIf s_field_name Like "*_date*" And rs_table_target(s_field_name).type = dbLong Then 'if field is a game date
+    s_value = Datenumber_to_Fancystring(CLng(s_value), s_language)
+    If Nz(sst.s_information_format, "") <> "" Then
+      s_value = Format(s_value, sst.s_information_format)
+    End If
+    
+  ElseIf rs_table_target(s_field_name).type = dbText Or rs_table_target(s_field_name).type = dbMemo Then
+    s_value = "'" & Format(s_value, sst.s_information_format) & "'"
+  
+  ElseIf IsNumeric(s_value) Then
+    If Value_In_Set(rs_table_target(s_field_name).type, dbDouble, dbSingle, dbDecimal, dbFloat) Then 'use double for rounding
+      s_value = CStr(Report_Round(CDbl(v_value), d_spell_effect_relation, True))
+    ElseIf Not Value_In_Set(rs_table_target(s_field_name).type, dbDate, dbTime, dbTimeStamp) Then
+      s_value = CStr(CLng(Report_Round(CLng(v_value), d_spell_effect_relation, True))) 'whole number
+    End If
+    s_value = Format_Number(s_value, s_language, sst.s_information_format)
+    
+  ElseIf s_field_name Like "db_*" Then
+    If CBool(s_value) Then
+      If s_language = gcs_ENGLISH Then
+        s_value = "true"
+      ElseIf s_language = gcs_ENGLISH Then 'german
+        s_value = "wahr"
+      End If
+    Else
+      If s_language = gcs_ENGLISH Then
+        s_value = "false"
+      ElseIf s_language = gcs_ENGLISH Then 'german
+        s_value = "falsch"
+      End If
+    End If
+    If sst.s_information_format <> "" Then s_value = Format(s_value, sst.s_information_format)
+  
+  ElseIf Nz(sst.s_information_format, "") <> "" Then
+    s_value = Format(s_value, sst.s_information_format)
+    
+  End If
+  Format_Parameter_Value = s_value
+  
+End Function
+
+'*****************************************************************************
+' name: <Table_Allows_Temporary_Deletions>
+'
+' in: <s_table_name>         the name of the table
+'
+'     the following are optional:
+'     <s_temporariness_flag> RETURNS the field name of the flag marking temporariy ineffectiveness
+'
+' out: a Boolean value,
+'
+' purpose: determine for cross-tables if they allow
+'          a temporary removal of a record
+'
+' history:  30.05.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Table_Allows_Temporary_Deletions(s_table_name As String, Optional ByRef s_temporariness_flag As String) As Boolean
+On Local Error GoTo Table_Allows_Temporary_Deletions_Err
+
+Dim tdf As TableDef
+Dim i As Integer
+
+  Table_Allows_Temporary_Deletions = False 'default value
+  Set tdf = Sim_DB.TableDefs(s_table_name)
+  For i = 0 To tdf.Fields.count - 1
+    If Left(tdf.Fields(i).name, Len(cs_TEMPORARINESS_KEY_WORD)) = cs_TEMPORARINESS_KEY_WORD Then
+      s_temporariness_flag = tdf.Fields(i).name
+      Table_Allows_Temporary_Deletions = True
+      Exit For
+    End If
+  Next
+  Set tdf = Nothing
+  
+Table_Allows_Temporary_Deletions_Exit:
+  Exit Function
+
+Table_Allows_Temporary_Deletions_Err:
+  Simulation_Warning Error, "msim_magic_generator_target: Table_Allows_Temporary_Deletions", , , err.Number
+  Resume Table_Allows_Temporary_Deletions_Exit
+  
+End Function
+
+Private Sub Set_Temporary_Effect_Flag(rs_table_apply As DAO.Recordset)
+
+Dim i As Integer
+
+  For i = 0 To rs_table_apply.Fields.count - 1
+    If Left(rs_table_apply.Fields(i).name, Len(cs_TEMPORARINESS_KEY_WORD)) = cs_TEMPORARINESS_KEY_WORD Then
+      rs_table_apply.Edit
+      rs_table_apply.Fields(i).Value = True
+      rs_table_apply.Update
+      Exit For
+    End If
+  Next
+  
+End Sub
+
+Private Function Cross_Table_Foreign_Index_Field_GOB(i_gob_type As Integer, l_game_object_cross_table As Long) As String
+
+  Select Case l_game_object_cross_table 'special cases of foreign index fields in non-standard fashion
+  Case gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_DISLIKE
+    Cross_Table_Foreign_Index_Field_GOB = "fi_disliking_character"
+  Case Else
+    Cross_Table_Foreign_Index_Field_GOB = "fi_" & Replace_Str(Gobject_Type_Name(i_gob_type), " ", "_")
+  End Select
+
+End Function
+
+Private Function Cross_Table_Foreign_Index_Field_Other(i_gob_type As Integer, l_game_object_cross_table As Long) As String
+
+  Select Case l_game_object_cross_table 'special cases of foreign index fields in non-standard fashion
+  Case gci_GAME_OBJECT_CROSS_TABLE_TREL_CHARACTER_DISLIKE
+    Cross_Table_Foreign_Index_Field_Other = "fi_disliked_character"
+  Case Else
+    Cross_Table_Foreign_Index_Field_Other = "fi_" & Replace_Str(Gobject_Type_Name(i_gob_type), " ", "_")
+  End Select
+
+End Function

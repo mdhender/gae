@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_people_x_soldier_type"
+Attribute VB_Base = "0{2DC32487-C619-499D-9905-217A4B7957F4}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+Me.Parent!lst_people_x_soldier_type.Requery
+End Sub

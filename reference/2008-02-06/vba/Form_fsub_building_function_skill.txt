@@ -1,0 +1,18 @@
+Attribute VB_Name = "Form_fsub_building_function_skill"
+Attribute VB_Base = "0{5A65CEA4-8F2D-41BE-932B-ACEA01921652}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+
+
+    Me.Parent!lst_skill.Requery
+    
+
+End Sub
+

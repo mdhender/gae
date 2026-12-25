@@ -1,0 +1,87 @@
+Attribute VB_Name = "Report_rpt_map_total_view_minerals_amount"
+Attribute VB_Base = "0{D5E7F713-EEBF-4298-850A-11CE411D72EC}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rs As DAO.Recordset
+Dim rs_minerals As DAO.Recordset
+Dim l_color As Long
+Dim l_mineral As Long
+Dim d_area_size As Double
+  
+  'get specific mineral
+  gl_Mineral_Selected = 0
+  DoCmd.OpenForm "fmnu_mineral_select", , , , , acDialog
+  If gl_Mineral_Selected <= 0 Then
+    Cancel = True
+    Exit Sub
+  Else
+    l_mineral = gl_Mineral_Selected
+    Me.Caption = "Viewing Mineral: " & QDLookup("ds_item_name", "tkey_item", "id_item=" & l_mineral) & " (#" & l_mineral & ")"
+  End If
+
+  Set rs = Sim_DB.OpenRecordset("SELECT tfix_terrain_type.fi_terrain_type_category, tkey_area.fi_map, tkey_area.id_x_coord, " & _
+    "tkey_area.id_y_coord FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type " & _
+    "= tkey_area.fi_terrain_type WHERE (((tkey_area.fi_map)=" & Current_Map() & "));", dbOpenSnapshot)
+      
+  'set scale to twips.
+  Me.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  
+  'draw map without minerals
+  Do While Not rs.EOF
+    If rs!fi_terrain_type_category = gci_LAND_TERRAIN Then
+      l_color = RGB(0, 128, 0)
+    Else
+      l_color = RGB(0, 255, 255)
+    End If
+    Me.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH))-Step(gci_TOTAL_MAP_DOT_WIDTH, gci_TOTAL_MAP_DOT_WIDTH), l_color, BF
+    rs.MoveNext
+  Loop
+  
+  'insert minerals
+  Set rs_minerals = Sim_DB.OpenRecordset("SELECT trel_mineral_deposit.fi_map, trel_mineral_deposit.fi_x_coord, trel_mineral_deposit.fi_y_coord, " & _
+    "Sum(" & IIf(gb_Mineral_Select_Use_Density, "[dn_density]*", "") & "[dd_amount]) AS amt FROM trel_mineral_deposit GROUP BY trel_mineral_deposit.fi_map, " & _
+    "trel_mineral_deposit.fi_x_coord, trel_mineral_deposit.fi_y_coord, trel_mineral_deposit.fi_mineral HAVING " & _
+    "(((trel_mineral_deposit.fi_map)=" & Current_Map() & ") AND ((trel_mineral_deposit.fi_mineral)=" & l_mineral & "));", dbOpenSnapshot)
+  Do While Not rs_minerals.EOF
+    Set rs = Sim_DB.OpenRecordset("SELECT tfix_terrain_type.fi_terrain_type_category, tkey_area.fi_map, tkey_area.id_x_coord, " & _
+      "tkey_area.id_y_coord FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type " & _
+      "= tkey_area.fi_terrain_type WHERE (fi_map=" & Current_Map() & " AND id_x_coord=" & rs_minerals!fi_x_coord & " AND id_y_coord=" & rs_minerals!fi_y_coord & ");", dbOpenSnapshot)
+    If rs!fi_terrain_type_category = gci_LAND_TERRAIN Then
+      Select Case rs_minerals!amt
+      Case 0 To 150
+        l_color = RGB(128, 255, 128)
+      Case 150 To 500
+        l_color = RGB(255, 255, 128)
+      Case 500 To 1500
+        l_color = RGB(255, 255, 0)
+      Case 1500 To 4000
+        l_color = RGB(255, 128, 64)
+      Case 4000 To 10000
+        l_color = RGB(255, 128, 0)
+      Case 10000 To 30000
+        l_color = RGB(255, 128, 128)
+      Case Else 'above 30000
+        l_color = RGB(255, 0, 0)
+      End Select
+      Me.Line (CSng(rs_minerals!fi_x_coord * gci_TOTAL_MAP_DOT_WIDTH), CSng(rs_minerals!fi_y_coord * gci_TOTAL_MAP_DOT_WIDTH))-Step(gci_TOTAL_MAP_DOT_WIDTH, gci_TOTAL_MAP_DOT_WIDTH), l_color, BF
+    End If
+    rs_minerals.MoveNext
+    rs.Close
+  Loop
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid Me, False, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid Me, False
+  End If
+  
+End Sub

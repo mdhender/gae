@@ -1,0 +1,296 @@
+Attribute VB_Name = "Form_fdlg_order"
+Attribute VB_Base = "0{A088F29C-E809-4B4B-B847-84F17746B99B}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cs_NEW_PARAMETER = "new parameter"
+
+Private Sub cmd_build_parameter_list_Click()
+
+Dim s_add_param As String
+Dim s_add_param_german As String
+
+  Build_Order_Parameter_List Me.txt_id_order_code, s_add_param, s_add_param_german
+  If MsgBox("New parameter list will be: " & vbCrLf & _
+    s_add_param & vbCrLf & _
+    "german:" & vbCrLf & _
+    s_add_param_german & vbCrLf & vbCrLf & _
+    "Is this OK?", vbOKCancel, gcs_PROGRAMNAME) = vbOK Then
+    Me!txt_ds_additional_parameters = s_add_param
+    Me!txt_ds_additional_parameters_german = s_add_param_german
+  End If
+  
+End Sub
+
+Private Sub cmd_close_Click()
+On Local Error GoTo Err_cmd_close_Click
+
+    DoCmd.Close
+
+Exit_cmd_close_Click:
+    Exit Sub
+
+Err_cmd_close_Click:
+    MsgBox Error$
+    Resume Exit_cmd_close_Click
+    
+End Sub
+
+Private Sub cmd_del_constant_Click()
+
+  Sim_DB.Execute "DELETE * FROM trel_order_x_order_constant WHERE fi_order='" & Me!txt_id_order_code & "' AND fi_order_constant='" & Me!lst_constants & "';"
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_constants
+
+End Sub
+
+Private Sub cmd_del_parameter_Click()
+
+  Sim_DB.Execute "DELETE * FROM trel_order_x_order_parameter WHERE fi_order_code='" & Me!txt_id_order_code & "' AND fi_order_additional_parameter='" & Me!lst_parameters & "';"
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_parameters
+
+End Sub
+
+Private Sub cmd_new_constant_Click()
+
+Const cs_NEW_CONST = "YES"
+
+  Sim_DB.Execute "INSERT INTO trel_order_x_order_constant (fi_order,fi_order_constant,fi_order_additional_parameter) VALUES ('" & Me!txt_id_order_code & "','" & cs_NEW_CONST & "','" & Me!lst_parameters & "');"
+
+  ' -- refresh the listbox --
+  Me!lst_constants.Requery
+  Me!lst_constants = cs_NEW_CONST
+  
+End Sub
+
+Private Sub cmd_new_parameter_Click()
+
+Dim i_max_sequence As Integer
+
+  i_max_sequence = Nz(DMax("di_sequence", "trel_order_x_order_parameter", "fi_order_code='" & Me.txt_id_order_code & "'"), 0)
+  Sim_DB.Execute "INSERT INTO trel_order_x_order_parameter (fi_order_code,fi_order_additional_parameter,di_sequence,db_optional) VALUES ('" & _
+    Me!txt_id_order_code & "','" & cs_NEW_PARAMETER & "'," & (i_max_sequence + 1) & "," & _
+    CBool(Nz(QDLookup("db_optional", "trel_order_x_order_parameter", "fi_order_code='" & Me.txt_id_order_code & "' AND di_sequence=" & i_max_sequence), 0)) & ");"
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_parameters
+
+End Sub
+
+Private Sub cmd_translate_en_ger_Click()
+
+  If Nz(Me!txt_dm_description_german, "") <> "" Then
+    If MsgBox("The current german text will be deleted." & vbCrLf & "Continue?", vbYesNo + vbDefaultButton2, gcs_PROGRAMNAME) = vbNo Then
+      Exit Sub
+    End If
+  End If
+  Me!txt_dm_description_german = Description_Translation_English_to_German(Me!txt_dm_description)
+  
+End Sub
+
+'*****************************************************************************
+' name: <Form_BeforeUpdate>
+'
+' in: <Cancel>
+'
+' out: --
+'
+' purpose:
+'
+' history:  29.11.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub Form_BeforeUpdate(Cancel As Integer)
+On Local Error GoTo Form_BeforeUpdate_Err
+
+Dim s As String
+
+  'additional parameters need preceding commas:
+  
+  If CBool(Me!chk_db_date_parameter) Or CBool(Me!chk_db_repeat_parameter) Or CBool(Me!chk_db_retry_parameter) Then
+    s = Nz(Me!txt_ds_additional_parameters, "")
+    If s <> "" And Left(s, 1) <> "," And Left(s, 2) <> "[," Then
+      GoSub Append_Comma
+      Me!txt_ds_additional_parameters = s
+    End If
+    s = Nz(Me!txt_ds_additional_parameters_german, "")
+    If s <> "" And Left(s, 1) <> "," And Left(s, 2) <> "[," Then
+      GoSub Append_Comma
+      Me!txt_ds_additional_parameters_german = s
+    End If
+  End If
+  GoTo Form_BeforeUpdate_Exit
+  
+Append_Comma:
+  If MsgBox("Additional parameters: ..." & s & " need a preceding comma." & vbCrLf & _
+    "Put one there now?", vbOKCancel, gcs_PROGRAMNAME) = vbOK Then
+    If Left(s, 1) = "[" Then
+      s = "[," & Mid(s, 2)
+    Else
+      s = "," & s
+    End If
+  Else
+    Cancel = True
+    Exit Sub
+  End If
+  Return
+
+Form_BeforeUpdate_Exit:
+  Exit Sub
+  
+Form_BeforeUpdate_Err:
+  Warning Error, "Form_fdlg_order: Form_BeforeUpdate"
+  Resume Form_BeforeUpdate_Exit
+
+End Sub
+
+Private Sub Form_Current()
+
+  Listbox_Requery Me!lst_constants
+  Listbox_Requery Me!lst_parameters
+  
+End Sub
+
+Private Sub cmd_insert_parameters_Click()
+
+Dim txt As Text_List 'text to append to the description
+
+  RunCommand acCmdSaveRecord
+  txt = Parameter_Description_List(Me!txt_id_order_code)
+  If Nz(Me!txt_dm_description, "") <> "" Then Me!txt_dm_description = Me!txt_dm_description & vbCrLf
+  Me!txt_dm_description = Me!txt_dm_description & txt.text
+  If Nz(Me!txt_dm_description_german, "") <> "" Then Me!txt_dm_description_german = Me!txt_dm_description_german & vbCrLf
+  Me!txt_dm_description_german = Me!txt_dm_description_german & txt.text_german
+  
+End Sub
+
+Private Function Parameter_Description_List(s_order As String) As Text_List
+
+Dim rs_order As DAO.Recordset
+Dim rs_order_executor As DAO.Recordset
+Dim rs_order_parameters As DAO.Recordset
+
+  Set rs_order = Sim_DB.OpenRecordset("SELECT * FROM tfix_order WHERE id_order_code='" & s_order & "'", dbOpenSnapshot)
+  If Not rs_order.EOF Then
+    'text for executor
+    If CBool(rs_order!db_executor_parameter) Then
+      Set rs_order_executor = Sim_DB.OpenRecordset("SELECT * FROM tfix_order_additional_parameter_type " & _
+        "WHERE id_order_additional_parameter_type=" & rs_order!fi_executor_parameter_type & ";", dbOpenSnapshot)
+      If Not rs_order_executor.EOF Then
+        Parameter_Description_List = Concat_Texts_Empty(Parameter_Description_List, _
+          Cvt_Text_List(Parameter_Description(rs_order_executor!ds_order_additional_parameter_type, rs_order_executor!ds_order_additional_parameter_type_description, gcs_ENGLISH, , True), _
+                        Parameter_Description(rs_order_executor!ds_order_additional_parameter_type_german, rs_order_executor!ds_order_additional_parameter_type_description_german, gcs_GERMAN, , True)), , vbCrLf)
+      End If
+    End If
+    
+    'additional parameters
+    Set rs_order_parameters = Sim_DB.OpenRecordset("SELECT trel_order_x_order_parameter.fi_order_additional_parameter, tfix_order_additional_parameter.ds_order_additional_parameter_german, " & _
+      "tfix_order_additional_parameter_type.ds_order_additional_parameter_type_description, " & _
+      "tfix_order_additional_parameter_type.ds_order_additional_parameter_type_description_german, " & _
+      "tfix_order_additional_parameter.ds_default_value, trel_order_x_order_parameter.db_optional " & _
+      "FROM (trel_order_x_order_parameter INNER JOIN tfix_order_additional_parameter " & _
+      "ON trel_order_x_order_parameter.fi_order_additional_parameter = tfix_order_additional_parameter.id_order_additional_parameter) " & _
+      "INNER JOIN tfix_order_additional_parameter_type ON tfix_order_additional_parameter.fi_order_additional_parameter_type " & _
+      "= tfix_order_additional_parameter_type.id_order_additional_parameter_type WHERE " & _
+      "(((trel_order_x_order_parameter.fi_order_code)='" & s_order & "')) ORDER BY trel_order_x_order_parameter.di_sequence;", dbOpenSnapshot)
+    Do While Not rs_order_parameters.EOF
+      If CBool(rs_order_parameters!db_optional) Then
+        Parameter_Description_List = Concat_Texts_Empty(Parameter_Description_List, _
+          Cvt_Text_List(Parameter_Description(rs_order_parameters!fi_order_additional_parameter, rs_order_parameters!ds_order_additional_parameter_type_description, gcs_ENGLISH, Nz(rs_order_parameters!ds_default_value, "")), _
+                        Parameter_Description(rs_order_parameters!ds_order_additional_parameter_german, rs_order_parameters!ds_order_additional_parameter_type_description_german, gcs_GERMAN, Nz(rs_order_parameters!ds_default_value, ""))), , vbCrLf)
+      Else
+        Parameter_Description_List = Concat_Texts_Empty(Parameter_Description_List, _
+          Cvt_Text_List(Parameter_Description(rs_order_parameters!fi_order_additional_parameter, rs_order_parameters!ds_order_additional_parameter_type_description, gcs_ENGLISH), _
+                        Parameter_Description(rs_order_parameters!ds_order_additional_parameter_german, rs_order_parameters!ds_order_additional_parameter_type_description_german, gcs_GERMAN)), , vbCrLf)
+      End If
+      rs_order_parameters.MoveNext
+    Loop
+  End If
+  Set rs_order_parameters = Nothing
+  Set rs_order_executor = Nothing
+  Set rs_order = Nothing
+  
+End Function
+
+Private Function Parameter_Description(s_parameter_name As String, s_parameter_type As String, s_language As String, Optional ByVal s_default_value As String = "", Optional b_executor As Boolean = False) As String
+
+  Select Case s_language
+  Case gcs_ENGLISH
+    Parameter_Description = "<" & s_parameter_name & ">" & vbCrLf
+    Parameter_Description = Parameter_Description & IIf(b_executor, "The executor", "This parameter") & " is of " & s_parameter_type & "."
+    If s_default_value <> "" Then
+      If s_default_value = "gcd_USE_AS_MUCH_MONEY_AS_NEEDED" Or s_default_value = "-1" Then
+        s_default_value = "$ALL"
+      ElseIf s_parameter_name = "urgent?" Then
+        s_default_value = "according to your setting (usually False)"
+      End If
+      Parameter_Description = Parameter_Description & " If you leave it empty it will take the default value " & s_default_value & "."
+    End If
+  Case gcs_GERMAN
+    Parameter_Description = "<" & s_parameter_name & ">" & vbCrLf
+    Parameter_Description = Parameter_Description & IIf(b_executor, "Der Ausführende", "Dieser Parameter") & " ist vom " & s_parameter_type & "."
+    If s_default_value <> "" Then
+      Select Case s_default_value
+      Case "True"
+        s_default_value = "$JA"
+      Case "False"
+        s_default_value = "$NEIN"
+      Case "gcd_USE_AS_MUCH_MONEY_AS_NEEDED", "-1"
+        s_default_value = "$ALLES"
+      Case Else
+        If s_parameter_name = "dringlich?" Then
+          s_default_value = "aufgrund deiner Einstellung (meistens $NEIN)"
+        End If
+      End Select
+      Parameter_Description = Parameter_Description & " Bei Weglassen wird es den Standardwert " & s_default_value & " annehmen."
+    End If
+  End Select
+  
+End Function
+
+Private Function Description_Translation_English_to_German(s_english_text As String) As String
+
+Dim l As Long
+Dim l_keyword_end As Long
+Dim s_keyword_english As String
+Dim s_keyword_german As String
+Dim s_result As String
+
+  s_result = ""
+  For l = 1 To Len(s_english_text)
+    Select Case Mid(s_english_text, l, 1)
+    Case "<"
+      l_keyword_end = InStr(l, s_english_text, ">")
+      If l_keyword_end > 0 Then
+        s_keyword_english = Mid(s_english_text, l + 1, l_keyword_end - l - 1)
+        s_keyword_german = QDLookup("ds_order_additional_parameter_german", "tfix_order_additional_parameter", "id_order_additional_parameter='" & s_keyword_english & "'", "")
+        If s_keyword_german <> "" Then
+          s_result = s_result & vbCrLf & "<" & s_keyword_german & ">"
+        End If
+      End If
+    Case "$"
+      l_keyword_end = l + 1
+      Do While Mid(s_english_text, l_keyword_end, 1) Like "[A-Z0-9_]"
+        l_keyword_end = l_keyword_end + 1
+        If l_keyword_end >= Len(s_english_text) Then Exit Do
+      Loop
+      If l_keyword_end > 0 Then
+        s_keyword_english = Mid(s_english_text, l + 1, l_keyword_end - l - 1)
+        s_keyword_german = QDLookup("id_order_constant_german", "tfix_order_constant", "id_order_constant='" & s_keyword_english & "'", "")
+        If s_keyword_german <> "" Then
+          s_result = s_result & vbCrLf & "$" & s_keyword_german
+        End If
+      End If
+    End Select 'no other kind of words currently supported
+  Next
+  Description_Translation_English_to_German = s_result
+  
+End Function

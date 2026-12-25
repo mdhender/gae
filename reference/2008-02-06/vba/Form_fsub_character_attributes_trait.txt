@@ -1,0 +1,54 @@
+Attribute VB_Name = "Form_fsub_character_attributes_trait"
+Attribute VB_Base = "0{8C878AC9-7F31-43B8-93C9-3B68388605DA}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cbo_character_trait_AfterUpdate()
+On Local Error GoTo Err_cbo_character_trai_AfterUpdate
+
+'    Me.Refresh
+'    Me.parent![lst_character_trait].Requery
+'    Me.parent![lst_character_trait] = Me!cbo_character_trait
+
+'     sql = "SELECT DISTINCTROW id_character_trait FROM tfix_character_trait WHERE fi_opposite_trait=" & Me!cbo_character_trait & ";"
+
+Exit_cbo_character_trai_AfterUpdate:
+    Exit Sub
+Err_cbo_character_trai_AfterUpdate:
+    Warning Error, "Form_fsub_character_attributes_trait: cbo_character_trai_AfterUpdate"
+    Resume Exit_cbo_character_trai_AfterUpdate
+End Sub
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+    Me.Parent![lst_character_trait].Requery
+    
+Exit_Form_AfterUpdate:
+    Exit Sub
+Err_Form_AfterUpdate:
+    Warning Error, "Form_fsub_character_attributes_trait: Form_AfterUpdate"
+    Resume Exit_Form_AfterUpdate
+End Sub
+
+Private Sub Form_BeforeUpdate(Cancel As Integer)
+On Local Error GoTo Err_Form_BeforeUpdate
+
+
+    If Me![cbo_character_trait] = 0 Then
+        MsgBox ("choose a trait")
+        Cancel = True
+    End If
+    
+Exit_Form_BeforeUpdate:
+    Exit Sub
+Err_Form_BeforeUpdate:
+    Warning Error, "Form_fsub_character_attributes_trait: Form_BeforeUpdate"
+    Resume Exit_Form_BeforeUpdate
+End Sub
+

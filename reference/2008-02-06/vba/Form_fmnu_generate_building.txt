@@ -1,0 +1,481 @@
+Attribute VB_Name = "Form_fmnu_generate_building"
+Attribute VB_Base = "0{68607964-B0C5-48A5-A635-A66E96111AAA}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cn_PRELIMINARY_WATCH_VALUE = 2.5
+Const cn_RANDOM_ORIGIN_PERCENTAGE = 0.33
+
+Const cn_GENERATE_BUILDING_SOLDIER_NUMBER_VARIATION = 0.5
+Const cn_GENERATE_BUILDING_SOLDIER_LEVEL = 1.5
+Const cn_GENERATE_BUILDING_SOLDIER_LEVEL_VARIATION = 1.5
+Const cn_GENERATE_BUILDING_SOLDIER_DAILY_PAY = gcn_SUBSISTENCE_INCOME * 1.2
+Const cn_GENERATE_BUILDING_SOLDIER_ADVANCED_PAYMENTS = 1
+
+Const cn_BUILDING_SOLDIERS_CAPTAIN_MIN_LEVEL = 1 ' minimum character class level of captain characters generated for habitation guards
+Const cn_BUILDING_SOLDIERS_CAPTAIN_MAX_LEVEL = 4 ' maximum character class level of captain characters generated for habitation guards
+Const cn_BUILDING_SOLDIERS_CAPTAIN_AVG_LEVEL = 2 ' average character class level of captain characters generated for habitation guards
+
+Const ci_NO_GUARD_DUTY = 1
+Const ci_GUARD_BUILDING = 2
+Const ci_GUARD_CHARACTER = 3
+
+Const ci_NAME_WITH_IN = 1
+Const ci_NAME_WITH_OF = 2
+Const ci_NAME_WITH_JUST_TYPE = 3
+Const ci_DEACTIVATE_BUILDING_AUTO_NAME = 4
+
+Private Sub cbo_building_type_AfterUpdate()
+
+  Do_Building_Name
+  
+End Sub
+
+Private Sub chk_generate_character_AfterUpdate()
+
+Dim b_setting As Boolean
+
+  b_setting = CBool(Me!chk_generate_character.Value)
+  Me!cbo_people.Enabled = b_setting
+  Me!cbo_race.Enabled = b_setting
+  Me!cbo_mutation.Enabled = b_setting
+  Me!cbo_class.Enabled = b_setting
+  Me!txt_class_level.Enabled = b_setting
+  Me!cbo_faith.Enabled = b_setting
+  Me!cbo_age_phase.Enabled = b_setting
+  Me!cbo_sex.Enabled = b_setting
+  Me!chk_generate_title.Enabled = b_setting
+
+End Sub
+
+Private Sub chk_generate_title_AfterUpdate()
+  
+Dim b_setting As Boolean
+
+  b_setting = CBool(Me!chk_generate_title.Value)
+  Me!cbo_title_based_on.Enabled = b_setting
+  Me!chk_append_origin_to_title.Enabled = b_setting
+  Me!txt_random_variation_fame_power.Enabled = b_setting
+  Me!chk_ownership_of_building_by_title.Enabled = b_setting
+  Me!chk_title_as_current_ruler.Enabled = b_setting
+  Me!chk_title_as_traditional_ruler.Enabled = b_setting
+
+End Sub
+
+Private Sub cmd_generate_Click()
+
+Dim l_building As Long
+Dim l_soldier_amount As Long
+Dim l_pop_group As Long
+Dim l_soldier_unit_people As Long
+
+Dim n_soldier_experience As Single
+Dim n_captain_class_level As Single
+
+Dim s_origin_name As String
+Dim s_building_genitive_name_german As String
+Dim s_sql As String
+Dim s_message As String
+
+Dim gob_character As Game_Object
+Dim gob_title As Game_Object
+Dim gob_group As Game_Object
+Dim gob_soldier_unit As Game_Object
+Dim gob_character_origin As Game_Object
+Dim gob_captain As Game_Object
+
+Dim rs_building_type As DAO.Recordset
+Dim rs_pop_group As DAO.Recordset
+
+Dim txt_building_name As Text_List
+Dim txt_group_name As Text_List
+
+  
+  If Null_to_Empty_String(Me!txt_free_id_start) = "" Then
+    Me!txt_free_id_start = InputBox("Enter value for free id search start:", gcs_PROGRAMNAME, 0)
+    If Null_to_Empty_String(Me!txt_free_id_start) = "" Then Exit Sub
+  End If
+    
+  Hourglass_On
+
+  gob_character_origin = Location_Of_Until(gob_Generate_Building_Location, gci_HABITATION, gci_AREA)
+  If gob_character_origin.type = gci_AREA Then
+    gob_character_origin = Region_Of(gob_character_origin)
+  End If
+  
+  'generate accompanying title for character
+  If Me!chk_generate_title.Value = True Then  'leave explicit comparison with True because of bug
+    If Me!chk_append_origin_to_title.Value = True Then
+      s_origin_name = Name_Of(gob_character_origin).text
+    Else
+      s_origin_name = ""
+    End If
+    gob_title = Cvt_Gobject(gci_TITLE, Generate_Title(Me!txt_free_id_start, 0, Me!cbo_title_based_on, IIf(Me!chk_append_origin_to_title.Value = True, s_origin_name, ""), Me!cbo_people))
+  End If
+  
+  'generate character
+  If Me!chk_generate_character.Value = True Then
+    If Me!chk_use_building_location_as_origin.Value = False Then 'let generator select a random origin (explicit comparison necessary because of bug)
+      gob_character = Cvt_Gobject(gci_CHARACTER, Generate_Character(Me!txt_free_id_start, Location_Of_Until(gob_Generate_Building_Location, gci_HABITATION, gci_AREA), Me!cbo_people, Me!cbo_class, Me!txt_class_level, Me!cbo_race, Me!cbo_faith, , , , , Me!cbo_sex, Me!cbo_age_phase, Me!cbo_mutation))
+    Else 'take origin of location
+      Select Case gob_character_origin.type
+      Case gci_HABITATION
+        gob_character = Cvt_Gobject(gci_CHARACTER, Generate_Character(Me!txt_free_id_start, Location_Of_Until(gob_Generate_Building_Location, gci_HABITATION, gci_AREA), Me!cbo_people, Me!cbo_class, Me!txt_class_level, Me!cbo_race, Me!cbo_faith, , IIf(gob_title.id > 0, gob_title.id, Empty), , gob_character_origin.id, Me!cbo_sex, Me!cbo_age_phase, Me!cbo_mutation))
+      Case gci_REGION
+        gob_character = Cvt_Gobject(gci_CHARACTER, Generate_Character(Me!txt_free_id_start, Location_Of_Until(gob_Generate_Building_Location, gci_HABITATION, gci_AREA), Me!cbo_people, Me!cbo_class, Me!txt_class_level, Me!cbo_race, Me!cbo_faith, , IIf(gob_title.id > 0, gob_title.id, Empty), gob_character_origin.id, , Me!cbo_sex, Me!cbo_age_phase, Me!cbo_mutation))
+      End Select
+    End If
+  End If
+  
+  'give title to character
+  If gob_character.id > 0 And gob_title.id > 0 Then
+    DSave "fi_title_holder", "tkey_title", gob_character.id, "id_title=" & gob_title.id
+  End If
+
+  '-- generate building and soldiers --
+  Set rs_building_type = Sim_DB.OpenRecordset("SELECT * FROM tfix_building_type WHERE id_building_type=" & Me!cbo_building_type & ";", dbOpenSnapshot)
+  'create building
+  txt_building_name = Cvt_Text_List(Me!txt_building_name, Me!txt_building_name_german)
+  If gob_title.id > 0 And (Me!chk_ownership_of_building_by_title.Value = True) Then
+    l_building = Create_GOB(gci_BUILDING, txt_building_name, gob_Generate_Building_Location, gob_title, Me!txt_free_id_start, False).id
+  ElseIf gob_character.id > 0 Then
+    l_building = Create_GOB(gci_BUILDING, txt_building_name, gob_Generate_Building_Location, gob_character, Me!txt_free_id_start, False).id
+  Else 'create ownerless building
+    l_building = Create_GOB(gci_BUILDING, txt_building_name, gob_Generate_Building_Location, Cvt_Gobject(gci_NO_GAME_OBJECT, 0), Me!txt_free_id_start, False).id
+  End If
+  Sim_DB.Execute "UPDATE tkey_building SET fi_appearance_picture = " & rs_building_type!fi_default_appearance_picture & ", " & _
+    "fi_appearance_text = " & rs_building_type!fi_default_appearance_text & ", " & _
+    "fi_building_type = " & rs_building_type!id_building_type & ", " & _
+    "fi_entry_text = " & rs_building_type!fi_default_entry_text & ", " & _
+    "cf_watch_value = " & Str(CSng(cn_PRELIMINARY_WATCH_VALUE)) & ", " & _
+    "fi_site = " & rs_building_type!fi_default_building_site & _
+    " WHERE id_building = " & l_building & ";", dbFailOnError
+  
+  'set building as ruling building of habitation
+  If gob_Generate_Building_Location.type = gci_HABITATION Then
+    s_sql = ""
+    If (Me!chk_building_shall_be_ruler_residence.Value = True) Then
+      s_sql = s_sql & " fi_ruler_residence = " & l_building & ","
+    End If
+    If (CBool(Me!chk_title_as_current_ruler.Value)) And gob_title.id > 0 Then
+      s_sql = s_sql & " fi_current_ruler = " & gob_title.id & ","
+    End If
+    If (CBool(Me!chk_title_as_traditional_ruler.Value)) And gob_title.id > 0 Then
+      s_sql = s_sql & " fi_traditional_ruler = " & gob_title.id & ","
+    End If
+    If s_sql <> "" Then
+      s_sql = Left(s_sql, Len(s_sql) - 1) 'cut away rightmost comma
+      s_sql = "UPDATE tkey_habitation SET" & s_sql & " WHERE id_habitation = " & gob_Generate_Building_Location.id & ";"
+      Sim_DB.Execute s_sql, dbFailOnError
+    End If
+  End If
+  
+  'relocate character into building
+  If Me!chk_generate_character.Value = True Then Relocate_GObject gob_character, Cvt_Gobject(gci_BUILDING, l_building)
+    
+  'create soldiers
+  If (Null_to_Zero(Me!cbo_soldier_type_a) > 0 And Null_to_Zero(Me!txt_no_of_soldiers_a) > 0) Or (Null_to_Zero(Me!cbo_soldier_type_b) > 0 And Null_to_Zero(Me!txt_no_of_soldiers_b) > 0) Then
+      
+    'group for soldiers
+    s_building_genitive_name_german = txt_building_name.text_german
+    txt_group_name = Cvt_Text_List("guards of the " & txt_building_name.text, "Wachmannschaft " & Definite_Article(gcs_GERMAN, gci_GENDER_NEUTER, gci_CASE_GENITIVE) & " " & s_building_genitive_name_german)
+    gob_group = Create_GOB(gci_GROUP, txt_group_name, Cvt_Gobject(gci_BUILDING, l_building), gob_character, Me!txt_free_id_start, False)
+    
+    'first type of soldiers
+    If Null_to_Zero(Me!cbo_soldier_type_a) > 0 And Me!txt_no_of_soldiers_a > 0 Then
+      If Me!chk_randomly_variate_no_of_soldiers.Value = True Then
+        l_soldier_amount = CLng(Me!txt_no_of_soldiers_a * Random_Variation(cn_GENERATE_BUILDING_SOLDIER_NUMBER_VARIATION, Rnd))
+      Else
+        l_soldier_amount = Me!txt_no_of_soldiers_a
+      End If
+      gob_soldier_unit = Create_GOB(gci_SOLDIER_UNIT, txt_dummy, gob_group, gob_character, Me!txt_free_id_start, False, CDbl(l_soldier_amount))
+      n_soldier_experience = Maximum(1, Random_Variation(cn_GENERATE_BUILDING_SOLDIER_LEVEL * cn_GENERATE_BUILDING_SOLDIER_LEVEL_VARIATION, Rnd))
+      l_pop_group = 0 'default value
+      l_soldier_unit_people = Me!cbo_people 'default value
+      Select Case gob_Generate_Building_Location.type
+      Case gci_HABITATION
+        Set rs_pop_group = Sim_DB.OpenRecordset("SELECT id_urban_pop_group, fi_people FROM tkey_urban_pop_group WHERE fi_habitation=" & gob_Generate_Building_Location.id, dbOpenSnapshot)
+        If Not rs_pop_group.EOF Then
+          Random_Recordmove rs_pop_group, Rnd
+          l_pop_group = rs_pop_group!id_urban_pop_group
+          l_soldier_unit_people = rs_pop_group!fi_people
+        End If
+        rs_pop_group.Close
+        s_sql = "fi_origin_urban_pop_group = " & l_pop_group & ", "
+      Case gci_ESTATE
+        Set rs_pop_group = Sim_DB.OpenRecordset("SELECT fi_estate, fi_people FROM tkey_rural_pop_group WHERE fi_estate=" & gob_Generate_Building_Location.id, dbOpenSnapshot)
+        If Not rs_pop_group.EOF Then
+          l_pop_group = rs_pop_group!fi_estate
+          l_soldier_unit_people = rs_pop_group!fi_people
+        End If
+        rs_pop_group.Close
+        s_sql = "fi_origin_rural_pop_group = " & l_pop_group & ", "
+      Case Else
+        s_sql = ""
+      End Select
+      Sim_DB.Execute "UPDATE tkey_soldier_unit SET fi_soldier_type = " & Me!cbo_soldier_type_a & ", " & _
+        s_sql & _
+        "fi_origin_people = " & l_soldier_unit_people & ", " & _
+        "dn_experience_level = " & Str(n_soldier_experience) & ", " & _
+        "dd_experience_points = " & Str(Reciprocal_Learning_Curve(CDbl(n_soldier_experience))) & ", " & _
+        "dn_daily_pay = " & Str(cn_GENERATE_BUILDING_SOLDIER_DAILY_PAY) & ", " & _
+        "dn_payments_made = " & Str(cn_GENERATE_BUILDING_SOLDIER_ADVANCED_PAYMENTS) & _
+        " WHERE id_soldier_unit = " & gob_soldier_unit.id & ";", dbFailOnError
+        
+    End If
+
+    'generate a captain character
+    If Me!chk_create_captain.Value = True Then
+      n_captain_class_level = cn_BUILDING_SOLDIERS_CAPTAIN_MIN_LEVEL + Bell_Rnd((cn_BUILDING_SOLDIERS_CAPTAIN_AVG_LEVEL - cn_BUILDING_SOLDIERS_CAPTAIN_MIN_LEVEL) / (cn_BUILDING_SOLDIERS_CAPTAIN_MAX_LEVEL - cn_BUILDING_SOLDIERS_CAPTAIN_MIN_LEVEL), Rnd) * (cn_BUILDING_SOLDIERS_CAPTAIN_MAX_LEVEL - cn_BUILDING_SOLDIERS_CAPTAIN_MIN_LEVEL)
+      If l_soldier_unit_people = 0 Then
+        l_soldier_unit_people = Me!cbo_people
+      End If
+      gob_captain = Cvt_Gobject(gci_CHARACTER, Generate_Character(Me!txt_free_id_start, gob_group, l_soldier_unit_people, gci_CLASS_CAPTAIN, n_captain_class_level, , , , , , IIf(gob_Generate_Building_Location.type = gci_HABITATION, gob_Generate_Building_Location.id, 0)))
+      DSave "fi_leading_character", "tkey_group", gob_captain.id, "id_group=" & gob_group.id 'set as leader/owner
+      DSave "fi_controlling_character", "tkey_character", gob_character.id, "id_character=" & gob_captain.id 'set controlling character of captain
+    Else
+      'if no captain relocate character into group
+      If Me!chk_generate_character.Value = True Then
+        Relocate_GObject gob_character, gob_group
+      End If
+    End If
+
+    'second type of soldiers
+    If Null_to_Zero(Me!cbo_soldier_type_b) > 0 And Me!txt_no_of_soldiers_b > 0 Then
+      If Me!chk_randomly_variate_no_of_soldiers.Value = True Then
+        l_soldier_amount = CLng(Me!txt_no_of_soldiers_b * Random_Variation(cn_GENERATE_BUILDING_SOLDIER_NUMBER_VARIATION, Rnd))
+      Else
+        l_soldier_amount = Me!txt_no_of_soldiers_b
+      End If
+      gob_soldier_unit = Create_GOB(gci_SOLDIER_UNIT, txt_dummy, gob_group, gob_character, Me!txt_free_id_start, False, CLng(l_soldier_amount))
+      n_soldier_experience = Maximum(1, Random_Variation(cn_GENERATE_BUILDING_SOLDIER_LEVEL * cn_GENERATE_BUILDING_SOLDIER_LEVEL_VARIATION, Rnd))
+      l_pop_group = 0 'default value
+      l_soldier_unit_people = Me!cbo_people 'default value
+      Select Case gob_Generate_Building_Location.type
+      Case gci_HABITATION
+        Set rs_pop_group = Sim_DB.OpenRecordset("SELECT id_urban_pop_group, fi_people FROM tkey_urban_pop_group WHERE fi_habitation=" & gob_Generate_Building_Location.id, dbOpenSnapshot)
+        If Not rs_pop_group.EOF Then
+          Random_Recordmove rs_pop_group, Rnd
+          l_pop_group = rs_pop_group!id_urban_pop_group
+          l_soldier_unit_people = rs_pop_group!fi_people
+        End If
+        rs_pop_group.Close
+        s_sql = "fi_origin_urban_pop_group = " & l_pop_group & ", "
+      Case gci_ESTATE
+        Set rs_pop_group = Sim_DB.OpenRecordset("SELECT id_rural_pop_group, fi_people FROM tkey_rural_pop_group WHERE fi_estate=" & gob_Generate_Building_Location.id, dbOpenSnapshot)
+        If Not rs_pop_group.EOF Then
+          l_pop_group = rs_pop_group!id_rural_pop_group
+          l_soldier_unit_people = rs_pop_group!fi_people
+        End If
+        rs_pop_group.Close
+        s_sql = "fi_origin_rural_pop_group = " & l_pop_group & ", "
+      Case Else
+        s_sql = ""
+      End Select
+      Sim_DB.Execute "UPDATE tkey_soldier_unit SET fi_soldier_type = " & Me!cbo_soldier_type_b & ", " & _
+        s_sql & _
+        "fi_origin_people = " & l_soldier_unit_people & ", " & _
+        "dn_experience_level = " & Str(n_soldier_experience) & ", " & _
+        "dd_experience_points = " & Str(Reciprocal_Learning_Curve(CDbl(n_soldier_experience))) & ", " & _
+        "dn_daily_pay = " & Str(cn_GENERATE_BUILDING_SOLDIER_DAILY_PAY) & ", " & _
+        "dn_payments_made = " & Str(cn_GENERATE_BUILDING_SOLDIER_ADVANCED_PAYMENTS) & _
+        " WHERE id_soldier_unit = " & gob_soldier_unit.id & ";", dbFailOnError
+    End If
+  
+    'guard duty of group
+    If Me!fra_guard_duty > ci_NO_GUARD_DUTY Then
+      If IsNull(QDLookup("fi_group", "tdta_group_duty", "fi_group=" & gob_group.id)) Then
+        If CBool(Me!chk_generate_character.Value) And Me!fra_guard_duty = ci_GUARD_CHARACTER Then
+          s_sql = "INSERT INTO tdta_group_duty ( fi_group, fi_duty_type, fi_target_character ) " & _
+                  "SELECT " & gob_group.id & " AS Expr1, " & gci_DUTY_TYPE_GUARD & " AS Expr2, " & gob_character.id & " AS Expr3;"
+        Else 'guard building instead
+          s_sql = "INSERT INTO tdta_group_duty ( fi_group, fi_duty_type, fi_target_building ) " & _
+                  "SELECT " & gob_group.id & " AS Expr1, " & gci_DUTY_TYPE_GUARD & " AS Expr2, " & l_building & " AS Expr3;"
+        End If
+      Else
+        If CBool(Me!chk_generate_character.Value) And Me!fra_guard_duty = ci_GUARD_CHARACTER Then
+          s_sql = "UPDATE tdta_group_duty SET fi_duty_type = " & gci_DUTY_TYPE_GUARD & ", fi_target_character = " & gob_character.id & _
+                  " WHERE (((tdta_group_duty.fi_group)=" & gob_group.id & "));"
+        Else 'guard building instead
+          s_sql = "UPDATE tdta_group_duty SET fi_duty_type = " & gci_DUTY_TYPE_GUARD & ", fi_target_building = " & l_building & _
+                  " WHERE (((tdta_group_duty.fi_group)=" & gob_group.id & "));"
+        End If
+      End If
+      Sim_DB.Execute s_sql, dbFailOnError
+    End If
+    
+  Else
+
+  End If 'end soldier creation
+  
+  'create message window
+  s_message = "Generated " & txt_building_name.text & " (#" & l_building & ")"
+  If Me!chk_generate_character.Value = True Then
+    s_message = s_message & vbCrLf & "with character: " & Name_Of(gob_character).text & " (#" & gob_character.id & ")"
+  End If
+  If Me!chk_generate_title.Value = True Then
+    s_message = s_message & vbCrLf & "with title: " & Name_Of(gob_title).text & " (#" & gob_title.id & ")"
+  End If
+  If gob_group.id > 0 Then
+    s_message = s_message & vbCrLf & "and" & IIf(Me!fra_guard_duty > ci_NO_GUARD_DUTY, " guarding", "") & _
+                " group: " & txt_group_name.text & " (#" & gob_group.id & ")" & ", in german: '" & txt_group_name.text_german & "', "
+    If gob_captain.id > 0 Then
+      s_message = s_message & vbCrLf & "led by: " & Name_Of(gob_captain).text & " (#" & gob_captain.id & ")"
+    End If
+  End If
+  Hourglass_Off
+  MsgBox s_message, vbOKOnly + vbInformation, gcs_PROGRAMNAME
+  
+  Select Case gob_Generate_Building_Location.type
+  Case gci_HABITATION
+    Forms!fdlg_habitation!lst_buildings.Requery
+  Case gci_ESTATE
+    Forms!fdlg_estate!lst_buildings.Requery
+  Case gci_AREA
+    Forms!fdlg_map_editor!lst_building.Requery
+  End Select
+  
+  DoCmd.Minimize
+  
+End Sub
+
+Private Sub cmd_refresh_name_Click()
+
+  Do_Building_Name True
+  
+End Sub
+
+Private Sub Form_Activate()
+
+  Initialize
+
+End Sub
+
+Private Sub Form_Deactivate()
+
+  gob_Generate_Building_Location.type = gci_NO_GAME_OBJECT
+  
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+
+  Cancel = Not Initialize()
+
+End Sub
+
+Private Function Initialize() As Boolean
+
+  If Not Is_Proper_Game_Object(gob_Generate_Building_Location, False) Then
+    MsgBox "Open the building generation form from within a form for a possible building location," & vbCrLf & _
+      "i.e. an area, estate or habitation.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+    Initialize = False
+  Else
+    Do_Settings gob_Generate_Building_Location
+    If gl_Generate_Building_Last_Free_Id > 0 Then Me!txt_free_id_start = gl_Generate_Building_Last_Free_Id
+    Do_Building_Name
+    Initialize = True
+  End If
+    
+End Function
+
+Private Sub Do_Settings(gob_location As Game_Object)
+
+Dim rs_people As DAO.Recordset
+Dim rs_race As DAO.Recordset
+
+  Select Case gob_Generate_Building_Location.type
+  Case gci_HABITATION, gci_ESTATE
+    Me!txt_location = Report_GOB_Name(gob_location, , True)
+  Case gci_AREA
+    Me!txt_location = Name_Of(Region_Of(gob_location)).text & " " & Trim(Report_GOB_Name(gob_location, , True))
+  End Select
+  
+  'character settings
+  Me!cbo_people = Character_Random_People(gob_location)
+  Set rs_people = Sim_DB.OpenRecordset("SELECT * FROM tkey_people WHERE id_people=" & Me!cbo_people, dbOpenSnapshot)
+  If Me!cbo_people = 0 Then 'only happens if in a dungeon
+    Me!cbo_race = Character_Random_Monster_Race(Is_Land_Terrain(Terrain_Of(Coords_Of(gob_location)))) 'select a monster race
+  Else
+    Me!cbo_race = rs_people!fi_dominant_race
+  End If
+  Set rs_race = Sim_DB.OpenRecordset("SELECT * FROM tkey_race WHERE id_race=" & Me!cbo_race, dbOpenSnapshot)
+  If Me!cbo_people > 0 Then
+    Me!cbo_class = Character_Random_Class(Me!cbo_people)
+    Me!txt_class_level = 1 + Bell_Rnd(0.25, Rnd, 2) * 4 'average is about 2
+    Me!cbo_age_phase = Random_Select(Bell_Rnd(0.2 + Me!txt_class_level / 10, Rnd, 3), gci_AGE_PHASE_YOUNG, gci_AGE_PHASE_MIDDLE, gci_AGE_PHASE_OLD)
+    Me!chk_use_building_location_as_origin.Value = (Rnd > cn_RANDOM_ORIGIN_PERCENTAGE) 'possibly create a foreigner
+  Else 'assume it is a monster
+    Me!cbo_class = 0
+    Me!txt_class_level = 0
+    Me!cbo_age_phase = Random_Integer(Bell_Rnd(0.5, Rnd, 2), gci_AGE_PHASE_VERY_YOUNG, gci_AGE_PHASE_VERY_OLD)
+    Me!chk_use_building_location_as_origin.Value = False
+  End If
+  Me!cbo_sex = Character_Random_Sex(rs_people!fi_dominant_sex, rs_race!db_sexes)
+  Me!cbo_faith = Character_Random_Faith(rs_people!fi_dominant_faith, rs_race!dn_morality)
+  
+  'soldier units
+  Me!cbo_soldier_type_a.Requery
+  Me!cbo_soldier_type_b.Requery
+  
+End Sub
+
+Private Sub fra_building_auto_name_AfterUpdate()
+
+  Do_Building_Name
+
+End Sub
+
+Private Sub txt_free_id_start_AfterUpdate()
+  
+  gl_Generate_Building_Last_Free_Id = CLng(Null_to_Zero(Me!txt_free_id_start))
+
+End Sub
+
+Private Sub Do_Building_Name(Optional b_requery_location_name As Boolean = False)
+
+Static txt_location_name As Text_List
+Static gob_location As Game_Object
+
+Dim rs As DAO.Recordset
+Dim txt_name As Text_List
+
+  If (Not Is_Same_GObject(gob_location, gob_Generate_Building_Location, False) And Null_to_Empty_String(txt_location_name.text) = "" And Null_to_Empty_String(txt_location_name.text_german) = "") Or b_requery_location_name Then
+    If gob_Generate_Building_Location.type = gci_AREA Then
+      txt_location_name = Name_Of(Region_Of(gob_Generate_Building_Location))
+    Else
+      txt_location_name = Name_Of(gob_Generate_Building_Location)
+    End If
+    gob_location = gob_Generate_Building_Location
+  End If
+  
+  If Me!fra_building_auto_name < ci_DEACTIVATE_BUILDING_AUTO_NAME Then
+    Me!txt_building_name.Enabled = False
+    Me!txt_building_name_german.Enabled = False
+    If Me!cbo_building_type > 0 Then
+      Set rs = Sim_DB.OpenRecordset("SELECT ds_type_name, ds_type_name_german FROM tfix_building_type WHERE id_building_type=" & Me!cbo_building_type, dbOpenSnapshot)
+      txt_name.text = rs!ds_type_name
+      txt_name.text_german = rs!ds_type_name_german
+    End If
+    Select Case Me!fra_building_auto_name
+    Case ci_NAME_WITH_IN
+      txt_name.text = txt_name.text & " of " & txt_location_name.text
+      txt_name.text_german = txt_name.text_german & " von " & txt_location_name.text_german
+    Case ci_NAME_WITH_OF
+      txt_name.text = txt_name.text & " in " & txt_location_name.text
+      txt_name.text_german = txt_name.text_german & " in " & txt_location_name.text_german
+    Case ci_NAME_WITH_JUST_TYPE
+    End Select
+    If Me!cbo_building_type > 0 Then rs.Close
+    Me!txt_building_name = txt_name.text
+    Me!txt_building_name_german = txt_name.text_german
+  Else
+    Me!txt_building_name.Enabled = True
+    Me!txt_building_name_german.Enabled = True
+  End If
+  
+End Sub

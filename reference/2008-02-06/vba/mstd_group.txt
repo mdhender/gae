@@ -1,0 +1,1661 @@
+Attribute VB_Name = "mstd_group"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_group
+'
+' PURPOSE:  contains generally applicable routines for the treatment of groups
+'
+' HISTORY: 26.07.1997 Channing - created
+'          14.01.1999 Alexis - added b_count_slaves in Group_Size
+'          21.01.1999 Alexis - corrected the above calculation
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' constants for duplicate_group
+Const cl_DUPLICATE_GROUP_NO_NEW_PARENT_GROUP = -1
+Const cl_DUPLICATE_GROUP_NO_NEW_GROUP_ID_GIVEN = -1
+
+Global Const gci_STRATEGY_FLEE = 1
+Global Const gci_STRATEGY_AMBUSH = 2
+Global Const gci_STRATEGY_FIGHT = 3
+
+Global Const gci_CALCULATE_MAXIMUM = 1
+Global Const gci_CALCULATE_MINIMUM = 2
+Global Const gci_CALCULATE_AVERAGE = 3
+
+Const gcl_GROUP_CREATION_FREE_ID_START = 100000 'when creating groups during the course of game start with this number for free ids
+Const cn_GROUP_CREATION_TIME = 5 / gcn_MINUTES_PER_WORK_DAY 'number of minutes to create group
+
+Const cd_APPOINT_LEADER_MINIMUM_ABLENESS = 0.05
+Const cd_APPOINT_LEADER_MINIMUM_AGE = 6 ' years?
+Const cd_APPOINT_LEADER_LOYALTY_CHECK_GROUP_PRESTIGE_FACTOR = 0.5
+Const cd_APPOINT_LEADER_LOYALTY_CHECK_POPULARITY_FACTOR = 0.5
+Const cd_APPOINT_LEADER_POPULARITY_NEW_LEADER_NOT_AT_GROUP_LOCATION = 0.33
+Const cd_APPOINT_LEADER_POPULARITY_OLD_LEADER_NOT_AT_GROUP_LOCATION = 0.33
+Const cd_APPOINT_LEADER_LOYALTY_CHECK_NEW_LEADER_NOT_AT_GROUP_LOCATION = 1.5
+Const cd_APPOINT_LEADER_LOYALITY_CHECK_DISLIKE_FACTOR = 0.5
+Const cd_APPOINT_LEADER_LOYALTY_CHECK_OLD_LEADER_NOT_AT_GROUP_LOCATION = 1 / cd_APPOINT_LEADER_LOYALTY_CHECK_NEW_LEADER_NOT_AT_GROUP_LOCATION
+Const cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_GROUP_WANTS_OLD_LEADER = -1
+Const cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_MAX_SUCCESSES = 5
+Const cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_SUCCESSES_NEEDED = 3
+Const cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_GROUP_IS_UNDECIDED_PROB = 0.5
+Const cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_GROUP_WANTS_NEW_LEADER = 1
+Const cd_APPOINT_LEADER_PRESTIGE_FACTOR_LEAVING_CHECK = 0.5
+Const cd_APPOINT_LEADER_CHECK_DIFFICULTY_LEAVING = 1.5
+Const cd_APPOINT_LEADER_MORALE_CHANGE_POSITIVE = 0.5
+Const cd_APPOINT_LEADER_MORALE_CHANGE_VARIATION = 0.5
+Const cd_APPOINT_LEADER_MORALE_CHANGE_NEGATIVE = -0.5
+Const cd_APPOINT_LEADER_TIME_COST = 5 / gcn_MINUTES_PER_WORK_DAY '5 Minutes
+Const cd_APPOINT_LEADER_TIME_COST_RND_VAR = 1.5
+
+Const cl_TEXT_CREATE_GROUP_GROUP_CREATED = 8699
+Const cl_TEXT_CREATE_GROUP_GROUP_CREATED_ALT1 = 8698
+
+Const cl_TEXT_DISSOLVE_GROUP_PERSONS_IN_GROUP = 8697
+Const cl_TEXT_DISSOLVE_GROUP_ITEMS_IN_GROUP = 8696
+Const cl_TEXT_DISSOLVE_GROUP_DELETED = 8695
+Const cl_TEXT_DISSOLVE_GROUP_DELETED_ALT1 = 8694
+
+Const cl_TEXT_APPOINT_LEADER_NEW_LEADER_ALREADY_LEADER = 8693
+Const cl_TEXT_APPOINT_LEADER_START = 8692
+Const cl_TEXT_APPOINT_LEADER_START_ALT1 = 8691
+Const cl_TEXT_APPOINT_LEADER_OLD_LEADER_TRIES_TO_STAY_LEADER = 8690
+Const cl_TEXT_APPOINT_LEADER_OLD_LEADER_TRIES_NOT_TO_STAY_LEADER = 8689
+Const cl_TEXT_APPOINT_LEADER_GROUP_WANTS_OLD_LEADER = 8688
+Const cl_TEXT_APPOINT_LEADER_GROUP_WANTS_NEW_LEADER = 8687
+Const cl_TEXT_APPOINT_LEADER_OLD_LEADER_IS_NOT_FOLLOWER_AND_LEAVES_GROUP = 8686
+Const cl_TEXT_APPOINT_LEADER_OLD_LEADER_IS_NOT_FOLLOWER = 8685
+Const cl_TEXT_APPOINT_LEADER_LEAVES_GROUP_AND_IS_NOT_FOLLOWER = 8684
+Const cl_TEXT_APPOINT_LEADER_OLD_LEADER_LEAVES_GROUP = 8683
+Const cl_TEXT_APPOINT_LEADER_NEW_LEADER_TOOK_COMMAND = 8682
+
+'*****************************************************************************
+' name: <Group_Size>
+'
+' in: <l_group_id> the id of the group
+
+'     the following are optional:
+'     <b_count_souls> if TRUE, then the number of souls will be counted
+'                     set this to any "in_spirit_space" variable
+'     <b_count_soldiers> if TRUE, then soldiers will be counted (otherwise only characters)
+'     <b_count_slaves> if TRUE, then items with fi_enslaved_being_race >0 are will be counted
+'
+' out: returns the number of individuals inside a group (not counting enslaved being items)
+'
+' purpose: calculated the number of active (=not enslaved) persons inside a group
+'
+' history:  29.07.1997 Channing - created
+'           14.01.1999 Alexis - added b_count_slaves
+'           21.01.1999 Alexis - corrected counting of slaves: slaves in subgroups are counted, too
+'
+'*****************************************************************************
+Public Function Group_Size(l_group_id As Long, Optional ByVal b_count_souls As Boolean = True, Optional ByVal b_count_soldiers As Boolean = True, Optional ByVal b_count_slaves As Boolean = False) As Long
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim s_sql_characters As String
+Dim s_sql_groups As String
+
+  If l_group_id <= 0 Then
+    Simulation_Warning "Incorrect group id #" & l_group_id & "", "mstd_group: Group_Size"
+    Group_Size = 0
+  Else
+    '-- count the number of characters --
+    If b_count_souls Then
+      '-- count only the souls, bodies with souls elsewhere are discounted --
+      s_sql = "SELECT Count(tkey_character.id_character) AS character_count " & _
+              "FROM tkey_group INNER JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_soul_in_group " & _
+              "WHERE (((tkey_group.id_group)=" & l_group_id & ")) OR (((tkey_group.fi_parent_group)=" & l_group_id & "));"
+      s_sql_characters = "SELECT tkey_character.id_character " & _
+              "FROM tkey_group INNER JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_soul_in_group " & _
+              "WHERE (((tkey_group.id_group)=" & l_group_id & ")) OR (((tkey_group.fi_parent_group)=" & l_group_id & "));"
+    Else
+      '-- count only the bodies and such souls that are without a body anywhere, souls with alive bodies elsewhere are discounted --
+      s_sql = "SELECT Count(tkey_character.id_character) AS character_count " & _
+              "FROM tkey_group INNER JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_group " & _
+              "WHERE (((tkey_group.id_group)=" & l_group_id & ")) OR (((tkey_group.fi_parent_group)=" & l_group_id & "));"
+      s_sql_characters = "SELECT tkey_character.id_character " & _
+              "FROM tkey_group INNER JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_group " & _
+              "WHERE (((tkey_group.id_group)=" & l_group_id & ")) OR (((tkey_group.fi_parent_group)=" & l_group_id & "));"
+    End If
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    Group_Size = rs!character_count
+    rs.Close
+    
+    If b_count_soldiers Then
+      '-- count the number of soldiers --
+      s_sql = "SELECT Sum(tkey_soldier_unit.dl_amount) AS soldier_count " & _
+              "FROM tkey_group INNER JOIN tkey_soldier_unit ON tkey_group.id_group = tkey_soldier_unit.fi_group " & _
+              "WHERE (((tkey_group.id_group)=" & l_group_id & ")) OR (((tkey_group.fi_parent_group)=" & l_group_id & "));"
+      Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+      If Not IsNull(rs!soldier_count) Then
+        Group_Size = Group_Size + rs!soldier_count
+      End If
+      rs.Close
+    End If
+    
+    If b_count_slaves Then
+      '-- count number of slaves
+      ' single character possessions
+      Set rs = Sim_DB.OpenRecordset("SELECT Sum(trel_character_x_item.dl_amount) AS dl_amount " & _
+                                "FROM trel_character_x_item INNER JOIN tkey_item ON trel_character_x_item.fi_item = tkey_item.id_item " & _
+                                "WHERE (trel_character_x_item.fi_character In (" & s_sql_characters & ")) AND ((tkey_item.fi_enslaved_being_race)>0)", dbOpenSnapshot)
+      If Not rs.EOF Then
+        Group_Size = Group_Size + Null_to_Zero(rs!dl_amount)
+      End If
+      rs.Close
+      ' group possessions
+      s_sql_groups = "SELECT id_group FROM tkey_group WHERE id_group=" & l_group_id & " OR (fi_parent_group=" & l_group_id & ")"
+      Set rs = Sim_DB.OpenRecordset("SELECT Sum(trel_group_x_item.dl_amount) AS dl_amount " & _
+                                "FROM trel_group_x_item INNER JOIN tkey_item ON trel_group_x_item.fi_item = tkey_item.id_item " & _
+                                "WHERE (((tkey_item.fi_enslaved_being_race)>0) AND ((trel_group_x_item.fi_group) in (" & s_sql_groups & ")));", dbOpenSnapshot)
+      If Not rs.EOF Then
+        Group_Size = Group_Size + Null_to_Zero(rs!dl_amount)
+      End If
+      rs.Close
+    End If
+    
+  End If
+
+End Function
+
+Public Function Group_Inside_Spirit_Space(l_group_id As Long) As Boolean
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim gob_parent As Game_Object
+
+  If Area_on_Material_Plane(Coords_Of(Cvt_Gobject(gci_GROUP, l_group_id))) Then
+  
+    '-- if group has a parent group then check that instead --
+    gob_parent = Location_Of(Cvt_Gobject(gci_GROUP, l_group_id))
+    If gob_parent.type = gci_GROUP Then
+      l_group_id = gob_parent.id
+    End If
+
+    '-- find any member of the group to determine whether or not it is inside spirit space --
+    s_sql = "SELECT tkey_character.id_character FROM tkey_group INNER JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_group WHERE (((tkey_group.id_group)=" & l_group_id & ")) OR (((tkey_group.fi_parent_group)=" & l_group_id & "));"
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    If Not rs.EOF Then
+      Group_Inside_Spirit_Space = Inside_Spirit_Space(rs!id_character)
+    Else 'check characters with their souls in the group
+      s_sql = "SELECT tkey_character.id_character FROM tkey_group INNER JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_soul_in_group WHERE (((tkey_group.id_group)=" & l_group_id & ")) OR (((tkey_group.fi_parent_group)=" & l_group_id & "));"
+      Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+      If Not rs.EOF Then
+        Group_Inside_Spirit_Space = Inside_Spirit_Space(rs!id_character)
+      Else 'otherwise check soldiers
+        rs.Close
+        s_sql = "SELECT tkey_soldier_unit.id_soldier_unit, tkey_soldier_unit.db_soul_materializing, tkey_soldier_type.db_separated_soul " & _
+                "FROM tkey_group INNER JOIN (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) ON tkey_group.id_group = tkey_soldier_unit.fi_group " & _
+                "WHERE (((tkey_group.id_group)=" & l_group_id & ")) OR (((tkey_group.fi_parent_group)=" & l_group_id & "));"
+        Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+        If Not rs.EOF Then
+          Group_Inside_Spirit_Space = CBool(rs!db_separated_soul) And Not CBool(rs!db_soul_materializing)
+        Else
+          Group_Inside_Spirit_Space = False 'assume not to be in spirit space because group is located on material plane
+        End If
+      End If
+    
+    End If
+    rs.Close
+             
+  Else 'if area is not on a material plane then must always be inside spirit space
+    Group_Inside_Spirit_Space = True
+
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Group_Size_Alt>
+'
+' in: <l_group> the id of the group
+'
+'     the following are optional:
+'     <b_include_subgroups> if TRUE, then the characters and soldiers within
+'                           the subgroups of the given group are also counted
+'
+' out: a Long value, the number of soldiers and characters within the group
+'
+' purpose: to find out the size of the group
+'
+' history:  22.10.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Group_Size_Alt(l_group As Long, Optional b_include_subgroups As Boolean = False) As Long
+On Local Error GoTo Group_Size_Alt_Err
+
+  Group_Size_Alt = Count_Soldiers_In_Group(l_group, b_include_subgroups) + Count_Characters_In_Group(l_group, b_include_subgroups)
+
+Group_Size_Alt_Exit:
+  Exit Function
+
+Group_Size_Alt_Err:
+  Simulation_Warning Error, "mstd_game_object: Group_Size_Alt", , , err.Number
+  Resume Group_Size_Alt_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Count_Characters_In_Group>
+'
+' in: <l_group> the id of the group
+'
+'     the following are optional:
+'     <b_include_subgroups> if TRUE, then the characters within the subgroups
+'                           of the given group are also counted
+'
+' out: a Long value, the number of character within the group
+'
+' purpose: to find out the size of the group
+'
+' history:  22.10.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Count_Characters_In_Group(l_group As Long, Optional b_include_subgroups As Boolean = False) As Long
+On Local Error GoTo Count_Characters_In_Group_Err
+
+Dim rs_checked As DAO.Recordset
+Dim dl_amount As Long
+
+  If b_include_subgroups Then
+    Set rs_checked = Sim_DB.OpenRecordset("SELECT count(id_character) as dl_amount FROM tkey_character INNER JOIN tkey_group ON tkey_character.fi_soul_in_group=tkey_group.id_group " & _
+                                      "WHERE (id_group=" & l_group & " OR tkey_group.fi_parent_group=" & l_group & ")", dbOpenSnapshot)
+  Else
+    Set rs_checked = Sim_DB.OpenRecordset("SELECT count(id_character) as dl_amount FROM tkey_character INNER JOIN tkey_group ON tkey_character.fi_soul_in_group=tkey_group.id_group " & _
+                                      "WHERE id_group=" & l_group, dbOpenSnapshot)
+  End If
+  Count_Characters_In_Group = Nz(rs_checked!dl_amount, 0)
+  
+Count_Characters_In_Group_Exit:
+  Exit Function
+
+Count_Characters_In_Group_Err:
+  Simulation_Warning Error, "mstd_game_object: Count_Characters_In_Group", , , err.Number
+  Resume Count_Characters_In_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Count_Soldiers_In_Group>
+'
+' in: <l_group> the id of the group
+'
+'     the following are optional:
+'     <b_include_subgroups> if TRUE, then the soldiers within the subgroups
+'                           of the given group are also counted
+'
+' out: a Long value, the number of soldiers within the given group
+'
+' purpose: to find out how many soldiers are within a group
+'
+' history:  22.10.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Count_Soldiers_In_Group(l_group As Long, Optional b_include_subgroups As Boolean = False) As Long
+On Local Error GoTo Count_Soldiers_In_Group_Err
+
+Dim rs_checked As DAO.Recordset
+Dim dl_amount As Long
+  
+  If b_include_subgroups Then
+    Set rs_checked = Sim_DB.OpenRecordset("SELECT dl_amount FROM tkey_soldier_unit INNER JOIN tkey_group ON tkey_soldier_unit.fi_group=tkey_group.id_group " & _
+                                      "WHERE (id_group=" & l_group & " OR fi_parent_group=" & l_group & ")", dbOpenSnapshot)
+  Else
+    Set rs_checked = Sim_DB.OpenRecordset("SELECT dl_amount FROM tkey_soldier_unit INNER JOIN tkey_group ON tkey_soldier_unit.fi_group=tkey_group.id_group " & _
+                                      "WHERE id_group=" & l_group, dbOpenSnapshot)
+  End If
+  Count_Soldiers_In_Group = 0
+  Do Until rs_checked.EOF
+    Count_Soldiers_In_Group = Count_Soldiers_In_Group + rs_checked!dl_amount
+    rs_checked.MoveNext
+  Loop
+  
+Count_Soldiers_In_Group_Exit:
+  Exit Function
+
+Count_Soldiers_In_Group_Err:
+  Simulation_Warning Error, "mstd_game_object: Count_Soldiers_In_Group", , , err.Number
+  Resume Count_Soldiers_In_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Group_Morale>
+'
+' in: <l_group> the id of the group
+'
+' out: a Double value, the group's morale
+'
+' purpose: to get a group's morale out of the recordset
+'
+' history:  30.10.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Group_Morale(l_group As Long) As Double
+On Local Error GoTo Group_Morale_Err
+
+Dim rs_group As DAO.Recordset
+
+  Set rs_group = Sim_DB.OpenRecordset("SELECT dd_morale FROM tkey_group WHERE id_group = " & l_group, dbOpenSnapshot)
+  Group_Morale = rs_group!dd_morale
+
+Group_Morale_Exit:
+  Exit Function
+
+Group_Morale_Err:
+  Simulation_Warning Error, "mstd_group: Group_Morale", , , err.Number
+  Resume Group_Morale_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Group_Name>
+'
+' in: <l_group> the id of a group
+'
+'     the following are optional:
+'     <d_var>       must be a value > 0 and < 1. If < 0.5 then the group name will start
+'                   like that: "group named" and "Gruppe namens"
+'                   else: "group by the name" and "Gruppe mit dem Namen"
+'                   (may be a random value to variate the text)
+'     <b_append_id> if True, then append the id (such as in Report_GOB_Name)
+'
+' out: a Text_List value, the name of the group, any indefinite article is removed
+'
+' purpose: to get a correct group name
+'
+' history:  14.10.1999 Björn    - created
+'           01.08.2003 Channing - added parameter for appending id
+'
+'*****************************************************************************
+Public Function Group_Name(l_group As Long, Optional d_var As Double = -1, Optional b_append_id As Boolean = False) As Text_List
+On Local Error GoTo Group_Name_Err
+
+Dim txt_group_name As Text_List
+
+  If d_var < 0 Or d_var > 1 Then
+    d_var = Rnd
+  End If
+  txt_group_name = Name_Of(Cvt_Gobject(gci_GROUP, l_group))
+  If (Left(txt_group_name.text, 2) = "a " Or Left(txt_group_name.text, 3) = "an ") Then
+    Group_Name.text = LTrim(Mid(txt_group_name.text, 3, Len(txt_group_name.text)))
+  Else
+    Group_Name.text = Random_Select(d_var, "group named '", "group by the name of '") & txt_group_name.text & "'"
+  End If
+  If (Left(txt_group_name.text_german, 4) = "ein " Or Left(txt_group_name.text_german, 5) = "eine ") Then
+    Group_Name.text_german = Random_Select(d_var, "Gruppe namens '", "Gruppe mit dem Namen '") & LTrim(Mid(txt_group_name.text_german, 5, Len(txt_group_name.text_german))) & "'"
+  Else
+    Group_Name.text_german = Random_Select(d_var, "Gruppe namens '", "Gruppe mit dem Namen '") & txt_group_name.text_german & "'"
+  End If
+  If b_append_id Then
+    Group_Name = Concat_Texts(Group_Name, Report_ID_Format_TXT(l_group), , " ")
+  End If
+
+Group_Name_Exit:
+  Exit Function
+
+Group_Name_Err:
+  Simulation_Warning Error, "mstd_group: Group_Name", , , err.Number
+  Resume Group_Name_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Group_Generic_Name>
+'
+' in: <l_race>  the race of the characters inside this group
+'
+'     the following are optional:
+'     <i_class>     the class of the characters inside this group
+'     <l_mutation>  the mutation of the characters inside this group
+'
+' out: a Text_List value, giving standard name for the group simply by naming
+'      the standard type of being (assuming all charactes are more or less uniform)
+'
+' purpose: generate a name for groups of monsters/characters inside dungeons,
+'          which are usually uniform
+'
+' history:  08.07.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Group_Generic_Name(l_race As Long, Optional i_class As Integer = 0, Optional l_mutation As Long = 0) As Text_List
+On Local Error GoTo Group_Generic_Name_Err
+
+Dim rs_class As DAO.Recordset
+Dim rs_race As DAO.Recordset
+Dim rs_mutation As DAO.Recordset
+
+  Set rs_race = Sim_DB.OpenRecordset("SELECT * FROM tkey_race WHERE id_race=" & l_race, dbOpenSnapshot)
+  If l_mutation > 0 Or (i_class > 0 And i_class <> gci_CLASS_CLASSLESS And Not rs_race!db_monster_type) Then
+    Select Case rs_race!ds_race_name 'some special cases of race names
+    Case "dwarf"
+      Group_Generic_Name.text = "dwarven"
+    Case "elf"
+        Group_Generic_Name.text = "elven"
+    Case Else
+       Group_Generic_Name.text = rs_race!ds_race_name
+    End Select
+    If Value_In_Set(Right(rs_race!ds_race_name_plural_german, 1), "s", "e") Then
+      Group_Generic_Name.text_german = rs_race!ds_race_name_german
+    Else
+      Group_Generic_Name.text_german = rs_race!ds_race_name_plural_german
+    End If
+    If l_mutation > 0 Then
+      Set rs_mutation = Sim_DB.OpenRecordset("SELECT * FROM tkey_mutation WHERE id_mutation=" & l_mutation, dbOpenSnapshot)
+      Group_Generic_Name.text = Group_Generic_Name.text & " " & rs_mutation!ds_mutation_name_plural
+      Group_Generic_Name = Cvt_Text_List(Group_Generic_Name.text, Capitalize_Words(Group_Generic_Name.text_german & rs_mutation!ds_mutation_name_plural_german))
+    Else
+      Set rs_class = Sim_DB.OpenRecordset("SELECT * FROM tfix_character_class WHERE id_character_class=" & i_class, dbOpenSnapshot)
+      Group_Generic_Name.text = Group_Generic_Name.text & " " & rs_class!ds_character_class_name_plural
+      Group_Generic_Name = Cvt_Text_List(Group_Generic_Name.text, Capitalize_Words(Group_Generic_Name.text_german & rs_class!ds_character_class_name_plural_german))
+    End If
+  Else
+    Group_Generic_Name = Cvt_Text_List(rs_race!ds_race_name_plural, rs_race!ds_race_name_plural_german)
+  End If
+  Group_Generic_Name = Fill_Template_Text_List(Get_Text(Random_Integer(Rnd, gcl_TEXT_GENERATE_LAIR_GROUP_NAME1, gcl_TEXT_GENERATE_LAIR_GROUP_NAME_LAST)), Group_Generic_Name.text, Group_Generic_Name.text_german)
+
+Group_Generic_Name_Exit:
+  Exit Function
+
+Group_Generic_Name_Err:
+  Simulation_Warning Error, "mstd_group: Group_Generic_Name", , , err.Number
+  Resume Group_Generic_Name_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Can_Breathe_Group>
+'
+' in: <l_group> the group id
+'     <gol_breather> a list of all gobs that could breathe underwater or above water
+'     <gol_non_breather> a list of all gobs that could not breathe underwater or above water
+'
+'     the following are optional:
+'     <b_underwater> if TRUE, underwater breathing is checked, otherwise above water breathing
+'
+' out: --
+'
+' purpose: to get to know which part of a group could breathe underwater or above water
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Sub Can_Breathe_Group(l_group As Long, gol_breather As Game_Object_List, gol_non_breather As Game_Object_List, Optional b_underwater As Boolean = True)
+On Local Error GoTo Can_Breathe_Group_Err
+
+Dim rs_characters As DAO.Recordset
+Dim rs_soldiers As DAO.Recordset
+
+  Set rs_characters = Sim_DB.OpenRecordset("SELECT id_character FROM tkey_character WHERE fi_group = " & l_group, dbOpenSnapshot)
+  Set rs_soldiers = Sim_DB.OpenRecordset("SELECT id_soldier_unit FROM tkey_soldier_unit WHERE fi_group = " & l_group, dbOpenSnapshot)
+  gol_breather.non_empty = False
+  gol_non_breather.non_empty = False
+  Do Until rs_characters.EOF
+    If b_underwater Then
+      If Can_Breathe_Underwater(Cvt_Gobject(gci_CHARACTER, rs_characters!id_character)) Then
+        gol_breather = Combine_GObject_List(gol_breather, Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, rs_characters!id_character)))
+      Else
+        gol_non_breather = Combine_GObject_List(gol_non_breather, Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, rs_characters!id_character)))
+      End If
+    Else
+      If Can_Breathe_Above_Water(Cvt_Gobject(gci_CHARACTER, rs_characters!id_character)) Then
+        gol_breather = Combine_GObject_List(gol_breather, Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, rs_characters!id_character)))
+      Else
+        gol_non_breather = Combine_GObject_List(gol_non_breather, Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, rs_characters!id_character)))
+      End If
+    End If
+    rs_characters.MoveNext
+  Loop
+  Do Until rs_soldiers.EOF
+    If b_underwater Then
+      If Can_Breathe_Underwater(Cvt_Gobject(gci_SOLDIER_UNIT, rs_soldiers!id_soldier_unit)) Then
+        gol_breather = Combine_GObject_List(gol_breather, Cvt_GObject_List(Cvt_Gobject(gci_SOLDIER_UNIT, rs_soldiers!id_soldier_unit)))
+      Else
+        gol_non_breather = Combine_GObject_List(gol_non_breather, Cvt_GObject_List(Cvt_Gobject(gci_SOLDIER_UNIT, rs_soldiers!id_soldier_unit)))
+      End If
+    Else
+      If Can_Breathe_Above_Water(Cvt_Gobject(gci_SOLDIER_UNIT, rs_soldiers!id_soldier_unit)) Then
+        gol_breather = Combine_GObject_List(gol_breather, Cvt_GObject_List(Cvt_Gobject(gci_SOLDIER_UNIT, rs_soldiers!id_soldier_unit)))
+      Else
+        gol_non_breather = Combine_GObject_List(gol_non_breather, Cvt_GObject_List(Cvt_Gobject(gci_SOLDIER_UNIT, rs_soldiers!id_soldier_unit)))
+      End If
+    End If
+    rs_soldiers.MoveNext
+  Loop
+    
+Can_Breathe_Group_Exit:
+  Exit Sub
+
+Can_Breathe_Group_Err:
+  Simulation_Warning Error, "mstd_group: Can_Breathe_Group", , , err.Number
+  Resume Can_Breathe_Group_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Change_Group_Morale>
+'
+' in: <l_group> the group id
+'     <d_morale_change> the total change of the morale
+'
+' out: a Double value, the new morale
+'
+' purpose: to change a group's morale when it is affected
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Change_Group_Morale(l_group As Long, d_morale_change As Double) As Double
+On Local Error GoTo Change_Group_Morale_Err
+'dim db as Database
+Dim rs As DAO.Recordset
+  
+
+  Set rs = Sim_DB.OpenRecordset("SELECT dd_morale FROM tkey_group WHERE id_group = " & l_group, dbOpenDynaset, dbSeeChanges)
+  rs.Edit
+  rs!dd_morale = rs!dd_morale + d_morale_change
+  Change_Group_Morale = rs!dd_morale
+  rs.Update
+  rs.Close
+  
+Change_Group_Morale_Exit:
+  Exit Function
+
+Change_Group_Morale_Err:
+  Simulation_Warning Error, "mstd_group: Change_Group_Morale", , , err.Number
+  Resume Change_Group_Morale_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Change_Group_Name>
+'
+' in: <l_group> the group id
+'     <txt_new_name> a text list containing the group's new name in all languages
+'
+' out: --
+'
+' purpose: to change a group's name, i.g. when it's duplicated
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Sub Change_Group_Name(l_group As Long, txt_new_name As Text_List)
+On Local Error GoTo Change_Group_Name_Err
+Dim rs As DAO.Recordset
+'dim db as Database
+  
+
+  Set rs = Sim_DB.OpenRecordset("SELECT ds_group_name, ds_group_name_german FROM tkey_group WHERE id_group = " & l_group, dbOpenDynaset, dbSeeChanges)
+  rs.Edit
+  rs!ds_group_name = txt_new_name.text
+  rs!ds_group_name_german = txt_new_name.text_german
+  rs.Update
+  rs.Close
+  
+Change_Group_Name_Exit:
+  Exit Sub
+
+Change_Group_Name_Err:
+  Simulation_Warning Error, "mstd_group: Change_Group_Name", , , err.Number
+  Resume Change_Group_Name_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Create_Subgroup_List>
+'
+' in: <l_group> the group's id
+'
+'     the following are optional:
+'     <b_include_parent_group_as_first_member>
+'
+' out: a Game_Object_List value, containing all subgroups (not as person lists) of
+'                                given parent group. If given group is no parent group, then
+'                                an empty list is returned
+'
+' purpose: to get all subgroups of a parent group in one list
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Create_Subgroup_List(l_group As Long, Optional b_include_parent_group_as_first_member As Boolean = False) As Game_Object_List
+On Local Error GoTo Create_Subgroup_List_Err
+
+Dim rs As DAO.Recordset
+
+  Create_Subgroup_List = Empty_GOL
+  If Not GOB_Exists(Cvt_Gobject(gci_GROUP, l_group)) Then
+    ' simulation warning
+  Else
+    If b_include_parent_group_as_first_member Then
+      Create_Subgroup_List = Cvt_GObject_List(Cvt_Gobject(gci_GROUP, l_group))
+    End If
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT id_group FROM tkey_group WHERE fi_parent_group = " & l_group, dbOpenSnapshot)
+    Do Until rs.EOF
+      Create_Subgroup_List = Combine_GObject_List(Create_Subgroup_List, Cvt_GObject_List(Cvt_Gobject(gci_GROUP, rs!id_group)))
+      rs.MoveNext
+    Loop
+  End If
+  
+Create_Subgroup_List_Exit:
+  Exit Function
+
+Create_Subgroup_List_Err:
+  Simulation_Warning Error, "mstd_group: Create_Subgroup_List", , , err.Number
+  Resume Create_Subgroup_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Duplicate_Group>
+'
+' in: <l_prototype_group> the group that will be duplicated
+'
+'     the following are optional:
+'     <l_new_group> the new groups id, if not given, the function will return an id
+'     <l_new_parent_group> if the new group has a different parent group than the original one
+'                          it can be given here
+'
+' out: a Boolean value, TRUE if the duplicating was successful
+'
+' purpose: to duplicate all group data if a group is splitted
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Duplicate_Group(l_prototype_group As Long, Optional ByRef l_new_group As Long = cl_DUPLICATE_GROUP_NO_NEW_GROUP_ID_GIVEN, Optional l_new_parent_group As Long = cl_DUPLICATE_GROUP_NO_NEW_PARENT_GROUP) As Boolean
+On Local Error GoTo Duplicate_Group_Err
+
+Dim rs As DAO.Recordset
+Dim rs_clone As DAO.Recordset
+Dim fld As Field
+Dim v As Variant
+Dim l As Long
+  
+  Duplicate_Group = False ' default value
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_group WHERE id_group = " & l_prototype_group, dbOpenDynaset)
+  If rs.EOF Then
+    Simulation_Warning "Prototype group #" & l_prototype_group & " does not exist.", "mstd_group: Duplicate_Group"
+    Exit Function
+  Else
+    Set rs_clone = rs.Clone
+    Do Until rs.EOF
+      rs.MoveNext
+    Loop
+    rs.AddNew
+    For Each fld In rs.Fields
+      Select Case fld.SourceField
+        Case "id_group"
+          If l_new_group = cl_DUPLICATE_GROUP_NO_NEW_GROUP_ID_GIVEN Then
+            l_new_group = Get_Free_GOB_Id(gci_GROUP, l_prototype_group)
+          Else
+            If GOB_Exists(Cvt_Gobject(gci_GROUP, l_new_group)) Then
+              ' simulation warning
+              Exit Function
+            End If
+          End If
+          rs(fld.SourceField) = l_new_group
+        Case Else
+          rs(fld.SourceField) = rs_clone(fld.SourceField)
+      End Select
+    Next
+    rs.Update
+    If l_new_parent_group <> cl_DUPLICATE_GROUP_NO_NEW_PARENT_GROUP Then
+      If l_new_parent_group = 0 Then
+        If Not Relocate_GObject(Cvt_Gobject(gci_GROUP, l_new_group), Location_Of_Until_Not(Cvt_Gobject(gci_GROUP, l_prototype_group), gci_GROUP)) Then
+          ' simulation warning
+        End If
+      Else
+        If Not Relocate_GObject(Cvt_Gobject(gci_GROUP, l_new_group), Cvt_Gobject(gci_GROUP, l_new_parent_group)) Then
+          ' simulation warning
+        End If
+      End If
+    End If
+  End If
+  Duplicate_Group = True
+    
+Duplicate_Group_Exit:
+  Exit Function
+
+Duplicate_Group_Err:
+  Simulation_Warning Error, "mstd_group: Duplicate_Group", , , err.Number
+  Resume Duplicate_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Group_Strategy>
+'
+' in: <l_group> the group's id
+'
+'     the following are optional:
+'     <b_general_strategy>    if TRUE, then the general strategy will be returned, otherwise
+'                             the default strategy
+'     <l_number_of_opponents> if given, the function will return the corresponding strategy
+'                             depending on the number of opponents
+'
+' out: an integer value, the group's strategy (refer to gci_STRATEGY_...)
+'
+' purpose: to find out how a group will react
+'
+' history:  11.08.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Get_Group_Strategy(l_group As Long, Optional b_general_strategy As Boolean = True, Optional l_number_of_opponents As Long = 0) As Integer
+On Local Error GoTo Get_Group_Strategy_Err
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_strategy, fi_default_strategy, dl_minimum_size, dl_maximum_size FROM tkey_group WHERE id_group = " & l_group, dbOpenSnapshot)
+  If l_number_of_opponents > 0 Then
+    If l_number_of_opponents < rs!dl_minimum_size Or l_number_of_opponents > rs!dl_maximum_size Then
+      Get_Group_Strategy = rs!fi_default_strategy
+    Else
+      Get_Group_Strategy = rs!fi_strategy
+    End If
+  Else
+    If b_general_strategy Then
+      Get_Group_Strategy = rs!fi_default_strategy
+    Else
+      Get_Group_Strategy = rs!fi_strategy
+    End If
+  End If
+  rs.Close
+  
+Get_Group_Strategy_Exit:
+  Exit Function
+
+Get_Group_Strategy_Err:
+  Simulation_Warning Error, "mstd_group: Get_Group_Strategy", , , err.Number
+  Resume Get_Group_Strategy_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Current_Ableness_Group>
+'
+' in: <l_group> the group's id
+'     <i_calculation_type> refer to gci_CALCULATE_... (maximum, average or mimium)
+'
+'     the following are optional:
+'     <b_include_subgroups> if TRUE, subgroups are also included (DEFAULT is false)
+'
+' out: a Double value, the current ableness of the group
+'
+' purpose: to check if a group is able to do somesthing, e.g. foraging
+'
+' history:  19.11.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Current_Ableness_Group(l_group As Long, i_calculation_type As Integer, Optional b_include_subgroup As Boolean = False) As Double
+On Local Error GoTo Current_Ableness_Group_Err
+Dim gol As Game_Object_List
+Dim l As Long
+
+  Current_Ableness_Group = 0
+  gol = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group), b_include_subgroup)
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      Select Case i_calculation_type
+        Case gci_CALCULATE_AVERAGE
+          If gol.member(l).type = gci_SOLDIER_UNIT Then
+            Current_Ableness_Group = Current_Ableness_Group + Soldier_Unit_Ableness(gol.member(l).id)
+          Else
+            Current_Ableness_Group = Current_Ableness_Group + Current_Ableness(gol.member(l).id)
+          End If
+        Case gci_CALCULATE_MAXIMUM
+            Current_Ableness_Group = Maximum(Current_Ableness_Group, IIf((gol.member(l).type = gci_SOLDIER_UNIT), Soldier_Unit_Ableness(gol.member(l).id), Current_Ableness(gol.member(l).id)))
+        Case gci_CALCULATE_MINIMUM
+            Current_Ableness_Group = Minimum(Current_Ableness_Group, IIf((gol.member(l).type = gci_SOLDIER_UNIT), Soldier_Unit_Ableness(gol.member(l).id), Current_Ableness(gol.member(l).id)))
+      End Select
+      If i_calculation_type = gci_CALCULATE_AVERAGE Then
+        Current_Ableness_Group = Current_Ableness_Group / Group_Size(l_group)
+      End If
+    Next l
+  End If
+  
+Current_Ableness_Group_Exit:
+  Exit Function
+
+Current_Ableness_Group_Err:
+  Simulation_Warning Error, "mstd_group: Current_Ableness_Group", , , err.Number
+  Resume Current_Ableness_Group_Exit
+
+End Function
+
+Public Function Get_Skill_Experience_by_Doing_Group(l_group As Long, n_test_skill_level As Single, i_skill As Integer, Optional ByVal d_factor_to_exp_given As Double = 1, Optional b_spellcasting As Boolean = False, Optional b_opposed_skill_test As Boolean = False, Optional ByVal d_multiple_day As Double = 1, Optional b_inside_dungeon As Boolean = False, Optional b_combat_action As Boolean = False, Optional v_brilliance_karmic_indicator As Variant, Optional v_salvation_karmic_indicator As Variant, Optional v_infamy_karmic_indicator As Variant, Optional v_wealth_karmic_indicator As Variant, Optional v_domination_karmic_indicator As Variant, Optional v_wisdom_karmic_indicator As Variant) As Boolean
+
+  Get_Skill_Experience_by_Doing_Group = Get_Skill_Experience_by_Doing_GOL(Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group)), n_test_skill_level, i_skill, d_factor_to_exp_given, b_spellcasting, b_opposed_skill_test, d_multiple_day, b_inside_dungeon, b_combat_action, v_brilliance_karmic_indicator, v_salvation_karmic_indicator, v_infamy_karmic_indicator, v_wealth_karmic_indicator, v_domination_karmic_indicator, v_wisdom_karmic_indicator)
+  
+End Function
+'*****************************************************************************
+' name: <Group_Default_Name>
+'
+' in: <txt_leader>
+'
+' out: a Text_List value,
+'
+' purpose: creates a default name for a group, usually for small groups of soldier
+'          or characters (but not monsters)
+'
+' history:  19.10.2001 Alexis - extracted from Create_Group
+'           21.11.2002 Channing - added some extra names
+'
+'*****************************************************************************
+Public Function Group_Default_Name(txt_leader As Text_List) As Text_List
+On Local Error GoTo Group_Default_Name_Err
+  
+  Dim d_rnd As Double
+  
+  d_rnd = Rnd
+  Group_Default_Name.text = Random_Select(d_rnd, "followers of " & txt_leader.text, _
+                                      "friends of " & txt_leader.text, _
+                                      "retinue of " & txt_leader.text, _
+                                      "supporters of " & txt_leader.text, _
+                                      "posse of " & txt_leader.text, _
+                                      "troops led by " & txt_leader.text, _
+                                      "patrol led by " & txt_leader.text, _
+                                      Possessive_Form_of_Noun(txt_leader.text, gcs_ENGLISH) & " followers", _
+                                      Possessive_Form_of_Noun(txt_leader.text, gcs_ENGLISH) & " friends", _
+                                      Possessive_Form_of_Noun(txt_leader.text, gcs_ENGLISH) & " retinue", _
+                                      Possessive_Form_of_Noun(txt_leader.text, gcs_ENGLISH) & " supporters", _
+                                      Possessive_Form_of_Noun(txt_leader.text, gcs_ENGLISH) & " posse", _
+                                      Possessive_Form_of_Noun(txt_leader.text, gcs_ENGLISH) & " troops", _
+                                      Possessive_Form_of_Noun(txt_leader.text, gcs_ENGLISH) & " patrol", _
+                                      "command group '" & txt_leader.text & "'")
+  Group_Default_Name.text_german = Random_Select(d_rnd, "Gefolgsleute von " & txt_leader.text_german, _
+                                                    "Freunde von " & txt_leader.text_german, _
+                                                    "Gefolge von " & txt_leader.text_german, _
+                                                    "Anhänger von " & txt_leader.text_german, _
+                                                    "Rollkommando von " & txt_leader.text_german, _
+                                                    "Truppe von " & txt_leader.text_german, _
+                                                    "Patrouille von " & txt_leader.text_german, _
+                                                    Possessive_Form_of_Noun(txt_leader.text_german, gcs_GERMAN) & " Gefolgsleute", _
+                                                    Possessive_Form_of_Noun(txt_leader.text_german, gcs_GERMAN) & " Freunde", _
+                                                    Possessive_Form_of_Noun(txt_leader.text_german, gcs_GERMAN) & " Gefolge", _
+                                                    Possessive_Form_of_Noun(txt_leader.text_german, gcs_GERMAN) & " Anhänger", _
+                                                    Possessive_Form_of_Noun(txt_leader.text_german, gcs_GERMAN) & " Rollkommando", _
+                                                    Possessive_Form_of_Noun(txt_leader.text_german, gcs_GERMAN) & " Truppe", _
+                                                    Possessive_Form_of_Noun(txt_leader.text_german, gcs_GERMAN) & " Patrouille", _
+                                                    "Kommando '" & txt_leader.text_german & "'")
+
+Group_Default_Name_Exit:
+  Exit Function
+
+Group_Default_Name_Err:
+  Simulation_Warning Error, "mstd_group: Group_Default_Name", , , err.Number
+  Resume Group_Default_Name_Exit
+End Function
+
+'*****************************************************************************
+' name: <Create_Group>
+'
+' in: <l_report_id>    the report id
+'     <l_group_leader> the character leading the new group
+'     <txt_group_name> the name of the new group, if an empty string is given, a name will be created
+'     <gob_location>   the location of the new group, if gci_NO_GAME_OBJECT is given as type, the
+'                      current location of the group's leader is used
+'     <d_days>         gives and returns the number of days available
+'
+'     the following are optional:
+'     <l_group_id>     the new group's ID is returned here
+'
+' out: a gci_EXE_* value
+'
+' purpose: to create new group
+'
+' history:  18.11.2000 Björn - created
+'           30.09.2001 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Create_Group(l_report_id As Long, l_group_leader As Long, txt_group_name As Text_List, gob_location As Game_Object, ByRef d_days As Double, Optional ByRef l_group_id As Long) As Integer
+On Local Error GoTo Create_Group_Err
+
+Dim gob_leader As Game_Object
+Dim txt_leader As Text_List
+Dim txt_location As Text_List
+Dim txt_date As Text_List
+Dim txt_temp As Text_List
+Dim l_date As Long
+  
+  Create_Group = gci_EXE_USER_ERROR
+  gob_leader = Cvt_Gobject(gci_CHARACTER, l_group_leader)
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_leader, Empty_Game_Object, gob_location, d_days, _
+                        Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                        Cvt_Check_Parameter(), Array(gci_CHARACTER), , , False) Then
+    Exit Function
+  End If
+  
+  txt_leader = Name_Of(gob_leader)
+  If Is_Empty_Text_List(txt_group_name) Then txt_group_name = Group_Default_Name(txt_leader)
+  Select Case gob_location.type
+    Case gci_AREA
+      txt_location = Cvt_Text_List("in the area ", "in der Gegend ")
+    Case gci_HABITATION
+      txt_location = Cvt_Text_List("in the town ", "in der Stadt ")
+    Case gci_ESTATE
+      txt_location = Cvt_Text_List("in the estate ", "im Landgut ")
+    Case gci_BUILDING
+      txt_location = Cvt_Text_List("in the building ", "im Gebäude ")
+    Case gci_DUNGEON
+      txt_location = Cvt_Text_List("in the dungeon ", "im Verlies ")
+    Case gci_NO_GAME_OBJECT
+      gob_location = Location_Of_Until_Not(gob_leader, gci_GROUP)
+      Select Case gob_location.type
+        Case gci_AREA
+          txt_location = Cvt_Text_List("in the area ", "in der Gegend ")
+        Case gci_HABITATION
+          txt_location = Cvt_Text_List("in the town ", "in der Stadt ")
+        Case gci_ESTATE
+          txt_location = Cvt_Text_List("in the estate ", "im Landgut ")
+        Case gci_BUILDING
+          txt_location = Cvt_Text_List("in the building ", "im Gebäude ")
+        Case gci_DUNGEON
+          txt_location = Cvt_Text_List("in the dungeon ", "im Verlies ")
+      End Select
+    Case Else
+      Simulation_Warning "wrong game object type given as location (possibly based on compile error?)", "mstd_group: Create_group"
+      Exit Function
+  End Select
+    
+  l_group_id = Create_GOB(gci_GROUP, txt_group_name, gob_location, gob_leader, QDLookup("dl_group_creation_start_id", "tkey_Mystic_Realms_game", "id_game = " & Current_Game)).id
+  If l_group_id > 0 Then
+    d_days = d_days - cn_GROUP_CREATION_TIME 'subtract miniscule amount of time
+    l_date = Current_Date
+    txt_date = Cvt_Text_List(Datenumber_to_Fancystring(l_date, gcs_ENGLISH), Datenumber_to_Fancystring(l_date, gcs_GERMAN))
+    txt_temp = Name_Of(gob_location)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CREATE_GROUP_GROUP_CREATED, cl_TEXT_CREATE_GROUP_GROUP_CREATED_ALT1)), _
+      Array(txt_date.text, txt_location.text & Random_Select(Rnd, "named ", "by the name of ") & txt_temp.text, txt_group_name.text, Report_ID_Format(l_group_id, gcs_ENGLISH), txt_leader.text), _
+      Array(txt_date.text_german, txt_location.text_german & Random_Select(Rnd, "namens ", "mit dem Namen ") & txt_temp.text_german, txt_group_name.text_german, Report_ID_Format(l_group_id, gcs_GERMAN), txt_leader.text_german))
+    If Is_Same_GObject(Location_Of(gob_leader), gob_location) Then
+      If Join_Group(l_report_id, l_group_leader, d_days, l_group_id, False, True) = gci_EXE_FINISHED_SUCCESSFUL Then
+        Create_Group = gci_EXE_FINISHED_SUCCESSFUL
+      Else
+        Create_Group = gci_EXE_FINISHED_HALF_SUCCESSFUL
+      End If
+    Else
+      Create_Group = gci_EXE_FINISHED_SUCCESSFUL
+    End If
+  Else
+    Simulation_Warning "Group not created for character #" & l_group_leader, "mstd_group: Create_Group"
+    Create_Group = gci_EXE_SYSTEM_ERROR
+  End If
+  
+Create_Group_Exit:
+  Exit Function
+
+Create_Group_Err:
+  Simulation_Warning Error, "mstd_group: Create_Group", , , err.Number
+  Resume Create_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Dissolve_Group>
+'
+' in: <l_report_id> the report id
+'     <l_group>     the group to be dissolved (must be empty)
+'
+' out: an integer value of gci_EXE_*
+'
+' purpose: to delete empty groups
+'
+' history:  18.11.2000 Björn - created
+'           29.07.2001 Alexis - adapted to standard return values
+'           13.08.2001 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Dissolve_Group(l_report_id As Long, l_group As Long) As Integer
+On Local Error GoTo Dissolve_Group_Err
+Dim pol As Possession_List
+Dim gol As Game_Object_List
+Dim txt_temp As Text_List
+Dim txt_group As Text_List
+Dim txt_date As Text_List
+  
+  Dissolve_Group = gci_EXE_USER_ERROR
+  If Not GOB_Exists(Cvt_Gobject(gci_GROUP, l_group)) Then
+    Simulation_Warning "group does not exist", "mstd_group: Dissolve_Group"
+    Exit Function
+  End If
+  Dissolve_Group = gci_EXE_FINISHED_UNSUCCESSFUL
+  
+  txt_group = Group_Name(l_group)
+  txt_date = Date_Text
+  gol = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group))
+  If gol.non_empty Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_DISSOLVE_GROUP_PERSONS_IN_GROUP), _
+      Array(txt_date.text, txt_group.text), _
+      Array(txt_date.text_german, txt_group.text_german))
+    Exit Function
+  Else
+    pol = Get_Possession_List(Cvt_Gobject(gci_GROUP, l_group))
+    If pol.non_empty Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_DISSOLVE_GROUP_ITEMS_IN_GROUP), _
+        Array(txt_date.text, txt_group.text), _
+        Array(txt_date.text_german, txt_group.text_german))
+       Exit Function
+    Else
+      If Not Delete_GOB(Cvt_Gobject(gci_GROUP, l_group)) Then
+        Simulation_Warning "group could not be deleted", "mstd_group: Dissolve_Group"
+        Exit Function
+      End If
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DISSOLVE_GROUP_DELETED, cl_TEXT_DISSOLVE_GROUP_DELETED_ALT1)), _
+        Array(txt_date.text, txt_group.text), _
+        Array(txt_date.text_german, txt_group.text_german))
+      Dissolve_Group = gci_EXE_FINISHED_SUCCESSFUL
+    End If
+  End If
+  
+Dissolve_Group_Exit:
+  Exit Function
+
+Dissolve_Group_Err:
+  Simulation_Warning Error, "mstd_group: Dissolve_Group", , , err.Number
+  Resume Dissolve_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Appoint_Leader>
+'
+' in: <l_report_id>  the report id
+'     <l_group>      the group's id
+'     <l_new_leader> the new leading character's id
+'
+'     the following are optional:
+'     <b_urgent_order> TRUE if change of command is urgent. Used for the loyalty check of the OLD leader.
+'                      DEFAULT is false.
+'
+' out: a Integer value, the success of the change
+'
+' purpose: to change the leading character of a group
+'
+' history:  19.11.2000 Björn - created
+'           20.06.2002 Björn - added new Check Parameter function, updated text usage
+'
+'*****************************************************************************
+Public Function Appoint_Leader(l_report_id As Long, l_group As Long, l_new_leader As Long, Optional b_urgent_order As Boolean = False, Optional ByRef d_days As Double) As Integer
+On Local Error GoTo Appoint_Leader_Err
+
+Dim txt_date As Text_List
+Dim txt_group As Text_List
+Dim txt_new_leader As Text_List
+Dim txt_old_leader As Text_List
+Dim txt_temp As Text_List
+Dim i_gender_new_leader As Integer
+Dim i_gender_old_leader As Integer
+Dim rs As DAO.Recordset
+Dim b_loyalty_check_failed As Boolean
+Dim b_still_follower As Boolean
+Dim b_group_wants_old_leader As Boolean
+Dim d_loyalty_level_factor As Double
+Dim d_old_leader_popularity As Double
+Dim d_new_leader_popularity As Double
+Dim d_popularity_difference As Double
+Dim d_group_prestige As Double
+Dim d_old_leader_attribute_factor As Double
+Dim d_morale_change As Double
+Dim gob_old_leader_location As Game_Object
+Dim gob_new_leader_location As Game_Object
+Dim gob_group_location As Game_Object
+Dim d_money_value_of_group As Double
+Dim rs_items As DAO.Recordset
+
+  Appoint_Leader = gci_EXE_SYSTEM_ERROR
+  b_still_follower = True ' flag for old group leader
+  
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_new_leader), Cvt_Gobject(gci_GROUP, l_group), Empty_Game_Object, d_days, _
+                                           Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+                                           Cvt_Check_Parameter(), , , , False, , cd_APPOINT_LEADER_MINIMUM_ABLENESS, cd_APPOINT_LEADER_MINIMUM_AGE, , , , , "appointing a new group leader", "Ernennen eines neuen Gruppenführers") Then
+    Appoint_Leader = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_leading_character, dd_morale, dd_interpersonal_morale, dd_leader_bonus_to_morale FROM tkey_group WHERE id_group = " & l_group, dbOpenDynaset, dbSeeChanges)
+  txt_group = Group_Name(l_group)
+  txt_date = Date_Text
+  txt_new_leader = Name_Of(Cvt_Gobject(gci_CHARACTER, l_new_leader))
+  txt_old_leader = Name_Of(Cvt_Gobject(gci_CHARACTER, rs!fi_leading_character))
+  i_gender_new_leader = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_new_leader), gcs_GERMAN)
+  i_gender_old_leader = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, rs!fi_leading_character), gcs_GERMAN)
+  
+  If rs!fi_leading_character = l_new_leader Then
+    ' the appointed leader is already the group's leader
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_NEW_LEADER_ALREADY_LEADER), _
+      Array(txt_date.text, txt_new_leader.text, txt_group.text), _
+      Array(txt_date.text_german, txt_new_leader.text_german, txt_group.text_german))
+    Appoint_Leader = gci_EXE_USER_ERROR
+    Exit Function
+  Else
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_APPOINT_LEADER_START, cl_TEXT_APPOINT_LEADER_START_ALT1)), _
+      Array(txt_date.text, txt_new_leader.text, txt_group.text, Personal_Pronoun(gcs_ENGLISH, i_gender_new_leader, gci_CASE_ACCUSATIVE)), _
+      Array(txt_date.text_german, txt_new_leader.text_german, txt_group.text_german, Personal_Pronoun(gcs_GERMAN, i_gender_new_leader, gci_CASE_ACCUSATIVE), IIf((i_gender_new_leader = gci_GENDER_FEMALE), "zur neuen Anführerin der", "zum neuen Anführer der")))
+  End If
+  
+  d_old_leader_attribute_factor = Attribute_Effect_Factor(Character_Trait_Value(rs!fi_leading_character, gci_TRAIT_ARROGANT)) * Attribute_Anti_Effect_Factor(Character_Trait_Value(rs!fi_leading_character, gci_TRAIT_CALM))
+  d_group_prestige = Prestige_Of(Cvt_Gobject(gci_GROUP, l_group))
+  d_old_leader_popularity = Get_Character_Popularity_In_Group(rs!fi_leading_character, l_group)
+  d_new_leader_popularity = Get_Character_Popularity_In_Group(l_new_leader, l_group)
+  gob_new_leader_location = Location_Of_Until_Not(Cvt_Gobject(gci_CHARACTER, l_new_leader), gci_GROUP)
+  gob_old_leader_location = Location_Of_Until_Not(Cvt_Gobject(gci_CHARACTER, rs!fi_leading_character), gci_GROUP)
+  gob_group_location = Location_Of_Until_Not(Cvt_Gobject(gci_GROUP, l_group), gci_GROUP)
+  
+  d_loyalty_level_factor = 1
+  d_old_leader_popularity = Get_Character_Popularity_In_Group(rs!fi_leading_character, l_group)
+  d_new_leader_popularity = Get_Character_Popularity_In_Group(l_new_leader, l_group)
+  
+  If Is_Same_GObject(gob_group_location, gob_new_leader_location) Then
+    If gob_group_location.type = gci_AREA Then
+      If Not Is_Same_Subarea_Location(Subarea_Location_In(gob_group_location), Subarea_Location_In(gob_new_leader_location)) Then
+        ' new leader and group are not at the same location
+        d_new_leader_popularity = d_new_leader_popularity * cd_APPOINT_LEADER_POPULARITY_NEW_LEADER_NOT_AT_GROUP_LOCATION
+        d_loyalty_level_factor = d_loyalty_level_factor * cd_APPOINT_LEADER_LOYALTY_CHECK_NEW_LEADER_NOT_AT_GROUP_LOCATION
+      End If
+    End If
+  Else
+    ' new leader and group are not at the same location
+    d_new_leader_popularity = d_new_leader_popularity * cd_APPOINT_LEADER_POPULARITY_NEW_LEADER_NOT_AT_GROUP_LOCATION
+    d_loyalty_level_factor = d_loyalty_level_factor * cd_APPOINT_LEADER_LOYALTY_CHECK_NEW_LEADER_NOT_AT_GROUP_LOCATION
+  End If
+
+  If Is_Same_GObject(gob_group_location, gob_old_leader_location) Then
+    If gob_group_location.type = gci_AREA Then
+      If Not Is_Same_Subarea_Location(Subarea_Location_In(gob_group_location), Subarea_Location_In(gob_old_leader_location)) Then
+        ' old leader and group are not at the same location
+        d_old_leader_popularity = d_old_leader_popularity * cd_APPOINT_LEADER_POPULARITY_OLD_LEADER_NOT_AT_GROUP_LOCATION
+        d_loyalty_level_factor = d_loyalty_level_factor * cd_APPOINT_LEADER_LOYALTY_CHECK_OLD_LEADER_NOT_AT_GROUP_LOCATION
+      End If
+    End If
+  Else
+    ' old leader and group are not at the same location
+    d_old_leader_popularity = d_old_leader_popularity * cd_APPOINT_LEADER_POPULARITY_OLD_LEADER_NOT_AT_GROUP_LOCATION
+    d_loyalty_level_factor = d_loyalty_level_factor * cd_APPOINT_LEADER_LOYALTY_CHECK_OLD_LEADER_NOT_AT_GROUP_LOCATION
+  End If
+
+  d_loyalty_level_factor = d_loyalty_level_factor - Get_Character_Popularity_In_Group(rs!fi_leading_character, l_group) * cd_APPOINT_LEADER_LOYALTY_CHECK_POPULARITY_FACTOR + Dislike_Level(Cvt_Gobject(gci_CHARACTER, rs!fi_leading_character), Cvt_Gobject(gci_GROUP, l_group)) * cd_APPOINT_LEADER_LOYALITY_CHECK_DISLIKE_FACTOR
+  
+  Set rs_items = Sim_DB.OpenRecordset("SELECT Sum(([dl_amount]+[dn_fraction])*IIf([db_money],[dn_money_value],[dn_price])) " & _
+    "AS sum_value FROM tkey_item INNER JOIN trel_group_x_item ON tkey_item.id_item " & _
+    "= trel_group_x_item.fi_item WHERE (((trel_group_x_item.fi_group)=" & l_group & "));", dbOpenSnapshot)
+  d_money_value_of_group = Nz(rs_items!sum_value, 0)
+  rs_items.Close
+  
+  If d_loyalty_level_factor > 0 Then
+    ' old leader must make a loyalty check
+    If Not Loyalty_Check(rs!fi_leading_character, gci_DANGER_LEVEL_NONE, gcd_MORAL_NEUTRAL, gci_LEGALITY_LEGAL, -d_money_value_of_group, -d_group_prestige * cd_APPOINT_LEADER_LOYALTY_CHECK_GROUP_PRESTIGE_FACTOR, b_urgent_order, Cvt_Text_List("to let another one take the lead of the '" & txt_group.text & "'", "die Führung der '" & txt_group.text_german & "'"), txt_temp, b_still_follower, , , , d_loyalty_level_factor * d_old_leader_attribute_factor) Then
+      ' check fails
+      If Not b_still_follower Then
+        ' old leader gives up loyalty
+        If QDLookup("fi_group", "tkey_character", "id_character = " & rs!fi_leading_character) = l_group Then
+          ' old leader leaves group
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_OLD_LEADER_IS_NOT_FOLLOWER_AND_LEAVES_GROUP), _
+            Array("the previous leader", txt_old_leader.text, Personal_Pronoun(gcs_ENGLISH, i_gender_old_leader, gci_CASE_NOMINATIVE)), _
+            Array(IIf((i_gender_old_leader = gci_GENDER_FEMALE), "die alte Anführerin", "der alte Anführer"), txt_old_leader.text_german, Personal_Pronoun(gcs_GERMAN, i_gender_old_leader, gci_CASE_NOMINATIVE)))
+          ' old leader is now removed from the group
+          If Not Remove_Character_From_Group(rs!fi_leading_character, l_group) Then
+            Simulation_Warning "old leading character could not be removed from group", "mstd_group: Appoint_New_Leader"
+          End If
+        Else
+          ' old leader hasn't been inside the group
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_OLD_LEADER_IS_NOT_FOLLOWER), _
+            Array("the previous leader", txt_old_leader.text, Personal_Pronoun(gcs_ENGLISH, i_gender_old_leader, gci_CASE_NOMINATIVE)), _
+            Array(IIf((i_gender_old_leader = gci_GENDER_FEMALE), "die alte Anführerin", "der alte Anführer"), txt_old_leader.text_german, Personal_Pronoun(gcs_GERMAN, i_gender_old_leader, gci_CASE_NOMINATIVE)))
+        End If
+      End If
+      ' check failed
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_OLD_LEADER_TRIES_TO_STAY_LEADER), _
+        Array("the previous leader", txt_old_leader.text), _
+        Array(IIf((i_gender_old_leader = gci_GENDER_FEMALE), "die alte Anführerin", "der alte Anführer"), txt_old_leader.text_german, txt_new_leader.text_german))
+      b_loyalty_check_failed = True
+    Else
+      ' check successful
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_OLD_LEADER_TRIES_NOT_TO_STAY_LEADER), _
+        Array("the previous leader", txt_old_leader.text, txt_new_leader.text), _
+        Array(IIf((i_gender_old_leader = gci_GENDER_FEMALE), "die alte Anführerin", "der alte Anführer"), txt_old_leader.text_german, txt_new_leader.text))
+      b_loyalty_check_failed = False
+    End If
+  Else
+    ' no check done
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_OLD_LEADER_TRIES_NOT_TO_STAY_LEADER), _
+      Array("the previous leader", txt_old_leader.text, txt_new_leader.text_german), _
+      Array(IIf((i_gender_old_leader = gci_GENDER_FEMALE), "die alte Anführerin", "der alte Anführer"), txt_old_leader.text_german, txt_new_leader.text_german))
+    b_loyalty_check_failed = False
+  End If
+  
+  If b_loyalty_check_failed Then
+    ' check failed, the old leader tries to stay leader
+    d_popularity_difference = d_old_leader_popularity - d_new_leader_popularity
+    Select Case d_popularity_difference
+      Case Is <= cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_GROUP_WANTS_OLD_LEADER
+        b_group_wants_old_leader = True
+      Case Is < 0
+        If Multiple_Successes(1 + d_loyalty_level_factor, cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_MAX_SUCCESSES) >= cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_SUCCESSES_NEEDED Then
+          b_group_wants_old_leader = False
+        Else
+          b_group_wants_old_leader = True
+        End If
+      Case Is = 0
+        If Personal_Luck() <= cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_GROUP_IS_UNDECIDED_PROB Then
+          b_group_wants_old_leader = True
+        Else
+          b_group_wants_old_leader = False
+        End If
+      Case Is >= cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_GROUP_WANTS_NEW_LEADER
+        b_group_wants_old_leader = False
+      Case Is > 0
+        If Multiple_Successes(1 - d_loyalty_level_factor, cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_MAX_SUCCESSES) >= cd_APPOINT_LEADER_POPULARITY_DIFFERENCE_SUCCESSES_NEEDED Then
+          b_group_wants_old_leader = True
+        Else
+          b_group_wants_old_leader = False
+        End If
+    End Select
+    If b_group_wants_old_leader Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_GROUP_WANTS_OLD_LEADER), _
+        Array(txt_old_leader.text, txt_new_leader.text), _
+        Array(txt_old_leader.text_german, txt_new_leader.text_german))
+      Appoint_Leader = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    Else
+      ' group wants new leader
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_APPOINT_LEADER_GROUP_WANTS_NEW_LEADER)
+      If QDLookup("fi_group", "tkey_character", "id_character = " & rs!fi_leading_character) = l_group Then
+        ' old leader is inside group, new check must be done
+        If Not Loyalty_Check(rs!fi_leading_character, gci_DANGER_LEVEL_NONE, gcd_MORAL_NEUTRAL, gci_LEGALITY_LEGAL, -d_money_value_of_group, d_group_prestige * cd_APPOINT_LEADER_PRESTIGE_FACTOR_LEAVING_CHECK, b_urgent_order, Cvt_Text_List("to stay in the group", "das Verbleiben in der Gruppe"), txt_temp, b_still_follower, True, , , cd_APPOINT_LEADER_CHECK_DIFFICULTY_LEAVING * d_old_leader_attribute_factor) Then
+          ' check fails
+          If Not b_still_follower Then
+            ' old leader leaves group
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_LEAVES_GROUP_AND_IS_NOT_FOLLOWER), _
+              Array(txt_old_leader.text, Personal_Pronoun(gcs_ENGLISH, i_gender_old_leader, gci_CASE_NOMINATIVE), Possessive_Pronoun(gcs_ENGLISH, i_gender_old_leader, gci_CASE_ACCUSATIVE, True)), _
+              Array(txt_old_leader.text_german, Personal_Pronoun(gcs_GERMAN, i_gender_old_leader, gci_CASE_NOMINATIVE), Possessive_Pronoun(gcs_GERMAN, i_gender_old_leader, gci_CASE_ACCUSATIVE, False, gci_GENDER_FEMALE)))
+            If Not Remove_Character_From_Group(rs!fi_leading_character, l_group) Then
+              Simulation_Warning "old leading character could not be removed from group", "mstd_group: Appoint_New_Leader"
+            End If
+          Else
+            ' old leader accepts new leader
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_OLD_LEADER_LEAVES_GROUP), _
+              Array(txt_old_leader.text, Personal_Pronoun(gcs_ENGLISH, i_gender_old_leader, gci_CASE_NOMINATIVE), txt_new_leader.text), _
+              Array(txt_old_leader.text_german, Personal_Pronoun(gcs_GERMAN, i_gender_old_leader, gci_CASE_NOMINATIVE), txt_new_leader.text_german))
+          End If
+        End If
+      End If
+    End If
+  End If
+  
+  'database update
+  rs.Edit
+  rs!fi_leading_character = l_new_leader
+  rs.Update
+  rs.Close
+  If Not Update_Leader_Bonus(l_group, d_morale_change) Then
+    Simulation_Warning "Leader bonus to morale could not be calculated", "mstd_group: Appoint_Leader"
+  End If
+  Select Case d_morale_change
+    Case Is > cd_APPOINT_LEADER_MORALE_CHANGE_POSITIVE * Random_Variation(Rnd, cd_APPOINT_LEADER_MORALE_CHANGE_VARIATION)
+      txt_temp = Cvt_Text_List(", what influenced the morale positivly", ", was der Moral der Gruppe sicherlich gut tat.")
+    Case Is < cd_APPOINT_LEADER_MORALE_CHANGE_NEGATIVE * Random_Variation(Rnd, cd_APPOINT_LEADER_MORALE_CHANGE_VARIATION)
+      txt_temp = Cvt_Text_List(", what influenced the morale negatively", ", was der Moral der Gruppe aber wohl nicht sonderlich gut tat.")
+    Case Else
+      txt_temp = Empty_Text_List
+  End Select
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_APPOINT_LEADER_NEW_LEADER_TOOK_COMMAND), _
+    Array(txt_new_leader.text, txt_temp.text), _
+    Array(txt_new_leader.text_german, txt_temp.text_german))
+  
+  If b_still_follower Then
+    Appoint_Leader = gci_EXE_FINISHED_SUCCESSFUL
+  Else
+    Appoint_Leader = gci_EXE_FINISHED_HALF_SUCCESSFUL
+  End If
+  d_days = d_days - cd_APPOINT_LEADER_TIME_COST * Random_Variation(cd_APPOINT_LEADER_TIME_COST_RND_VAR, Rnd)
+  
+Appoint_Leader_Exit:
+  Exit Function
+
+Appoint_Leader_Err:
+  Simulation_Warning Error, "mstd_group: Appoint_Leader", , , err.Number
+  Resume Appoint_Leader_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Add_Character_To_Group>
+'
+' in: <l_character> the character's id
+'     <l_group>     the group's id
+'
+'     the following are optional:
+'     <d_morale_change> if already calculated, the group's morale change caused by the joining
+'                       of this character can be given here
+'
+' out: a Boolean value, TRUE if the character joined the group successfully
+'
+' purpose: to add a character to a group and calculate the morale change. This function does not check any
+'          relationships between group and character. Use Join_Group to check this.
+'
+'
+' history:  19.11.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Add_Character_To_Group(l_character As Long, l_group As Long, Optional d_morale_change As Double = 0) As Boolean
+On Local Error GoTo Add_Character_To_Group_Err
+Dim rs_group As DAO.Recordset
+Dim txt_temp As Text_List
+  
+  Add_Character_To_Group = False
+  If d_morale_change = 0 Then
+    d_morale_change = Get_Character_Popularity_In_Group(l_character, l_group) * gcd_MORALE_BONUS_CONSTANT
+  End If
+
+  Set rs_group = Sim_DB.OpenRecordset("SELECT dd_interpersonal_morale, fi_leading_character, dd_morale, dd_leader_bonus_to_morale FROM tkey_group WHERE id_group = " & l_group, dbOpenDynaset, dbSeeChanges)
+  ' new location
+  If Not Relocate_GObject_with_Text(Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_GROUP, l_group), txt_temp) Then
+    Simulation_Warning "relocation of character unsuccessful", "msim_organizational_actions: Add_Character_To_Group  "
+  End If
+  ' new moral
+  rs_group.Edit
+  rs_group!dd_interpersonal_morale = rs_group!dd_interpersonal_morale + d_morale_change
+  rs_group!dd_morale = rs_group!dd_morale + d_morale_change
+  rs_group.Update
+  Update_Leader_Bonus (l_group)
+  rs_group.Close
+  Add_Character_To_Group = True
+  
+Add_Character_To_Group_Exit:
+  Exit Function
+
+Add_Character_To_Group_Err:
+  Simulation_Warning Error, "mstd_group: Add_Character_To_Group", , , err.Number
+  Resume Add_Character_To_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Remove_Character_From_Group>
+'
+' in: <l_character> the character to be removed from group
+'     <l_group>     the group's id
+'
+'     the following are optional:
+'     <d_morale_change> if already calculate, the morale change can be given here
+'     <b_group_empty>   returns TRUE is the last character (and soldier) in the group has been removed
+'
+' out: a Boolean value, TRUE is the removal was successful. This function does not check if the character is
+'                       actually in the group, no player order
+'
+' purpose: to remove a character from a group, e.g. in Leave_Group
+'
+' history:  19.11.2000 Björn - created
+'           25.05.2001 Channing - corrected use of IsMissing()
+'
+'*****************************************************************************
+Public Function Remove_Character_From_Group(l_character As Long, l_group As Long, Optional d_morale_change As Double = 0, Optional ByRef b_group_empty As Boolean) As Boolean
+On Local Error GoTo Remove_Character_From_Group_Err
+Dim rs_group As DAO.Recordset
+Dim txt_temp As Text_List
+   
+  Remove_Character_From_Group = False
+  b_group_empty = False
+  If d_morale_change = 0 Then
+    d_morale_change = Get_Character_Popularity_In_Group(l_character, l_group) * gcd_MORALE_BONUS_CONSTANT
+  End If
+  Set rs_group = Sim_DB.OpenRecordset("SELECT dd_interpersonal_morale, dd_morale, dd_leader_bonus_to_morale, fi_leading_character, dy_half_axis, dd_traverse_point, db_is_fleet, dy_move_direction FROM tkey_group WHERE id_group = " & l_group, dbOpenDynaset, dbSeeChanges)
+  If Not Relocate_GObject_with_Text(Cvt_Gobject(gci_CHARACTER, l_character), Location_Of_Until_Not(Cvt_Gobject(gci_CHARACTER, l_character), gci_GROUP), txt_temp, , , rs_group!dy_half_axis, rs_group!dd_traverse_point, rs_group!db_is_fleet, rs_group!dy_move_direction) Then
+    Simulation_Warning "relocation unsuccessful", "msim_organizational_actions: Remove_Character_From_Group"
+    Exit Function
+  End If
+  ' new moral
+  rs_group.Edit
+  rs_group!dd_interpersonal_morale = rs_group!dd_interpersonal_morale - d_morale_change
+  rs_group!dd_morale = rs_group!dd_morale - d_morale_change
+  rs_group.Update
+  Update_Leader_Bonus (l_group)
+  If Group_Size_Alt(l_group) = 0 Then
+    b_group_empty = True
+    rs_group.Edit
+    rs_group!dd_morale = 3
+    rs_group!dd_interpersonal_morale = 0
+    rs_group.Update
+  End If
+  rs_group.Close
+  Remove_Character_From_Group = True
+  
+
+Remove_Character_From_Group_Exit:
+  Exit Function
+
+Remove_Character_From_Group_Err:
+  Simulation_Warning Error, "mstd_group: Remove_Character_From_Group", , , err.Number
+  Resume Remove_Character_From_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Character_Trait_Value_Group>
+'
+' in: <l_group>                 the group's id
+'     <l_character_trait>       the character trait to be evaluated
+'
+'     the following are optional:
+'     <b_include_subgroups>     if TRUE, subgroups are included (DEFAULT False)
+'     <b_include_soldiers>      if TRUE, soldiers are included (DEFAULT True)
+'     <b_include_slaves>        if TRUE, slaves are included (DEFAULT True)
+'     <b_include_imprisoned>    if TRUE, imprisoned characters are included (DEFAULT True)
+'     <b_include_hospitalized>  if TRUE, hospitalized charactes are included (DEFAULT False)
+'
+' out: returns a value between 1 and 5 with 3 as the average
+'
+' purpose: scale the character trait into the standard 1-5 scale to make it
+'          compatible with skill levels and attribute values, as done in
+'          Character_Trait_Value, but for groups
+'
+' history:  13.05.2001 Björn - created
+'
+'*****************************************************************************
+Public Function Character_Trait_Value_Group(l_group As Long, l_character_trait As Long, Optional b_include_subgroups As Boolean = False, Optional b_include_soldiers As Boolean = True, Optional b_include_slaves As Boolean = True, Optional b_include_imprisoned As Boolean = True, Optional b_include_hospitalized As Boolean = False) As Single
+On Local Error GoTo Character_Trait_Value_Group_Err
+Dim l As Long
+Dim l_group_size As Long
+Dim l_soldiers As Long
+Dim gol As Game_Object_List
+  
+  Character_Trait_Value_Group = 0
+  l_group_size = 0
+  gol = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group), b_include_subgroups, , b_include_soldiers, b_include_slaves, b_include_imprisoned, b_include_hospitalized)
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If gol.member(l).type = gci_CHARACTER Then
+        Character_Trait_Value_Group = Character_Trait_Value_Group + Character_Trait_Value(gol.member(l).id, l_character_trait)
+        l_group_size = l_group_size + 1
+      Else
+        l_soldiers = Soldier_Unit_Size(gol.member(l).id)
+        Character_Trait_Value_Group = Character_Trait_Value_Group + Character_Trait_Value_Soldier_Unit(gol.member(l).id, l_character_trait) * l_soldiers
+        l_group_size = l_group_size + l_soldiers
+      End If
+    Next
+    Character_Trait_Value_Group = Character_Trait_Value_Group / l_group_size
+  Else
+    Character_Trait_Value_Group = gci_MEDIUM_ATTRIBUTE
+  End If
+  
+Character_Trait_Value_Group_Exit:
+  Exit Function
+
+Character_Trait_Value_Group_Err:
+  Simulation_Warning Error, "mstd_group: Character_Trait_Value_Group", , , err.Number
+  Resume Character_Trait_Value_Group_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Group_Get_Leading_Character>
+'
+' in: <l_group>
+'
+' out: a Long value,
+'
+' purpose:
+'
+' history:  21.08.2001 Alexis - created
+'
+'*****************************************************************************
+Public Function Group_Get_Leading_Character(l_group As Long) As Long
+On Local Error GoTo Group_Get_Leading_Character_Err
+  
+  Group_Get_Leading_Character = QDLookup("fi_leading_character", "tkey_group", "id_group=" & l_group, 0)
+
+Group_Get_Leading_Character_Exit:
+  Exit Function
+
+Group_Get_Leading_Character_Err:
+  Simulation_Warning Error, "mstd_group: Group_Get_Leading_Character", , , err.Number
+  Resume Group_Get_Leading_Character_Exit
+End Function
+
+'************************************************************************
+'
+' name: Get_Free_Group_id
+'
+' in: --
+'
+' out: a Long value, the new group id
+'
+' purpose: returns a not used group id because this table doesn't own an auto numbering ability
+'
+' history: 12.07.1997 Alexis * created
+'          01.08.1997 Alexis * changed to Public
+'          02.10.1997 Alexis * debugged
+'          09.10.1997 Alexis * again debugged
+'          03.10.2001 Channing - now shells out to Get_Free_GOB_Id() & moved to mstd_group
+'          27.07.2003 Channing - now uses 10000 as start id and random id select
+'
+'******************************************************************************
+Public Function Get_Free_Group_Id() As Long
+On Local Error GoTo Get_Free_Group_id_Err
+
+  Get_Free_Group_Id = Get_Free_GOB_Id(gci_GROUP, gcl_GROUP_CREATION_FREE_ID_START, True)
+
+Get_Free_Group_id_Exit:
+  Exit Function
+  
+Get_Free_Group_id_Err:
+  Simulation_Warning Error, "mstd_group: Get_Free_Group_id", , , err.Number
+  Resume Get_Free_Group_id_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Has_Subgroups>
+'
+' in: <l_group> a group's id (it's not checked whether a group with this ID exists)
+'
+' out: a Boolean value, TRUE if the given group has any subgroups (one or more)
+'
+' purpose: check whether a group has subgroups (which means more calculations)
+'
+' history:  29.06.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Has_Subgroups(l_group As Long) As Boolean
+On Local Error GoTo Has_Subgroups_Err
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_group FROM tkey_group WHERE fi_group = " & l_group, dbOpenDynaset)
+  Has_Subgroups = Not rs.EOF
+  
+Has_Subgroups_Exit:
+  Exit Function
+
+Has_Subgroups_Err:
+  Simulation_Warning Error, "mstd_group: Has_Subgroups", , , err.Number
+  Resume Has_Subgroups_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Max_Leave_Behind_Exceeded>
+'
+' in: <l_group>          a group
+'     <gol_left_behind>  a list of group member that have been left behind
+'
+'     the following are optional:
+'     <b_accept_empty_group> if set to FALSE, the function returns TRUE if all group members
+'                            are left behind even if the max_leave_behind is 1
+'
+' out: a Boolean value, TRUE if the max_leave_behind is exceeded (or the group is empty)
+'
+' purpose:
+'
+' history:  08.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Max_Leave_Behind_Exceeded(l_group As Long, gol_left_behind As Game_Object_List, Optional b_accept_empty_group As Boolean = False) As Boolean
+On Local Error GoTo Max_Leave_Behind_Exceeded_Err
+Dim d As Double
+  
+  d = GObject_List_Person_Count(gol_left_behind) / Group_Size_Alt(l_group)
+  Max_Leave_Behind_Exceeded = d > Max_Leave_Behind(l_group) Or (d = 1 And Not b_accept_empty_group)
+
+Max_Leave_Behind_Exceeded_Exit:
+  Exit Function
+
+Max_Leave_Behind_Exceeded_Err:
+  Simulation_Warning Error, "mstd_group: Max_Leave_Behind_Exceeded", , , err.Number
+  Resume Max_Leave_Behind_Exceeded_Exit
+End Function
+
+
+'*****************************************************************************
+' name: <Can_Go_Under_Surface_In_Group>
+'
+' in: <l_group> a group
+'     <gol_go_underground> a list of gobs that can go underground
+'     <gol_do_not_go_underground> a list of gobs that can not go underground
+'
+' out: --
+'
+' purpose: to check whether a group can go to underground places or not
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Sub Can_Go_Under_Surface_In_Group(l_group As Long, gol_go_underground As Game_Object_List, gol_do_not_go_underground As Game_Object_List)
+On Local Error GoTo Can_Go_Under_Surface_In_Group_Err
+Dim gol As Game_Object_List
+Dim l As Long
+
+  gol = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group), False)
+  If gol.non_empty Then
+    For l = LBound(gol.member()) To UBound(gol.member())
+      If Can_Go_Under_Surface(gol.member(l)) Then
+        gol_go_underground = Combine_GObject_List(gol_go_underground, Cvt_GObject_List(gol.member(l)))
+      Else
+        gol_do_not_go_underground = Combine_GObject_List(gol_do_not_go_underground, Cvt_GObject_List(gol.member(l)))
+      End If
+    Next
+  Else
+    gol_go_underground.non_empty = False
+    gol_do_not_go_underground.non_empty = False
+  End If
+    
+Can_Go_Under_Surface_In_Group_Exit:
+  Exit Sub
+
+Can_Go_Under_Surface_In_Group_Err:
+  Simulation_Warning Error, "mstd_game_object_list: Can_Go_Under_Surface_In_Group", , , err.Number
+  Resume Can_Go_Under_Surface_In_Group_Exit
+
+End Sub
+
+Public Function Max_Leave_Behind(l_group As Long) As Single
+
+  Max_Leave_Behind = QDLookup("dn_max_leave_behind", "tkey_group", "id_group =" & l_group)
+
+End Function

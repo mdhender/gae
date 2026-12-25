@@ -1,0 +1,402 @@
+Attribute VB_Name = "mstd_title"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_title
+'
+' PURPOSE: contains functions for handling titles
+'
+' HISTORY: 28.08.2001 Channing - created module header
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global Const gci_MAY_OWN_TITLE_TITLE_DOES_NOT_EXIST = 1
+Global Const gci_MAY_OWN_TITLE_PREREQUISITE_ALLIANCES_NOT_FULFILLED = 2
+Global Const gci_MAY_OWN_TITLE_PREREQUISITE_CLASS_NOT_FULFILLED = 3
+Global Const gci_MAY_OWN_TITLE_PREREQUISITE_FAITH_NOT_FULFILLED = 4
+Global Const gci_MAY_OWN_TITLE_PREREQUISITE_TITLE_NOT_FULFILLED = 5
+Global Const gci_MAY_OWN_TITLE_PREREQUISITE_MUTATION_NOT_FULFILLED = 6
+Global Const gci_MAY_OWN_TITLE_PREQUISITE_PEOPLE_NOT_FULFILLED = 7
+Global Const gci_MAY_OWN_TITLE_PREQUISITE_RACE_NOT_FULFILLED = 8
+Global Const gci_MAY_OWN_TITLE_EXCLUDED_ALIGNMENT = 9
+Global Const gci_MAY_OWN_TITLE_EXCLUDED_PEOPLE = 10
+Global Const gci_MAY_OWN_TITLE_EXCLUDED_RACE = 11
+Global Const gci_MAY_OWN_TITLE_TOO_YOUNG = 12
+Global Const gci_MAY_OWN_TITLE_TOO_LOW_CELESTIAL_RANK = 13
+Global Const gci_MAY_OWN_TITLE_SOCIAL_CLASS_NOT_FULFILLED = 14
+Global Const gci_MAY_OWN_TITLE_WRONG_SEX = 15
+Global Const gci_MAY_OWN_TITLE_TOO_LOW_SKILL = 16
+Global Const gci_MAY_OWN_TITLE_NOT_MARRIED_TO_PREQUISITE_TITLE_HOLDER = 17
+Global Const gci_MAY_OWN_TITLE_CHARACTER_MAY_BE_ENTITLED = 18
+Global Const gci_MAY_OWN_TITLE_NO_SUCH_CHARACTER = 19
+
+Const cl_TEXT_ENTITLE_CHARACTER_TITLE_DOES_NOT_EXIST = 8892
+Const cl_TEXT_ENTITLE_CHARACTER_CHARACTER_ENTITLED = 8893
+Const cl_TEXT_ENTITLE_CHARACTER_UNSUCCESSFUL = 8894
+Const cl_TEXT_ENTITLE_CHARACTER_NO_SUCH_CHARACTER = 8895
+
+'*****************************************************************************
+' name: <Entitle_Character>
+'
+' in: <l_character_entitled> the character to be entitled
+'     <l_title>              the id of the title to be given
+'     <txt_result>           reports any problems with granting this title
+'
+'     the following are optional:
+'     <b_check_only> if TRUE, then the function checks only if the character may be entitled
+'                    but the title is not given (default is FALSE)
+'
+' out: a Integer value, the result (refer to gci_MAY_OWN_TITLE_...)
+'
+' purpose: to give a title to a character and check all prequisites
+'
+' history:  01.04.2000 Björn - created
+'           16.09.2001 Channing - variable renaming
+'
+'*****************************************************************************
+Public Function Entitle_Character(l_character_entitled As Long, l_title As Long, txt_result As Text_List) As Integer
+On Local Error GoTo Entitle_Character_Err
+
+Dim rs_title As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim rs_standard_title As DAO.Recordset
+Dim txt As Text_List
+Dim txt2 As Text_List
+Dim txt_title As Text_List
+Dim txt_character As Text_List
+Dim i_alignment As Integer
+    
+  Set rs_title = Sim_DB.OpenRecordset("SELECT * FROM tkey_title WHERE id_title = " & l_title, dbOpenDynaset)
+  Set rs_character = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_character_entitled, dbOpenSnapshot)
+    
+  If rs_character.EOF Then
+    Entitle_Character = gci_EXE_USER_ERROR
+    txt_result = Fill_Template_Text_List(Get_Text(cl_TEXT_ENTITLE_CHARACTER_NO_SUCH_CHARACTER), _
+      Array(l_character_entitled), _
+      Array(l_character_entitled))
+    Exit Function
+  End If
+  
+  If rs_title.EOF Then
+    Entitle_Character = gci_MAY_OWN_TITLE_TITLE_DOES_NOT_EXIST
+    txt_result = Fill_Template_Text_List(Get_Text(cl_TEXT_ENTITLE_CHARACTER_TITLE_DOES_NOT_EXIST), _
+      Array(l_title), _
+      Array(l_title))
+    Entitle_Character = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If rs_character!fi_sex = gci_GENDER_FEMALE And Not Null_to_Empty_String(rs_title!ds_full_title_name_female) = "" Then
+    txt_title.text = rs_title!ds_full_title_name_female
+  Else
+    txt_title.text = rs_title!ds_full_title_name
+  End If
+  txt_title.text_german = txt_title.text
+    
+  Select Case May_Own_Title(l_character_entitled, l_title)
+    Case gci_MAY_OWN_TITLE_PREREQUISITE_ALLIANCES_NOT_FULFILLED
+        txt2 = Name_Of(Cvt_Gobject(gci_ALLIANCE, rs_title!fi_alliance_restriction))
+        txt = Cvt_Text_List("did not belong to the '" & txt2.text & "' alliance.", "nicht der Allianz '" & txt2.text_german & "' angehörte.")
+    Case gci_MAY_OWN_TITLE_PREREQUISITE_CLASS_NOT_FULFILLED
+        txt2 = Cvt_Text_List(QDLookup("ds_character_class_name", "tfix_character_class", "id_character_class = " & rs_title!fi_character_class_restriction), QDLookup("ds_character_class_name_german", "tfix_character_class", "id_character_class = " & rs_title!fi_character_class_restriction))
+        txt = Cvt_Text_List("was no" & txt2.text & ".", "kein " & txt2.text_german & "war.")
+    Case gci_MAY_OWN_TITLE_PREREQUISITE_FAITH_NOT_FULFILLED
+        txt2 = Name_Of(Cvt_Gobject(gci_FAITH, rs_character!fi_faith))
+        txt = Cvt_Text_List("was no follower of the '" & txt2.text & "' faith.", "kein Anhänger des Glaubens '" & txt2.text_german & "' war.")
+    Case gci_MAY_OWN_TITLE_PREREQUISITE_TITLE_NOT_FULFILLED
+        txt2.text = IIf((rs_character!fi_sex = gci_GENDER_FEMALE), QDLookup("ds_full_title_name", "tkey_title", "id_title = " & rs_title!fi_other_title_restriction), QDLookup("ds_full_title_name_female", "tkey_title", "id_title = " & rs_title!fi_other_title_restriction))
+        txt2.text_german = txt_title.text
+        txt = Cvt_Text_List("did not own the '" & txt2.text & "' mutation.", "die Mutation '" & txt2.text_german & "' nicht besaß.")
+    Case gci_MAY_OWN_TITLE_PREREQUISITE_MUTATION_NOT_FULFILLED
+        txt2 = Name_Of(Cvt_Gobject(gci_MUTATION, rs_title!fi_mutation))
+        txt = Cvt_Text_List("did not own the '" & txt2.text & "' mutation.", "die Mutation '" & txt2.text_german & "' nicht besaß.")
+    Case gci_MAY_OWN_TITLE_PREQUISITE_PEOPLE_NOT_FULFILLED
+        txt2 = Name_Of(Cvt_Gobject(gci_PEOPLE, rs_title!fi_people_restriction))
+        txt = Cvt_Text_List("did not belong to the '" & txt2.text & "' people.", "nicht dem Volk '" & txt2.text_german & "' angehörte.")
+    Case gci_MAY_OWN_TITLE_PREQUISITE_RACE_NOT_FULFILLED
+        txt2 = Name_Of(Cvt_Gobject(gci_RACE, rs_title!fi_race_restriction))
+        txt = Cvt_Text_List("did not belong to the '" & txt2.text & "' race.", "nicht der Rasse '" & txt2.text_german & "' angehörte.")
+    Case gci_MAY_OWN_TITLE_EXCLUDED_ALIGNMENT
+        i_alignment = QDLookup("fi_alignment", "tkey_faith", "id_faith = " & QDLookup("fi_faith", "tkey_character", "id_character = " & l_character_entitled))
+        txt2 = Cvt_Text_List(QDLookup("ds_alignment_name", "tfix_alignment", "id_alignment = " & i_alignment), QDLookup("ds_alignment_name_german", "tfix_alignment", "id_alignment = " & i_alignment))
+        txt = Cvt_Text_List("belonged to a faith of " & txt2.text & " alignment.", "einer Religion mit Ausrichtung '" & txt2.text_german & "' angehörte.")
+    Case gci_MAY_OWN_TITLE_EXCLUDED_PEOPLE
+        txt2 = Name_Of(Cvt_Gobject(gci_PEOPLE, Get_People(Cvt_Gobject(gci_CHARACTER, l_character_entitled))))
+        txt = Cvt_Text_List("belonged to the '" & txt2.text & "' people.", "dem Volk '" & txt2.text_german & "' angehörte.")
+    Case gci_MAY_OWN_TITLE_EXCLUDED_RACE
+        txt2 = Name_Of(Cvt_Gobject(gci_RACE, Get_Race(Cvt_Gobject(gci_CHARACTER, l_character_entitled))))
+        txt = Cvt_Text_List("belonged to the '" & txt2.text & "' race.", "der Rasse '" & txt2.text_german & "' angehörte.")
+    Case gci_MAY_OWN_TITLE_TOO_YOUNG
+      txt = Cvt_Text_List("was too young", "zu jung war.")
+    Case gci_MAY_OWN_TITLE_TOO_LOW_CELESTIAL_RANK
+      txt = Cvt_Text_List("hold a celestial rank too low.", "einen zu niedrigen himmlischen Rang innehatte.")
+    Case gci_MAY_OWN_TITLE_SOCIAL_CLASS_NOT_FULFILLED
+        txt2 = Cvt_Text_List(QDLookup("ds_social_class_general_name", "tfix_social_class", "id_social_class = " & rs_title!fi_social_class_restriction), QDLookup("ds_social_class_general_name_german", "tfix_social_class", "id_character_class = " & rs_title!fi_social_class_restriction))
+        txt = Cvt_Text_List("did not belong to the " & txt2.text & ".", "kein Mitglied des Standes '" & txt2.text_german & "' war.")
+    Case gci_MAY_OWN_TITLE_WRONG_SEX
+      Select Case rs_title!fi_sex_restriction
+        Case gci_GENDER_FEMALE
+          txt = Cvt_Text_List("woman", "keine Frau")
+        Case gci_GENDER_MALE
+          txt = Cvt_Text_List("man", "kein Mann")
+        Case Else
+          txt = Cvt_Text_List("being with no sex", "kein ungeschlechtliches Wesen")
+      End Select
+      txt = Cvt_Text_List("was no " & txt2.text & ".", txt2.text_german & " war.")
+    Case gci_MAY_OWN_TITLE_TOO_LOW_SKILL
+        txt2 = Name_Of(Cvt_Gobject(gci_SKILL, rs_title!fi_skill_restriction))
+        txt = Cvt_Text_List("was too unexperienced in " & txt2.text & ".", "zu unerfahren im " & txt2.text_german & " war.")
+    Case gci_MAY_OWN_TITLE_NOT_MARRIED_TO_PREQUISITE_TITLE_HOLDER
+        txt2.text = IIf((Not rs_character!fi_sex = gci_GENDER_FEMALE), QDLookup("ds_full_title_name", "tkey_title", "id_title = " & l_title), QDLookup("ds_full_title_name_female", "tkey_title", "id_title = " & l_title))
+        txt2.text_german = txt_title.text
+        txt = Cvt_Text_List("was not married to " & txt2.text & ".", "nicht mit " & txt2.text_german & " verheiratet war.")
+    Case gci_MAY_OWN_TITLE_CHARACTER_MAY_BE_ENTITLED
+      If CBool(rs_title!db_prototype) Then
+        Set rs_standard_title = Sim_DB.OpenRecordset("trel_standard_title", dbOpenDynaset)
+        rs_standard_title.AddNew
+        rs_standard_title!fi_title = l_title
+        rs_standard_title!fi_character = l_character_entitled
+        rs_standard_title!dl_expiration_date = 0
+        rs_standard_title.Update
+        rs_standard_title.Close
+      Else
+        rs_title.Edit
+        rs_title!fi_holder = l_character_entitled
+        rs_title.Update
+      End If
+      rs_title.Close
+      Entitle_Character = gci_EXE_FINISHED_SUCCESSFUL
+      txt_result = Fill_Template_Text_List(Get_Text(cl_TEXT_ENTITLE_CHARACTER_CHARACTER_ENTITLED), _
+        Array(txt_character.text, txt_title.text), _
+        Array(txt_character.text_german, txt_title.text_german))
+      Exit Function
+  End Select
+              
+  Entitle_Character = gci_EXE_FINISHED_UNSUCCESSFUL
+  txt_result = Fill_Template_Text_List(Get_Text(cl_TEXT_ENTITLE_CHARACTER_UNSUCCESSFUL), _
+    Array(txt_title.text, txt_character.text, Personal_Pronoun(gcs_ENGLISH, rs_character!fi_sex, gci_CASE_NOMINATIVE), txt.text), _
+    Array(txt_title.text_german, txt_character.text_german, Personal_Pronoun(gcs_GERMAN, rs_character!fi_sex, gci_CASE_NOMINATIVE), txt.text_german))
+  
+Entitle_Character_Err:
+  Simulation_Warning Error, "msim_query_quest: Entitle_Character", , , err.Number
+  Resume Entitle_Character_Exit
+
+Entitle_Character_Exit:
+
+End Function
+
+Public Function Title_Name(l_title As Long, Optional b_female As Boolean = False) As String
+
+Dim rs As DAO.Recordset
+    
+  If b_female Then
+    Set rs = Sim_DB.OpenRecordset("SELECT ds_full_title_name FROM qsel_titel WHERE id_titel = " & l_title, dbOpenSnapshot)
+    If rs.EOF Then
+      Simulation_Warning "l_title does not exist in: ", "mstd_titel: title_name"
+    End If
+    Title_Name = Null_to_Empty_String(rs!ds_full_title_name)
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT ds_full_title_name_female FROM tkey_title WHERE id_title = " & l_title, dbOpenSnapshot)
+    If rs.EOF Then
+      Simulation_Warning "l_title does not exist in: ", "mstd_titel: title_name"
+    End If
+    Title_Name = Null_to_Empty_String(rs!ds_full_title_name_female)
+  End If
+  
+End Function
+
+Public Function May_Own_Title(l_character As Long, l_title As Long, Optional b_TRUE_if_must_be_in_guardianship As Boolean = True) As Integer
+Dim rs_title As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim rs_standard_title As DAO.Recordset
+Dim txt As Text_List
+Dim txt2 As Text_List
+Dim txt_title As Text_List
+Dim txt_character As Text_List
+Dim i_gender As Integer
+Dim i_alignment As Integer
+    
+  Set rs_title = Sim_DB.OpenRecordset("SELECT * FROM tkey_title WHERE id_title = " & l_title, dbOpenDynaset)
+  Set rs_character = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_character, dbOpenSnapshot)
+    
+  If rs_character.EOF Then
+    ' given character does not exist
+    Simulation_Warning "given character does not exist", "mstd_title: May_Own_Title"
+    Exit Function
+  End If
+  
+  If rs_title.EOF Then
+    ' given title does not exist
+    Simulation_Warning "given title does not exist", "mstd_title: May_Own_Title"
+    Exit Function
+  End If
+  
+  If rs_title!fi_alliance_restriction <> 0 Then
+    ' character must belong to a special alliance
+    If Not Value_In_Set_Of_Variant(rs_title!fi_alliance_restriction, Get_Characters_Alliances(l_character)) Then
+      May_Own_Title = gci_MAY_OWN_TITLE_PREREQUISITE_ALLIANCES_NOT_FULFILLED
+      Exit Function
+    End If
+  End If
+  
+  If rs_title!fi_character_class_restriction <> 0 Then
+    ' character must belong to a special class
+    If Not rs_character!fi_character_class = rs_title!fi_character_class_restriction Then
+      May_Own_Title = gci_MAY_OWN_TITLE_PREREQUISITE_CLASS_NOT_FULFILLED
+      Exit Function
+    End If
+  End If
+    
+  If rs_title!fi_faith_restriction <> 0 Then
+    ' character must belong to a special faith
+    If Not rs_character!fi_faith = rs_title!fi_faith_restriction Then
+      May_Own_Title = gci_MAY_OWN_TITLE_PREREQUISITE_FAITH_NOT_FULFILLED
+      Exit Function
+    End If
+  End If
+    
+  If rs_title!fi_other_title_restriction <> 0 Then
+    ' character must own other title first
+    If QDLookup("fi_title_holder", "tkey_title", "id_title = " & rs_title!fi_other_title_restriction) <> l_character Then
+      May_Own_Title = gci_MAY_OWN_TITLE_PREREQUISITE_TITLE_NOT_FULFILLED
+      Exit Function
+    End If
+  End If
+    
+    
+  If rs_title!fi_mutation_restriction <> 0 Then
+    ' character must have a special mutation
+    If QDLookup("fi_character", "trel_character_x_mutation", "((fi_character = " & l_character & ") AND (fi_mutation = " & rs_title!fi_mutation_restriction & "))", 0) <> l_character Then
+      May_Own_Title = gci_MAY_OWN_TITLE_PREREQUISITE_MUTATION_NOT_FULFILLED
+      Exit Function
+    End If
+  End If
+    
+  If rs_title!fi_people_restriction <> 0 Then
+    ' character must belong to a special people
+    If rs_character!fi_people <> rs_title!fi_people_restriction Then
+      May_Own_Title = gci_MAY_OWN_TITLE_PREQUISITE_PEOPLE_NOT_FULFILLED
+      Exit Function
+    End If
+  End If
+  
+  If rs_title!fi_race_restriction <> 0 Then
+    ' character must belong to a special race
+    If rs_character!fi_race <> rs_title!fi_race_restriction Then
+      May_Own_Title = gci_MAY_OWN_TITLE_PREQUISITE_RACE_NOT_FULFILLED
+      Exit Function
+     End If
+  End If
+    
+  If rs_title!fi_alignment_exclusion <> 0 Then
+    ' character may not have a special alignment
+    If (Not (rs_character!fi_faith = rs_title!fi_faith_restriction And rs_title!fi_faith <> 0)) Or (QDLookup("fi_alignment", "tkey_faith", "id_faith = " & rs_character!fi_faith, 0) = rs_title!fi_alignment_exclusion) Then
+      May_Own_Title = gci_MAY_OWN_TITLE_EXCLUDED_ALIGNMENT
+      Exit Function
+    End If
+  End If
+    
+  If rs_title!fi_people_exclusion <> 0 Then
+    ' character may not belong to a special people
+    If rs_character!fi_people = rs_title!fi_people_exclusion Then
+      May_Own_Title = gci_MAY_OWN_TITLE_EXCLUDED_PEOPLE
+      Exit Function
+    End If
+  End If
+    
+  If rs_title!fi_race_exclusion <> 0 Then
+    ' character may not belong to a special race
+    If rs_character!fi_race = rs_title!fi_race_exclusion Then
+      May_Own_Title = gci_MAY_OWN_TITLE_EXCLUDED_RACE
+      Exit Function
+    End If
+  End If
+    
+  If Not b_TRUE_if_must_be_in_guardianship And rs_title!dn_age_restriction > rs_character!dd_age Then
+    ' character must have reached a special age
+    May_Own_Title = gci_MAY_OWN_TITLE_TOO_YOUNG
+    Exit Function
+  End If
+    
+  If rs_title!fi_celestial_rank_restriction > rs_character!fi_celestial_rank Then
+    ' character must have reached a special celestial rank
+    May_Own_Title = gci_MAY_OWN_TITLE_TOO_LOW_CELESTIAL_RANK
+    Exit Function
+  End If
+    
+  If rs_title!fi_social_class_restriction <> 0 Then
+    ' character may not belong to a special class
+    If rs_title!fi_social_class_restriction <> rs_character!fi_social_class Then
+      May_Own_Title = gci_MAY_OWN_TITLE_SOCIAL_CLASS_NOT_FULFILLED
+      Exit Function
+    End If
+  End If
+    
+  If rs_title!fi_sex_restriction <> 0 Then
+    ' character must have a special sex
+    If rs_title!fi_sex_restriction <> rs_character!fi_sex Then
+      ' character has the wrong sex
+      If Not (rs_title!db_wrong_sex_if_unmarried And rs_character!fi_married_to = 0) Then
+        
+        May_Own_Title = gci_MAY_OWN_TITLE_WRONG_SEX
+        Exit Function
+      End If
+    End If
+    
+  End If
+        
+  If rs_title!fi_skill_restriction <> 0 Then
+    ' character must have a special skill
+    If Eff_Skill_Level(l_character, rs_title!fi_skill_restriction) < rs_title!dn_skill_level_restriction Then
+      ' character's skill level is too low
+      May_Own_Title = gci_MAY_OWN_TITLE_TOO_LOW_SKILL
+      Exit Function
+    End If
+  End If
+    
+  If rs_title!fi_married_to_restriction <> 0 Then
+    If QDLookup("id_title", "tkey_title", "((fi_holder = " & rs_character!fi_married_to & ") AND (id_title = " & rs_title!fi_married_to_restriction & "))", 0) <> rs_title!fi_married_to_restriction Then
+      May_Own_Title = gci_MAY_OWN_TITLE_NOT_MARRIED_TO_PREQUISITE_TITLE_HOLDER
+      Exit Function
+    End If
+  End If
+  
+  May_Own_Title = gci_MAY_OWN_TITLE_CHARACTER_MAY_BE_ENTITLED
+
+End Function
+
+'*****************************************************************************
+' name: <Age_Needed_For_Title>
+'
+' in: <gol_titles> a list of titles
+'
+' out: a Double value, the age needed to take over all of the given titles
+'
+' purpose: to determine whether a guardian is needed for a title
+'
+' history:  18.08.2002 Björn - created
+'
+'*****************************************************************************
+Public Function Age_Needed_For_Title(gol_titles As Game_Object_List) As Double
+On Local Error GoTo Age_Needed_For_Title_Err
+Dim l As Long
+  
+  Age_Needed_For_Title = 0
+  If gol_titles.non_empty Then
+    For l = LBound(gol_titles.member) To UBound(gol_titles.member)
+      If gol_titles.member(l).type = gci_TITLE Then
+        Age_Needed_For_Title = Maximum(Age_Needed_For_Title, CDbl(QDLookup("dn_age_restriction", "tkey_title", "id_title = " & gol_titles.member(l).id, 0)))
+      End If
+    Next l
+  End If
+
+Age_Needed_For_Title_Exit:
+  Exit Function
+
+Age_Needed_For_Title_Err:
+  Simulation_Warning Error, "mstd_title: Age_Needed_For_Title", , , err.Number
+  Resume Age_Needed_For_Title_Exit
+
+End Function
+

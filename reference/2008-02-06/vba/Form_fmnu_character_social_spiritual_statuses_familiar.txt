@@ -1,0 +1,49 @@
+Attribute VB_Name = "Form_fmnu_character_social_spiritual_statuses_familiar"
+Attribute VB_Base = "0{CC4564F0-C950-400E-B971-33DA8D8AB0F7}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_cancel_Click()
+On Local Error GoTo Err_cmd_cancel_Click
+
+    DoCmd.Close
+    
+Exit_cmd_cancel_Click:
+    Exit Sub
+Err_cmd_cancel_Click:
+    Warning Error, "Form_fsub_character_familiar: cmd_cancel_Click"
+    Resume Exit_cmd_cancel_Click
+End Sub
+
+Private Sub cmd_ok_Click()
+On Local Error GoTo Err_cmd_ok_Click
+
+    
+    Dim rs As DAO.Recordset
+
+  
+    Set rs = Sim_DB.OpenRecordset("tkey_character", dbOpenDynaset, dbSeeChanges)
+    
+    rs.FindFirst "[id_character]=" & lst_familiar
+    If Not rs.NoMatch Then
+        rs.Edit
+        rs![fi_familiar_to_character] = Forms!fdlg_character!id_character
+        rs.Update
+    End If
+    rs.Close
+    
+
+    DoCmd.Close
+    
+Exit_cmd_ok_Click:
+    Exit Sub
+Err_cmd_ok_Click:
+    Warning Error, "Form_fsub_character_familiar: cmd_ok_Click"
+    Resume Exit_cmd_ok_Click
+End Sub
+

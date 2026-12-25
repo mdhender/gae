@@ -1,0 +1,388 @@
+Attribute VB_Name = "mstd_character_constants"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_character_constants
+'
+' PURPOSE: global constants for use with the simulation of characters
+'
+' HISTORY: 15.08.1998 Channing - created
+'          09.11.1999 Alexis - added gci_CHARACTER_TACTIC_*
+'          15.09.2000 Alexis - created special abilities
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- sex/gender (also used for grammar functions) --
+Global Const gci_GENDER_NO_SEX = 0
+Global Const gci_GENDER_FEMALE = 1
+Global Const gci_GENDER_MALE = 2
+Global Const gci_GENDER_NEUTER = 3
+
+'-- skill to class relations --
+Global Const gci_SKILL_CLASS_RELATION_FACTOR_UNRELATED = 0
+Global Const gci_SKILL_CLASS_RELATION_FACTOR_RELATED = 1
+Global Const gci_SKILL_CLASS_RELATION_FACTOR_BASIC = 2
+
+'-- some races --
+Global Const gci_RACE_NO_RACE = 0
+Global Const gci_RACE_HUMAN = 1 'special description texts for this race
+Global Const gci_RACE_ELF = 3
+Global Const gci_RACE_ORC = 4
+Global Const gci_RACE_HALFELF = 33
+Global Const gci_RACE_HALFORC = 36
+
+
+'-- basic character skill level to class level relation --
+Global Const gcn_BASIC_SKILL_CLASS_RELATION = 2
+
+'-- use this basis together with the exponent stored in the tables to calculate the vulnerability factors --
+Global Const gcn_VULNERABILITY_BASE = 2
+
+'-- carry capacity (mstd_character); reduced weight effect of armor item when worn --
+Global Const gcn_WORN_ARMOR_WEIGHT_FACTOR = 0.5
+
+'-- meter per "size" attribute level --
+Global Const gcn_METERS_PER_SIZE = 0.6      ' to convert meters to "size" and vice versa
+
+'-- age phases --
+Global Const gci_AGE_PHASE_VERY_YOUNG = 1
+Global Const gci_AGE_PHASE_YOUNG = 2
+Global Const gci_AGE_PHASE_MIDDLE = 3
+Global Const gci_AGE_PHASE_OLD = 4
+Global Const gci_AGE_PHASE_VERY_OLD = 5
+
+'-- character class --
+Global Const gci_CLASS_NOT_A_CLASS = 0
+Global Const gci_CLASS_ALCHEMIST = 1
+Global Const gci_CLASS_ASSASSIN = 2
+Global Const gci_CLASS_ASTROLOGER = 3
+Global Const gci_CLASS_BANDIT = 4
+Global Const gci_CLASS_BARD = 5
+Global Const gci_CLASS_CAPTAIN = 6
+Global Const gci_CLASS_CONJURER = 7
+Global Const gci_CLASS_DRUID = 8
+Global Const gci_CLASS_ENGINEER = 9
+Global Const gci_CLASS_EVIL_PRIEST = 10
+Global Const gci_CLASS_HERALD = 11
+Global Const gci_CLASS_HUNTER = 12
+Global Const gci_CLASS_ILLUSIONIST = 13
+Global Const gci_CLASS_MAGESMITH = 14
+Global Const gci_CLASS_MAGISTRATE = 15
+Global Const gci_CLASS_MEDIC = 16
+Global Const gci_CLASS_MERCHANT = 17
+Global Const gci_CLASS_NECROMANCER = 18
+Global Const gci_CLASS_NOBLE = 19
+Global Const gci_CLASS_PRIEST = 20
+Global Const gci_CLASS_SCHOLASTIC_MAGE = 21
+Global Const gci_CLASS_SCHOLAR = 22
+Global Const gci_CLASS_SEER = 23
+Global Const gci_CLASS_SHAMAN = 24
+Global Const gci_CLASS_SHIP_CAPTAIN = 25
+Global Const gci_CLASS_SORCEROR = 26
+Global Const gci_CLASS_SPY = 27
+Global Const gci_CLASS_THIEF = 28
+Global Const gci_CLASS_TRICKSTER = 29
+Global Const gci_CLASS_WARRIOR = 30
+Global Const gci_CLASS_WARRIOR_MONK = 31
+Global Const gci_CLASS_WHITE_MAGE = 32
+Global Const gci_CLASS_WITCH = 33
+Global Const gci_CLASS_CLASSLESS = 34
+Global Const gci_CLASS_MYSTIC = 99
+
+'-- skills --
+Global Const gci_SKILL_NOT_A_SKILL = 0
+Global Const gci_SKILL_ADMINISTRATION = 1
+Global Const gci_SKILL_ADVENTURING = 2
+Global Const gci_SKILL_ALCHEMY = 3
+Global Const gci_SKILL_ARCANE_LORE = 4
+Global Const gci_SKILL_ASSASSINATION = 5
+Global Const gci_SKILL_ASTROLOGY = 6
+Global Const gci_SKILL_CHARTING = 7
+Global Const gci_SKILL_CLAIRVOYANCE = 8
+Global Const gci_SKILL_CONJURING = 9
+Global Const gci_SKILL_CONSTRUCTION = 10
+Global Const gci_SKILL_DISCOVERING_DISARMING_TRAPS = 11
+Global Const gci_SKILL_ANIMISM = 12
+Global Const gci_SKILL_FORAGING = 13
+Global Const gci_SKILL_FORMATION_COMBAT = 14
+Global Const gci_SKILL_HEALING_MEDICINE = 15
+Global Const gci_SKILL_ILLUSIONISM = 16
+Global Const gci_SKILL_KIDNAPPING_ESCAPING = 17
+Global Const gci_SKILL_LEADERSHIP_ORATORY = 18
+Global Const gci_SKILL_LEGERDEMAIN = 19
+Global Const gci_SKILL_LINGUISTICS = 20
+Global Const gci_SKILL_LITERACY = 21
+Global Const gci_SKILL_LOCK_PICKING = 22
+Global Const gci_SKILL_MATHEMATICS = 23
+Global Const gci_SKILL_MINING_SURVEYING = 24
+Global Const gci_SKILL_MOUNTED_COMBAT = 25
+Global Const gci_SKILL_MUSICMAKING = 26
+Global Const gci_SKILL_NAVAL_TACTICS = 27
+Global Const gci_SKILL_NAVIGATION = 28
+Global Const gci_SKILL_NECROMANCY = 29
+Global Const gci_SKILL_NEGOTIATON = 30
+Global Const gci_SKILL_PERSONAL_COMBAT = 31
+Global Const gci_SKILL_PERSUASION = 32
+Global Const gci_SKILL_PRAYING = 33
+Global Const gci_SKILL_RUNECRAFT = 34
+Global Const gci_SKILL_SABOTAGING = 35
+Global Const gci_SKILL_SCIENCE_PHILOSOPHY = 36
+Global Const gci_SKILL_SCOUTING = 37
+Global Const gci_SKILL_SMITHING = 38
+Global Const gci_SKILL_SORCERY = 39
+Global Const gci_SKILL_SPYING = 40
+Global Const gci_SKILL_STEALING = 41
+Global Const gci_SKILL_STEALTH = 42
+Global Const gci_SKILL_TACTICS = 43
+Global Const gci_SKILL_TRADING = 44
+Global Const gci_SKILL_USING_AXES = 45
+Global Const gci_SKILL_USING_BLADES = 46
+Global Const gci_SKILL_USING_BLOW_PIPES = 47
+Global Const gci_SKILL_USING_BOWS = 48
+Global Const gci_SKILL_USING_CHAIN_ARMS = 49
+Global Const gci_SKILL_USING_CLUBS = 50
+Global Const gci_SKILL_USING_CROSSBOWS = 51
+Global Const gci_SKILL_USING_FIREARMS = 52
+Global Const gci_SKILL_USING_GREAT_AXES = 53
+Global Const gci_SKILL_USING_GREAT_BLADES = 54
+Global Const gci_SKILL_USING_GREAT_SPIKES = 55
+Global Const gci_SKILL_USING_POLE_ARMS = 56
+Global Const gci_SKILL_USING_ROPES = 57
+Global Const gci_SKILL_USING_SHIELDS = 58
+Global Const gci_SKILL_USING_SHORT_BLADES = 59
+Global Const gci_SKILL_USING_SLINGS = 60
+Global Const gci_SKILL_USING_SPIKES = 61
+Global Const gci_SKILL_USING_STAVES = 62
+Global Const gci_SKILL_USING_THROWING_ARMS = 63
+Global Const gci_SKILL_USING_THRUSTING_BLADES = 64
+Global Const gci_SKILL_USING_WHIPS = 65
+Global Const gci_SKILL_USING_LONGBOWS = 66
+Global Const gci_SKILL_WHITE_MAGIC = 67
+Global Const gci_SKILL_WITCHCRAFT = 68
+Global Const gci_SKILL_RITUALISM = 69
+Global Const gci_SKILL_HERALDRY = 70
+Global Const gci_SKILL_CHRONOMANCY = 99
+
+'-- skill categories --
+Global Const gci_SKILL_CATEGORY_ADMINISTRATIVE = 1 'administration & leadership
+Global Const gci_SKILL_CATEGORY_COMBAT = 2
+Global Const gci_SKILL_CATEGORY_COVERT = 3 'e.g. stealing, assassination, stealth, etc.
+Global Const gci_SKILL_CATEGORY_DIPLOMATIC = 4
+Global Const gci_SKILL_CATEGORY_ENGINEERING = 5
+Global Const gci_SKILL_CATEGORY_MAGIC = 6
+Global Const gci_SKILL_CATEGORY_MERCHANT = 7
+Global Const gci_SKILL_CATEGORY_MILITARY = 8
+Global Const gci_SKILL_CATEGORY_MISCELLANEOUS = 9
+Global Const gci_SKILL_CATEGORY_NAVAL = 10
+Global Const gci_SKILL_CATEGORY_PRIESTLY = 11
+Global Const gci_SKILL_CATEGORY_RANGER = 12
+Global Const gci_SKILL_CATEGORY_SCHOLARLY = 13
+
+'-- character traits --
+Global Const gci_TRAIT_NO_TRAIT = 0
+Global Const gci_TRAIT_BRAVE = 1
+Global Const gci_TRAIT_FAINTHEARTED = 2
+Global Const gci_TRAIT_COMPASSIONATE = 3
+Global Const gci_TRAIT_RUTHLESS = 4
+Global Const gci_TRAIT_RATIONAL = 5
+Global Const gci_TRAIT_MANIACAL = 6
+Global Const gci_TRAIT_TIGHT_LIPPED = 7
+Global Const gci_TRAIT_LOOSE_TONGUED = 8
+Global Const gci_TRAIT_PRUDENT = 9
+Global Const gci_TRAIT_RECKLESS = 10
+Global Const gci_TRAIT_LUCKY = 11
+Global Const gci_TRAIT_UNLUCKY = 12
+Global Const gci_TRAIT_AMBITIOUS = 13
+Global Const gci_TRAIT_LAZY = 14
+Global Const gci_TRAIT_HUMBLE = 15
+Global Const gci_TRAIT_ARROGANT = 16
+Global Const gci_TRAIT_GENEROUS = 17
+Global Const gci_TRAIT_GREEDY = 18
+Global Const gci_TRAIT_CALM = 19
+Global Const gci_TRAIT_IRATE = 20
+
+'-- karmic signs --
+Global Const gci_KARMIC_SIGN_NO_KARMIC_SIGN = 0
+Global Const gci_KARMIC_SIGN_DOMINATION = 1
+Global Const gci_KARMIC_SIGN_BRILLIANCE = 2
+Global Const gci_KARMIC_SIGN_ETERNITY = 3
+Global Const gci_KARMIC_SIGN_GLORY = 4
+Global Const gci_KARMIC_SIGN_SALVATION = 5
+Global Const gci_KARMIC_SIGN_WISDOM = 6
+Global Const gci_KARMIC_SIGN_INFAMY = 7
+Global Const gci_KARMIC_SIGN_DOOM = 8
+Global Const gci_KARMIC_SIGN_WEALTH = 9
+
+'-- social classes --
+Global Const gci_SOCIAL_CLASS_NOT_A_SOCIAL_CLASS = 0
+Global Const gci_SOCIAL_CLASS_BONDED = 1 '=slaves
+Global Const gci_SOCIAL_CLASS_COMMON = 2 '=freemen
+Global Const gci_SOCIAL_CLASS_MIDDLE = 3 '=middle class
+Global Const gci_SOCIAL_CLASS_PRIEST = 4 '=clerics
+Global Const gci_SOCIAL_CLASS_PRIVILEGED = 5 '=nobles
+
+'-- profession categories --
+Global Const gci_PROFESSION_CATEGORY_NOT_A_PROFESSION_CATEGORY = 0
+Global Const gci_PROFESSION_CATEGORY_ARCANIST_SCHOLAR = 1
+Global Const gci_PROFESSION_CATEGORY_CLERIC = 2
+Global Const gci_PROFESSION_CATEGORY_CRAFTSMAN = 3
+Global Const gci_PROFESSION_CATEGORY_CRIMINAL = 4
+Global Const gci_PROFESSION_CATEGORY_FIGHTER = 5
+Global Const gci_PROFESSION_CATEGORY_LABORER = 6
+Global Const gci_PROFESSION_CATEGORY_LABORER_IN_BONDAGE = 7
+Global Const gci_PROFESSION_CATEGORY_MERCHANT_SEAFARER = 8
+Global Const gci_PROFESSION_CATEGORY_NOBLE = 9
+Global Const gci_PROFESSION_CATEGORY_OFFICIAL = 10
+
+'-- attributes --
+Global Const gcs_ATTRIBUTE_CHARISMA = "charisma"
+Global Const gcs_ATTRIBUTE_INTELLIGENCE = "intelligence"
+Global Const gcs_ATTRIBUTE_SUPERNATURALISM = "supernaturalism"
+Global Const gcs_ATTRIBUTE_WILLPOWER = "willpower"
+Global Const gcs_ATTRIBUTE_MORALITY = "morality"
+Global Const gcs_ATTRIBUTE_CONSISTENCY = "consistency"
+Global Const gcs_ATTRIBUTE_AGILITY = "agility"
+Global Const gcs_ATTRIBUTE_STRENGTH = "strength"
+Global Const gcs_ATTRIBUTE_BEAUTY = "beauty"
+Global Const gcs_ATTRIBUTE_CONSTITUTION = "constitution"
+Global Const gcs_ATTRIBUTE_QUICKNESS = "quickness"
+Global Const gcs_ATTRIBUTE_LIFE = "life"
+Global Const gcs_ATTRIBUTE_PERCEPTION = "perception"
+Global Const gcs_ATTRIBUTE_SIZE = "size"
+
+'-- celestial ranks --
+Global Const gci_CELESTIAL_RANK_MORTAL = 1
+Global Const gci_CELESTIAL_RANK_LESSER_IMMORTAL = 2
+Global Const gci_CELESTIAL_RANK_IMMORTAL = 3
+Global Const gci_CELESTIAL_RANK_MINOR_ANGEL = 4 'angel or demon
+Global Const gci_CELESTIAL_RANK_ANGEL = 5 'angel or demon
+Global Const gci_CELESTIAL_RANK_ARCHANGEL = 6 'angel or demon
+Global Const gci_CELESTIAL_RANK_DEMIGOD = 7
+Global Const gci_CELESTIAL_RANK_GOD = 8
+Global Const gci_CELESTIAL_RANK_PRIMARY_GOD = 9 'only one for each of the 3 alignments
+
+'-- understanding stories (mstd_character) --
+Global Const gci_STORY_NOT_UNDERSTOOD = 0 'this value is returned by the function Understand_Story() when the story has not been understood
+Global Const gci_STORY_PARTIALLY_UNDERSTOOD = 1 'this value is returned by the function Understand_Story() when the story has been only partially understood
+Global Const gci_STORY_FULLY_UNDERSTOOD = 2 'this value is returned by the function Understand_Story() when the story has fully understood
+Global Const gcn_UNDERSTAND_LANGUAGE_PERFECT_LEVEL = 1 'this value is returned by language understanding functions when the language is spoken and understood fluently
+Global Const gcn_UNDERSTAND_LANGUAGE_NOTHING_LEVEL = 0 'this value is returned by language understanding functions when the language is not understood at all
+
+'-- loyalty check (mstd_character) --
+Global Const gci_DANGER_LEVEL_NONE = 0
+Global Const gci_DANGER_LEVEL_SLIGHT = 1
+Global Const gci_DANGER_LEVEL_SOMEWHAT = 2
+Global Const gci_DANGER_LEVEL_HIGHLY = 3
+Global Const gci_DANGER_LEVEL_EXTREMELY = 4
+Global Const gci_DANGER_LEVEL_SUICIDAL = 5
+
+'-- committing standard deeds --
+Global Const gcl_STANDARD_DEED_ASSASSINATION = 11
+Global Const gcl_STANDARD_DEED_KIDNAP = 12
+Global Const gcl_STANDARD_DEED_SPY = 13
+Global Const gcl_STANDARD_DEED_STEAL = 14
+Global Const gcl_STANDARD_DEED_ESCAPE = 15
+Global Const gcl_STANDARD_DEED_RESCUE = 16
+Global Const gcl_STANDARD_DEED_CAPTURE = 17
+
+'-- levels of legality (e.g. for committing deeds) --
+Global Const gci_LEGALITY_LEGAL = 0
+Global Const gci_LEGALITY_ILLEGAL = 1 'minor misdeed
+Global Const gci_LEGALITY_HIGHLY_ILLEGAL = 2 'major misdeed
+
+'-- physical attacks (used in Suffer_... functions","mstd_character) --
+Global Const gcl_PHYSICAL_ATTACK_BASH = 1
+Global Const gcl_PHYSICAL_ATTACK_CUT = 2
+Global Const gcl_PHYSICAL_ATTACK_CHOP = 4
+Global Const gcl_PHYSICAL_ATTACK_PUNCTURE = 8
+Global Const gcl_PHYSICAL_ATTACK_ALL_WOUNDING = 15
+
+'-- special attacks (used in Suffer_... functions","mstd_character)  --
+Global Const gcl_SPECIAL_ATTACK_BLOODLUST = 2
+Global Const gcl_SPECIAL_ATTACK_CHARM = 3
+Global Const gcl_SPECIAL_ATTACK_DISEASE = 4
+Global Const gcl_SPECIAL_ATTACK_FEAR = 5
+Global Const gcl_SPECIAL_ATTACK_DIVINE_POWER = 8
+Global Const gcl_SPECIAL_ATTACK_HATRED = 9
+Global Const gcl_SPECIAL_ATTACK_HITTING_TRUE = 10
+Global Const gcl_SPECIAL_ATTACK_HOLINESS = 11
+Global Const gcl_SPECIAL_ATTACK_LIFE_DRAIN = 12
+Global Const gcl_SPECIAL_ATTACK_MIND_DRAIN = 15
+Global Const gcl_SPECIAL_ATTACK_POISON = 16
+Global Const gcl_SPECIAL_ATTACK_SHATTERING = 17
+Global Const gcl_SPECIAL_ATTACK_UNHOLINESS = 19
+Global Const gcl_SPECIAL_ATTACK_RUST = 21
+
+'-- the absolute maximum alignment level --
+Global Const gcd_ABS_MAX_ALIGNMENT = 1 'aligment goes from -1 to +1
+
+'-- personal luck (mstd_character) --
+'-- generally unlucky or lucky numbers of the game world, used as e.g. obscure days of month where luck level is slightly different --
+Global Const gci_UNLUCKY_NUMBER = 13
+Global Const gci_LUCKY_NUMBER = 17
+
+'-- for use with e.g. rumors --
+Global Const gci_SECRECY_LEVEL_TELLS_ANYONE_WITHOUT_PROMPT = 0
+Global Const gci_SECRECY_LEVEL_TELLS_ANYONE_WITH_KEYWORD = 1
+Global Const gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITHOUT_PROMPT = 2
+Global Const gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD = 3
+Global Const gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD_AND_IF_HIGH_LOYALTY = 4
+
+'-- the possible challenge levels of dungeons --
+Global Const gci_DUNGEON_CHALLENGE_LEVEL_ABSOLUTELY_HARMLESS = 0
+Global Const gci_DUNGEON_CHALLENGE_LEVEL_MOSTLY_HARMLESS = 1
+Global Const gci_DUNGEON_CHALLENGE_LEVEL_NOVICE_CHALLENGE = 2
+Global Const gci_DUNGEON_CHALLENGE_LEVEL_VETERAN_CHALLENGE = 3
+Global Const gci_DUNGEON_CHALLENGE_LEVEL_MASTER_CHALLENGE = 4
+Global Const gci_DUNGEON_CHALLENGE_LEVEL_EXPERT_CHALLENGE = 5
+Global Const gci_DUNGEON_CHALLENGE_LEVEL_GENIUS_CHALLENGE = 6
+Global Const gci_DUNGEON_CHALLENGE_LEVEL_ULTIMATE_CHALLENGE = 7
+
+'-- the most common modes of travel --
+Global Const gci_TRAVEL_MODE_NO_TRAVEL_MODE = 0
+Global Const gci_TRAVEL_MODE_WALK = 1
+Global Const gci_TRAVEL_MODE_FLY = 2
+Global Const gci_TRAVEL_MODE_SAIL = 3
+Global Const gci_TRAVEL_MODE_SWIM = 4
+Global Const gci_TRAVEL_MODE_TELEPORT = 5
+
+'-- used for character combat
+Global Const gci_CHARACTER_TACTIC_NO_TACTIC = 0
+Global Const gci_CHARACTER_TACTIC_ATTACK_OWN_SIDE = 1
+Global Const gci_CHARACTER_TACTIC_CAREFULLY_ENGAGE_IN_MELEE = 2
+Global Const gci_CHARACTER_TACTIC_CHARGE_INTO_MELEE = 3
+Global Const gci_CHARACTER_TACTIC_CONCENTRATE_ON_DUTY = 4
+Global Const gci_CHARACTER_TACTIC_COORDINATE_COMBAT = 5
+Global Const gci_CHARACTER_TACTIC_COWER = 6
+Global Const gci_CHARACTER_TACTIC_DO_RANGED_ATTACKS_ONLY = 7
+Global Const gci_CHARACTER_TACTIC_FLEE = 8
+Global Const gci_CHARACTER_TACTIC_OUTFLANK_OPPONENTS = 9
+Global Const gci_CHARACTER_TACTIC_PROFESSION_SUPPORT = 10
+Global Const gci_CHARACTER_TACTIC_TREAT_WOUNDED = 11
+
+'-- standard character greetings --
+Global Const gci_TEXT_GREETING_ANIMAL = 50
+Global Const gci_TEXT_GREETING_FRIENDLY = 51
+Global Const gci_TEXT_GREETING_CRUDE = 52
+Global Const gci_TEXT_GREETING_ARROGANT = 53
+
+
+'-- special abilities
+Global Const gcl_SPECIAL_ABILITY_NO_ABILITY = 0
+Global Const gcl_SPECIAL_ABILITY_SECOND_SIGHT = 1
+Global Const gcl_SPECIAL_ABILITY_GOLDEN_TUNE = 2
+Global Const gcl_SPECIAL_ABILITY_HYPNOTIC_VOICE = 3
+Global Const gcl_SPECIAL_ABILITY_BREATHE_UNDERWATER = 4
+Global Const gcl_SPECIAL_ABILITY_ANIMAL_EMPATHY = 5
+Global Const gcl_SPECIAL_ABILITY_NIGHT_VISION = 6
+Global Const gcl_SPECIAL_ABILITY_HIDE_IN_FOREST = 7
+Global Const gcl_SPECIAL_ABILITY_FAST_REGENERATION = 8
+Global Const gcl_SPECIAL_ABILITY_FULL_REGENERATION = 9
+Global Const gcl_SPECIAL_ABILITY_DETECT_GOLD = 10
+Global Const gcl_SPECIAL_ABILITY_HEALING_HANDS = 11
+Global Const gcl_SPECIAL_ABILITY_SPIRIT_MEDIUM = 12
+Global Const gcl_SPECIAL_ABILITY_INVISIBILITY = 13
+Global Const gcl_SPECIAL_ABILITY_SHADOW_WALK = 14
+Global Const gcl_SPECIAL_ABILITY_SPIRIT_VIEW = 15
+

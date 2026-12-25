@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_group_vs_realm_attitude"
+Attribute VB_Base = "0{295FFA8B-5D00-4357-BA8B-568F984236D6}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+Me.Parent!lst_vs_realm_attitude.Requery
+End Sub

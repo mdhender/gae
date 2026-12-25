@@ -1,0 +1,46 @@
+Attribute VB_Name = "Form_fsub_habitation_market_import"
+Attribute VB_Base = "0{9C27AB04-B200-4678-8EFC-62F793EA4FA7}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_calc_standard_trip_time_Click()
+
+  Rec_Save
+  Me!txt_dn_standard_trip_time = Trade_Route_Calc_Trip_Time(Me!id_trade_route)
+  
+End Sub
+
+Private Sub cmd_calc_trade_volume_max_Click()
+
+Dim s As String
+Dim n As Single
+
+  If CBool(Me!chk_db_sea_transport) Then
+    s = "cogs"
+  Else
+    s = "wagons"
+  End If
+  n = Nz(InputBox("Enter number of '" & s & "' traveling on this route:", gcs_PROGRAMNAME, 1), 0)
+  If n > 0 Then
+    Me!txt_dn_trade_volume_max = Trade_Route_Calc_Trade_Volume_Max(CBool(Me!chk_db_sea_transport), n)
+  End If
+  
+End Sub
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+    Me.Parent!lst_import.Requery
+    
+Exit_Form_AfterUpdate:
+    Exit Sub
+Err_Form_AfterUpdate:
+    Warning Error, "Form.fsub_character_skills_skill: Form_AfterUpdate"
+    Resume Exit_Form_AfterUpdate
+End Sub
+

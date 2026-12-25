@@ -1,0 +1,110 @@
+Attribute VB_Name = "Form_fmnu_generate_dungeon_rumor"
+Attribute VB_Base = "0{9D786CE9-8CCA-4419-B026-4F18AC7BE0A7}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim l_dungeon As Long
+
+'*****************************************************************************
+' name: <cmd_cancel_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  11.11.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_cancel_Click()
+On Local Error GoTo cmd_cancel_Click_Err
+
+  txt_Generate_Rumor = Empty_Text_List()
+  DoCmd.Close acForm, Me.name
+
+cmd_cancel_Click_Exit:
+  Exit Sub
+
+cmd_cancel_Click_Err:
+  Warning Error, "Form_fmnu_gob_new: cmd_cancel_Click"
+  Resume cmd_cancel_Click_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_redo_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  11.11.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_redo_Click()
+On Local Error GoTo cmd_redo_Click_Err
+  
+  txt_Generate_Rumor = Generate_Dungeon_Rumor_Text(l_dungeon)
+  Me!txt_text = txt_Generate_Rumor.text
+  Me!txt_text_german = txt_Generate_Rumor.text_german
+  
+cmd_redo_Click_Exit:
+  Exit Sub
+
+cmd_redo_Click_Err:
+  Warning Error, "Form_fmnu_gob_new: cmd_redo_Click"
+  Resume cmd_redo_Click_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_ok_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  11.11.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_ok_Click()
+On Local Error GoTo cmd_ok_Click_Err
+  
+  txt_Generate_Rumor.text = Me!txt_text
+  txt_Generate_Rumor.text_german = Me!txt_text_german
+  DoCmd.Close acForm, Me.name
+
+cmd_ok_Click_Exit:
+  Exit Sub
+
+cmd_ok_Click_Err:
+  Warning Error, "Form_fmnu_gob_new: cmd_ok_Click"
+  Resume cmd_ok_Click_Exit
+
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+  
+  If Not Nz(Me.OpenArgs, "") = "" Then
+    l_dungeon = Val(Me.OpenArgs)
+    If l_dungeon <= 0 Then
+      Cancel = True
+    Else
+      Me!txt_text = txt_Generate_Rumor.text
+      Me!txt_text_german = txt_Generate_Rumor.text_german
+    End If
+  Else
+    Cancel = True
+  End If
+  
+End Sub

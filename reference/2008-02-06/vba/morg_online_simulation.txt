@@ -1,0 +1,119 @@
+Attribute VB_Name = "morg_online_simulation"
+'------------------------------------------------------------------------
+'
+' MODULE: morg_online_simulation_site
+'
+' PURPOSE: handle the connection to online simulation servers, e.g. MUDs
+'
+' HISTORY: 05.09.1998 Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'*****************************************************************************
+' name: <Is_Online_Simulation_Site>
+'
+' in: <gob_site> the building, dungeon or habitation being checked if it is part on an online simulation
+'
+' out: a Boolean value, TRUE if it is an online simulation site
+'
+' purpose: when game objects enter such a site then any following simulation is done
+'          by a online program, e.g. a MUD
+'
+' history:  05.09.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Is_Online_Simulation_Site(gob_site As Game_Object) As Boolean
+On Local Error GoTo Is_Online_Simulation_Site_Err
+
+  Select Case gob_site.type
+  Case gci_BUILDING
+    Is_Online_Simulation_Site = Null_to_Zero(QDLookup("fi_online_simulation_site", "tkey_building", "[id_building]=" & gob_site.id)) > 0
+  Case gci_DUNGEON
+    Is_Online_Simulation_Site = Null_to_Zero(QDLookup("fi_online_simulation_site", "tkey_dungeon", "[id_dungeon]=" & gob_site.id)) > 0
+  Case gci_HABITATION
+    Is_Online_Simulation_Site = Null_to_Zero(QDLookup("fi_online_simulation_site", "tkey_habitation", "[id_habitation]=" & gob_site.id)) > 0
+  Case Else
+    Is_Online_Simulation_Site = False
+  End Select
+
+Is_Online_Simulation_Site_Exit:
+  Exit Function
+
+Is_Online_Simulation_Site_Err:
+  Simulation_Warning Error, "morg_online_simulation: Is_Online_Simulation_Site", , , err.Number
+  Resume Is_Online_Simulation_Site_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Enter_Online_Simulation_Site>
+'
+' in: <gob_entering> the character or group of characters entering the online site
+'     <gob_site>     the online site being entered
+'     <txt_report>   add this text to a player report,
+'                    it explains how and if the online site was entered
+'
+' out: a Integer value, the execution status/level of success of the action (see constants)
+'
+' purpose: some portions of the game world may be simulation online, e.g. a MUD
+'          this routine moves characters to these online sites
+'
+' history:  05.09.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Enter_Online_Simulation_Site(gob_entering As Game_Object, gob_site As Game_Object, txt_report As Text_List) As Integer
+On Local Error GoTo Enter_Online_Simulation_Site_Err
+
+'dim db as Database
+Dim rs As DAO.Recordset
+Dim s_sql As String
+
+  Select Case gob_site.type
+  Case gci_BUILDING
+    s_sql = "SELECT tkey_online_simulation_site.* FROM tkey_online_simulation_site INNER JOIN " & _
+            "tkey_building ON tkey_online_simulation_site.id_online_simulation_site = tkey_building.fi_online_simulation_site " & _
+            "WHERE (((tkey_building.id_building)=" & gob_site.id & "));"
+  Case gci_DUNGEON
+    s_sql = "SELECT tkey_online_simulation_site.* FROM tkey_online_simulation_site INNER JOIN " & _
+            "tkey_dungeon ON tkey_online_simulation_site.id_online_simulation_site = tkey_dungeon.fi_online_simulation_site " & _
+            "WHERE (((tkey_dungeon.id_dungeon)=" & gob_site.id & "));"
+  Case gci_HABITATION
+    s_sql = "SELECT tkey_online_simulation_site.* FROM tkey_online_simulation_site INNER JOIN " & _
+            "tkey_habitation ON tkey_online_simulation_site.id_online_simulation_site = tkey_habitation.fi_online_simulation_site " & _
+            "WHERE (((tkey_habitation.id_habitation)=" & gob_site.id & "));"
+  Case Else
+    Enter_Online_Simulation_Site = False
+    Exit Function
+  End Select
+  
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Unknown " & Gobject_Type_Name(gob_site.type) & " #" & gob_site.id & " given", "morg_online_simulation: Enter_Online_Simulation_Site"
+    Exit Function
+  End If
+  If rs!id_online_simulation_site = 0 Then
+    Simulation_Warning "Illegal online site id #0 given", "morg_online_simulation: Enter_Online_Simulation_Site"
+    Exit Function
+  End If
+  
+  '-- relocate game object --
+  '-- select characters to enter online site (max. 1 from each game position) --
+  '-- connect to online server and transfer data --
+  '-- write report text --
+  
+  Enter_Online_Simulation_Site = True 'if successfully entered online site
+  
+  rs.Close
+  
+Enter_Online_Simulation_Site_Exit:
+  Exit Function
+
+Enter_Online_Simulation_Site_Err:
+  Simulation_Warning Error, "morg_online_simulation: Enter_Online_Simulation_Site", , , err.Number
+  Resume Enter_Online_Simulation_Site_Exit
+
+End Function

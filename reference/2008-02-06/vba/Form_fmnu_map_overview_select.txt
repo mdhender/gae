@@ -1,0 +1,45 @@
+Attribute VB_Name = "Form_fmnu_map_overview_select"
+Attribute VB_Base = "0{8C9F8607-F382-4014-BA5F-B7618F29E5B9}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cs_MAP_OVERVIEW_PREFIX = "rpt_map_"
+
+Private Sub cmd_select_none_Click()
+
+  DoCmd.Close
+
+End Sub
+
+Private Sub Form_Load()
+
+Dim s_value_list As String
+
+Dim obj_report As Object
+
+  'load all total reports into value list
+  For Each obj_report In Sim_DB.Containers("Reports").Documents
+    If obj_report.name Like cs_MAP_OVERVIEW_PREFIX & "*" Then
+      s_value_list = s_value_list & Right(obj_report.name, Len(obj_report.name) - Len(cs_MAP_OVERVIEW_PREFIX)) & ";"
+    End If
+  Next
+  s_value_list = Replace_Str(s_value_list, "_", " ")
+  Me!lst_select_map.RowSource = Left(s_value_list, Len(s_value_list) - 1)
+  
+End Sub
+
+Private Sub lst_select_map_Click()
+  
+Dim s_report_name As String
+
+  s_report_name = cs_MAP_OVERVIEW_PREFIX & Replace_Str(Me!lst_select_map, " ", "_")
+  DoCmd.OpenReport s_report_name, acViewPreview
+  reports(s_report_name).ZoomControl = Val(Me.cbo_zoom_level)
+  DoCmd.Close acForm, Me.name
+
+End Sub

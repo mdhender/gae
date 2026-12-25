@@ -1,0 +1,127 @@
+Attribute VB_Name = "Form_fsub_item_production"
+Attribute VB_Base = "0{DCC05E60-4F65-444C-842C-985BC5A0B9B4}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_del_material_Click()
+On Local Error GoTo cmd_del_material_Click_Err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_fi_material].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_material_Click_Exit
+
+  ' - database operation --
+  
+  Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_material_to_make_item", DB_OPEN_TABLE)
+  'If (Me![lst_fi_material].column(1)) = (Me.parent!txt_main_name) Then
+  '  MsgBox ("Choose first another main material")
+  '  Exit Sub
+  'End If
+  
+  ' -- goto the distinct row --
+  rs.index = "PrimaryKey"
+  rs.Seek "=", Me!fi_item, Me!lst_fi_material, Me!id_variation
+  If Not rs.NoMatch Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me![lst_fi_material]
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_material_Click_Exit:
+  Exit Sub
+cmd_del_material_Click_Err:
+  Warning Error, "cmd_del_material_Click"
+  Resume cmd_del_material_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_material_Click()
+On Local Error GoTo cmd_new_material_Click_Err
+
+  
+  
+  Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_material_to_make_item")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_item = Me!fi_item
+  rs!fi_variation = Me!id_variation
+  rs!fi_material = 0
+  rs!dn_amount = 1
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = Me![ lst_fi_material]
+
+  ctl.Requery
+  ctl = 0
+  
+
+
+cmd_new_material_Click_Exit:
+  Exit Sub
+cmd_new_material_Click_Err:
+  Warning Error, "cmd_new_material_Click"
+  Resume cmd_new_material_Click_Exit
+
+
+End Sub
+
+Private Sub cmd_calc_workdays_Click()
+
+Dim rs As DAO.Recordset
+Dim d_raw_material_value As Double
+
+  Set rs = Sim_DB.OpenRecordset("SELECT Sum([dn_price]*[dn_amount]) AS total_value FROM trel_material_to_make_item " & _
+    "INNER JOIN tkey_item ON trel_material_to_make_item.fi_material = tkey_item.id_item " & _
+    "WHERE (((trel_material_to_make_item.fi_item)=" & Me!fi_item & ") AND ((trel_material_to_make_item.fi_variation)=" & Forms!fdlg_item!cbo_id_variation & "));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    d_raw_material_value = Nz(rs!total_value, 0)
+    Me!txt_dn_workdays = Round((Forms!fdlg_item!txt_dn_price - d_raw_material_value) / (gcn_SUBSISTENCE_INCOME * 1.2), 1) 'see also cn_HABITATION_VALUE_PER_PRODUCTIVITY in msim_economy
+  End If
+  
+End Sub
+
+Private Sub Form_Current()
+  Dim ctl As Control
+  
+  Set ctl = Me![lst_fi_material]
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+End Sub
+
+Private Sub lst_fi_material_Click()
+  Me.Parent!lst_fi_material = Me!lst_fi_material
+End Sub
+
+Private Sub lst_fi_material_DblClick(Cancel As Integer)
+   Me.Parent!cbo_fi_main_material = Me!lst_fi_material
+End Sub
+
+Private Sub lst_fi_material_Enter()
+  Me.Parent!lst_fi_material = Me!lst_fi_material
+End Sub
+
+Private Sub lst_fi_material_Exit(Cancel As Integer)
+  Me.Parent!lst_fi_material = Me!lst_fi_material
+End Sub
+

@@ -1,0 +1,1506 @@
+Attribute VB_Name = "mod_database_update"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_database_update
+'
+' PURPOSE: used to keep track of changes in different versions of databases
+'
+' HISTORY: 24.04.2002 Alexis - created
+'          03.05.2002 Channing - replaced all Integer loop/count variables with Long
+'          03.05.2002 Channing - added name of function to Status calls
+'          03.05.2002 Channing - made variable names more descriptive
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'Const cb_DEBUGGING_NAMES = True
+Const ci_DEBUGGING_EDIT_DATA = 0
+Const ci_STOP_AT_ERRORS = True
+
+'-- copy modes for Update_DB --
+Global Const gci_UPDATEDB_ONLY_NEW = 0 'copy only records that are totally new
+Global Const gci_UPDATEDB_NEW_AND_CHANGED = 1 'copy new records and changed records (need force-update-flag set in some cases)
+Global Const gci_UPDATEDB_COPY_ALL = 2 'copy all new and changed records (all force-update-flags are considered to be TRUE)
+
+' ------------- determine verbosity of progress:
+  Const ci_VERBOSE_QUIET = -1
+  Const ci_VERBOSE_PART_OF_PROGRESS = 0
+  Const ci_VERBOSE_ERRORS = 1
+  Const ci_VERBOSE_WARNINGS = 2
+  Const ci_VERBOSE_CHANGES = 3
+  Const ci_VERBOSE_EACH_RECORD = 4
+  Const ci_VERBOSE_DETAILS = 5
+  'Const ci_VERBOSE_RECORD_DATA_IN_CASE_OF_ERROR = 6
+Const ci_DEBUG_LEVEL = ci_VERBOSE_EACH_RECORD
+Const cb_PRINT_PROGRESS_METERS = False
+  Dim v_old As Variant
+  Const cv_PRINT_PROGRESS_DELTA = 2.5
+Dim s_log_file__ As String
+Dim d_time As Double
+
+' ***** Types and consts for Update_DB & Subs
+Const ci_TABLE_TYPE_GOB_MAIN = 1
+Const ci_TABLE_TYPE_GOB_MAIN_WITHOUT_FORCE_UPDATE = 2
+Const ci_TABLE_TYPE_GOB_SUB_TABLE = 3
+Const ci_TABLE_TYPE_GOB_SUB_TABLE_WITHOUT_FORCE_UPDATE = 4
+Const ci_TABLE_TYPE_DATA = 5
+
+Const ci_TABLE_COPY_MODE_DONT = 0
+Const ci_TABLE_COPY_MODE_COMPLETE = 1
+Const ci_TABLE_COPY_MODE_PARTIAL = 2
+
+Private Type Changed_Table
+  s_name As String
+    s_id As Variant           ' array of attributes of primary key
+    s_only_id As Variant      ' attributes with "unique" key
+  i_table_type As Integer
+    i_main_gob_table As Integer   ' points to entry in this array, where the main gob-table is, -1 if not a sub-table or table is not in array
+  
+  ' an array containing informations about which records are to be added to the target_db
+  v_new_ids() As Variant          ' dimensions: ( 0..ubound(s_only_id)-1 , 1..l_changes )
+    l_changes As Long         ' for easier access: upper bound of v_new_ids
+  
+  ' an array containing id of the records which are to be copied for other reasons
+  b_name_check As Boolean
+  v_update_ids() As Variant
+    l_updates As Long
+  
+  b_autonumbering_table As Boolean
+End Type
+
+' used in this special case (Update_DB): there is more than one DB
+Private Function QDLookup_(db As DAO.Database, s_field As String, s_table As String, Optional v_criteria, Optional v_null_replacement = Null) As Variant
+On Local Error GoTo QDLookup_Err
+  Dim rs As DAO.Recordset
+  
+  QDLookup_ = v_null_replacement
+  If IsMissing(v_criteria) Then
+    Set rs = db.OpenRecordset("SELECT " & s_field & " FROM " & s_table, dbOpenSnapshot)
+  Else
+    Set rs = db.OpenRecordset("SELECT " & s_field & " FROM " & s_table & " WHERE " & v_criteria, dbOpenSnapshot)
+  End If
+  If Not rs.EOF Then QDLookup_ = Nz(rs(s_field), v_null_replacement)
+  rs.Close
+
+QDLookup_Exit:
+  Set rs = Nothing
+  Exit Function
+
+QDLookup_Err:
+  Warning Error & " While looking up: " & s_table & "." & s_field & " where " & v_criteria, "mod_database_functionality: QDLookup"
+  Resume QDLookup_Exit
+End Function
+'*****************************************************************************
+' name: <Do_Modify_Table>
+'
+' in: <s_tablename>
+'     <v_restrictions>
+'
+' out: a Boolean value,
+'
+' purpose: determines which of the tables are to be updated, and which not
+'
+' history:  17.06.2002 Alexis - created
+'
+'*****************************************************************************
+Private Function Do_Modify_Table(ByVal s_tablename As String, v_restrictions As Variant) As Boolean
+On Local Error GoTo Do_Modify_Table_Err
+  Dim i As Integer
+  
+  s_tablename = UCase$(s_tablename)
+  
+  If IsNull(v_restrictions) Then
+    Do_Modify_Table = True
+  ElseIf Not Value_In_Set(Left$(s_tablename, 5), "TKEY_", "TDTA_", "TREL_", "TFIX_") Then
+    Do_Modify_Table = False
+  ElseIf Value_In_Set(s_tablename, "TFIX_DATABASE_PARAMETERS", "TDTA_SIMULATION_LOG", "TDTA_SIMULATION_LOG_ARCHIVE", "TDTA_ORDER_TO_BE_EXECUTED", "TREL_REPORT_X_PICTURE", _
+        "TDTA_REPORT", "TDTA_REPORT_AREA_EXPLORED", "TDTA_REPORT_AREA_EXPLORED_MAP", "TDTA_REPORT_AREA_SIGHTING", "TDTA_REPORT_HABITATION_SIGHTING", "TDTA_TEACH", "TDTA_TEACHER_RESTRICTIONS", _
+        "TDTA_TRAIN", "TDTA_TRAIN_RESULTS", "TDTA_MOVEMENT", "TDTA_ORGANIZATIONAL_THREADS", "TDTA_GAMEMASTER_TASK") Then
+    Do_Modify_Table = False
+  ElseIf Not IsArray(v_restrictions) Then
+    Do_Modify_Table = (s_tablename Like v_restrictions)
+  Else
+    Do_Modify_Table = False
+    For i = LBound(v_restrictions) To UBound(v_restrictions)
+      Do_Modify_Table = (s_tablename Like v_restrictions(i))
+      If Do_Modify_Table Then Exit For
+    Next
+  End If
+
+Do_Modify_Table_Exit:
+  Exit Function
+
+Do_Modify_Table_Err:
+  Warning Error, "mod_database_update: Do_Modify_Table"
+  Resume Do_Modify_Table_Exit
+End Function
+Private Sub Progress_Meter(v_current, v_total)
+  Dim v
+  If Not cb_PRINT_PROGRESS_METERS Then Exit Sub
+  
+  v = Round(Save_Division(v_current * 100, v_total))
+  If Abs(v - v_old) >= cv_PRINT_PROGRESS_DELTA Then
+    Debug.Print v & " %"
+    v_old = v
+  End If
+End Sub
+'*****************************************************************************
+' name: <Status>
+'
+' in: <s_mesg>
+'     <i_priority>
+'
+' purpose: unifies output of progress
+'
+' history:  01.05.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Status(ByVal s_mesg As String, i_priority As Integer)
+On Local Error GoTo Status_Err
+  
+  Dim d_timestamp As Double
+  Dim d_delta As Double
+  
+  ' check if i should display this detail
+  If i_priority <= ci_DEBUG_LEVEL Then
+    d_timestamp = Now()
+    ' add prefix
+    If i_priority <= ci_VERBOSE_PART_OF_PROGRESS Then
+      s_mesg = "***************" & s_mesg & " (" & Format$(Now() - d_time, "hh:nn:ss") & ")"
+    End If
+    If i_priority = ci_VERBOSE_ERRORS Then
+      s_mesg = "ERROR: " & s_mesg
+      If ci_STOP_AT_ERRORS Then Stop
+    End If
+    If i_priority = ci_VERBOSE_WARNINGS Then s_mesg = "WARNING: " & s_mesg
+    
+     ' indent line
+    If i_priority > 0 Then s_mesg = String(i_priority * 2, " ") & s_mesg
+    
+    Debug.Print s_mesg, s_log_file__, , 250
+    
+    If i_priority = ci_VERBOSE_ERRORS Then
+      d_delta = Now - d_timestamp
+      Debug.Print "Waited for user interaction: " & Format$(d_delta, "hh:nn:ss")
+      d_time = d_time + d_delta
+    End If
+  End If
+
+Status_Exit:
+  Exit Sub
+
+Status_Err:
+  Warning Error, "mod_database_update: Status"
+  Resume Status_Exit
+End Sub
+'*****************************************************************************
+' name: <Prepare_Tables>
+'
+' in: <ch_tdf()>
+'
+' out: loads all tables with their most used data
+'
+' purpose:  looks, which of the tables belong to GOBs, and which don't
+'
+' history:  24.04.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Prepare_Tables(src_db As DAO.Database, db As DAO.Database, ch_tdf() As Changed_Table, v_table_restrictions As Variant, i_copy_mode As Integer)
+On Local Error GoTo Prepare_Tables_Err
+
+  Dim tdf As TableDef
+    Dim fdf As Field
+    Dim tdf2 As TableDef
+  Dim i_type As Integer
+  Dim l_count As Long
+  Dim l_loop As Long
+  
+  Dim v_table_type_descr
+  Dim l_gob_table As Long
+  Dim s_gob_table_name As String
+      
+  l_count = 0
+  For Each tdf In db.TableDefs
+    If Do_Modify_Table(Table_Name_Without_dbo_Prefix(tdf.name), v_table_restrictions) Then l_count = l_count + 1
+  Next
+  Status l_count & " tables found", ci_VERBOSE_DETAILS
+  
+  ReDim ch_tdf(0 To l_count)  ' entry 0 is not used
+  l_count = 1
+  v_table_type_descr = Array("", "main", "main w/o update", "sub", "sub w/o update", "data")
+  
+  For Each tdf In db.TableDefs
+    i_type = ci_TABLE_TYPE_DATA
+    ch_tdf(l_count).s_name = Table_Name_Without_dbo_Prefix(tdf.name) ' cut away "dbo."
+    
+    If Do_Modify_Table(ch_tdf(l_count).s_name, v_table_restrictions) Then
+    
+      Status "preparing table " & ch_tdf(l_count).s_name, ci_VERBOSE_EACH_RECORD
+      Progress_Meter l_count, UBound(ch_tdf)
+    
+      ' is table a main table?
+      If QDLookup("id_game_object_table", "tfix_game_object_table", "ds_table_name='" & ch_tdf(l_count).s_name & "'") Then
+        i_type = ci_TABLE_TYPE_GOB_MAIN_WITHOUT_FORCE_UPDATE
+        For Each fdf In tdf.Fields
+          If UCase$(fdf.name) = "DB_FORCE_UPDATE" Then i_type = ci_TABLE_TYPE_GOB_MAIN
+          DoEvents
+        Next
+      ' if not, is it a cross_table?
+      Else
+        l_gob_table = QDLookup("fi_game_object_table", "tfix_game_object_sub_table", "ds_table_name='" & ch_tdf(l_count).s_name & "'", 0)
+        If l_gob_table > 0 Then
+          i_type = ci_TABLE_TYPE_GOB_SUB_TABLE_WITHOUT_FORCE_UPDATE
+          ' check if gob table has db_force_update flag
+          s_gob_table_name = QDLookup("ds_table_name", "tfix_game_object_table", "id_game_object_table=" & l_gob_table, "")
+          For Each tdf2 In db.TableDefs
+            If UCase$(Table_Name_Without_dbo_Prefix(tdf2.name)) = UCase$(s_gob_table_name) Then
+              For Each fdf In tdf2.Fields
+                If UCase$(fdf.name) = "DB_FORCE_UPDATE" Then i_type = ci_TABLE_TYPE_GOB_SUB_TABLE
+                DoEvents
+              Next
+              Exit For
+            End If
+          Next
+        End If
+      End If
+      
+      ' init data
+      Status "table type = " & i_type, ci_VERBOSE_DETAILS
+      ch_tdf(l_count).i_table_type = i_type
+      ch_tdf(l_count).i_main_gob_table = -1
+      ' these records are to be copied (are filled later)
+      Erase ch_tdf(l_count).v_new_ids
+      ch_tdf(l_count).l_changes = 0
+      Erase ch_tdf(l_count).v_update_ids
+      ch_tdf(l_count).l_updates = 0
+        ch_tdf(l_count).b_name_check = False  ' is set to the correct value later on
+      ' set all update-flags?
+      If (i_copy_mode = gci_UPDATEDB_COPY_ALL) And (i_type = ci_TABLE_TYPE_GOB_MAIN) Then
+        src_db.Execute "UPDATE " & ch_tdf(l_count).s_name & " SET db_force_update=1", dbFailOnError
+        DBEngine.Idle
+      End If
+      ' get "primary key" - attributes
+      ch_tdf(l_count).s_only_id = Table_Primary_Index_Fields(ch_tdf(l_count).s_name, False)
+      ch_tdf(l_count).s_id = Table_Primary_Index_Fields(ch_tdf(l_count).s_name, True)
+      ch_tdf(l_count).b_autonumbering_table = Value_In_Set(UCase$(ch_tdf(l_count).s_name), _
+        "TDTA_MOVEMENT", "TDTA_SIMULATION_PROGRESS", "TDTA_GAMEMASTER_TASK", _
+        "TDTA_DUNGEON_ADVENTURE_JOB", "TDTA_ATTACHMENT", "TDTA_MAILING_LOG", "TDTA_MESSAGE", _
+        "TDTA_ORDER_TO_BE_EXECUTED", "TDTA_REPORT", "TDTA_RUMOR", "TDTA_SIMULATION_LOG", _
+        "TDTA_SPELL_IN_EFFECT", "TDTA_SPELL_IN_EFFECT_SUBEFFECT", "TREL_CHARACTER_STD_PICTURE", "TREL_REPORT_X_PICTURE", "TREL_WARRANT_X_OFFENSE_DESCRIPTION")
+      ' complete field names (cut off by ODBC at char 31)
+      For l_loop = LBound(ch_tdf(l_count).s_only_id) To UBound(ch_tdf(l_count).s_only_id)
+        ch_tdf(l_count).s_only_id(l_loop) = Complete_Field_Name(ch_tdf(l_count).s_name, CStr(ch_tdf(l_count).s_only_id(l_loop)))
+      Next
+      For l_loop = LBound(ch_tdf(l_count).s_id) To UBound(ch_tdf(l_count).s_id)
+        ch_tdf(l_count).s_id(l_loop) = Complete_Field_Name(ch_tdf(l_count).s_name, CStr(ch_tdf(l_count).s_id(l_loop)))
+      Next
+      l_count = l_count + 1
+      If l_count > UBound(ch_tdf) Then Exit For
+    End If
+    DoEvents
+  Next
+
+  ' set i_main_gob_table
+  For l_loop = 1 To UBound(ch_tdf)
+    If Value_In_Set(ch_tdf(l_loop).i_table_type, ci_TABLE_TYPE_GOB_SUB_TABLE, ci_TABLE_TYPE_GOB_SUB_TABLE_WITHOUT_FORCE_UPDATE) Then
+      l_gob_table = QDLookup("fi_game_object_table", "tfix_game_object_sub_table", "ds_table_name='" & ch_tdf(l_loop).s_name & "'", 0)
+      s_gob_table_name = UCase$(QDLookup("ds_table_name", "tfix_game_object_table", "id_game_object_table=" & l_gob_table, ""))
+      ch_tdf(l_loop).i_main_gob_table = 0
+      Do Until (UCase$(ch_tdf(ch_tdf(l_loop).i_main_gob_table).s_name) = s_gob_table_name) And _
+                Value_In_Set(ch_tdf(ch_tdf(l_loop).i_main_gob_table).i_table_type, ci_TABLE_TYPE_GOB_MAIN, ci_TABLE_TYPE_GOB_MAIN_WITHOUT_FORCE_UPDATE)
+        ch_tdf(l_loop).i_main_gob_table = ch_tdf(l_loop).i_main_gob_table + 1
+        If (ch_tdf(l_loop).i_main_gob_table > UBound(ch_tdf)) Then Exit Do
+        DoEvents
+      Loop
+      ' reset if not found
+      If (ch_tdf(l_loop).i_main_gob_table > UBound(ch_tdf)) Then
+        ch_tdf(l_loop).i_main_gob_table = -1
+        If Do_Modify_Table(s_gob_table_name, v_table_restrictions) Then
+          Status "Main table '" & s_gob_table_name & "' not found", ci_VERBOSE_WARNINGS
+        End If
+      End If
+    End If
+    DoEvents
+  Next
+
+Prepare_Tables_Exit:
+  Exit Sub
+
+Prepare_Tables_Err:
+  Status Error & ", mod_database_update: Prepare_Tables", ci_VERBOSE_ERRORS
+  Resume Prepare_Tables_Exit
+End Sub
+'*****************************************************************************
+' name: <Get_New_Indexes>
+'
+' in: <ch_tdf>
+'     <source_db>
+'     <target_db>
+'     <ch_tdf.s_name>
+'     <s_sql_order>
+'
+' out: a Integer value,
+'
+' purpose: saves an array of all indexes in source table, which are not in
+'           target table
+'
+' history:  04.01.2002 Alexis - created
+'
+'*****************************************************************************
+Private Function Get_New_Indexes(ch_tdf As Changed_Table, source_db As DAO.Database, target_db As DAO.Database, s_sql_order As String, s_where_fromDB As String, s_where_toDB As String) As Integer
+On Local Error GoTo Get_New_Indexes_Err
+  
+  Dim idx()   ' 0 = source, 1 = target, 2 = source-target
+  Dim l_c(0 To 2) As Long ' length of arrays
+  Dim l_loop As Long
+  Dim l_array_length As Long
+  Dim l1 As Long, l2 As Long
+  Dim l_max_count As Long
+    
+  Dim rs_read As DAO.Recordset
+  Dim rs_read2 As DAO.Recordset
+    
+  l_array_length = UBound(ch_tdf.s_only_id)
+  Get_New_Indexes = -1
+  
+  ' check which IDs are not in target
+    ' prepare to get memory
+      Set rs_read2 = target_db.OpenRecordset("SELECT " & s_sql_order & " FROM " & ch_tdf.s_name & " " & s_where_toDB & " ORDER BY " & s_sql_order, dbOpenSnapshot)
+      If Not rs_read2.EOF Then
+        rs_read2.MoveLast
+        rs_read2.MoveFirst
+        l_max_count = rs_read2.RecordCount
+      Else
+        l_max_count = 0
+      End If
+      Set rs_read = source_db.OpenRecordset("SELECT " & s_sql_order & " FROM " & ch_tdf.s_name & " " & s_where_fromDB & " ORDER BY " & s_sql_order, dbOpenSnapshot)
+      If rs_read.EOF Then GoTo Get_New_Indexes_Exit
+      rs_read.MoveLast
+      rs_read.MoveFirst
+      ' get memory
+      If rs_read.RecordCount > l_max_count Then l_max_count = rs_read.RecordCount
+      If l_max_count = 0 Then GoTo Get_New_Indexes_Exit
+      ReDim idx(0 To 2, 0 To l_array_length, 0 To l_max_count)
+    ' read source IDs
+    l_c(0) = 0
+    Do Until rs_read.EOF
+      l_c(0) = l_c(0) + 1
+      For l_loop = 0 To l_array_length
+        idx(0, l_loop, l_c(0)) = rs_read.Fields(ch_tdf.s_only_id(l_loop)).Value
+      Next
+      rs_read.MoveNext
+    Loop
+    rs_read.Close
+    DoEvents
+    ' read target IDs
+    l_c(1) = 0
+    Do Until rs_read2.EOF
+      l_c(1) = l_c(1) + 1
+      For l_loop = 0 To l_array_length
+        idx(1, l_loop, l_c(1)) = rs_read2.Fields(ch_tdf.s_only_id(l_loop)).Value
+      Next
+      rs_read2.MoveNext
+    Loop
+    rs_read2.Close
+    DoEvents
+    
+    ' calculate source-target
+    Dim l_p1 As Long, l_p2 As Long, b_same As Boolean
+    Dim l_mark As Long
+    Dim b_found As Boolean
+    l_p1 = 1: l_c(2) = 0
+    
+    l_mark = 1
+    For l_p1 = 1 To l_c(0)
+      b_found = False
+      For l_p2 = l_mark To l_c(1)
+        b_same = True
+        For l_loop = 0 To l_array_length
+          If idx(0, l_loop, l_p1) <> idx(1, l_loop, l_p2) Then b_same = False: Exit For
+        Next
+        If b_same Then
+          l_mark = l_p2 + 1
+          b_found = True
+          Exit For
+        End If
+      Next
+      If Not b_found Then
+        l_c(2) = l_c(2) + 1     ' add missing entry and move pointer in list two, such that p1<=p2
+        For l_loop = 0 To l_array_length
+          idx(2, l_loop, l_c(2)) = idx(0, l_loop, l_p1)
+        Next
+      End If
+    Next
+
+  Dim l_search As Long
+  Dim b_this As Boolean
+
+  ' save inserted records
+  If l_c(2) > 0 Then
+    Status "Saving " & l_c(2) & " records of new ids in table " & ch_tdf.s_name, ci_VERBOSE_DETAILS
+    ReDim Preserve ch_tdf.v_new_ids(0 To l_array_length, 0 To ch_tdf.l_changes + l_c(2))
+    For l1 = 1 To l_c(2)
+      DoEvents
+      ' check if data already saved
+      b_found = False
+      For l_search = 1 To ch_tdf.l_changes
+        b_this = True
+        For l2 = 0 To l_array_length
+          b_this = b_this And ch_tdf.v_new_ids(l2, l_search) = idx(2, l2, l1)
+        Next
+        If b_this Then b_found = True: Exit For
+      Next
+      ' add new record to list
+      If Not b_found Then
+        ch_tdf.l_changes = ch_tdf.l_changes + 1
+        For l2 = 0 To l_array_length
+          ch_tdf.v_new_ids(l2, ch_tdf.l_changes) = idx(2, l2, l1)
+        Next
+      End If
+    Next
+  End If
+
+  ' save records to be updated and checked for different names
+  '  (do this only once and only for gobs with names)
+  If (l_c(1) > 0) And (ch_tdf.l_updates = 0) And Value_In_Set(ch_tdf.i_table_type, ci_TABLE_TYPE_GOB_MAIN, ci_TABLE_TYPE_GOB_MAIN_WITHOUT_FORCE_UPDATE) Then
+    ' get integer of gob-type
+    l_search = QDLookup("fi_game_object", "tfix_game_object_table", "ds_table_name='" & ch_tdf.s_name & "'", 0)
+    If l_search > 0 Then
+      ' check if it has a name
+      'If Value_In_Set(l_search, gci_AREA, gci_BUILDING, gci_CHARACTER, gci_ESTATE, gci_GROUP, gci_HABITATION, gci_ITEM, gci_TITLE, gci_REGION, gci_SOLDIER_UNIT, gci_RURAL_POP_GROUP, gci_URBAN_POP_GROUP, gci_ALLIANCE, gci_DUNGEON, gci_FAITH, gci_LANGUAGE, gci_PEOPLE, gci_MAP, gci_MUTATION, gci_RACE, gci_REALM, gci_STORY, gci_SKILL, gci_AILMENT) Then
+      If Value_In_Set(l_search, gci_BUILDING, gci_CHARACTER, gci_ESTATE, gci_GROUP, gci_HABITATION, gci_ITEM, gci_TITLE, gci_REGION, gci_ALLIANCE, gci_DUNGEON, gci_FAITH, gci_LANGUAGE, gci_PEOPLE, gci_MAP, gci_MUTATION, gci_RACE, gci_REALM, gci_STORY) Then
+      
+        ch_tdf.b_name_check = True
+        If (ci_DEBUGGING_EDIT_DATA > 0) And (l_c(1) > ci_DEBUGGING_EDIT_DATA) Then l_c(1) = ci_DEBUGGING_EDIT_DATA
+        Status "Saving " & l_c(1) & " records of previously existent ids in table " & ch_tdf.s_name, ci_VERBOSE_CHANGES
+        ReDim ch_tdf.v_update_ids(0 To l_array_length, 0 To l_c(1))
+        For l1 = 1 To l_c(1)
+          DoEvents
+          ch_tdf.l_updates = ch_tdf.l_updates + 1
+          For l2 = 0 To l_array_length
+            ch_tdf.v_update_ids(l2, ch_tdf.l_updates) = idx(1, l2, l1)
+          Next
+        Next
+      
+      End If
+    Else
+      Status "Don't save records of previously existent ids in table " & ch_tdf.s_name, ci_VERBOSE_DETAILS
+    End If
+  End If
+
+Get_New_Indexes_Exit:
+  Set rs_read = Nothing
+  Set rs_read2 = Nothing
+  Exit Function
+
+Get_New_Indexes_Err:
+  Status Error & ", mod_database_update: Get_New_Indexes", ci_VERBOSE_ERRORS
+  Resume Get_New_Indexes_Exit
+
+End Function
+'*****************************************************************************
+' name: <Look_For_New_Records>
+'
+' in: <ch_tdf>
+'     <source_db>
+'     <target_db>
+'
+' purpose: checks each table, wether there are some updates to be done
+'
+' history:  25.04.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Look_For_New_Records(ch_tdf() As Changed_Table, source_db As DAO.Database, target_db As DAO.Database, i_copy_mode As Integer)
+On Local Error GoTo Look_For_New_Records_Err
+
+  Dim l_loop As Long
+  Dim l_loop2 As Long
+  Dim l_loop3 As Long
+  Dim s_sql_order As String
+  Dim rs_join As DAO.Recordset
+  
+  For l_loop = 1 To UBound(ch_tdf)
+    ' init
+    s_sql_order = ""
+    For l_loop2 = LBound(ch_tdf(l_loop).s_only_id) To UBound(ch_tdf(l_loop).s_only_id)
+      s_sql_order = s_sql_order & IIf(l_loop2 > LBound(ch_tdf(l_loop).s_only_id), ",", "") & ch_tdf(l_loop).s_name & "." & ch_tdf(l_loop).s_only_id(l_loop2)
+    Next
+    
+    Status "Looking for new records in table " & ch_tdf(l_loop).s_name, ci_VERBOSE_EACH_RECORD
+    Progress_Meter l_loop, UBound(ch_tdf)
+    
+    ' check for updates
+    Select Case ch_tdf(l_loop).i_table_type
+      ' sub tables with updateflag need two loops.. the first one for new entries with force_update .. (*)
+      Case ci_TABLE_TYPE_GOB_SUB_TABLE
+        Set rs_join = source_db.OpenRecordset("SELECT tfix_game_object_table.ds_table_name,ds_link_own_field_name,ds_link_foreign_field_name " & _
+                                              "FROM tfix_game_object_sub_table,tfix_game_object_table " & _
+                                              "WHERE (fi_game_object_table=id_game_object_table)AND" & _
+                                              "      (tfix_game_object_sub_table.ds_table_name='" & ch_tdf(l_loop).s_name & "')", dbOpenSnapshot)
+        If rs_join.EOF Then
+          ' there had to be a record of this type in the database.. .where is it gone?
+          Warning "Record in table '" & ch_tdf(l_loop).s_name & "' being previously in DB is now gone", "Look_For_New_Records"
+        End If
+        Do Until rs_join.EOF
+          'If i_copy_mode = gci_UPDATEDB_COPY_ALL Then
+          '  Get_New_Indexes ch_tdf(l_loop), source_db, target_db, s_sql_order, _
+          '    "INNER JOIN " & rs_join!ds_table_name & " ON " & rs_join!ds_table_name & "." & rs_join!ds_link_foreign_field_name & "=" & ch_tdf(l_loop).s_name & "." & rs_join!ds_link_own_field_name & " ", _
+          '    "INNER JOIN " & rs_join!ds_table_name & " ON " & rs_join!ds_table_name & "." & rs_join!ds_link_foreign_field_name & "=" & ch_tdf(l_loop).s_name & "." & rs_join!ds_link_own_field_name & " "
+          'Else
+            Get_New_Indexes ch_tdf(l_loop), source_db, target_db, s_sql_order, _
+              "INNER JOIN " & rs_join!ds_table_name & " ON " & rs_join!ds_table_name & "." & rs_join!ds_link_foreign_field_name & "=" & ch_tdf(l_loop).s_name & "." & rs_join!ds_link_own_field_name & " WHERE (" & rs_join!ds_table_name & ".db_force_update)", _
+              "INNER JOIN " & rs_join!ds_table_name & " ON " & rs_join!ds_table_name & "." & rs_join!ds_link_foreign_field_name & "=" & ch_tdf(l_loop).s_name & "." & rs_join!ds_link_own_field_name & " "
+          'End If
+          rs_join.MoveNext
+        Loop
+        rs_join.Close
+        Set rs_join = Nothing
+      Case Else
+        Get_New_Indexes ch_tdf(l_loop), source_db, target_db, s_sql_order, "", ""
+    End Select
+    Status "Found " & ch_tdf(l_loop).l_changes & " new records", ci_VERBOSE_DETAILS
+  Next
+
+  Dim l_main As Long
+  Dim s_where As String
+  Dim v_join_value As Variant
+
+  For l_loop = 1 To UBound(ch_tdf)
+    Select Case ch_tdf(l_loop).i_table_type
+      ' (*) the second one for entries of new main records
+      Case ci_TABLE_TYPE_GOB_SUB_TABLE
+    
+        Status "Checking table " & ch_tdf(l_loop).s_name & " for new records depending on main table entries", ci_VERBOSE_EACH_RECORD
+        Progress_Meter l_loop, UBound(ch_tdf)
+        
+        ' init
+        s_sql_order = ""
+        For l_loop2 = LBound(ch_tdf(l_loop).s_id) To UBound(ch_tdf(l_loop).s_id)
+          s_sql_order = s_sql_order & IIf(l_loop2 > LBound(ch_tdf(l_loop).s_id), ",", "") & ch_tdf(l_loop).s_name & "." & ch_tdf(l_loop).s_id(l_loop2)
+        Next
+        Set rs_join = source_db.OpenRecordset("SELECT tfix_game_object_table.ds_table_name,ds_link_own_field_name,ds_link_foreign_field_name " & _
+                                              "FROM tfix_game_object_sub_table,tfix_game_object_table " & _
+                                              "WHERE (fi_game_object_table=id_game_object_table)AND" & _
+                                              "      (tfix_game_object_sub_table.ds_table_name='" & ch_tdf(l_loop).s_name & "')", dbOpenSnapshot)
+        If (Not rs_join.EOF) And (ch_tdf(l_loop).i_main_gob_table >= 0) Then
+          l_main = ch_tdf(l_loop).i_main_gob_table
+          Do Until rs_join.EOF
+            For l_loop2 = 1 To ch_tdf(l_main).l_changes
+              ' to avoid this line:
+              ' "INNER JOIN " & rs_join!ds_table_name & " ON " & rs_join!ds_table_name & "." & rs_join!ds_link_foreign_field_name & "=" & ch_tdf(i).s_name & "." & rs_join!ds_link_own_field_name & " WHERE (" & rs_join!ds_table_name & "." & ch_tdf(l_main).s_only_id(0) & "=" & ch_tdf(l_main).v_new_ids(0, l_loop2) & ")"
+              ' do a manual lookup of the values ...
+              s_where = ""
+              For l_loop3 = 0 To UBound(ch_tdf(l_main).s_only_id)
+                If l_loop3 > 0 Then s_where = s_where & "AND"
+                s_where = s_where & "(" & ch_tdf(l_main).s_only_id(l_loop3) & "=" & ch_tdf(l_main).v_new_ids(l_loop3, l_loop2) & ")"
+              Next
+              v_join_value = QDLookup_(source_db, rs_join!ds_link_foreign_field_name, rs_join!ds_table_name, s_where)
+              If IsNumeric(v_join_value) Then v_join_value = Str(v_join_value) Else v_join_value = """" & v_join_value & """"
+              ' ... and make the JOIN manually
+              Get_New_Indexes ch_tdf(l_loop), source_db, target_db, s_sql_order, _
+                " WHERE (" & ch_tdf(l_loop).s_name & "." & rs_join!ds_link_own_field_name & "=" & v_join_value & ") ", _
+                " WHERE (" & ch_tdf(l_loop).s_name & "." & rs_join!ds_link_own_field_name & "=" & v_join_value & ") "
+            Next
+            DoEvents
+            rs_join.MoveNext
+          Loop
+        End If
+        rs_join.Close
+        Set rs_join = Nothing
+    End Select
+  Next
+
+Look_For_New_Records_Exit:
+  Set rs_join = Nothing
+  Exit Sub
+
+Look_For_New_Records_Err:
+  Status Error & ", mod_database_update: Look_For_New_Records", ci_VERBOSE_ERRORS
+  Resume Look_For_New_Records_Exit
+End Sub
+'*****************************************************************************
+' name: <Check_Data_Structures>
+'
+' in: <source_db>
+'     <target_db>
+'
+' out: --
+'
+' purpose:
+'
+' history:  01.05.2002 Alexis - created
+'
+'*****************************************************************************
+Private Function Check_Data_Structures(source_db As DAO.Database, target_db As DAO.Database, v_table_restrictions As Variant) As Boolean
+On Local Error GoTo Check_Data_Structures_Err
+  
+  Dim b_found As Boolean
+  Dim b_field As Boolean
+  
+  Dim tdf1 As DAO.TableDef
+  Dim tdf2 As DAO.TableDef
+  
+  Dim field1 As DAO.Field
+  Dim field2 As DAO.Field
+  
+  Check_Data_Structures = True
+  
+  ' look for each table
+  For Each tdf1 In source_db.TableDefs
+    If Do_Modify_Table(Table_Name_Without_dbo_Prefix(tdf1.name), v_table_restrictions) Then
+      b_found = False
+      Status "checking table " & Table_Name_Without_dbo_Prefix(tdf1.name), ci_VERBOSE_EACH_RECORD
+      For Each tdf2 In target_db.TableDefs
+        If Table_Name_Without_dbo_Prefix(tdf1.name) = Table_Name_Without_dbo_Prefix(tdf2.name) Then
+          b_found = True
+          
+          ' and each field in each table
+          For Each field1 In tdf1.Fields
+            b_field = False
+            For Each field2 In tdf2.Fields
+              If UCase$(field1.name) = UCase$(field2.name) Then
+                b_field = True
+                Exit For
+              End If
+            Next
+            If Not b_field Then
+              Status "field " & tdf1.name & "." & field1.name & " not found in target db", ci_VERBOSE_ERRORS
+              Check_Data_Structures = False
+            End If
+            DoEvents
+          Next
+          Exit For
+          
+        End If
+        DoEvents
+      Next
+      If Not b_found Then
+        Status "table " & tdf1.name & " not found in target db", ci_VERBOSE_ERRORS
+        Check_Data_Structures = False
+      End If
+    End If
+  Next
+
+Check_Data_Structures_Exit:
+  Set tdf1 = Nothing
+  Set tdf2 = Nothing
+  Set field1 = Nothing
+  Set field2 = Nothing
+  Exit Function
+
+Check_Data_Structures_Err:
+  Status Error & ", mod_database_update: Check_Data_Structures", ci_VERBOSE_ERRORS
+  Resume Check_Data_Structures_Exit
+End Function
+'*****************************************************************************
+' name: <Insert_Empty_Records_SQL>
+'
+' history:  02.05.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Insert_Empty_Records_SQL(ch_tdf As Changed_Table, target_db As DAO.Database, s_sql As String)
+On Local Error GoTo Insert_Empty_Records_SQL_Err
+    
+  If ch_tdf.b_autonumbering_table Then
+    target_db.Execute "SET IDENTITY_INSERT " & ch_tdf.s_name & " ON;" & vbCrLf & s_sql, dbSQLPassThrough + dbSeeChanges + dbFailOnError
+  Else
+    ' This produces an error:
+    'INSERT INTO tkey_spell_effect(id_spell_effect, ds_spell_effect_name, ds_spell_effect_name_german, fi_report_text, ds_description, cf_core_spell_effect, db_effect_beneficial_to_target, db_fixed_effect, fi_effect_arithmetic_operation, ds_fixed_effect_string, dd_fixed_effect_numeric, dd_fixed_effect_numeric2, dl_cross_table_index, dl_cross_table_index2, dl_cross_table_index3, dn_range, dd_effect_duration, dd_cast_duration, db_indirect_method, dl_max_gob_count, dn_effect_radius, fi_generic_target_restriction, dn_energy_factor, db_information_spell) VALUES( 316, 'test - healing', 'test',  0, 'test spell revealing stuff of character',  0, 0, 1,  0, '',  0,  0, -2,  0,  0, Null, Null, Null, 0, Null, Null,  0,  1, 1)
+    target_db.Execute s_sql, dbSQLPassThrough + dbSeeChanges + dbFailOnError
+  End If
+  DBEngine.Idle
+    
+Insert_Empty_Records_SQL_Exit:
+  Exit Sub
+
+Insert_Empty_Records_SQL_Err:
+  Status "while inserting this record into table " & ch_tdf.s_name & ", mod_database_update: Insert_Empty_Records_SQL", ci_VERBOSE_WARNINGS
+  Status s_sql, ci_VERBOSE_ERRORS
+  Resume Insert_Empty_Records_SQL_Exit
+  Resume
+End Sub
+'*****************************************************************************
+' name: <Insert_Empty_Records>
+'
+' in: <ch_tdf>
+'     <source_db>
+'     <target_db>
+'
+' purpose: used to insert the empty records
+'
+' history:  26.04.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Insert_Empty_Records(ch_tdf As Changed_Table, source_db As DAO.Database, target_db As DAO.Database)
+On Local Error GoTo Insert_Empty_Records_Err
+
+  Dim flds As Fields
+  Dim s_sql_order As String
+  Dim l_loop As Long
+  Dim l_loop2 As Long
+  Dim b_insert As Boolean
+
+  Dim rs_read As DAO.Recordset
+  Dim rs_default As DAO.Recordset
+  Dim rs_write As DAO.Recordset
+  
+  Dim l As Long
+  Dim v As Variant
+  Dim s As String
+  Dim s_log As String
+  Dim s_where As String
+  
+  Dim s_sql As String
+  Dim s_sql_insert As String
+  
+  Set flds = source_db.TableDefs(ch_tdf.s_name).Fields
+    ' handle autonumbering tables with special treatment
+  
+    ' prepare insertions into autonumbering tables
+    If ch_tdf.b_autonumbering_table Then
+      Status "Turning on identity insert at table " & ch_tdf.s_name, ci_VERBOSE_DETAILS
+      target_db.Execute "SET IDENTITY_INSERT " & ch_tdf.s_name & " ON", dbSQLPassThrough + dbFailOnError
+      DBEngine.Idle
+    End If
+    
+    ' prepare SQL-strings
+    s_sql_order = ""
+    For l_loop = LBound(ch_tdf.s_id) To UBound(ch_tdf.s_id)
+      s_sql_order = s_sql_order & IIf(l_loop > LBound(ch_tdf.s_id), ",", "") & ch_tdf.s_name & "." & ch_tdf.s_id(l_loop)
+    Next
+    s_sql_insert = "INSERT INTO " & ch_tdf.s_name & "("
+    For l_loop = 0 To flds.count - 1
+      If l_loop > 0 Then s_sql_insert = s_sql_insert & ", "
+      s_sql_insert = s_sql_insert & Complete_Field_Name(ch_tdf.s_name, flds(l_loop).name)
+    Next
+    s_sql_insert = s_sql_insert & ") VALUES("
+  
+    Dim rc_default As RecordClone
+  ' read default values, "empty" records should be added - take any existing record
+    Set rs_default = target_db.OpenRecordset("SELECT TOP 2 * FROM " & ch_tdf.s_name & " ORDER BY " & s_sql_order, dbOpenSnapshot, dbSeeChanges, dbReadOnly)
+    If rs_default.EOF Then
+      rs_default.Close
+      Set rs_default = Nothing
+      Set rs_default = source_db.OpenRecordset("SELECT TOP 2 * FROM " & ch_tdf.s_name & " ORDER BY " & s_sql_order, dbOpenSnapshot)
+      If rs_default.EOF Then
+        Status "no default values for table " & ch_tdf.s_name, ci_VERBOSE_ERRORS
+        rs_default.Close
+        Set rs_default = Nothing
+        ' BIG error, if this happenes: since where came the record to be inserted from, then???
+        Exit Sub
+      Else
+        Status "reading default values for table " & ch_tdf.s_name & " from source_db", ci_VERBOSE_WARNINGS
+      End If
+    End If
+    ' clone data
+    RecordClone_Init rs_default, rc_default
+    rs_default.Close
+    Set rs_default = Nothing
+    DBEngine.Idle
+    ' don't take the first record, it may sometimes contain strange data which is not
+    ' accepted in other records (e.g. tkey_group.fi_leading_character=0)
+    If rc_default.i_length > 1 Then     ' don't take second, if there isn't one ;-)
+      RecordClone_MoveNext rc_default
+    End If
+  ' head of loop
+  For l = 1 To ch_tdf.l_changes
+    ' get records to read from
+    s_where = ""
+    For l_loop = 0 To UBound(ch_tdf.s_only_id)
+      If IsNumeric(ch_tdf.v_new_ids(l_loop, l)) Then s = ch_tdf.v_new_ids(l_loop, l) Else s = "'" & ch_tdf.v_new_ids(l_loop, l) & "'"
+      s_where = s_where & IIf(l_loop > LBound(ch_tdf.s_id), "AND", "") & "(" & ch_tdf.s_only_id(l_loop) & "=" & s & ")"
+    Next
+    Set rs_read = source_db.OpenRecordset("SELECT * FROM " & ch_tdf.s_name & " WHERE " & s_where, dbOpenSnapshot)
+    
+    ' check if records already exists
+    Set rs_write = target_db.OpenRecordset("SELECT * FROM " & ch_tdf.s_name & " WHERE " & s_where, dbOpenSnapshot)
+    If rs_write.EOF Then
+      s_log = ch_tdf.s_name & ": add empty record"
+      For l_loop2 = 0 To UBound(ch_tdf.s_id)
+        s_log = s_log & " " & ch_tdf.s_id(l_loop2) & "=" & rs_read(ch_tdf.s_id(l_loop2))
+      Next
+      Status s_log, ci_VERBOSE_CHANGES
+      b_insert = True
+    Else
+      ' something's gone wrong... the record should not exist
+      s_log = ch_tdf.s_name & ": record already exists?? "
+      For l_loop2 = 0 To UBound(ch_tdf.s_id)
+        s_log = s_log & " " & ch_tdf.s_id(l_loop2) & "=" & rs_read(ch_tdf.s_id(l_loop2))
+      Next
+      Status s_log, ci_VERBOSE_ERRORS
+      b_insert = False
+    End If
+    s_log = ""
+    rs_write.Close
+    Set rs_write = Nothing
+    
+    If b_insert Then
+      ' create insert-statement
+      s_sql = s_sql_insert
+      For l_loop = 0 To flds.count - 1
+        v = RecordClone_Read(rc_default, rs_read(l_loop).name)
+        For l_loop2 = 0 To UBound(ch_tdf.s_id)    ' replace indexes of default record with new indexes
+          If (ch_tdf.s_id(l_loop2) = rs_read(l_loop).name) Or (Left$(rs_read(l_loop).name, 3) = "ID_") Then v = rs_read(l_loop): Exit For
+        Next l_loop2
+        s_log = s_log & flds(l_loop).name & "=" & v & Chr(13)
+        If l_loop > 0 Then s_sql = s_sql & ", "
+        If IsNull(v) Then
+          s_sql = s_sql & "Null"
+        ElseIf UCase$(Left$(rs_read(l_loop).name, 3)) = "DB_" Then
+          If v Then s_sql = s_sql & "1" Else s_sql = s_sql & "0"
+        ElseIf IsNumeric(v) Then
+          s_sql = s_sql & Str(CDbl(v))
+        Else
+          s_sql = s_sql & "'" & v & "'"
+        End If
+      Next l_loop
+      s_sql = s_sql & ")"
+      
+      ' insert data
+      Insert_Empty_Records_SQL ch_tdf, target_db, s_sql
+    End If
+    DoEvents
+  Next
+end_loop:
+  
+  rs_read.Close
+  Set rs_read = Nothing
+  
+  If ch_tdf.b_autonumbering_table Then
+    Status "Turning off identity insert at table " & ch_tdf.s_name, ci_VERBOSE_DETAILS
+    target_db.Execute "SET IDENTITY_INSERT " & ch_tdf.s_name & " OFF", dbSQLPassThrough + dbFailOnError
+    DBEngine.Idle
+  End If
+
+Insert_Empty_Records_Exit:
+  Exit Sub
+
+Insert_Empty_Records_Err:
+  Status Error & ", mod_database_update: Insert_Empty_Records", ci_VERBOSE_ERRORS
+  Resume Insert_Empty_Records_Exit
+End Sub
+'*****************************************************************************
+' name: <Insert_All_Empty_Records>
+'
+' in: <ch_tdf>
+'     <source_db>
+'     <target_db>
+'
+' purpose: inserts all records, starting with the most important ones
+'
+' history:  26.04.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Insert_All_Empty_Records(ch_tdf() As Changed_Table, source_db As DAO.Database, target_db As DAO.Database)
+On Local Error GoTo Insert_All_Empty_Records_Err
+  
+  Dim l_loop As Long
+  Dim l_loop2 As Long
+  Dim l_count As Long
+  
+  ' insert records in order of their priority
+  l_count = 0
+  For l_loop = 1 To 5
+    For l_loop2 = 1 To UBound(ch_tdf)
+      If (ch_tdf(l_loop2).i_table_type = l_loop) And (ch_tdf(l_loop2).l_changes > 0) Then
+        Status "Inserting records into table " & ch_tdf(l_loop2).s_name, ci_VERBOSE_EACH_RECORD
+        Insert_Empty_Records ch_tdf(l_loop2), source_db, target_db
+        l_count = l_count + 1
+        Progress_Meter l_count, UBound(ch_tdf)
+      End If
+    Next
+  Next
+
+Insert_All_Empty_Records_Exit:
+  Exit Sub
+
+Insert_All_Empty_Records_Err:
+  Status Error & ", mod_database_update: Insert_All_Empty_Records", ci_VERBOSE_ERRORS
+  Resume Insert_All_Empty_Records_Exit
+End Sub
+'*****************************************************************************
+' name: <Check_Records_For_Different_Names>
+'
+' in: <ch_tdf>
+'     <source_db>
+'     <target_db>
+'
+' purpose: check this table of entries with same ids and compare their names:
+'             - if the same: add to v_update_ids() array
+'             - if different: print a warning
+'
+' history:  02.05.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Check_Records_For_Different_Names(ch_tdf As Changed_Table, source_db As DAO.Database, target_db As DAO.Database)
+On Local Error GoTo Check_Records_For_Different_Names_Err
+
+  Dim l_count_update As Long
+  Dim l_loop As Long
+  Dim l_loop2 As Long
+
+  ' prepare look up of Name_Of - data
+  Dim l_gob_id As Long
+  Dim gob As Game_Object
+  Dim txt1 As Text_List
+  Dim txt2 As Text_List
+  Dim db_save_simdb As DAO.Database
+  
+  gob.type = QDLookup("fi_game_object", "tfix_game_object_table", "ds_table_name='" & ch_tdf.s_name & "'", 0)
+  If gob.type = 0 Then
+    Status "Main table without entry in 'tfix_game_object_table' table", ci_VERBOSE_ERRORS
+    Exit Sub
+  End If
+  ' make a copy of the main db-handle used
+  Set db_save_simdb = Get_Sim_DB()
+  
+  l_count_update = 1
+  Do Until l_count_update > ch_tdf.l_updates
+    ' create gob-id
+    If UBound(ch_tdf.s_only_id) = 0 Then
+      gob.id = ch_tdf.v_update_ids(0, l_count_update)
+    ElseIf gob.type = gci_AREA Then
+      gob.id = ch_tdf.v_update_ids(2, l_count_update)
+      gob.id2 = ch_tdf.v_update_ids(0, l_count_update)
+      gob.id3 = ch_tdf.v_update_ids(1, l_count_update)
+    Else
+      ' unsupported gob type
+      Warning "Unsupported GOB-type", "Check_Records_For_Different_Names"
+    End If
+    If gob.id > 0 Then
+      DoEvents
+      ' fetch names
+      Set_Sim_DB source_db
+      txt1 = Name_Of(gob, , , , , , , , , True)
+      Set_Sim_DB target_db
+      txt2 = Name_Of(gob, , , , , , , , , True)
+      ' compare
+      If Not ((txt1.text = txt2.text) And (txt1.text_german = txt2.text_german)) Then
+        Status "GOB " & Print_GOB(gob) & " has different name (" & txt1.text & "," & txt2.text & ")/(" & txt1.text_german & "," & txt2.text_german & ")", ci_VERBOSE_ERRORS
+        ' delete by overwriting with upper values
+        For l_loop = 0 To UBound(ch_tdf.s_only_id)
+          For l_loop2 = l_count_update To ch_tdf.l_updates - 1
+            ch_tdf.v_update_ids(l_loop, l_loop2) = ch_tdf.v_update_ids(l_loop, l_loop2 + 1)
+          Next
+        Next
+        ch_tdf.l_updates = ch_tdf.l_updates - 1
+      Else
+        ' next
+        l_count_update = l_count_update + 1
+      End If
+    Else
+      ' next
+      l_count_update = l_count_update + 1
+    End If
+  Loop
+  
+  ' reset main db-handle to former value
+  Set_Sim_DB db_save_simdb
+
+Check_Records_For_Different_Names_Exit:
+  Exit Sub
+
+Check_Records_For_Different_Names_Err:
+  Status Error & ", mod_database_update: Check_Records_For_Different_Names", ci_VERBOSE_ERRORS
+  Resume Check_Records_For_Different_Names_Exit
+End Sub
+'*****************************************************************************
+' name: <Check_Tables_For_Different_Names>
+'
+' in: <ch_tdf>
+'     <source_db>
+'     <target_db>
+'
+' history:  02.05.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Check_Tables_For_Different_Names(ch_tdf() As Changed_Table, source_db As DAO.Database, target_db As DAO.Database)
+On Local Error GoTo Check_Tables_For_Different_Names_Err
+  
+  Dim l_loop As Long
+  
+  For l_loop = 1 To UBound(ch_tdf)
+    If (ch_tdf(l_loop).l_updates > 0) And _
+        Value_In_Set(ch_tdf(l_loop).i_table_type, ci_TABLE_TYPE_GOB_MAIN, ci_TABLE_TYPE_GOB_MAIN_WITHOUT_FORCE_UPDATE) Then
+      Status "Looking for records to be updates into table " & ch_tdf(l_loop).s_name, ci_VERBOSE_EACH_RECORD
+      Check_Records_For_Different_Names ch_tdf(l_loop), source_db, target_db
+      Progress_Meter l_loop, UBound(ch_tdf)
+    End If
+  Next
+
+Check_Tables_For_Different_Names_Exit:
+  Exit Sub
+
+Check_Tables_For_Different_Names_Err:
+  Status Error & ", mod_database_update: Check_Tables_For_Different_Names", ci_VERBOSE_ERRORS
+  Resume Check_Tables_For_Different_Names_Exit
+End Sub
+'*****************************************************************************
+' name: <Copy_Changes_Single_Record>
+'
+' in: <ch_tdf>
+'     <target_db>
+'     <rs_read>
+'     <s_sql_write>
+'
+' purpose: checks if the two records contain different data, if so, it copies the data from one to the other
+'
+' history:  01.05.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Copy_Changes_Single_Record(ch_tdf As Changed_Table, target_db As DAO.Database, rs_read As DAO.Recordset, Optional b_dont_mind_EOF As Boolean = False)
+On Local Error GoTo Copy_Changes_Single_Record_Err
+    
+  Dim s_log As String
+  Dim s_where As String, s_sql_write As String
+  Dim l_loop As Long
+  Dim l_loop2 As Long
+    Dim b_found As Boolean
+    Dim l_changes As Long
+  Dim v As Variant, s As String, s_sql As String, s_changes As String
+  Dim rs_write As DAO.Recordset
+    
+  DoEvents
+  If rs_read.EOF Then
+    If Not b_dont_mind_EOF Then Status "What the heck???", ci_VERBOSE_ERRORS
+    Exit Sub
+  End If
+    
+  ' prepare access to writing record
+  s_where = ""
+  For l_loop = 0 To UBound(ch_tdf.s_only_id)
+    v = rs_read(ch_tdf.s_only_id(l_loop))
+    If IsNumeric(v) Then
+      s = Str(v)
+    ElseIf InStr(v, """") > 0 Then
+      s = "'" & v & "'"
+    Else
+      s = """" & v & """"
+    End If
+    s_where = s_where & IIf(l_loop > 0, "AND", "") & "(" & ch_tdf.s_only_id(l_loop) & "=" & s & ")"
+  Next
+  s_sql_write = "SELECT * FROM " & ch_tdf.s_name & " WHERE " & s_where
+  
+  Status "Examine record in table " & ch_tdf.s_name & " " & s_where, ci_VERBOSE_EACH_RECORD
+  
+  ' check if record already exists, give warning if not
+  Set rs_write = target_db.OpenRecordset(s_sql_write, dbOpenDynaset, dbSeeChanges)
+  If rs_write.EOF Then
+    ' something's gone wrong... the record should exist
+    Status "Record in table " & ch_tdf.s_name & " " & s_where & " is not existant", ci_VERBOSE_ERRORS
+    rs_write.Close
+    Set rs_write = Nothing
+    Exit Sub
+  Else
+    ' check if values are different
+    l_changes = 0
+    s_changes = ""
+    ' check for differences
+    For l_loop = 0 To rs_read.Fields.count - 1
+      If UCase$(Left$(rs_read(l_loop).name, 3)) <> "DO_" Then
+        v = rs_read(l_loop)
+        If (rs_write(rs_read(l_loop).name) <> v) Or (IsNull(v) Xor IsNull(rs_write(rs_read(l_loop).name))) Then
+          l_changes = l_changes + 1
+          If l_changes = 1 Then rs_write.Edit
+          rs_write(rs_read(l_loop).name) = rs_read(l_loop)
+          s_changes = s_changes & " [" & rs_read(l_loop).name & "]='" & rs_read(l_loop) & "'"
+        End If
+      End If
+    Next l_loop
+    If l_changes > 0 Then
+      ' write to log that changes are found
+      s_log = ch_tdf.s_name & ": edit record"
+      For l_loop2 = 0 To UBound(ch_tdf.s_only_id)
+        s_log = s_log & " " & ch_tdf.s_only_id(l_loop2) & "=" & rs_read(ch_tdf.s_only_id(l_loop2))
+      Next
+      Status s_log, ci_VERBOSE_CHANGES
+      Status s_changes, ci_VERBOSE_EACH_RECORD
+      ' update DB
+      On Local Error GoTo err_inserting
+      rs_write.Update
+      DBEngine.Idle
+    End If
+  End If
+  rs_write.Close
+  
+Copy_Changes_Single_Record_Exit:
+  Set rs_write = Nothing
+  Exit Sub
+
+err_inserting:
+  Status "while changing this record into table " & ch_tdf.s_name, ci_VERBOSE_ERRORS
+  Resume Copy_Changes_Single_Record_Exit
+  Resume
+
+Copy_Changes_Single_Record_Err:
+  Status Error & ", mod_database_update: Copy_Changes_Single_Record", ci_VERBOSE_ERRORS
+  Resume Copy_Changes_Single_Record_Exit
+End Sub
+'*****************************************************************************
+' name: <Copy_Changes_New_Records>
+'
+' in: <ch_tdf>
+'     <source_db>
+'     <target_db>
+'     <b_copy_all>
+'
+' purpose:
+'
+' history:  26.04.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Copy_Changes_New_Records(ch_tdf As Changed_Table, source_db As DAO.Database, target_db As DAO.Database)
+On Local Error GoTo Copy_Changes_New_Records_Err
+
+  Dim l_loop As Long
+  Dim rs_read As DAO.Recordset
+  Dim l As Long
+  Dim s As String
+  Dim s_where As String
+  
+  ' copy loop
+  For l = 1 To ch_tdf.l_changes
+    s_where = ""
+    For l_loop = 0 To UBound(ch_tdf.s_only_id)
+      If IsNumeric(ch_tdf.v_new_ids(l_loop, l)) Then s = Str(ch_tdf.v_new_ids(l_loop, l)) Else s = "'" & ch_tdf.v_new_ids(l_loop, l) & "'"
+      s_where = s_where & IIf(l_loop > 0, "AND", "") & "(" & ch_tdf.s_only_id(l_loop) & "=" & s & ")"
+    Next
+    Set rs_read = source_db.OpenRecordset("SELECT * FROM " & ch_tdf.s_name & " WHERE " & s_where, dbOpenSnapshot)
+    If Not rs_read.EOF Then
+      Copy_Changes_Single_Record ch_tdf, target_db, rs_read
+    Else
+      ' must be: different names in the dbs
+      Warning "Names differ for records in table '" & ch_tdf.s_name & "' definde by '" & s_where & "'", "Copy_Changes_New_Records"
+    End If
+    rs_read.Close
+    Set rs_read = Nothing
+  Next
+
+Copy_Changes_New_Records_Exit:
+  Set rs_read = Nothing
+  Exit Sub
+
+Copy_Changes_New_Records_Err:
+  Status Error & ", mod_database_update: Copy_Changes_New_Records", ci_VERBOSE_ERRORS
+  Resume Copy_Changes_New_Records_Exit
+End Sub
+'*****************************************************************************
+' name: <Copy_Changes_Records_With_Name_Checks>
+'
+' purpose:
+'
+' history:  02.05.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Copy_Changes_Records_With_Name_Checks(ch_tdf As Changed_Table, source_db As DAO.Database, target_db As DAO.Database, Optional ByVal s_additional_condition As String = "")
+On Local Error GoTo Copy_Changes_Records_With_Name_Checks_Err
+
+  Dim l_loop As Long
+  Dim rs_read As DAO.Recordset
+  Dim l As Long
+  Dim s As String
+  Dim s_where As String
+  
+  If Len(s_additional_condition) > 0 Then s_additional_condition = "AND(" & s_additional_condition & ")"
+  
+  ' copy loop
+  For l = 1 To ch_tdf.l_updates
+    s_where = ""
+    For l_loop = 0 To UBound(ch_tdf.s_only_id)
+      If IsNumeric(ch_tdf.v_update_ids(l_loop, l)) Then s = Str(ch_tdf.v_update_ids(l_loop, l)) Else s = "'" & ch_tdf.v_update_ids(l_loop, l) & "'"
+      s_where = s_where & IIf(l_loop > 0, "AND", "") & "(" & ch_tdf.s_only_id(l_loop) & "=" & s & ")"
+    Next
+    Set rs_read = source_db.OpenRecordset("SELECT * FROM " & ch_tdf.s_name & " WHERE (" & s_where & ")" & s_additional_condition, dbOpenSnapshot)
+    Copy_Changes_Single_Record ch_tdf, target_db, rs_read, True
+    rs_read.Close
+    Set rs_read = Nothing
+  Next
+
+Copy_Changes_Records_With_Name_Checks_Exit:
+  Exit Sub
+
+Copy_Changes_Records_With_Name_Checks_Err:
+  Warning Error, "mod_database_update: Copy_Changes_Records_With_Name_Checks"
+  Resume Copy_Changes_Records_With_Name_Checks_Exit
+End Sub
+'*****************************************************************************
+' name: <Copy_Changes_All_Records>
+'
+' in: <ch_tdf>
+'     <source_db>
+'     <target_db>
+'     <b_copy_all>
+'
+' purpose:
+'
+' history:  26.04.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Copy_Changes_All_Records(ch_tdf As Changed_Table, source_db As DAO.Database, target_db As DAO.Database, s_condition As String)
+On Local Error GoTo Copy_Changes_All_Records_Err
+
+  Dim l_loop As Long
+  Dim rs_read As DAO.Recordset
+  
+  ' init copy loop
+  l_loop = 0
+  Set rs_read = source_db.OpenRecordset("SELECT " & ch_tdf.s_name & ".* FROM " & ch_tdf.s_name & " " & s_condition, dbOpenSnapshot)
+  Do Until (rs_read.EOF) Or ((ci_DEBUGGING_EDIT_DATA > 0) And (l_loop > ci_DEBUGGING_EDIT_DATA))
+    Copy_Changes_Single_Record ch_tdf, target_db, rs_read
+    l_loop = l_loop + 1
+    rs_read.MoveNext
+  Loop
+  rs_read.Close
+  Set rs_read = Nothing
+
+Copy_Changes_All_Records_Exit:
+  Exit Sub
+
+Copy_Changes_All_Records_Err:
+  Status Error & ", mod_database_update: Copy_Changes_All_Records", ci_VERBOSE_ERRORS
+  Resume Copy_Changes_All_Records_Exit
+End Sub
+'*****************************************************************************
+' name: <Copy_All_Changes>
+'
+' in: <ch_tdf>
+'     <source_db>
+'     <target_db>
+'     <b_copy_all>
+'
+' purpose: used to - fill the new and empty records with data
+'                  - transfer changes of recordsets which have been made
+'
+' history:  26.04.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Copy_All_Changes(ch_tdf() As Changed_Table, source_db As DAO.Database, target_db As DAO.Database, i_copy_mode As Integer)
+On Local Error GoTo Copy_All_Changes_Err
+
+  Dim l_loop As Long
+  Dim rs_join As DAO.Recordset
+  Dim s_force_update_restriction As String
+  
+  ' insert data into the newly created records
+  For l_loop = 1 To UBound(ch_tdf)
+    If ch_tdf(l_loop).l_changes > 0 Then
+      Status "Insert data of new records into table " & ch_tdf(l_loop).s_name, ci_VERBOSE_EACH_RECORD
+      Copy_Changes_New_Records ch_tdf(l_loop), source_db, target_db
+      Progress_Meter l_loop, UBound(ch_tdf)
+    End If
+  Next
+  
+  If i_copy_mode > 0 Then
+    ' regard force update field, or not?
+    'If i_copy_mode = gci_UPDATEDB_COPY_ALL Then
+    '  s_force_update_restriction = "1"
+    'Else
+      s_force_update_restriction = "db_force_update"
+    'End If
+    ' correct all changed data
+    For l_loop = 1 To UBound(ch_tdf)
+      Status "Paste changed data into table " & ch_tdf(l_loop).s_name, ci_VERBOSE_EACH_RECORD
+      Progress_Meter l_loop, UBound(ch_tdf)
+      Select Case ch_tdf(l_loop).i_table_type
+        Case ci_TABLE_TYPE_GOB_MAIN
+          If ch_tdf(l_loop).b_name_check Then
+            Copy_Changes_Records_With_Name_Checks ch_tdf(l_loop), source_db, target_db, s_force_update_restriction
+          Else
+            Copy_Changes_All_Records ch_tdf(l_loop), source_db, target_db, " WHERE (" & s_force_update_restriction & ")"
+          End If
+        Case ci_TABLE_TYPE_GOB_SUB_TABLE
+          Set rs_join = source_db.OpenRecordset("SELECT tfix_game_object_table.ds_table_name,ds_link_own_field_name,ds_link_foreign_field_name " & _
+                                                "FROM tfix_game_object_sub_table,tfix_game_object_table " & _
+                                                "WHERE (fi_game_object_table=id_game_object_table)AND" & _
+                                                "      (tfix_game_object_sub_table.ds_table_name='" & ch_tdf(l_loop).s_name & "')", dbOpenSnapshot)
+          Do Until rs_join.EOF
+            'If i_copy_mode = gci_UPDATEDB_COPY_ALL Then
+            '  Copy_Changes_All_Records ch_tdf(l_loop), source_db, target_db, _
+            '    "INNER JOIN " & rs_join!ds_table_name & " ON " & rs_join!ds_table_name & "." & rs_join!ds_link_foreign_field_name & "=" & ch_tdf(l_loop).s_name & "." & rs_join!ds_link_own_field_name
+            'Else
+              Copy_Changes_All_Records ch_tdf(l_loop), source_db, target_db, _
+                "INNER JOIN " & rs_join!ds_table_name & " ON " & rs_join!ds_table_name & "." & rs_join!ds_link_foreign_field_name & "=" & ch_tdf(l_loop).s_name & "." & rs_join!ds_link_own_field_name & " WHERE (" & rs_join!ds_table_name & ".db_force_update)"
+            'End If
+            rs_join.MoveNext
+          Loop
+          rs_join.Close
+          Set rs_join = Nothing
+        Case ci_TABLE_TYPE_GOB_MAIN_WITHOUT_FORCE_UPDATE
+          If ch_tdf(l_loop).b_name_check Then
+            Copy_Changes_Records_With_Name_Checks ch_tdf(l_loop), source_db, target_db
+          Else
+            Copy_Changes_All_Records ch_tdf(l_loop), source_db, target_db, ""
+          End If
+        'Case ci_TABLE_TYPE_GOB_SUB_TABLE_WITHOUT_FORCE_UPDATE
+        Case Else
+          Copy_Changes_All_Records ch_tdf(l_loop), source_db, target_db, ""
+      End Select
+    Next
+  End If
+
+Copy_All_Changes_Exit:
+  Set rs_join = Nothing
+  Exit Sub
+
+Copy_All_Changes_Err:
+  Status Error & ", mod_database_update: Copy_All_Changes", ci_VERBOSE_ERRORS
+  Resume Copy_All_Changes_Exit
+End Sub
+'*****************************************************************************
+' name: <Clear_Update_Flags>
+'
+' in: <ch_tdf>
+'     <target_db>
+'     <source_db>
+'
+' purpose: clears all force_update flags
+'
+' history:  01.05.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Clear_Update_Flags(ch_tdf() As Changed_Table, target_db As DAO.Database, source_db As DAO.Database)
+On Local Error GoTo Clear_Update_Flags_Err
+
+  Dim l_loop As Long
+  Dim s_sql As String
+  
+  For l_loop = 1 To UBound(ch_tdf)
+    Select Case ch_tdf(l_loop).i_table_type
+      Case ci_TABLE_TYPE_GOB_MAIN
+        Progress_Meter l_loop, UBound(ch_tdf)
+        s_sql = "UPDATE " & ch_tdf(l_loop).s_name & " SET db_force_update=0"
+        target_db.Execute s_sql, dbFailOnError
+        DBEngine.Idle
+        source_db.Execute s_sql, dbFailOnError
+        DBEngine.Idle
+    End Select
+  Next
+
+Clear_Update_Flags_Exit:
+  Exit Sub
+
+Clear_Update_Flags_Err:
+  Status Error & ", mod_database_update: Clear_Update_Flags", ci_VERBOSE_ERRORS
+  Resume Clear_Update_Flags_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Update_DB>
+'
+' in: --
+'
+'     the following are optional:
+'     <s_target_name>
+'     <s_source_name>
+'     <i_copy_mode>           see gci_UPDATEDB_... constants
+'     <s_log_file>
+'     <s_backup_dir>
+'     <v_table_restrictions>
+'     <b_check_gob_names>
+'
+' out: --
+'
+' purpose: used to copy (incremental) changes from one database to another
+'
+' history:  xx.12.2001 Alexis - created
+'           02.01.2002 Alexis - continued
+'           03.01.2002 Alexis - continued
+'           14.01.2002 Alexis - added logging capabilities
+'           20.01.2002 Channing - made use of ci_TABLE_COPY_... constants
+'           13.02.2002 Alexis - added parameter s_table_restrictions
+'           09.05.2002 Channing - using False for random date parameter for Prep_Debug
+'
+'*****************************************************************************
+Public Sub Update_DB(Optional s_target_name As String = "Myr_NM1", Optional s_source_name As String = "Myr_NM_orig", Optional i_copy_mode As Integer = gci_UPDATEDB_NEW_AND_CHANGED, Optional s_log_file As String = "U:\update_db.log", Optional s_backup_dir As String = "", Optional v_table_restrictions As Variant = "*", Optional b_check_gob_names As Boolean = False)
+On Local Error GoTo Update_DB_Err
+
+Dim target_db As DAO.Database
+Dim source_db As DAO.Database
+  
+  Dim ch_tdf() As Changed_Table
+
+  Prep_Debug False
+
+  ' clear log file
+  If Dir(s_log_file) <> "" Then Kill s_log_file
+  s_log_file__ = s_log_file
+  
+  d_time = Now()
+  Status "Starting", ci_VERBOSE_PART_OF_PROGRESS
+  
+  If Len(s_backup_dir) > 0 Then
+    If Right$(s_backup_dir, 1) <> "\" Then s_backup_dir = s_backup_dir & "\"
+    Status "Backup target database to " & s_backup_dir, ci_VERBOSE_CHANGES
+    Backup_SQL_Server_DB s_target_name, s_backup_dir
+    Status "Backup source database to " & s_backup_dir, ci_VERBOSE_CHANGES
+    Backup_SQL_Server_DB s_source_name, s_backup_dir
+  Else
+    Status "Making NO backup ", ci_VERBOSE_WARNINGS
+  End If
+  Status "Checking data structures", ci_VERBOSE_PART_OF_PROGRESS
+  Set target_db = OpenDatabase(s_target_name, dbDriverComplete, False, "ODBC;DATABASE=" & s_target_name & ";DSN=" & s_target_name & ";Trusted_Connection=Yes;")
+  Set source_db = OpenDatabase(s_source_name, dbDriverNoPrompt, False, "ODBC;DATABASE=" & s_source_name & ";DSN=" & s_source_name & ";Trusted_Connection=Yes;")
+  If Not Check_Data_Structures(source_db, target_db, v_table_restrictions) Then
+    Status "Structures not identical", ci_VERBOSE_ERRORS
+    source_db.Close
+    target_db.Close
+    Exit Sub
+  End If
+  Status "Preparing tables", ci_VERBOSE_PART_OF_PROGRESS
+  Prepare_Tables source_db, target_db, ch_tdf, v_table_restrictions, i_copy_mode
+  Status "Looking for new records", ci_VERBOSE_PART_OF_PROGRESS
+  Look_For_New_Records ch_tdf, source_db, target_db, i_copy_mode
+  If b_check_gob_names Then
+    Status "Check for records with different names", ci_VERBOSE_PART_OF_PROGRESS
+    Check_Tables_For_Different_Names ch_tdf, source_db, target_db
+  End If
+  
+  ' up to here no changes have been made to the target_db...
+  
+  Status "Insert empty records", ci_VERBOSE_PART_OF_PROGRESS
+  Insert_All_Empty_Records ch_tdf, source_db, target_db
+  Status "Copy changes", ci_VERBOSE_PART_OF_PROGRESS
+  Copy_All_Changes ch_tdf, source_db, target_db, i_copy_mode
+  Status "Clear update flags", ci_VERBOSE_PART_OF_PROGRESS
+  Clear_Update_Flags ch_tdf, target_db, source_db
+  Status "Close databases", ci_VERBOSE_PART_OF_PROGRESS
+  Pause_Seconds 10 'in case SQL-server needs some time to catch up
+  target_db.Close
+  source_db.Close
+  Status "Done", ci_VERBOSE_PART_OF_PROGRESS
+
+Update_DB_Exit:
+  Set target_db = Nothing
+  Set source_db = Nothing
+  Exit Sub
+
+Update_DB_Err:
+  Status Error & ", mod_database_update: Update_DB", ci_VERBOSE_ERRORS
+  Resume ' Update_DB_Exit
+End Sub
+
+Private Function Table_Name_Without_dbo_Prefix(s_table_name As String) As String
+
+  If Left(s_table_name, 4) = "dbo." Then
+    Table_Name_Without_dbo_Prefix = Mid(s_table_name, 5)
+  Else
+    Table_Name_Without_dbo_Prefix = s_table_name
+  End If
+  
+End Function
+
+Public Sub Remove_dbo_From_Tables_Names()
+
+Dim tdf As TableDef
+Dim db As Database
+
+  Set db = CurrentDb
+  For Each tdf In db.TableDefs
+    If tdf.name Like "dbo_*" Then
+      tdf.name = Replace_Str(tdf.name, "dbo_", "")
+    End If
+  Next
+
+End Sub
+

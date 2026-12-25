@@ -1,0 +1,16 @@
+Attribute VB_Name = "Form_fsub_faith_favored_race"
+Attribute VB_Base = "0{6A9A8845-7286-4598-B6EE-E10A07180D0F}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_favored_race.Requery
+  
+End Sub
+

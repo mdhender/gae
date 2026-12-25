@@ -1,0 +1,53 @@
+Attribute VB_Name = "Form_fsub_character_skills_skill"
+Attribute VB_Base = "0{3499DFB2-B7D9-46EE-AC68-8E9113159385}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cbo_fi_skill_GotFocus()
+
+  Me!cbo_fi_skill.RowSource = "SELECT tfix_skill.id_skill, [id_skill] & ' : ' & [ds_skill_name] As Expr2, tfix_skill.ds_skill_name_german, DLookUp('ds_skill_class_relation','qsel_character_basic_and_related_skills','fi_skill=' & tfix_skill.id_skill) AS Expr1 FROM tfix_skill WHERE (((tfix_skill.id_skill)>0)) ORDER BY tfix_skill.id_skill;"
+  
+End Sub
+
+Private Sub cbo_fi_skill_LostFocus()
+
+  Me!cbo_fi_skill.RowSource = "SELECT tfix_skill.id_skill, [id_skill] & ' : ' & [ds_skill_name] As Expr2, tfix_skill.ds_skill_name_german, '' AS Expr1 FROM tfix_skill WHERE (((tfix_skill.id_skill)>0)) ORDER BY tfix_skill.id_skill;"
+  
+End Sub
+
+Private Sub cmd_generate_exp_Click()
+
+  Me!dd_experience_points = Reciprocal_Learning_Curve(CDbl(Me!dn_effective_skill_level))
+  Me.Refresh
+
+End Sub
+
+Private Sub cmd_recalc_skill_Click()
+
+  Me!dn_effective_skill_level = Skill_Learning_Curve(CDbl(Me!dd_experience_points))
+  Me.Refresh
+
+End Sub
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+    Me.Parent![lst_a].Requery
+    
+Exit_Form_AfterUpdate:
+    Exit Sub
+Err_Form_AfterUpdate:
+    Warning Error, "Form.fsub_character_skills_skill: Form_AfterUpdate"
+    Resume Exit_Form_AfterUpdate
+End Sub
+
+Private Sub Form_Current()
+
+  Me!cbo_fi_skill.Requery
+  
+End Sub

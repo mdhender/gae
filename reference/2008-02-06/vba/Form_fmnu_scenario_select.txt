@@ -1,0 +1,24 @@
+Attribute VB_Name = "Form_fmnu_scenario_select"
+Attribute VB_Base = "0{3E0D5F3D-57AD-4035-A94D-D5B26D44408C}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_select_none_Click()
+
+  gi_Scenario = 0
+  DoCmd.Close
+
+End Sub
+
+Private Sub lst_select_scenario_Click()
+  
+  gi_Scenario = lst_select_scenario.Column(0)
+  DoCmd.Close
+
+End Sub
+

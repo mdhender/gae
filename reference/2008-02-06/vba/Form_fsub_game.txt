@@ -1,0 +1,16 @@
+Attribute VB_Name = "Form_fsub_game"
+Attribute VB_Base = "0{81205BD0-54AE-412E-972D-0E26700311B1}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_games_of_scenario.Requery
+  
+End Sub
+

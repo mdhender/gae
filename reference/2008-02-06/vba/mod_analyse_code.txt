@@ -1,0 +1,657 @@
+Attribute VB_Name = "mod_analyse_code"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_analyse_code
+'
+' PURPOSE: contains routines for automatic analysation of
+'          the used code.
+'
+' HISTORY: 01.08.2001 Alexis  - created (moved here from mod_create_code_and_objects)
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' **************************************************** used for Analyse_ALL_Code
+Const cl_IDENT_SPACE_SUB = 0
+Const cl_IDENT_SPACE_MODULE = 1
+Const cl_IDENT_SPACE_GLOBAL = 2
+
+Const cl_IDENT_TYPE_SUB = 0
+Const cl_IDENT_TYPE_VAR = 1
+Const cl_IDENT_TYPE_CONST = 2
+Const cl_IDENT_TYPE_TYPE = 3
+
+Const cs_IDENTIFIER_CHARACTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_"
+
+Private Type ident
+  name As String
+  type As Long
+  scope As Long
+  module As String
+  sub_scope As String
+  
+  used As Boolean
+    Value As Variant  ' used for consts
+  'depth As Variant
+  original_line As Long
+
+  called_count As Long
+  called_from() As Long
+End Type
+
+Private Type ident_list
+  list() As ident
+  count As Long
+End Type
+
+Private Type mdl_line
+  text As String
+  in_sub As String
+  declaration_line As Boolean
+End Type
+
+Private Type mdl_temp
+  name As String
+  len As Long
+  lines() As mdl_line
+End Type
+
+Private Type mdl_list_type
+  count As Long
+  mdl() As mdl_temp
+End Type
+
+'*****************************************************************************
+' name: <Name_to_Ident_List>
+'
+' in: <id_list>
+'     <s>
+'     <l_pos>
+'     <l_type_of>
+'     <l_scope>
+'     <s_module>
+'
+'     the following are optional:
+'     <s_in_sub>
+'     <l_line_in_sub>
+'
+' out: a String value,
+'
+' purpose:
+'
+' history:  01.08.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Name_to_Ident_List(id_list As ident_list, s As String, l_pos As Long, l_type_of As Long, l_scope As Long, s_module As String, Optional s_in_sub As String = "", Optional l_line_in_sub As Long = 0) As String
+On Local Error GoTo Name_to_Ident_List_Err
+  Dim s_curr As String
+  Dim i As Long
+  Dim id As ident
+  Dim b_found As Boolean
+  
+  ' get name
+  i = l_pos
+  id.name = ""
+  s_curr = Mid$(s, i, 1)
+  Do
+    id.name = id.name & s_curr
+    i = i + 1
+    s_curr = Mid$(s, i, 1)
+  Loop While (InStr(cs_IDENTIFIER_CHARACTERS, s_curr)) And (i <= Len(s))
+  Name_to_Ident_List = id.name
+  
+  ' get scope
+  If Len(s_in_sub) > 0 And (l_scope = cl_IDENT_SPACE_MODULE) Then
+    l_scope = cl_IDENT_SPACE_SUB
+    id.sub_scope = s_in_sub
+  End If
+  id.scope = l_scope
+  id.type = l_type_of
+  id.module = s_module
+  id.used = False
+  id.original_line = l_line_in_sub
+  id.called_count = 0
+  ReDim id.called_from(0 To 0)
+  Select Case l_type_of
+    Case cl_IDENT_TYPE_CONST
+      i = InStr(s, "=")
+      If (i > 0) Then id.Value = Mid$(s, i + 1)
+    Case Else
+      id.Value = Null
+  End Select
+
+  b_found = False
+  i = 1
+  Do Until (i > id_list.count) Or (b_found)
+    If id_list.list(i).type = id.type Then
+      If id_list.list(i).scope = id.scope Then
+        If id_list.list(i).module = s_module Then
+          If id_list.list(i).name = id.name Then
+            If (id_list.list(i).scope <> cl_IDENT_SPACE_SUB) Or (id_list.list(i).sub_scope = id.sub_scope) Then
+              b_found = True
+            End If
+          End If
+        End If
+      End If
+    End If
+    i = i + 1
+  Loop
+
+  If Not b_found Then
+    id_list.count = id_list.count + 1
+    ReDim Preserve id_list.list(0 To id_list.count)
+    id_list.list(id_list.count) = id
+  End If
+
+Name_to_Ident_List_Exit:
+  Exit Function
+
+Name_to_Ident_List_Err:
+  Warning Error, "mod_analyse_code: Name_to_Ident_List"
+  Resume Name_to_Ident_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Search_For_Identifier>
+'
+' in: <id_list>
+'     <s_name>
+'     <s_module>
+'     <s_in_sub>
+'
+' out: --
+'
+' purpose:
+'
+' history:  01.08.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Search_For_Identifier(id_list As ident_list, s_name As String, s_module As String, s_in_sub As String)
+On Local Error GoTo Search_For_Identifier_Err
+  Dim l_found As Long
+  Dim i As Long
+  Dim b_match As Boolean
+  
+  Dim l_low As Long
+    Dim i1 As Long
+    Dim i2 As Long
+    Dim i3 As Long
+  Dim l_hi As Long
+  
+    i1 = 1
+    i2 = id_list.count
+    i3 = (i1 + i2) / 2
+    Do Until (i1 = i3) Or (i2 = i3) Or (id_list.list(i3).name = s_name)
+      If id_list.list(i3).name > s_name Then
+        i2 = i3
+      Else
+        i1 = i3
+      End If
+      i3 = (i1 + i2) / 2
+    Loop
+    
+    l_low = i3
+    l_hi = i3
+    If id_list.list(l_low).name <> s_name Then
+      Search_For_Identifier = 0
+      Exit Function
+    End If
+    Do Until (l_low = 1) Or (id_list.list(l_low - 1).name <> s_name)
+      l_low = l_low - 1
+    Loop
+    Do Until (l_hi = id_list.count) Or (id_list.list(l_hi + 1).name <> s_name)
+      l_hi = l_hi + 1
+    Loop
+  
+  l_found = 0
+  For i = l_low To l_hi
+    b_match = False
+    ' match?
+    If id_list.list(i).scope = cl_IDENT_SPACE_GLOBAL Then
+      b_match = True
+    ElseIf id_list.list(i).module = s_module Then
+      If id_list.list(i).scope = cl_IDENT_SPACE_MODULE Then
+        b_match = True
+      ElseIf id_list.list(i).sub_scope = s_in_sub Then
+        b_match = True
+      End If
+    End If
+    ' check if found is better than already found
+    If b_match Then
+      If l_found = 0 Then
+        l_found = i
+      ElseIf id_list.list(i).scope < id_list.list(l_found).scope Then
+        l_found = i
+      End If
+    End If
+  Next
+
+  Search_For_Identifier = l_found
+
+Search_For_Identifier_Exit:
+  Exit Function
+
+Search_For_Identifier_Err:
+  Warning Error, "mod_analyse_code: Search_For_Identifier"
+  Resume Search_For_Identifier_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Analyse_this_source_line>
+'
+' in: <id_list>
+'     <line>
+'     <s_module>
+'
+' out: --
+'
+' purpose:
+'
+' history:  01.08.2001 Alexis - created
+'
+'*****************************************************************************
+Private Sub Analyse_this_source_line(id_list As ident_list, line As mdl_line, s_module As String)
+On Local Error GoTo Analyse_this_source_line_Err
+  Dim i As Long
+  Dim i2 As Long
+  Dim s_curr As String
+  Dim s_char As String
+  Dim l_len As Long
+  Dim l_id As Long
+  Dim b_found As Boolean
+  
+  Dim l_curr_sub As Long
+  
+  i = 1
+  l_len = Len(line.text)
+  Do Until i > Len(line.text)
+    ' get next identifier on line
+    s_curr = ""
+      ' move to next identifier
+      s_char = Mid$(line.text, i, 1):      i = i + 1
+      Do While (InStr(cs_IDENTIFIER_CHARACTERS, s_char) = 0) And (i <= l_len + 1)
+        s_char = Mid$(line.text, i, 1):        i = i + 1
+      Loop
+      ' read identifier
+      Do While InStr(cs_IDENTIFIER_CHARACTERS, s_char) And (i <= l_len + 1)
+        s_curr = s_curr & s_char
+        s_char = Mid$(line.text, i, 1):        i = i + 1
+      Loop
+    If (Len(s_curr) > 0) Then
+      l_id = Search_For_Identifier(id_list, s_curr, s_module, line.in_sub)
+      If l_id > 0 Then
+        id_list.list(l_id).used = True
+        
+        l_curr_sub = Search_For_Identifier(id_list, line.in_sub, s_module, "")
+        If l_curr_sub > 0 Then
+          b_found = False
+          i2 = 1
+          Do Until (i2 > id_list.list(l_id).called_count) Or (b_found)
+            If id_list.list(l_id).called_from(i2) = l_curr_sub Then b_found = True
+            i2 = i2 + 1
+          Loop
+        
+          If Not b_found Then
+            id_list.list(l_id).called_count = id_list.list(l_id).called_count + 1
+            ReDim Preserve id_list.list(l_id).called_from(0 To id_list.list(l_id).called_count)
+            id_list.list(l_id).called_from(id_list.list(l_id).called_count) = l_curr_sub
+          End If
+        End If
+        
+      End If
+    End If
+  Loop
+
+Analyse_this_source_line_Exit:
+  Exit Sub
+
+Analyse_this_source_line_Err:
+  Warning Error, "mod_analyse_code: Analyse_this_source_line"
+  Resume Analyse_this_source_line_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Print_ID>
+'
+' purpose: belongs to Analyse_ALL_Code
+'
+' history:  28.07.2001 Alexis - created
+'
+'*****************************************************************************
+Private Function Print_ID(id As ident, id_list As ident_list, Optional s_file As String = "", Optional b_print_callers As Boolean = False, Optional s_prefix_string As String = "")
+  Dim v1
+  Dim v2
+  Dim s As String
+  Dim i As Integer
+
+  v1 = Array("Sub  ", "Var  ", "Const", "Type ")
+  v2 = Array("Local ", "Module", "Global")
+
+  s = s_prefix_string & id.module
+  
+  s = s & "(Scope:" & v2(id.scope)
+  If Len(id.sub_scope) > 0 Then s = s & " (" & id.sub_scope & ")"
+  s = s & ")"
+  
+  s = s & " " & v1(id.type) & ":" & id.name
+  
+  If Not IsNull(id.Value) Then
+    s = s & "  (Value=" & CStr(id.Value) & ")"
+  End If
+  
+  Debug.Print s, s_file, , 300
+  
+  If b_print_callers Then
+    For i = 1 To id.called_count
+      Print_ID id_list.list(id.called_from(i)), id_list, s_file, False, "     "
+    Next
+  End If
+End Function
+
+'*****************************************************************************
+' name: <Sort_ID_List>
+'
+' in: <id_list>
+'
+' out: --
+'
+' purpose:
+'
+' history:  01.08.2001 Alexis - created
+'
+'*****************************************************************************
+Private Sub Sort_ID_List(id_list As ident_list, Optional l_first As Long = 1, Optional l_last As Long = 0)
+On Local Error GoTo Sort_ID_List_Err
+  Dim l As Long
+  Dim l2 As Long
+  Dim l_min As Long
+  Dim l_run As Long
+  Dim swp As ident
+  Dim s_pivot As String
+  
+  'If l_last = 0 Then l_last = id_list.count
+ '
+ ' If (l_last - l_first) > 1 Then
+ '   l_min = (l_first + l_last) \ 2
+ '   s_pivot = id_list.list(l_min).name
+ '
+ '   l = l_first
+ '   l2 = l_last
+ '   Do Until (l >= l2)
+ '     Do While (l < l2) And (id_list.list(l).name <= s_pivot)
+ '       l = l + 1
+ '     Loop
+ '     Do While (l2 > l) And (id_list.list(l2).name >= s_pivot)
+ '       l2 = l2 - 1
+ '     Loop
+ '     If l < l2 Then
+ '       swp = id_list.list(l)
+ '       id_list.list(l) = id_list.list(l2)
+ '       id_list.list(l2) = swp
+ '     End If
+ '   Loop
+ '
+ '   Sort_ID_List id_list, l_first, l
+ '   Sort_ID_List id_list, l + 1, l_last
+ '
+ '   For l = l_first To l_last - 1
+ '     If id_list.list(l).name > id_list.list(l + 1).name Then
+ '       Debug.Print "Sorting failure"
+ '     End If
+ '   Next
+ '
+ ' ElseIf (l_last - l_first) = 1 Then
+ '   If id_list.list(l_last).name < id_list.list(l_first).name Then
+ '     swp = id_list.list(l_last)
+ '     id_list.list(l_last) = id_list.list(l_first)
+ '     id_list.list(l_first) = swp
+ '   End If
+ ' End If
+  
+  
+  ReDim Preserve id_list.list(0 To id_list.count + 1)
+  For l = 1 To id_list.count - 1
+    DoEvents
+    l_min = l
+    For l_run = l + 1 To id_list.count
+      If id_list.list(l_run).name < id_list.list(l_min).name Then l_min = l_run
+    Next
+    If l_min <> l Then
+      swp = id_list.list(l)
+      id_list.list(l) = id_list.list(l_min)
+      id_list.list(l_min) = swp
+    End If
+  Next
+  
+Sort_ID_List_Exit:
+  Exit Sub
+
+Sort_ID_List_Err:
+  Warning Error, "mod_analyse_code: Sort_ID_List"
+  Resume Sort_ID_List_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Analyse_Single_Module>
+'
+' in: <mdl>
+'     <s_module>
+'     <id_list>
+'     <mdl_list>
+'
+' purpose:
+'
+' history:  01.08.2001 Alexis - created
+'
+'*****************************************************************************
+Private Sub Analyse_Single_Module(mdl As module, s_module As String, id_list As ident_list, mdl_list As mdl_list_type)
+On Local Error GoTo Analyse_Single_Module_Err
+  Dim s As String
+  Dim i As Long
+    Dim j As Long
+    Dim s2 As String
+  Dim s_in_sub As String
+  
+  s_in_sub = ""
+  mdl_list.count = mdl_list.count + 1
+  ReDim Preserve mdl_list.mdl(0 To mdl_list.count)
+  mdl_list.mdl(mdl_list.count).name = s_module
+  mdl_list.mdl(mdl_list.count).len = 0
+  ReDim mdl_list.mdl(mdl_list.count).lines(0 To 0)
+  i = 1
+  Do Until i > mdl.CountOfLines
+    ' read and concatenate lines
+    s = ""
+    Do
+      s = Trim$(s & " " & UCase$(mdl.lines(i, 1)))
+      i = i + 1
+      ' get rid of remarks
+      If InStr(s, "'") > 0 Then s = Trim$(Left$(s, InStr(s, "'") - 1))
+      ' rip strings
+      j = InStr(s, """")
+      Do While j > 0
+        s2 = Left$(s, j - 1)
+        s = Mid$(s, j + 1)
+        j = InStr(s, """")
+        If j > 0 Then
+          s = s2 & Mid$(s, j + 1)
+        Else
+          s = s2
+        End If
+        j = InStr(s, """")
+      Loop
+    Loop Until Right$(s, 1) <> "_"
+    If Len(s) > 0 Then
+      ' save line
+      mdl_list.mdl(mdl_list.count).len = mdl_list.mdl(mdl_list.count).len + 1
+      ReDim Preserve mdl_list.mdl(mdl_list.count).lines(0 To mdl_list.mdl(mdl_list.count).len)
+      mdl_list.mdl(mdl_list.count).lines(mdl_list.mdl(mdl_list.count).len).text = s
+      mdl_list.mdl(mdl_list.count).lines(mdl_list.mdl(mdl_list.count).len).in_sub = s_in_sub
+      mdl_list.mdl(mdl_list.count).lines(mdl_list.mdl(mdl_list.count).len).declaration_line = True
+      ' read definition of identifiers
+        ' type
+        If Left$(s, 13) = "PRIVATE TYPE " Then
+          Name_to_Ident_List id_list, s, 14, cl_IDENT_TYPE_TYPE, cl_IDENT_SPACE_MODULE, s_module, , i
+        ElseIf (Left$(s, 12) = "PUBLIC TYPE ") Or (Left$(s, 5) = "TYPE ") Then
+          Name_to_Ident_List id_list, s, 13, cl_IDENT_TYPE_TYPE, cl_IDENT_SPACE_GLOBAL, s_module, , i
+        ' function/sub
+        ElseIf Left$(s, 16) = "PUBLIC FUNCTION " Then
+          s_in_sub = Name_to_Ident_List(id_list, s, 17, cl_IDENT_TYPE_SUB, cl_IDENT_SPACE_GLOBAL, s_module, , i)
+        ElseIf Left$(s, 17) = "PRIVATE FUNCTION " Then
+          s_in_sub = Name_to_Ident_List(id_list, s, 18, cl_IDENT_TYPE_SUB, cl_IDENT_SPACE_MODULE, s_module, , i)
+        ElseIf Left$(s, 11) = "PUBLIC SUB " Then
+          s_in_sub = Name_to_Ident_List(id_list, s, 12, cl_IDENT_TYPE_SUB, cl_IDENT_SPACE_GLOBAL, s_module, , i)
+        ElseIf Left$(s, 12) = "PRIVATE SUB " Then
+          s_in_sub = Name_to_Ident_List(id_list, s, 13, cl_IDENT_TYPE_SUB, cl_IDENT_SPACE_MODULE, s_module, , i)
+        ' const
+        ElseIf Left$(s, 13) = "GLOBAL CONST " Then
+          Name_to_Ident_List id_list, s, 14, cl_IDENT_TYPE_CONST, cl_IDENT_SPACE_GLOBAL, s_module, , i
+        ElseIf Left$(s, 6) = "CONST " Then
+          Name_to_Ident_List id_list, s, 7, cl_IDENT_TYPE_CONST, cl_IDENT_SPACE_MODULE, s_module, s_in_sub, i
+        ' var
+        ElseIf Left$(s, 4) = "DIM " Then
+          Name_to_Ident_List id_list, s, 5, cl_IDENT_TYPE_VAR, cl_IDENT_SPACE_MODULE, s_module, s_in_sub, i
+        ElseIf Left$(s, 7) = "GLOBAL " Then
+          Name_to_Ident_List id_list, s, 8, cl_IDENT_TYPE_VAR, cl_IDENT_SPACE_GLOBAL, s_module, , i
+        Else
+          mdl_list.mdl(mdl_list.count).lines(mdl_list.mdl(mdl_list.count).len).declaration_line = False
+        End If
+    End If
+  Loop
+
+Analyse_Single_Module_Exit:
+  Exit Sub
+
+Analyse_Single_Module_Err:
+  Warning Error, "mod_analyse_code: Analyse_Single_Module"
+  Resume Analyse_Single_Module_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Analyse_ALL_Code>
+'
+' purpose: used to find unused identifiers in code and create a tree of
+'          calling subroutines
+'
+' history:  28.07.2001 Alexis - created
+'
+'*****************************************************************************
+Public Sub Analyse_ALL_Code(Optional s_file As String = "U:\unused_identifiers.txt", Optional b_insert_remarks As Boolean = False)
+On Local Error GoTo Analyse_ALL_Code_Err
+  Dim mdl As module
+  Dim doc As Document
+  Dim frm As Form
+  Dim s_module As String
+  Dim i As Long
+    Dim j As Long
+  Dim id_list As ident_list
+  Dim mdl_list As mdl_list_type
+  Dim d_now As Double
+  
+  d_now = Now()
+  id_list.count = 0
+  ReDim id_list.list(0 To 0)
+  mdl_list.count = 0
+  ReDim mdl_list.mdl(0 To 0)
+  
+  Debug.Print "Reading modules"
+  ' read all identifiers
+  For Each doc In Sim_DB.Containers!Modules.Documents
+    DoCmd.OpenModule doc.name
+    Set mdl = Application.Modules(doc.name)
+    s_module = UCase$(doc.name)
+      Analyse_Single_Module mdl, s_module, id_list, mdl_list
+    Set mdl = Nothing
+    DoCmd.Close acModule, s_module, acSavePrompt
+  Next
+  Debug.Print "Reading modules in forms"
+  For Each doc In Sim_DB.Containers!Forms.Documents
+    DoCmd.OpenForm doc.name, acDesign, , , acFormReadOnly, acHidden
+    Set mdl = Forms(doc.name).module 'Application.Modules(doc.name)
+    s_module = UCase$(mdl.name)
+      Analyse_Single_Module mdl, s_module, id_list, mdl_list
+    Set mdl = Nothing
+    DoCmd.Close acForm, s_module, acSavePrompt
+  Next
+  
+  ' sort IDs
+  Debug.Print "Sorting IDs"
+  Sort_ID_List id_list
+  
+  For i = 1 To id_list.count - 1
+    If id_list.list(i).name > id_list.list(i + 1).name Then
+      Debug.Print "Sorting Failure"
+    End If
+  Next
+  
+  Dim l_total As Long
+  Dim l_decl_lines As Long
+  
+  l_total = 0
+  l_decl_lines = 0
+  ' analyse code for consistency
+  For i = 1 To mdl_list.count
+    Debug.Print i & "/" & mdl_list.count & "  " & mdl_list.mdl(i).name
+    s_module = UCase$(mdl_list.mdl(i).name)
+    For j = 1 To mdl_list.mdl(i).len
+      DoEvents
+      l_total = l_total + 1
+      If Not mdl_list.mdl(i).lines(j).declaration_line Then
+        Analyse_this_source_line id_list, mdl_list.mdl(i).lines(j), s_module
+      Else
+        l_decl_lines = l_decl_lines + 1
+      End If
+    Next
+  Next
+  
+  Debug.Print "---------All over stats:", s_file
+  Debug.Print mdl_list.count & " modules", s_file
+  Debug.Print l_total & " lines of purified code (no comments, no strings, multi-line orders connected to one line)", s_file
+  Debug.Print l_decl_lines & " of them are declaration lines", s_file
+  Debug.Print id_list.count & " identifiers found in code", s_file
+  Debug.Print "Analysis took " & Format$(Now - d_now, "hh:nn:ss"), s_file
+  
+  ' -> make hierarchie
+  
+  Debug.Print "--------- Unused Indentifiers:", s_file
+  For i = 1 To id_list.count
+    If Not id_list.list(i).used Then
+      Print_ID id_list.list(i), id_list, s_file
+      If b_insert_remarks Then
+        
+      End If
+    End If
+  Next
+  
+  Dim i_max As Integer
+
+  Debug.Print "--------- Check too big name space", s_file
+  For i = 1 To id_list.count
+    If id_list.list(i).used Then
+      i_max = cl_IDENT_SPACE_SUB
+      For j = 1 To id_list.list(i).called_count
+        i_max = Maximum(id_list.list(id_list.list(i).called_from(j)).scope, i_max)
+      Next
+      If i_max < id_list.list(i).scope Then Print_ID id_list.list(i), id_list, s_file, True
+      If b_insert_remarks Then
+        
+      End If
+    End If
+  Next
+  
+  'debug.print "---------- Liste", s_file
+  'For i = 1 To id_list.count
+  '  Print_ID id_list.list(i), id_list, s_file, True
+  'Next
+Analyse_ALL_Code_Exit:
+  Exit Sub
+
+Analyse_ALL_Code_Err:
+  Warning Error, "mod_create_code_and_objects: Analyse_ALL_Code"
+  Resume Analyse_ALL_Code_Exit
+
+End Sub
+

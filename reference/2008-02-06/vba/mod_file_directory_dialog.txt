@@ -1,0 +1,55 @@
+Attribute VB_Name = "mod_file_directory_dialog"
+Option Explicit
+Option Compare Database
+
+Private Const BIF_RETURNONLYFSDIRS = 1
+Private Const BIF_DONTGOBELOWDOMAIN = 2
+Private Const MAXPATH = 260
+
+Private Declare Function SHBrowseForFolder Lib "shell32" (lpbi As BrowseInfo) As Long
+
+Private Declare Function SHGetPathFromIDList Lib "shell32" (ByVal pidList As Long, ByVal lpBuffer As String) As Long
+
+Private Declare Function lstrcat Lib "kernel32" Alias "lstrcatA" (ByVal lpString1 As String, ByVal lpString2 As String) As Long
+
+Private Type BrowseInfo
+  hwndOwner      As Long
+  pIDLRoot       As Long
+  pszDisplayName As Long
+  lpszTitle      As Long
+  ulFlags        As Long
+  lpfnCallback   As Long
+  lParam         As Long
+  iImage         As Long
+End Type
+
+Public Function Directory_Select_Box(l_handle As Long, s_title As String, b_include_backslash As Boolean) As String
+'opens a treeview control with directories and returns the selected directory
+
+Dim lpIDList As Long
+Dim sBuffer As String
+Dim tBrowseInfo As BrowseInfo
+
+  tBrowseInfo.hwndOwner = l_handle
+  tBrowseInfo.lpszTitle = lstrcat(s_title, "")
+  tBrowseInfo.ulFlags = BIF_RETURNONLYFSDIRS + BIF_DONTGOBELOWDOMAIN
+
+  lpIDList = SHBrowseForFolder(tBrowseInfo)
+
+  If (lpIDList) Then
+    sBuffer = Space(MAXPATH)
+    SHGetPathFromIDList lpIDList, sBuffer
+    sBuffer = Left(sBuffer, InStr(sBuffer, vbNullChar) - 1)
+    If Len(sBuffer) > 0 Then
+      If Right(sBuffer, 1) = "\" Then
+        sBuffer = Left(sBuffer, Len(sBuffer) - 1)
+      End If
+    End If
+    Correct_Backslash sBuffer, b_include_backslash
+    Directory_Select_Box = sBuffer
+  Else
+    sBuffer = ""
+  End If
+  
+End Function
+

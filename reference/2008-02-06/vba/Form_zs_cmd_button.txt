@@ -1,0 +1,23 @@
+Attribute VB_Name = "Form_zs_cmd_button"
+Attribute VB_Base = "0{2E150FCD-54F7-4C44-8EE6-4C526EB47884}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+    DoCmd.ApplyFilter , ""
+
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "?: ?"
+    Resume Exit_cmd_apply_filter_Click
+    
+End Sub

@@ -1,0 +1,3388 @@
+Attribute VB_Name = "msim_magic_generator_spell_symbol"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_magic_generator_spell_symbol
+'
+' PURPOSE: converts player inputted spell symbols
+'          into a universal spell effect interface
+'
+'          universal magic generator - UMG
+'
+' HISTORY: 04.03.2001 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global gb_Debug_Output_Spellcast As Boolean
+
+'-- spell symbol dividers --
+Const cs_SPELL_SYMBOL_DIVIDER1 = "+"
+'not used anymore:
+'Const cs_SPELL_SYMBOL_DIVIDER2 = ","
+'Const cs_SPELL_SYMBOL_DIVIDER3 = "~"
+'Const cs_SPELL_SYMBOL_DIVIDER4 = "/"
+'Const cs_SPELL_SYMBOL_DIVIDER5 = "\"
+'Const cs_SPELL_SYMBOL_DIVIDER6 = "~"
+
+Const ci_MAGIC_SCHOOL_NO_MAGIC_SCHOOL = 0
+Const ci_MAGIC_SCHOOL_INTUITIVE_MAGIC = 1
+Const ci_MAGIC_SCHOOL_SCHOLASTICISM = 2
+Const ci_MAGIC_SCHOOL_DIVINATION = 3
+
+'-- spell symbol priorities, if constants are changed the below numerical order MUST be maintained --
+Const ci_SYMBOL_PRIORITY_WEAK = 0
+Const ci_SYMBOL_PRIORITY_COOPERATIVE = 1
+Const ci_SYMBOL_PRIORITY_DOMINANT = 2
+
+Const cn_CAST_SPELL_FRESHNESS_LOSS_DIVISOR = 4 'divisor to spell complexity for freshness loss
+Const cn_CAST_SPELL_FRESHNESS_LOSS_EXPONENT = 1 'exponent to spell complexity for freshness loss
+Const cn_CAST_SPELL_MINIMUM_ABLENESS = 0.01
+Const ci_CAST_SPELL_SYMBOL_MAXIMUM = 12 'no more than 12 spell symbols can be used
+Const cd_CAST_SPELL_FRESHNESS_LOSS_RND_VARIATION = 0.05
+Const cd_CAST_SPELL_SYMBOL_COUNT_FACTOR_EXPONENT = 3
+Const cd_CAST_SPELL_SYMBOL_COUNT_MAX_FACTOR = 2 'factor to test level when maximum number of symbols being used
+Const cd_CAST_SPELL_COMBAT_EXP_FACTOR = 0.333 'factor to experience gained in personal combat when needing to touch enemy
+
+'note that changing these constants vastly changes the symbol combination factor!!!
+Const cd_CAST_SPELL_COMBINATION_BASE_FOR_SINTORND = 117.7
+Const cd_CAST_SPELL_COMBINATION_FACTOR_MULTIPLIER = 5.23
+Const cd_CAST_SPELL_COMBINATION_FACTOR_MULTIPLIER_CASTER_FACTOR_BASE = 1 / 100000
+Const cd_CAST_SPELL_COMBINATION_FACTOR_MULTIPLIER_CASTER_FACTOR_INITIAL = 1 / 100
+Const cd_CAST_SPELL_COMBINATION_VARIATION_EXPONENT_INTUITIONISM = 1 'using the full magic fluctuation; exponent to variation base as stored in tkey_Mystic_Realms_scenario.dn_magic_fluctuation_variable (usually =2)
+Const cd_CAST_SPELL_COMBINATION_VARIATION_EXPONENT_SCHOLASTICISM = 0.5 'using the less than full magic fluctuation; exponent to variation base as stored in tkey_Mystic_Realms_scenario.dn_magic_fluctuation_variable (usually =2)
+Const cd_CAST_SPELL_COMBINATION_VARIATION_EXPONENT_DIVINATION = 0.25 'using only a little magic fluctuation; exponent to variation base as stored in tkey_Mystic_Realms_scenario.dn_magic_fluctuation_variable (usually =2)
+Const cd_CAST_SPELL_SYMBOL_PRIORITY_INTUITIONISM_BASE = 298.596
+Const cd_CAST_SPELL_SYMBOL_PRIORITY_INTUITIONISM_FACTOR_CASTER = 0.540212
+Const cd_CAST_SPELL_SYMBOL_PRIORITY_INTUITIONISM_FACTOR_SYMBOL = 1.74824
+
+'when using items
+Const cd_CAST_ITEM_SPELL_VARIATION_EXPONENT = 0.5 'use only a half of the normal fluctuation
+Const cd_CAST_ITEM_SPELL_VARIATION_EXP_TO_ITEM_ID = 1.177 'exponent to item id to mask the algorithm
+Const cd_CAST_ITEM_SPELL_VARIATION_EXP_TO_CHARACTER_ID = 1.208 'exponent to character id to mask the algorithm
+
+Const ci_SPELL_FLAVOR_RELATIONSHIP_IDENTICAL = 0
+Const ci_SPELL_FLAVOR_RELATIONSHIP_RELATED = 1
+Const ci_SPELL_FLAVOR_RELATIONSHIP_2ND_RELATED = 2
+Const ci_SPELL_FLAVOR_RELATIONSHIP_SAME_CATEGORY = 3
+Const ci_SPELL_FLAVOR_RELATIONSHIP_NO_FLAVOR = 4
+Const ci_SPELL_FLAVOR_RELATIONSHIP_NOT_OPPOSITE = 5
+Const ci_SPELL_FLAVOR_RELATIONSHIP_OPPOSITE = 6
+
+Const cn_SPELL_RANGE_HITTING As Single = 2 'target range of hitting distance in meters
+Const cn_SPELL_RANGE_THROWING As Single = 10 'target range of throwing distance in meters
+Const cn_SPELL_RANGE_SHOOTING As Single = 100 'target range of shooting distance in meters
+Const cn_SPELL_RANGE_DISTANT As Single = 1000  'target range of distant range (barely visible) in meters
+Const cn_SPELL_RANGE_DISTANCE_BETWEEN_GROUP_MEMBERS As Single = 2 'within same parent group assume individuals to be no more than 2m apart of each other
+Const cn_SPELL_RANGE_DISTANCE_BETWEEN_DUNGEON_LEVELS As Single = 3 'two dungeon levels are assumed to 3m apart
+Const cn_SPELL_RANGE_DISTANCE_BETWEEN_CROWD_MEMBERS As Single = 1 'within same crowd
+Const cn_SPELL_RANGE_AREA_HIT_PROB_FRIEND As Single = 0.5 'multiply with probability when hitting friend with an area effect
+Const cn_SPELL_RANGE_AREA_HIT_PROB_ENEMY As Single = 2 'multiply with probability when hitting enemy with an area effect
+
+Const cn_SPELL_RANGE_RANDOM_VARIATION As Single = 0.1 'spell range (& radius) varies randomly by 10%
+Const cn_SPELL_RANGE_NEED_COMBAT_SKILL_CHECK As Single = 0.2 'at about 20cm range need a combat skill check
+Const cn_SPELL_RANGE_NEED_COMBAT_SKILL_CHECK_RND_VARIATION As Single = 0.5 '50% random variation
+Const cn_SPELL_RANGE_REDUCTION_SECONDS_PER_METER As Single = 2 'number of seconds per meter to reduce target range
+Const cn_SPELL_RANGE_WITHIN_SAME_PARENT_GROUP_EXPONENT As Single = 0.75 'assume group is formed like a longish square
+Const cn_SPELL_RANGE_INTRA_AREA_ERROR_RATE As Single = 0.3 'add/subtract a distance of up to 30% of area side length randomly
+
+Const ci_SPELL_TARGET_FAILURE_SYSTEM_ERROR = 0
+Const ci_SPELL_TARGET_FAILURE_NONE = 1
+Const ci_SPELL_TARGET_FAILURE_NO_ENEMIES_PRESENT = 2
+Const ci_SPELL_TARGET_FAILURE_NO_ENEMIES_WITHIN_RANGE = 3
+Const ci_SPELL_TARGET_FAILURE_ENEMY_EVADED_TOUCH = 4
+Const ci_SPELL_TARGET_FAILURE_NOT_WITHIN_GROUP = 5
+
+'-- for determining spell effects --
+Const ci_SYMBOL_SLOT_EFFECT_TYPE = 0 '=#1 in documentation
+Const ci_SYMBOL_SLOT_MAIN_FLAVOR = 1 '=#2 in documentation
+Const ci_SYMBOL_SLOT_SECONDARY_FLAVOR = 2 '=#3 in documentation
+Const ci_SYMBOL_SLOT_RANGE = 3 '=#4 in documentation
+Const ci_SYMBOL_SLOT_EXTENT_EFFECT = 4 '=#5 in documentation (not used by divination or intuitionism)
+Const ci_SYMBOL_SLOT_EFFECT_DURATION = 5 '=#6 in documentation
+Const ci_SYMBOL_SLOT_INDIRECT_METHOD = 6 '=#7 in documentation
+
+Const ci_SYMBOL_SLOT_RADIUS = 7 'not used by scholasticism
+Const ci_SYMBOL_SLOT_MAX_GOB_COUNT = 8 'not used by scholasticism
+
+
+Const ci_SPELL_GENERIC_TARGET_NO_GENERIC_TARGET = 0
+Const ci_SPELL_GENERIC_TARGET_CASTER = 1
+Global Const gci_SPELL_GENERIC_TARGET_CASTER = 1
+Const ci_SPELL_GENERIC_TARGET_ALL_MEMBERS_OF_OWN_GROUP = 2
+Const ci_SPELL_GENERIC_TARGET_ENEMY_COMBATANT = 3
+Const ci_SPELL_GENERIC_TARGET_ALL_ENEMY_COMBATANTS = 4
+Const ci_SPELL_GENERIC_TARGET_OWN_GROUP = 5
+Const ci_SPELL_GENERIC_TARGET_EVERYONE_WITHIN_EFFECT_AREA = 6
+
+'-- texts --
+Const cl_TEXT_CAST_SPELL_ATTEMPT = 400
+Const cl_TEXT_CAST_SPELL_CASTERS_REFUSE = 401
+Const cl_TEXT_CAST_SPELL_CASTER_FAINTS = 402
+Const cl_TEXT_CAST_SPELL_INTRO = 403
+Const cl_TEXT_CAST_SPELL_INTRO_IN_COMBAT = 404
+Const cl_TEXT_CAST_SPELL_INTRO_DURING_DUNGEON_ADVENTURE = 405
+Const cl_TEXT_CAST_SPELL_SYMBOL_UNKNOWN = 406
+Const cl_TEXT_CAST_SPELL_SYMBOL_UNKNOWN_MULTI_CASTER = 407
+Const cl_TEXT_CAST_SPELL_NOT_ENOUGH_TIME = 408
+Const cl_TEXT_CAST_SPELL_NO_ENEMIES_PRESENT1 = 409
+Const cl_TEXT_CAST_SPELL_NO_ENEMIES_PRESENT2 = 410
+Const cl_TEXT_CAST_SPELL_NO_ENEMIES_WITHIN_RANGE1 = 411
+Const cl_TEXT_CAST_SPELL_NO_ENEMIES_WITHIN_RANGE2 = 412
+Const cl_TEXT_CAST_SPELL_TOUCHED_ENEMY_IN_COMBAT = 413
+Const cl_TEXT_CAST_SPELL_GOB_TYPE_NOT_ALLOWED = 414
+Const cl_TEXT_CAST_SPELL_SPECIFIC_TARGETS_NOT_FOUND = 415
+Const cl_TEXT_CAST_SPELL_NOT_IN_OWN_GROUP = 416
+Const cl_TEXT_CAST_SPELL_ENEMY_EVADED_TOUCH = 417
+Const cl_TEXT_CAST_SPELL_SPECIFIC_ENEMY_EVADED_TOUCH = 418
+Const cl_TEXT_CAST_SPELL_CASTER_DOES_NOT_HAVE_SKILL = 419
+Const cl_TEXT_CAST_SPELL_CRITICAL_SUCCESS = 420
+Const cl_TEXT_CAST_SPELL_GOOD_SUCCESS = 421
+Const cl_TEXT_CAST_SPELL_STANDARD_SUCCESS = 422
+Const cl_TEXT_CAST_SPELL_CLOSE_SUCCESS = 423
+Const cl_TEXT_CAST_SPELL_HARMLESS_FAILURE = 424
+Const cl_TEXT_CAST_SPELL_BAD_FAILURE = 425
+Const cl_TEXT_CAST_SPELL_VERY_BAD_FAILURE = 426
+Const cl_TEXT_CAST_SPELL_CRITICAL_FAILURE = 427
+Const cl_TEXT_CAST_SPELL_MAX_EXCEEDED = 438
+Const cl_TEXT_CAST_ITEM_SPELL_NO_ITEM = 445
+Const cl_TEXT_CAST_ITEM_SPELL_TOO_FEW_ITEM = 446
+Const cl_TEXT_CAST_ITEM_SPELL_ACTIVATE_FAILURE1 = 447
+Const cl_TEXT_CAST_ITEM_SPELL_ACTIVATE_FAILURE2 = 448
+Const cl_TEXT_CAST_SPELL_ATTEMPT_ITEM = 449
+
+Public Type Spell_Symbol_Data
+  l_symbol_id As Long
+  s_name As String
+  i_skill As Integer
+  n_complexity As Single
+  b_ingredient_required As Boolean
+  l_ingredient_item As Long
+  i_ingredient_flavor As Integer
+  l_ingredient_race As Long
+  n_ingredient_amount As Single
+  n_catalytic_factor As Single
+  b_by_default As Boolean 'if True, then symbol was inserted by default, if False it was specifically named by player
+  
+  'used for divination & intuitionism
+  i_priority_spell_effect_type As Integer
+  i_priority_main_flavor As Integer
+  i_priority_secondary_flavor As Integer
+  i_priority_range As Integer
+  i_priority_effect_duration As Integer
+  i_priority_method As Integer
+  i_priority_max_gob_count As Integer
+  i_priority_effect_radius As Integer
+End Type
+
+Public Type Spell_Symbol_List
+  list() As Spell_Symbol_Data
+  non_empty As Boolean
+  i_effect_type As Integer
+  i_main_flavor As Integer
+  i_secondary_flavor As Integer
+  n_complexity_energy As Single 'store complexity here for calculating the spell energy generated
+  n_complexity_test As Single 'store complexity here for use with freshness loss/skill check etc.
+  n_skill_alignment As Single 'the alignment of the magic skill used
+  b_target_align_on_effect As Boolean 'whether effect should beneficial/detrimental depending upon effect
+  b_target_align_on_flux As Boolean 'increase/weaken effect of location aura due to alignment of target
+End Type
+
+Public Type Spell_Caster_Data
+  l_character_id As Long
+  txt_name As Text_List
+  i_celestial_rank As Integer
+  n_skill_level As Single     'the acquired skill level (i.e. just considering experience points and attributes) of the skill used for casting
+  n_eff_skill_level As Single 'the effective skill level of the skill used for casting
+  l_essence As Long
+  l_focus_item As Long
+  i_focus_burnout_tests As Integer 'the number of tests to burn-ount the focus item
+  d_freshness As Double
+  d_freshness_loss As Double
+  d_freshness_loss_factor As Double
+  d_health As Double
+  d_health_loss As Double
+  d_aura As Double
+  d_aura_to_use As Double     'the player's choice of aura to use, while the player gives the from 0-200 in the execution layer,
+                              'the value *here* should range from 0.00 to 2.00
+  d_aura_loss As Double       'the aura actually lost needs to be deducted
+  b_cast_below_aura_zero As Boolean          'if True, the player wishes/intends to go below 0% aura, may cause a loyalty check in that case
+  pol_ingredients_to_use As Possession_List  'player choice of items to be used as ingredients (note that mandatory items will automatically be removed!)
+  gol_ingredients_to_use As Game_Object_List 'player choice of characters/soldier units/population to be used as ingredients (note that mandatory GOBs will automatically be removed!)
+  d_energy_portion As Double 'portion of energy contributed to spell
+  d_skill_check_factor As Double
+End Type
+
+Public Type Spell_Caster_List
+  member() As Spell_Caster_Data
+  non_empty As Boolean
+End Type
+
+'*****************************************************************************
+' name: <Cast_Item_Spell>
+'
+' in: <l_report>
+'     <l_caster>
+'     <l_item>
+'     <gol_specific_targets>
+'     <i_generic_targets>
+'     <sit_casting>
+'     <d_days>
+'     <b_urgent>
+'
+' out: a Integer value, the success status of this character action
+'
+' purpose: to cast the magical of an item as part of an explicit character order or
+'          by initiative of the simulation algorithms; single-day order
+'
+' history:  18.10.2001 Channing - created
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              a single character
+' target(s):             any (see special list of targets)
+' execution space:       anywhere
+' execution location:    anywhere
+' execution distance:    depends upon spell
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/-
+' while enslaved:        YES/-
+' while inhospitalized:  YES/-
+' while imprisoned:      YES/-
+' need material body:    NO/-
+'
+' understandability:     easy (assuming casters know their stuff)
+' morality:              varies
+' legality:              varies
+' danger:                no danger
+' material gain:         varies
+' fame gain:             none
+' skill(s) used:         appropriate magic skill
+'
+' description:           cast a the magical effect of an item
+'
+'*****************************************************************************
+Public Function Cast_Item_Spell(l_report As Long, l_caster As Long, l_item As Long, gol_specific_targets As Game_Object_List, i_generic_targets() As Integer, sit_casting As Situation, ByRef d_days As Double, b_urgent As Boolean) As Integer
+On Local Error GoTo Cast_Item_Spell_Err
+
+Dim scl_casters As Spell_Caster_List
+Dim rs_possession As DAO.Recordset
+Dim n_item_condition As Single
+Dim txt_caster_name As Text_List
+Dim txt_item_name As Text_List
+
+  If Add_GOB_to_SCL(scl_casters, l_caster, 0, False, 0, Empty_POL, Empty_GOL) Then
+    Set rs_possession = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_item WHERE fi_item=" & l_item & " AND fi_character=" & l_caster, dbOpenSnapshot)
+    If rs_possession.EOF Then
+      'error text that character does not have this item
+      txt_caster_name = Cvt_Text_List(Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, l_caster), gcs_ENGLISH), Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, l_caster), gcs_GERMAN, True))
+      txt_item_name = Name_of_Item_with_Article(l_item, gci_CASE_ACCUSATIVE, False, False, "any", "kein")
+      If Not txt_item_name.text Like "any *" Then txt_item_name = Concat_Texts(Cvt_Text_List("any ", "kein "), txt_item_name) 'make sure some article is there
+      txt_item_name = Concat_Texts(txt_item_name, Cvt_Text_List(" " & Report_ID_Format(l_item, gcs_ENGLISH), " " & Report_ID_Format(l_item, gcs_GERMAN)))
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_ITEM_SPELL_NO_ITEM), Array(txt_caster_name.text, txt_item_name.text), Array(txt_caster_name.text_german, txt_item_name.text_german))
+      Cast_Item_Spell = gci_EXE_USER_ERROR
+      Exit Function
+    ElseIf Nz(rs_possession!dl_amount, 0) < 1 Then
+      'error text that character does not have enough of this item
+      txt_caster_name = Cvt_Text_List(Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, l_caster), gcs_ENGLISH), Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, l_caster), gcs_GERMAN))
+      txt_item_name = Name_of_Item_with_Article(l_item, gci_CASE_ACCUSATIVE, False, False, "few", "wenig")
+      If Not txt_item_name.text Like "few *" Then txt_item_name = Concat_Texts(Cvt_Text_List("few ", "wenig "), txt_item_name) 'make sure some article is there
+      txt_item_name = Concat_Texts(txt_item_name, Cvt_Text_List(" " & Report_ID_Format(l_item, gcs_ENGLISH), " " & Report_ID_Format(l_item, gcs_GERMAN)))
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_ITEM_SPELL_TOO_FEW_ITEM), Array(txt_caster_name.text, txt_item_name.text), Array(txt_caster_name.text_german, txt_item_name.text_german))
+      Cast_Item_Spell = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    n_item_condition = rs_possession!dn_item_condition
+    rs_possession.Close
+    Cast_Item_Spell = Cast_Item_Spell_Kernel(l_report, scl_casters, l_item, n_item_condition, gol_specific_targets, i_generic_targets, sit_casting, d_days, b_urgent) 'call kernel routine with empty POL and empty GOL (otherwise needed for rituals)
+    
+  Else
+    Cast_Item_Spell = gci_EXE_SYSTEM_ERROR
+    
+  End If
+
+Cast_Item_Spell_Exit:
+  Exit Function
+
+Cast_Item_Spell_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Cast_Item_Spell", , , err.Number
+  Resume Cast_Item_Spell_Exit
+
+End Function
+'*****************************************************************************
+' name: <Cast_Spell>
+'
+' in: <l_report>               the report in which to store the result of the spellcasting action
+'     <l_caster>               the spellcaster - a magically skilled character
+'     <s_spell>                the magical spell being cast (a sequence of spell symbols)
+'     <gol_specific_targets>   a list of specific spell targets
+'     <i_generic_targets()>    an array of Integers representing the 'generic' spell target ids chosen by the player
+'     <sit_casting>            the current situation of the spellcasters
+'     <d_days>                 RETURNS the effective number of days spent spellcasting
+'                              there is a minimum duration due to the nature of the symbols used,
+'     <b_urgent>               the urgency of this order, only meaningful when going below 0% aura
+'     <d_effect_factor_to_get> the effect factor by the player, enter 0 if none given,
+'                              this results in trying to get the maximally available factor
+'     <d_aura_to_use>          a value from 0.00 to 2.00, determines how much aura (=soul health)
+'                              the casting character is willing use (most common value is 1.00)
+'     <b_go_below_zero_aura>   if True, the casting character is willing to go below 0% aura (life-threatening!)
+'     <pol_ingredients_to_use> list of items the caster wants to use as spell ingredients,
+'                              give an Empty_POL here if none are used
+'     <gol_ingredients_to_use> list of game objects the caster wants to use as spell "ingredients",
+'                              give an Empty_GOL here if none are used
+'
+' out: a Integer value, the success status of this character action
+'
+' purpose: to cast a magic spell as part of an explicit character order or
+'          by initiative of the simulation algorithms, may be a 'non-continuous' multi-day order
+'
+' history:  12.07.2001 Channing - created
+'
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              a single character (rituals may have a set of characters (all casters must be at same physical location))
+' target(s):             any (see special list of targets)
+' execution space:       anywhere
+' execution location:    anywhere
+' execution distance:    depends upon spell
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/-
+' while enslaved:        YES/-
+' while inhospitalized:  YES/-
+' while imprisoned:      YES/-
+' need material body:    NO/-
+'
+' understandability:     easy (assuming casters know their stuff)
+' morality:              varies
+' legality:              varies
+' danger:                little or no danger
+' material gain:         varies
+' fame gain:             none
+' skill(s) used:         appropriate magic skill
+'
+' description:           cast a specific magcial spell, may also be a ritual (use two separate player orders for these!)
+'
+'*****************************************************************************
+Public Function Cast_Spell(l_report As Long, l_caster As Long, s_spell As String, gol_specific_targets As Game_Object_List, i_generic_targets() As Integer, sit_casting As Situation, ByRef d_days As Double, b_urgent As Boolean, d_effect_factor_to_get As Double, ByVal d_aura_to_use As Double, b_go_below_zero_aura As Boolean, l_focus_item As Long, pol_ingredients_to_use As Possession_List, gol_ingredients_to_use As Game_Object_List) As Integer
+
+Dim scl_casters As Spell_Caster_List
+
+  If d_aura_to_use > 2 Then
+    Simulation_Warning "Invalid amount of aura (" & Round(d_aura_to_use * 100) & "%) given to use", "msim_magic_generator_spell_symbol: Cast_Spell"
+    d_aura_to_use = d_aura_to_use / 100 'assume not divided by 100
+  End If
+  If Add_GOB_to_SCL(scl_casters, l_caster, d_aura_to_use, b_go_below_zero_aura, l_focus_item, pol_ingredients_to_use, gol_ingredients_to_use) Then
+    'call kernel routine with empty POL and empty GOL (otherwise needed for rituals)
+    Cast_Spell = Cast_Spell_Kernel(l_report, scl_casters, s_spell, gol_specific_targets, i_generic_targets, sit_casting, d_days, b_urgent, d_effect_factor_to_get, Empty_POL, Empty_GOL)
+  Else
+    Cast_Spell = gci_EXE_SYSTEM_ERROR
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Cast_Ritual>
+'
+' in: <l_report>               the report in which to store the result of the spellcasting action
+'     <scl_casters>            the spellcaster(s) - a magically skilled single character or:
+'                              a list of characters (all casters must be at same physical location)
+'                              **IMPORTANT**: the first character in the list is the 'ritual master'
+'                              use Add_GOB_to_SCL() to load the necessary data
+'     <s_spell>                the magical spell being cast (a sequence of spell symbols)
+'     <gol_specific_targets>   a list of specific spell targets
+'     <i_generic_targets()>    an array of Integers representing the 'generic' spell target ids chosen by the player
+'     <sit_casting>            the current situation of the spellcasters
+'     <d_days>                 RETURNS the effective number of days spent spellcasting
+'                              there is a minimum duration due to the nature of the symbols used,
+'     <b_urgent>               the urgency of this order, only meaningful when going below 0% aura
+'     <d_effect_factor_to_get> the effect factor by the player, enter 0 if none given,
+'                              this results in trying to get the maximally available factor
+'     <pol_ritual_items>       list of items to use up as part of the ritual
+'     <gol_ritual_sacrifices>  list of person-type game objects to be sacrficed
+'
+' out: a Integer value, the success status of this character action
+'
+' purpose: to cast a magic spell as part on an explicit character order or
+'          by initiative of the simulation algorithms, may be a 'non-continuous' multi-day order
+'
+' history:  13.09.2001 Channing - created
+'
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              a single character (rituals may have a set of characters (all casters must be at same physical location))
+' target(s):             any (see special list of targets)
+' execution space:       anywhere
+' execution location:    anywhere
+' execution distance:    depends upon spell
+'
+' other execution restrictions (executor/target):
+' while traveling:       YES/-
+' while enslaved:        YES/-
+' while inhospitalized:  NO/-
+' while imprisoned:      NO/-
+' need material body:    NO/-
+'
+' understandability:     easy (assuming casters know their stuff)
+' morality:              varies
+' legality:              varies
+' danger:                little or no danger
+' material gain:         varies
+' fame gain:             none
+' skill(s) used:         appropriate magic skill
+'
+' description:           cast a specific magcial spell, may also be a ritual (use two separate player orders for these!)
+'
+'*****************************************************************************
+Public Function Cast_Ritual(l_report As Long, scl_casters As Spell_Caster_List, s_spell As String, gol_specific_targets As Game_Object_List, i_generic_targets() As Integer, sit_casting As Situation, ByRef d_days As Double, b_urgent As Boolean, d_effect_factor_to_get As Double, pol_ritual_items As Possession_List, gol_ritual_sacrifices As Game_Object_List) As Integer
+
+  Cast_Ritual = Cast_Spell_Kernel(l_report, scl_casters, s_spell, gol_specific_targets, i_generic_targets, sit_casting, d_days, b_urgent, d_effect_factor_to_get, pol_ritual_items, gol_ritual_sacrifices)
+'## TO DO: consider ritualism skill (use average of ritualism and spellcasting skill?) & how to give exp. points for ritualism??
+
+End Function
+
+Private Function Cast_Spell_Kernel(l_report As Long, scl_casters As Spell_Caster_List, s_spell As String, gol_specific_targets As Game_Object_List, i_generic_targets() As Integer, sit_casting As Situation, ByRef d_days As Double, b_urgent As Boolean, d_effect_factor_to_get As Double, pol_ritual_items As Possession_List, gol_ritual_sacrifices As Game_Object_List) As Integer
+On Local Error GoTo Cast_Spell_Kernel_Err
+
+Dim gob_main_caster As Game_Object 'if a ritual then this is the 'ritual master'
+Dim rs_character As DAO.Recordset 'used for subtracting aura & freshness
+Dim txt_name As Text_List
+Dim txt_action_description As Text_List
+Dim txt_message As Text_List
+Dim txt As Text_List
+Dim sel_effect As Spell_Effect_List
+Dim stl_target As Spell_Target_List
+Dim ssl_symbols_used As Spell_Symbol_List
+Dim nl_casters As Name_List
+
+Dim l_index As Long
+Dim d_spell_energy As Double 'but the possible and remaining (after Spell-Effect) spell energy
+Dim d_spell_energy_left As Double 'final used spell energy may variate
+Dim d_symbol_combination_factor As Double 'factor to effect due to combination of symbols
+Dim d_skill_check_factor As Double 'factor to effect due to success of skill checks
+Dim d_cast_duration_days_used As Double 'to be subtracted from d_days when all else done
+Dim d_aura_loss_factor As Double
+Dim d_danger_level As Double
+Dim d_effect_relation_exponent As Double
+Dim d_target_alignment As Double
+Dim b_spell_failure As Boolean
+Dim b_multiple_casters As Boolean
+Dim i_skill As Integer
+Dim i_result As Integer
+
+  '-- preparations --
+  Cast_Spell_Kernel = gci_EXE_USER_ERROR 'default value
+  If Not scl_casters.non_empty Then
+    Simulation_Warning "No casters given to cast spell: " & s_spell & "", "msim_magic_generater_spell_symbol: Cast_Spell_Kernel"
+    Cast_Spell_Kernel = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  End If
+  If Nz(s_spell, "") = "" Then
+    Simulation_Warning "Empty spell string given", "msim_magic_generater_spell_symbol: Cast_Spell_Kernel"
+    Cast_Spell_Kernel = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  End If
+  b_multiple_casters = (Caster_Count(scl_casters) > 1)
+  gob_main_caster = Cvt_Gobject(gci_CHARACTER, scl_casters.member(LBound(scl_casters.member)).l_character_id)
+  For l_index = LBound(scl_casters.member) To UBound(scl_casters.member) 'load all names
+    scl_casters.member(l_index).txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, scl_casters.member(l_index).l_character_id))
+  Next
+  txt_name = scl_casters.member(LBound(scl_casters.member)).txt_name 'name of main caster
+  txt_action_description = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_ATTEMPT), Array(txt_name.text, s_spell), Array(txt_name.text_german, s_spell))
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_main_caster, Empty_Game_Object, Empty_Game_Object, d_days, _
+                                    Cvt_Check_Parameter(gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER), _
+                                    Cvt_Check_Parameter(), Array(gci_CHARACTER), , , False, , cn_CAST_SPELL_MINIMUM_ABLENESS, , , , , , txt_action_description.text, txt_action_description.text_german, False) Then
+    Cast_Spell_Kernel = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  '-- introductory sentence & load names --
+  For l_index = LBound(scl_casters.member) To UBound(scl_casters.member)
+    Add_Name_To_List nl_casters, scl_casters.member(l_index).txt_name
+  Next
+  If b_multiple_casters Then 'use name list instead of single name if multiple casters
+    txt_name = Cvt_Text_List(Name_List_Output(nl_casters, gcs_ENGLISH), Name_List_Output(nl_casters, gcs_GERMAN))
+  End If
+  If sit_casting.in_combat Then
+    txt_message = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_INTRO_IN_COMBAT), Array(txt_name.text, s_spell), Array(txt_name.text_german, s_spell, Caster_Count(scl_casters)))
+  ElseIf sit_casting.during_dungeon_adventure Then
+    txt_message = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_INTRO_IN_COMBAT), Array(txt_name.text, s_spell), Array(txt_name.text_german, s_spell, Caster_Count(scl_casters)))
+  Else
+    txt = Date_Text()
+    txt_message = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_INTRO), Array(txt.text, txt_name.text, s_spell), Array(txt.text_german, txt_name.text_german, s_spell, Caster_Count(scl_casters)))
+  End If
+  Add_Text_to_Report l_report, txt_message
+  
+  If IsEmptyDynamicIntegerArray(i_generic_targets) And Not gol_specific_targets.non_empty Then
+    Simulation_Warning "Neither any specific nor any generic spell targets were given", "msim_magic_generator_spell_symbol: Cast_Spell_Kernel"
+    Cast_Spell_Kernel = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  End If
+  '-- preparations end --
+  
+  '-- parse spell string into array of symbols ids and check (& also determined skill being used) --
+  txt_message = Empty_Text_List()
+  If b_multiple_casters Then txt = scl_casters.member(LBound(scl_casters.member)).txt_name 'name of main caster
+  If Not Parse_Spell_String(s_spell, ssl_symbols_used, i_skill, txt_message, b_multiple_casters, txt) Then
+    'parsing spells symbols failed
+    Add_Text_to_Report l_report, txt_message
+    Cast_Spell_Kernel = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  txt_message = Empty_Text_List()
+  If Not Get_Skill_Levels_for_SCL(scl_casters, i_skill, txt_message) Then 'load skill levels now that skill is known
+    'no caster has necessary skill
+    Add_Text_to_Report l_report, txt_message
+    Cast_Spell_Kernel = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  If Not Is_Empty_Text_List(txt_message) Then Add_Text_to_Report l_report, txt_message
+  
+  txt_message = Empty_Text_List()
+  If Not Know_Spell_Symbols(scl_casters, ssl_symbols_used, txt_message) Then 'check if characters actually have the necessary skill
+    'spells symbols unknown to casters
+    Add_Text_to_Report l_report, txt_message
+    Cast_Spell_Kernel = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  If Not Is_Empty_Text_List(txt_message) Then Add_Text_to_Report l_report, txt_message
+  
+  Calc_Spell_Complexity ssl_symbols_used
+  '-- parsing & check end ---
+  
+  '-- determine spell effect parameters --
+  txt_message = Empty_Text_List()
+  If Determine_Spell_Effect_Parameters(l_report, scl_casters, i_skill, ssl_symbols_used, gol_specific_targets, i_generic_targets, sel_effect, stl_target, sit_casting, d_days, d_cast_duration_days_used, d_symbol_combination_factor, i_result) Then
+    'set the 'short-term' flag for the given targets
+    Spell_Target_List_Determine_Short_Term stl_target, sit_casting, gob_main_caster
+    
+    'loyalty check for casters going below 0 aura or if casting above skill-level
+    For l_index = LBound(scl_casters.member) To UBound(scl_casters.member)
+      If ssl_symbols_used.n_complexity_test > scl_casters.member(l_index).n_eff_skill_level Or scl_casters.member(l_index).b_cast_below_aura_zero Then
+        d_danger_level = Maximum(gci_DANGER_LEVEL_NONE, gci_DANGER_LEVEL_SOMEWHAT + Random_Round(ssl_symbols_used.n_complexity_test - scl_casters.member(l_index).n_eff_skill_level, Random_Roll))
+        txt = Empty_Text_List
+        If Not Loyalty_Check(scl_casters.member(l_index).l_character_id, d_danger_level, gcd_MORAL_NEUTRAL, gci_LEGALITY_LEGAL, 0, 0, b_urgent, Cvt_Text_List("to conduct a possibly life-threatening spellcast", "einen möglicherweise lebensgefährlichen Zauber auszuführen"), txt, , False) Then
+          Remove_Caster_from_SCL l_index, scl_casters 'remove caster from list
+          If Not Is_Empty_Text_List(txt) Then
+            Add_Text_to_Report l_report, txt
+          End If
+        End If
+      End If
+    Next
+    If Not scl_casters.non_empty Then
+      'the casters refuse to cast the spell
+      txt_message = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_CASTERS_REFUSE), Array(Caster_Count(scl_casters), txt_name.text), Array(Caster_Count(scl_casters), txt_name.text_german))
+      Add_Text_to_Report l_report, txt_message
+      Cast_Spell_Kernel = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    End If
+    
+    'skill checks (& experience point gain)
+    For l_index = LBound(scl_casters.member) To UBound(scl_casters.member)
+      Cast_Skill_Check l_report, ssl_symbols_used.n_complexity_test, _
+                        i_skill, sit_casting, _
+                        d_cast_duration_days_used, scl_casters.member(l_index)
+    Next
+    
+    d_spell_energy = Spellcast_Energy_Calculation(l_report, scl_casters, stl_target, sel_effect, i_skill, ssl_symbols_used, gol_ritual_sacrifices, pol_ritual_items, d_cast_duration_days_used, d_symbol_combination_factor)
+    d_days = d_days - d_cast_duration_days_used 'subtract time now that it is not needed anymore
+    If d_spell_energy <= 0 Then
+      Cast_Spell_Kernel = gci_EXE_FINISHED_UNSUCCESSFUL
+    Else
+      b_spell_failure = False 'default value
+      
+      '-- check for fizzle due to freshness loss --
+      If scl_casters.non_empty Then
+        For l_index = LBound(scl_casters.member) To UBound(scl_casters.member)
+          scl_casters.member(l_index).d_freshness_loss = scl_casters.member(l_index).d_freshness_loss_factor * Random_Variation(cd_CAST_SPELL_FRESHNESS_LOSS_RND_VARIATION, Random_Roll) * _
+                                ssl_symbols_used.n_complexity_test / (scl_casters.member(l_index).n_skill_level ^ cn_CAST_SPELL_FRESHNESS_LOSS_EXPONENT * cn_CAST_SPELL_FRESHNESS_LOSS_DIVISOR)
+          If scl_casters.member(l_index).d_freshness_loss >= scl_casters.member(l_index).d_freshness Then
+            'possible fizzle
+            If Random_Roll <= scl_casters.member(l_index).d_energy_portion Then
+              'spell fails due to 'collapse' of caster due to weakness
+              Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_CASTER_FAINTS), scl_casters.member(l_index).txt_name.text, scl_casters.member(l_index).txt_name.text_german)
+              b_spell_failure = True
+              Exit For
+            End If
+          End If
+        Next
+      End If
+      
+      If b_spell_failure Then
+        Cast_Spell_Kernel = gci_EXE_FINISHED_UNSUCCESSFUL
+      Else
+        d_spell_energy_left = d_spell_energy
+        If ssl_symbols_used.b_target_align_on_effect Then
+          d_target_alignment = Alignment_Of_GOL(Cvt_STL_to_GOL(stl_target))
+          d_effect_relation_exponent = Abs(d_target_alignment * ssl_symbols_used.n_skill_alignment)
+          If d_target_alignment * ssl_symbols_used.n_skill_alignment < 0 Then  'then effect reveral
+            For l_index = LBound(sel_effect.sed_spell_effects) To UBound(sel_effect.sed_spell_effects)
+              sel_effect.sed_spell_effects(l_index).b_effect_beneficial_to_target = (Not sel_effect.sed_spell_effects(l_index).b_effect_beneficial_to_target)
+            Next
+          End If
+        Else
+          d_effect_relation_exponent = 1
+        End If
+        If Spell_into_Effect(l_report, gob_main_caster.id, sel_effect, stl_target, d_spell_energy_left, i_skill, Cvt_Factor_to_Relation(d_effect_factor_to_get), d_effect_relation_exponent) Then
+          Cast_Spell_Kernel = gci_EXE_FINISHED_SUCCESSFUL
+        Else
+          Cast_Spell_Kernel = gci_EXE_FINISHED_UNSUCCESSFUL
+        End If
+      End If
+    End If
+    GoSub Subtract_Aura_and_Freshness
+    
+  Else 'determination of effects fails
+    Cast_Spell_Kernel = i_result
+    If i_result = gci_EXE_FINISHED_UNSUCCESSFUL Then
+      For l_index = LBound(scl_casters.member) To UBound(scl_casters.member) 'determine health & freshness loss
+        Cast_Skill_Check 0, ssl_symbols_used.n_complexity_test, _
+                          i_skill, sit_casting, _
+                          d_cast_duration_days_used, scl_casters.member(l_index), False
+      Next
+      GoSub Subtract_Aura_and_Freshness
+      d_days = Maximum(d_days - d_cast_duration_days_used, 0)
+    End If
+  
+  End If
+  
+  GoTo Cast_Spell_Kernel_Exit
+  
+Subtract_Aura_and_Freshness:
+  '-- subtract magic aura, health & freshness --
+  If scl_casters.non_empty Then
+    d_aura_loss_factor = Save_Division(Abs(d_spell_energy - d_spell_energy_left), d_spell_energy, 1)
+    For l_index = LBound(scl_casters.member) To UBound(scl_casters.member)
+      With scl_casters.member(l_index)
+        .d_aura = .d_aura - .d_aura_loss * d_aura_loss_factor
+        .d_freshness = Maximum(.d_freshness - .d_freshness_loss, 0)
+        .d_health = Maximum(.d_health - .d_health_loss, -1)
+If gb_Debug_Output_Spellcast Then '###
+Debug.Print "spellcast cost " & Format(.d_aura_loss * d_aura_loss_factor, "percent") & " aura and " & Format(.d_freshness_loss, "percent") & " freshness"
+End If '###
+        Set rs_character = Sim_DB.OpenRecordset("SELECT dd_current_health, dd_current_soul_health, dd_current_freshness FROM tkey_character WHERE id_character=" & .l_character_id, dbOpenDynaset)
+        rs_character.Edit
+        rs_character!dd_current_soul_health = .d_aura
+        rs_character!dd_current_freshness = .d_freshness
+        rs_character!dd_current_health = .d_health
+        rs_character.Update
+        rs_character.Close
+      End With
+    Next
+  End If
+  Return
+  
+Cast_Spell_Kernel_Exit:
+  Exit Function
+
+Cast_Spell_Kernel_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Cast_Spell_Kernel", , , err.Number
+  Resume Cast_Spell_Kernel_Exit
+
+End Function
+
+Private Function Cast_Item_Spell_Kernel(l_report As Long, scl_casters As Spell_Caster_List, l_item As Long, n_item_condition As Single, gol_specific_targets As Game_Object_List, i_generic_targets() As Integer, sit_casting As Situation, ByRef d_days As Double, b_urgent As Boolean) As Integer
+On Local Error GoTo Cast_Item_Spell_Kernel_Err
+
+Dim scd_caster As Spell_Caster_Data
+Dim gob_main_caster As Game_Object 'if a ritual then this is the 'ritual master'
+Dim txt_action_description As Text_List
+Dim txt_message As Text_List
+Dim txt_item_name As Text_List
+Dim txt As Text_List
+Dim sel_effect As Spell_Effect_List
+Dim stl_target As Spell_Target_List
+Dim rs_item As DAO.Recordset
+Dim rs_character As DAO.Recordset
+
+Dim d_skill_factor As Double 'factor to effect due to success of skill checks
+Dim d_spell_energy As Double 'but the possible and remaining (after Spell-Effect) spell energy
+Dim d_spell_energy_left As Double 'final used spell energy may variate
+Dim d_cast_duration_days_used As Double 'to be subtracted from d_days when all else done
+Dim l_index As Long
+Dim l_activated_effect As Long
+Dim i_result As Integer
+Dim i_skill As Integer
+
+  '---- preparations ----
+  Cast_Item_Spell_Kernel = gci_EXE_USER_ERROR 'default value
+  If l_item = 0 Then
+    Simulation_Warning "Invalid item #" & l_item & " given", "msim_magic_generater_spell_symbol: Cast_Item_Spell_Kernel"
+    Cast_Item_Spell_Kernel = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  End If
+  scd_caster = scl_casters.member(LBound(scl_casters.member))
+  txt_item_name = Name_of_Item_with_Article(l_item, gci_CASE_DATIVE, False)
+  gob_main_caster = Cvt_Gobject(gci_CHARACTER, scd_caster.l_character_id)
+  scd_caster.txt_name = Name_Of(gob_main_caster)
+  txt_action_description = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_ATTEMPT_ITEM), Array(scd_caster.txt_name.text, txt_item_name.text), Array(scd_caster.txt_name.text_german, txt_item_name.text_german))
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_main_caster, Empty_Game_Object, Empty_Game_Object, d_days, _
+                                    Cvt_Check_Parameter(gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER, gci_CHECK_DOESNT_MATTER), _
+                                    Cvt_Check_Parameter(), Array(gci_CHARACTER), , , False, , cn_CAST_SPELL_MINIMUM_ABLENESS, , , , , , txt_action_description.text, txt_action_description.text_german, False) Then
+    Cast_Item_Spell_Kernel = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  '-- get effect to activate --
+  Set rs_item = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item=" & l_item, dbOpenSnapshot)
+  If rs_item.EOF Then
+    Simulation_Warning "Invalid item #" & l_item & " given", "msim_magic_generator_spell_symbol: Cast_Item_Spell_Kernel"
+    Cast_Item_Spell_Kernel = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  End If
+  
+  '-- introductory sentence & load names --
+'# TO DO: proper texts that contain the name of the item used
+  If sit_casting.in_combat Then
+    txt_message = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_INTRO_IN_COMBAT), Array(scd_caster.txt_name.text, l_item), Array(scd_caster.txt_name.text_german, l_item))
+  ElseIf sit_casting.during_dungeon_adventure Then
+    txt_message = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_INTRO_IN_COMBAT), Array(scd_caster.txt_name.text, l_item), Array(scd_caster.txt_name.text_german, l_item))
+  Else
+    txt = Date_Text()
+    txt_message = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_INTRO), Array(txt.text, scd_caster.txt_name.text, l_item), Array(txt.text_german, scd_caster.txt_name.text_german, l_item))
+  End If
+  Add_Text_to_Report l_report, txt_message
+  If IsEmptyDynamicIntegerArray(i_generic_targets) And Not gol_specific_targets.non_empty Then
+    Simulation_Warning "Neither any specific nor any generic spell targets were given", "msim_magic_generator_spell_symbol: Cast_Item_Spell_Kernel"
+    Cast_Item_Spell_Kernel = gci_EXE_SYSTEM_ERROR
+    Exit Function
+  End If
+  '---- preparations end ----
+  
+  '-- determine success of activation --
+  l_activated_effect = rs_item!fi_activated_effect
+  If l_activated_effect = 0 Then
+    'error message that "don't know how to activate it" (hide the fact that item has no effect)
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CAST_ITEM_SPELL_ACTIVATE_FAILURE1, cl_TEXT_CAST_ITEM_SPELL_ACTIVATE_FAILURE2)), Array(scd_caster.txt_name.text, txt_item_name.text), Array(scd_caster.txt_name.text_german, txt_item_name.text_german))
+    Cast_Item_Spell_Kernel = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+  
+  i_skill = rs_item!fi_activation_skill
+  If i_skill > 0 Then 'skill test necessary
+    scd_caster.n_skill_level = Skill_Level(scd_caster.l_character_id, i_skill, True)
+    scd_caster.n_eff_skill_level = Eff_Skill_Level(scd_caster.l_character_id, i_skill, , True)
+    
+If gb_Debug_Output_Spellcast Then '###
+If scd_caster.n_eff_skill_level < scd_caster.n_skill_level - 0.2 Then
+Debug.Print "Warning: spellcaster's current, effective skill level (" & Round(scd_caster.n_eff_skill_level, 2) & ") " & _
+  "is far below his usual skill level (" & Round(scd_caster.n_skill_level, 2) & ")."
+End If
+End If '###
+    
+    If scd_caster.n_eff_skill_level <= 0 Then
+      'error message that "don't know how to activate it" (hide the fact that item has an effect, but with other skill)
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CAST_ITEM_SPELL_ACTIVATE_FAILURE1, cl_TEXT_CAST_ITEM_SPELL_ACTIVATE_FAILURE2)), Array(scd_caster.txt_name.text, txt_item_name.text), Array(scd_caster.txt_name.text_german, txt_item_name.text_german))
+      Cast_Item_Spell_Kernel = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    End If
+    d_skill_factor = Attribute_Effect_Factor(scd_caster.n_eff_skill_level) 'factor to effectiveness of spell effect
+  End If
+  '-- check end ---
+  
+  '## TO DO:
+  '3) give experience
+  
+  '-- determine spell effect parameters --
+  If Determine_Item_Spell_Effect_Parameters(l_report, scl_casters, i_skill, l_activated_effect, gol_specific_targets, i_generic_targets, sel_effect, stl_target, sit_casting, d_days, d_cast_duration_days_used, i_result) Then
+    'set the 'short-term' flag for the given targets
+    Spell_Target_List_Determine_Short_Term stl_target, sit_casting, gob_main_caster
+    
+    'energy calculation
+    d_spell_energy = rs_item!dd_spell_energy * d_skill_factor _
+                    * Magic_Factor_By_Scenario(Current_Scenario(), CDbl(gob_main_caster.id + 1) ^ cd_CAST_ITEM_SPELL_VARIATION_EXP_TO_ITEM_ID + CDbl(l_activated_effect) + (CDbl(l_item) * n_item_condition + 1) * cd_CAST_ITEM_SPELL_VARIATION_EXP_TO_ITEM_ID, cd_CAST_ITEM_SPELL_VARIATION_EXPONENT) _
+                    * (Lunar_Phase_Factor_Base() ^ (Current_Lunar_Phase() * QDLookup("dn_exponent", "tfix_alignment", "id_alignment = " & (QDLookup("fi_alignment", "tfix_magic_skill", "fi_skill=" & i_skill))))) 'energy varies by character, scenario and current lunar phase
+    d_days = d_days - d_cast_duration_days_used 'subtract time now that it is not needed anymore
+    If d_spell_energy <= 0 Then
+      Cast_Item_Spell_Kernel = gci_EXE_FINISHED_UNSUCCESSFUL
+    Else
+      d_spell_energy_left = d_spell_energy
+      If Spell_into_Effect(l_report, gob_main_caster.id, sel_effect, stl_target, d_spell_energy_left, i_skill) Then  'apply effect
+        Cast_Item_Spell_Kernel = gci_EXE_FINISHED_SUCCESSFUL
+        'check for item burn-out
+        txt = Empty_Text_List
+        If Break_Test(l_item, n_item_condition, gob_main_caster, Personal_Luck(scd_caster.l_character_id), txt) Then
+          Add_Text_to_Report l_report, txt
+        End If
+      Else
+        Cast_Item_Spell_Kernel = gci_EXE_FINISHED_UNSUCCESSFUL
+      End If
+    End If
+    GoSub Subtract_Aura_and_Freshness
+    
+  Else 'determination of effects fails
+    Cast_Item_Spell_Kernel = i_result
+    If i_result = gci_EXE_FINISHED_UNSUCCESSFUL Then
+      d_days = Maximum(d_days - d_cast_duration_days_used, 0) 'subtract time-spent
+    End If
+    GoSub Subtract_Aura_and_Freshness
+    
+  End If
+  
+  GoTo Cast_Item_Spell_Kernel_Exit
+    
+Subtract_Aura_and_Freshness:
+  '-- subtract magic aura, health & freshness --
+  If scl_casters.non_empty Then
+    For l_index = LBound(scl_casters.member) To UBound(scl_casters.member)
+      With scl_casters.member(l_index)
+        .d_freshness = Maximum(.d_freshness - .d_freshness_loss, 0)
+If gb_Debug_Output_Spellcast Then '###
+Debug.Print "spellcast cost " & Format(.d_freshness_loss, "percent") & " freshness"
+End If '###
+        Set rs_character = Sim_DB.OpenRecordset("SELECT dd_current_health, dd_current_soul_health, dd_current_freshness FROM tkey_character WHERE id_character=" & .l_character_id, dbOpenDynaset)
+        rs_character.Edit
+        rs_character!dd_current_freshness = .d_freshness
+        rs_character.Update
+        rs_character.Close
+      End With
+    Next
+  End If
+  Return
+  
+Cast_Item_Spell_Kernel_Exit:
+  Exit Function
+
+Cast_Item_Spell_Kernel_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Cast_Item_Spell_Kernel", , , err.Number
+  Resume Cast_Item_Spell_Kernel_Exit
+
+End Function
+
+Public Function Lookup_Spell_Effect(i_spell_effect_type As Integer, i_main_flavor As Integer, i_secondary_flavor As Integer) As Long
+'returns 0 if no spell effect found, otherwise the spell-effect id
+
+Dim rs As DAO.Recordset
+Dim i_main_flavor_closest_relative As Integer
+
+  Lookup_Spell_Effect = 0 'default value
+  
+  'first check if exact combination is available
+  Lookup_Spell_Effect = QDLookup("fi_spell_effect", "trel_spell_effect_lookup", "fi_spell_effect_type=" & i_spell_effect_type & " AND fi_main_flavor=" & i_main_flavor & " AND fi_secondary_flavor=" & i_secondary_flavor, 0)
+  If Lookup_Spell_Effect > 0 Then
+    Exit Function
+  End If
+  
+  'then check with using main flavor
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_spell_effect_lookup.fi_spell_effect FROM trel_spell_effect_lookup WHERE " & _
+    "(((trel_spell_effect_lookup.fi_spell_effect_type) = " & i_spell_effect_type & ") And ((trel_spell_effect_lookup.fi_main_flavor) " & _
+    "= " & i_main_flavor & ")) ORDER BY Spell_Flavor_Relationship([fi_secondary_flavor]," & i_secondary_flavor & ");", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Remark "No spell effect stored for an effect type of #" & i_spell_effect_type & " and a main flavor of #" & i_main_flavor & "", "msim_magic_generator_target: Lookup_Spell_Effect"
+    rs.Close
+    'otherwise get flavor closest to main flavor being used in spell lookup table
+    Set rs = Sim_DB.OpenRecordset("SELECT DISTINCTROW tfix_spell_flavor.id_spell_flavor FROM trel_spell_effect_lookup " & _
+      "INNER JOIN tfix_spell_flavor ON trel_spell_effect_lookup.fi_main_flavor = tfix_spell_flavor.id_spell_flavor " & _
+      "WHERE (((trel_spell_effect_lookup.fi_spell_effect_type)=" & i_spell_effect_type & ")) ORDER BY Spell_Flavor_Relationship([id_spell_flavor]," & i_main_flavor & ");", dbOpenSnapshot)
+    If rs.EOF Then
+      Simulation_Warning "No spell effects stored for spell effect type #" & i_spell_effect_type & "", "msim_magic_generator_target: Lookup_Spell_Effect"
+      Exit Function
+    Else
+      i_main_flavor_closest_relative = rs!id_spell_flavor
+      rs.Close
+      'lookup with closest main flavor relative
+      Set rs = Sim_DB.OpenRecordset("SELECT trel_spell_effect_lookup.fi_spell_effect FROM trel_spell_effect_lookup WHERE " & _
+        "(((trel_spell_effect_lookup.fi_spell_effect_type) = " & i_spell_effect_type & ") And ((trel_spell_effect_lookup.fi_main_flavor) " & _
+        "= " & i_main_flavor_closest_relative & ")) ORDER BY Spell_Flavor_Relationship([fi_secondary_flavor]," & i_secondary_flavor & ");", dbOpenSnapshot)
+      If Not rs.EOF Then
+        Lookup_Spell_Effect = rs!fi_spell_effect
+      End If
+    End If
+  Else
+    Lookup_Spell_Effect = rs!fi_spell_effect
+  End If
+  rs.Close
+  
+  If Lookup_Spell_Effect = 0 Then
+    Simulation_Warning "A spell effect of #0 was found with the effect type of #" & i_spell_effect_type & " a main flavor of #" & i_main_flavor & " and a secondary flavor of #" & i_secondary_flavor & "", "msim_magic_generator_target: Lookup_Spell_Effect"
+  End If
+  
+  Set rs = Nothing
+  
+End Function
+
+Public Function Spell_Flavor_Relationship(i_flavor1 As Integer, i_flavor2 As Integer) As Integer
+
+Dim rs1 As DAO.Recordset
+Dim rs2 As DAO.Recordset
+
+  If i_flavor1 = 0 Or i_flavor2 = 0 Then 'if one flavor is 'none'
+    Spell_Flavor_Relationship = ci_SPELL_FLAVOR_RELATIONSHIP_NO_FLAVOR
+  ElseIf i_flavor1 = i_flavor2 Then 'if they are the exact same flavor
+    Spell_Flavor_Relationship = ci_SPELL_FLAVOR_RELATIONSHIP_IDENTICAL
+  Else
+    Set rs1 = Sim_DB.OpenRecordset("SELECT * FROM tfix_spell_flavor WHERE id_spell_flavor=" & i_flavor1, dbOpenSnapshot)
+    Set rs2 = Sim_DB.OpenRecordset("SELECT * FROM tfix_spell_flavor WHERE id_spell_flavor=" & i_flavor2, dbOpenSnapshot)
+    If rs1!fi_opposite_flavor = i_flavor2 Or rs2!fi_opposite_flavor = i_flavor1 Then 'opposite flavor
+      Spell_Flavor_Relationship = ci_SPELL_FLAVOR_RELATIONSHIP_OPPOSITE
+    ElseIf rs1!fi_related_flavor = i_flavor2 Or rs2!fi_related_flavor = i_flavor1 Then 'related flavor
+      Spell_Flavor_Relationship = ci_SPELL_FLAVOR_RELATIONSHIP_RELATED
+    Else
+      If QDLookup("fi_related_flavor", "tfix_spell_flavor", "id_spell_flavor=" & rs1!fi_related_flavor) = i_flavor2 Then '2nd degree relation
+        Spell_Flavor_Relationship = ci_SPELL_FLAVOR_RELATIONSHIP_2ND_RELATED
+      ElseIf QDLookup("fi_related_flavor", "tfix_spell_flavor", "id_spell_flavor=" & rs2!fi_related_flavor) = i_flavor1 Then '2nd degree relation
+        Spell_Flavor_Relationship = ci_SPELL_FLAVOR_RELATIONSHIP_2ND_RELATED
+      ElseIf rs1!fi_spell_flavor_type = rs2!fi_spell_flavor_type Then 'at least of same type
+        Spell_Flavor_Relationship = ci_SPELL_FLAVOR_RELATIONSHIP_SAME_CATEGORY
+      Else 'otherwise (not opposite at least)
+        Spell_Flavor_Relationship = ci_SPELL_FLAVOR_RELATIONSHIP_NOT_OPPOSITE
+      End If
+    End If
+    rs1.Close
+    rs2.Close
+    Set rs1 = Nothing
+    Set rs2 = Nothing
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Parse_Spell_String>
+'
+' in: <s_spell_string>       the player input string of spell symbols
+'     <ssl_symbols_used>     RETURNS an array of spell symbol ids
+'     <i_skill>              RETURNS the skill that is being used
+'     <txt_error_msg>        RETURNS the text to be used in the report in case an error occurs
+'                            should by an *empty* text that is handed over since all
+'                            error messages will be appended to this
+'     <b_multiple_casters>   True if multiple casters, use below name, if False below name not used
+'     <txt_main_caster_name> in the case of multi-caster spell use this name for the error text
+'
+' out: a Boolean value, True if successful and all spell symbols exist and have id >0, False otherwise
+'
+' purpose: symbol string is split into array ssl_symbols_used()
+'
+' history:  17.08.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Parse_Spell_String(s_spell_string As String, ssl_symbols_used As Spell_Symbol_List, ByRef i_skill As Integer, ByRef txt_error_msg As Text_List, b_multiple_casters As Boolean, txt_main_caster_name As Text_List) As Boolean
+On Local Error GoTo Parse_Spell_String_Err
+
+Dim rs As DAO.Recordset
+Dim l_char_count As Long
+Dim l_char_count_prev As Long
+Dim l_array_index As Long
+Dim s_symbol As String
+Dim l_symbol_id As Long
+Dim ssd_symbol As Spell_Symbol_Data
+
+  i_skill = 0
+  l_char_count_prev = 1
+  l_array_index = 0
+  Parse_Spell_String = True 'default value
+  Erase ssl_symbols_used.list
+  ssl_symbols_used.non_empty = False
+  For l_char_count = 1 To Len(s_spell_string)
+    'If Value_In_Set(Mid(s_spell_string, l_char_count, 1), cs_SPELL_SYMBOL_DIVIDER1, cs_SPELL_SYMBOL_DIVIDER2, cs_SPELL_SYMBOL_DIVIDER3, cs_SPELL_SYMBOL_DIVIDER4, cs_SPELL_SYMBOL_DIVIDER5, cs_SPELL_SYMBOL_DIVIDER6) Then
+    'only one delimiter used now:
+    If Value_In_Set(Mid(s_spell_string, l_char_count, 1), cs_SPELL_SYMBOL_DIVIDER1) Then
+      s_symbol = Trim(Mid(s_spell_string, l_char_count_prev, l_char_count - l_char_count_prev))
+      GoSub Add_Spell_Symbol
+    ElseIf l_char_count = Len(s_spell_string) Then
+      s_symbol = Trim(Mid(s_spell_string, l_char_count_prev))
+      GoSub Add_Spell_Symbol
+    End If
+    If l_array_index >= ci_CAST_SPELL_SYMBOL_MAXIMUM Then Exit For
+  Next
+  
+  GoTo Parse_Spell_String_Exit
+  
+Add_Spell_Symbol:
+  If s_symbol = "" And l_array_index > 0 Then
+    l_symbol_id = ssl_symbols_used.list(l_array_index - 1).l_symbol_id 'if empty symbol take previous symbol (to the left)
+    ssd_symbol = ssl_symbols_used.list(l_array_index - 1)
+    ssd_symbol.b_by_default = True
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_spell_symbol WHERE id_spell_symbol>0 AND ds_spell_symbol_name='" & s_symbol & "'", dbOpenSnapshot)
+    If rs.EOF Then '2nd try without spaces
+      rs.Close
+      Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_spell_symbol WHERE id_spell_symbol>0 AND '" & s_symbol & "'=Replace_Str([ds_spell_symbol_name],' ','')", dbOpenSnapshot)
+    End If
+    If rs.EOF Then
+      l_symbol_id = 0 'symbol not found
+    Else
+      If rs!fi_skill <= 0 Then
+        Simulation_Warning "Spell symbol #" & rs!id_spell_symbol & " does not have a proper skill", "msim_magic_generater_spell_symbol: Cast_Spell"
+        Parse_Spell_String = False
+        Exit Function
+      ElseIf i_skill > 0 And i_skill <> rs!fi_skill Then
+        l_symbol_id = 0 'cause same error as symbol not found
+      Else
+        If i_skill = 0 Then
+          i_skill = CInt(rs!fi_skill)
+        End If
+        l_symbol_id = rs!id_spell_symbol
+      End If
+      ssd_symbol = Cvt_RS_to_Spell_Symbol_Data(rs) 'copy data for later use
+      ssd_symbol.b_by_default = False
+    End If
+    rs.Close
+  End If
+  If l_symbol_id > 0 Then 'symbol must have an id >0
+    ReDim Preserve ssl_symbols_used.list(0 To l_array_index)
+    ssl_symbols_used.non_empty = True
+    ssl_symbols_used.list(l_array_index) = ssd_symbol 'use from latest symbol found
+    l_array_index = l_array_index + 1
+    l_char_count_prev = l_char_count + 1
+  Else
+    Parse_Spell_String = False
+    'error message: symbol unknown or incompatible
+    If b_multiple_casters Then
+      txt_error_msg = Concat_Texts(txt_error_msg, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_SYMBOL_UNKNOWN_MULTI_CASTER), Array(s_symbol, txt_main_caster_name.text), Array(s_symbol, txt_main_caster_name.text_german)))
+    Else 'single caster
+      txt_error_msg = Concat_Texts(txt_error_msg, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_SYMBOL_UNKNOWN), s_symbol, s_symbol))
+    End If
+  End If
+  Return
+  
+Parse_Spell_String_Exit:
+  Exit Function
+
+Parse_Spell_String_Err:
+  Parse_Spell_String = False
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Parse_Spell_String", , , err.Number
+  Resume Parse_Spell_String_Exit
+
+End Function
+
+Private Function Cvt_RS_to_Spell_Symbol_Data(rs As DAO.Recordset) As Spell_Symbol_Data
+
+  With Cvt_RS_to_Spell_Symbol_Data
+    .l_symbol_id = rs!id_spell_symbol
+    .s_name = rs!ds_spell_symbol_name
+    .b_ingredient_required = rs!db_ingredient_required
+    .i_ingredient_flavor = rs!fi_ingredient_item_flavor
+    .i_skill = rs!fi_skill
+    .l_ingredient_item = rs!fi_ingredient
+    .l_ingredient_race = rs!fi_ingredient_race_member
+    .n_complexity = rs!dn_complexity
+    .n_ingredient_amount = rs!dn_ingredient_amount
+    .n_catalytic_factor = rs!dn_catalytic_factor
+    .i_priority_spell_effect_type = rs!fi_spell_effect_type_priority
+    .i_priority_main_flavor = rs!fi_main_flavor_priority
+    .i_priority_secondary_flavor = rs!fi_secondary_flavor_priority
+    .i_priority_range = rs!fi_range_priority
+    .i_priority_effect_duration = rs!fi_effect_duration_priority
+    .i_priority_method = rs!fi_method_priority
+    .i_priority_max_gob_count = rs!fi_max_gob_count_priority
+    .i_priority_effect_radius = rs!fi_effect_radius_priority
+  End With
+  
+End Function
+
+'*****************************************************************************
+' name: <Know_Spell_Symbols>
+'
+' in: <scl_casters>         all the spell-caster
+'     <ssl_symbols_used>  all the spell symbols being casted
+'     <txt_error_msg>       a text-list to which the error messages will be *appended*
+'
+' out: a Boolean value, True if all casters know all spell symbols
+'
+' purpose: check if spell-casters actually have learned these spell symbols
+'
+' history:  17.08.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Know_Spell_Symbols(scl_casters As Spell_Caster_List, ssl_symbols_used As Spell_Symbol_List, ByRef txt_error_msg As Text_List) As Boolean
+On Local Error GoTo Know_Spell_Symbols_Err
+
+Dim l_index_casters As Long
+Dim l_index_spells As Long
+Dim b_remove_caster As Boolean
+Dim s_symbol As String
+
+  Know_Spell_Symbols = False 'default value
+  If Not ssl_symbols_used.non_empty Then
+    Simulation_Warning "No symbols given", "msim_magic_generator_spell_symbol: Know_Spell_Symbols"
+    Exit Function
+  End If
+  For l_index_casters = UBound(scl_casters.member) To LBound(scl_casters.member) Step -1
+    b_remove_caster = False
+    For l_index_spells = LBound(ssl_symbols_used.list) To UBound(ssl_symbols_used.list)
+      If IsNull(QDLookup("fi_spell_symbol", "trel_character_x_spell_symbol", "db_momentarily_forgotten=False AND fi_character=" & scl_casters.member(l_index_casters).l_character_id & " AND fi_spell_symbol=" & ssl_symbols_used.list(l_index_spells).l_symbol_id)) Then
+        b_remove_caster = True
+        'error message spell symbol unknown (almost same message as above, so that player's can't find out complete list of spell symbols through trial and error)
+        s_symbol = ssl_symbols_used.list(l_index_spells).s_name
+        If Caster_Count(scl_casters) > 1 Then
+          txt_error_msg = Concat_Texts(txt_error_msg, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_SYMBOL_UNKNOWN_MULTI_CASTER), Array(s_symbol, scl_casters.member(l_index_casters).txt_name.text), Array(s_symbol, scl_casters.member(l_index_casters).txt_name.text_german)))
+        Else
+          txt_error_msg = Concat_Texts(txt_error_msg, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_SYMBOL_UNKNOWN), s_symbol, s_symbol))
+        End If
+        Exit For
+      End If
+    Next
+    If b_remove_caster Then
+      If l_index_casters = LBound(scl_casters.member) Then
+        scl_casters.non_empty = False
+        Remove_Caster_from_SCL l_index_casters, scl_casters
+        Exit For
+      Else
+        Remove_Caster_from_SCL l_index_casters, scl_casters
+      End If
+    End If
+  Next
+  
+  Know_Spell_Symbols = scl_casters.non_empty 'successful if at least one spellcaster knows all symbols
+  
+Know_Spell_Symbols_Exit:
+  Exit Function
+
+Know_Spell_Symbols_Err:
+  Know_Spell_Symbols = False
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Know_Spell_Symbols", , , err.Number
+  Resume Know_Spell_Symbols_Exit
+
+End Function
+
+Private Function Convert_Generic_Target_to_GOL(i_generic_target As Integer, scl_casters As Spell_Caster_List, sit_casting As Situation, d_spell_range As Double, ByRef i_failure_reason As Integer, ByRef b_touched_targets_in_combat As Boolean, d_spell_effect_radius As Double, d_days As Double) As Game_Object_List
+'get the list GOBs currently targetable due to situation and spell range
+
+Dim gol_casters As Game_Object_List
+Dim gol_friends As Game_Object_List
+Dim gol_others_within_range As Game_Object_List
+Dim gob_location As Game_Object
+Dim d_probability As Double
+Dim l_member As Long
+Dim d_caster_combat_skill As Double
+Dim d_target_combat_skill As Double
+
+  i_failure_reason = ci_SPELL_TARGET_FAILURE_SYSTEM_ERROR
+  Convert_Generic_Target_to_GOL = Empty_GOL 'default
+  
+  Select Case i_generic_target
+  Case ci_SPELL_GENERIC_TARGET_NO_GENERIC_TARGET
+    Simulation_Warning "Invalid generic target #" & ci_SPELL_GENERIC_TARGET_NO_GENERIC_TARGET & " given", "msim_magic_generator_spell_symbol: Convert_Generic_Target_to_GOL"
+    Exit Function
+    
+  Case ci_SPELL_GENERIC_TARGET_CASTER
+    Convert_Generic_Target_to_GOL = Cvt_SCL_to_GOL(scl_casters) 'no need for GOBs_Within_Effect_Radius() because can always assume to caster if so desired
+    
+  Case ci_SPELL_GENERIC_TARGET_ALL_MEMBERS_OF_OWN_GROUP ' this targets the all the members of the own group as a 'game-object-list'
+    If sit_casting.gol_friendly_combatants.non_empty And sit_casting.in_combat Then
+      Convert_Generic_Target_to_GOL = sit_casting.gol_friendly_combatants
+    Else
+      gob_location = Location_Of(Cvt_Gobject(gci_CHARACTER, scl_casters.member(LBound(scl_casters.member)).l_character_id)) 'get location of leader
+      If gob_location.type = gci_GROUP Then
+        Convert_Generic_Target_to_GOL = GOBs_Within_Effect_Radius(Cvt_GObject_to_Person_List(gob_location, False, , True, False, False, True, False), sit_casting, d_spell_range, d_spell_effect_radius, False, False)
+      Else
+        i_failure_reason = ci_SPELL_TARGET_FAILURE_NOT_WITHIN_GROUP
+      End If
+    End If
+    
+  Case ci_SPELL_GENERIC_TARGET_ENEMY_COMBATANT
+    If sit_casting.in_combat Then
+      Convert_Generic_Target_to_GOL = sit_casting.gol_enemies_at_hitting_range 'no need for GOBs_Within_Effect_Radius() because can always assume to hit at least one enemy
+      If Not Convert_Generic_Target_to_GOL.non_empty Then
+        i_failure_reason = ci_SPELL_TARGET_FAILURE_NO_ENEMIES_WITHIN_RANGE
+      End If
+    Else
+      i_failure_reason = ci_SPELL_TARGET_FAILURE_NO_ENEMIES_PRESENT
+    End If
+    
+  Case ci_SPELL_GENERIC_TARGET_ALL_ENEMY_COMBATANTS
+    If sit_casting.in_combat Then
+      If d_spell_range < cn_SPELL_RANGE_NEED_COMBAT_SKILL_CHECK * Random_Variation(cn_SPELL_RANGE_NEED_COMBAT_SKILL_CHECK_RND_VARIATION, Random_Roll) Then
+        If sit_casting.gol_enemies_at_hitting_range.non_empty Then
+          gol_casters = Cvt_SCL_to_GOL(scl_casters)
+          d_caster_combat_skill = Eff_Skill_Level_GOL(gol_casters, gci_SKILL_PERSONAL_COMBAT)
+          For l_member = LBound(sit_casting.gol_enemies_at_hitting_range.member) To UBound(sit_casting.gol_enemies_at_hitting_range.member)
+            d_target_combat_skill = Eff_Skill_Level_GOB(sit_casting.gol_enemies_at_hitting_range.member(l_member), gci_SKILL_PERSONAL_COMBAT)
+            If Random_Roll < Opposed_Skill_Test_Prob(d_caster_combat_skill, d_target_combat_skill) Then
+              'successfuly "touched" the enemy
+              Convert_Generic_Target_to_GOL = Combine_GObject_List(Convert_Generic_Target_to_GOL, Cvt_GObject_List(sit_casting.gol_enemies_at_hitting_range.member(l_member)))
+              b_touched_targets_in_combat = True
+            End If
+            Get_Skill_Experience_by_Doing_GOL gol_casters, CSng(d_target_combat_skill), gci_SKILL_PERSONAL_COMBAT, cd_CAST_SPELL_COMBAT_EXP_FACTOR, True, True, , sit_casting.during_dungeon_adventure, sit_casting.in_combat
+          Next
+          If Not Convert_Generic_Target_to_GOL.non_empty Then
+            i_failure_reason = ci_SPELL_TARGET_FAILURE_ENEMY_EVADED_TOUCH
+          End If
+        Else
+          i_failure_reason = ci_SPELL_TARGET_FAILURE_NO_ENEMIES_WITHIN_RANGE
+        End If
+      Else
+        'go through all range categories and add enemies within that range
+        d_probability = Probability_by_Range(0, cn_SPELL_RANGE_HITTING, d_spell_range)
+        Convert_Generic_Target_to_GOL = Add_GOL_Randomly(Convert_Generic_Target_to_GOL, sit_casting.gol_enemies_at_hitting_range, d_probability)
+        If d_spell_range > cn_SPELL_RANGE_HITTING Then
+          d_probability = Probability_by_Range(cn_SPELL_RANGE_HITTING, cn_SPELL_RANGE_THROWING, d_spell_range)
+          Convert_Generic_Target_to_GOL = Add_GOL_Randomly(Convert_Generic_Target_to_GOL, sit_casting.gol_enemies_at_throwing_range, d_probability)
+          If d_spell_range > cn_SPELL_RANGE_THROWING Then
+            d_probability = Probability_by_Range(cn_SPELL_RANGE_THROWING, cn_SPELL_RANGE_SHOOTING, d_spell_range)
+            Convert_Generic_Target_to_GOL = Add_GOL_Randomly(Convert_Generic_Target_to_GOL, sit_casting.gol_enemies_at_shooting_range, d_probability)
+            If d_spell_range > cn_SPELL_RANGE_SHOOTING Then
+              d_probability = Probability_by_Range(cn_SPELL_RANGE_SHOOTING, cn_SPELL_RANGE_DISTANT, d_spell_range)
+              Convert_Generic_Target_to_GOL = Add_GOL_Randomly(Convert_Generic_Target_to_GOL, sit_casting.gol_enemies_at_distant_range, d_probability)
+            End If
+          End If
+        End If
+        If Not Convert_Generic_Target_to_GOL.non_empty Then
+          i_failure_reason = ci_SPELL_TARGET_FAILURE_NO_ENEMIES_WITHIN_RANGE
+        End If
+      End If
+      Convert_Generic_Target_to_GOL = GOBs_Within_Effect_Radius(Convert_Generic_Target_to_GOL, sit_casting, d_spell_range, d_spell_effect_radius, True, False)
+    Else
+      i_failure_reason = ci_SPELL_TARGET_FAILURE_NO_ENEMIES_PRESENT
+    End If
+    
+  Case ci_SPELL_GENERIC_TARGET_OWN_GROUP 'this targets the own group as a 'group game-object'
+    gob_location = Location_Of(Cvt_Gobject(gci_CHARACTER, scl_casters.member(LBound(scl_casters.member)).l_character_id)) 'get location of leader
+    If gob_location.type = gci_GROUP Then
+      Convert_Generic_Target_to_GOL = Cvt_GObject_List(gob_location)
+    Else
+      i_failure_reason = ci_SPELL_TARGET_FAILURE_NOT_WITHIN_GROUP
+    End If
+  
+  Case ci_SPELL_GENERIC_TARGET_EVERYONE_WITHIN_EFFECT_AREA
+    'the spellcasters themselves
+    Convert_Generic_Target_to_GOL = GOBs_Within_Effect_Radius(Cvt_SCL_to_GOL(scl_casters), sit_casting, d_spell_range, d_spell_effect_radius, False, True)
+    'all enemies within range
+    Convert_Generic_Target_to_GOL = Combine_GObject_List(Convert_Generic_Target_to_GOL, Convert_Generic_Target_to_GOL(ci_SPELL_GENERIC_TARGET_ALL_ENEMY_COMBATANTS, scl_casters, sit_casting, d_spell_range, i_failure_reason, b_touched_targets_in_combat, d_spell_effect_radius, d_days))
+    'all friends in own group (except casters)
+    If sit_casting.gol_friendly_combatants.non_empty And sit_casting.in_combat Then
+      gol_friends = sit_casting.gol_friendly_combatants
+    Else
+      gob_location = Location_Of(Cvt_Gobject(gci_CHARACTER, scl_casters.member(LBound(scl_casters.member)).l_character_id)) 'get location of leader
+      If gob_location.type = gci_GROUP Then
+        gol_friends = Cvt_GObject_to_Person_List(gob_location, False, , True, False, False, True, False)
+      End If
+    End If
+    Remove_GOL_from_GOL gol_friends, Cvt_SCL_to_GOL(scl_casters)
+    Convert_Generic_Target_to_GOL = Combine_GObject_List(Convert_Generic_Target_to_GOL, GOBs_Within_Effect_Radius(Friends_Within_Range(gol_friends, d_spell_range), sit_casting, d_spell_range, d_spell_effect_radius, False, False))
+
+    'all others (friends, groups, buildings, habitations) within range (only consider same area!!!)
+    '# TO DO: improve performance by excluding GOBs probably beyond range, e.g. if range<30m do only building location (not area!!!) #
+    gol_others_within_range = All_GOBs_within_Location(Coords_Of(Cvt_Gobject(gci_CHARACTER, scl_casters.member(LBound(scl_casters.member)).l_character_id)), True, True)
+    'already included from above and must therefore be removed
+    Remove_GOL_from_GOL gol_others_within_range, Cvt_SCL_to_GOL(scl_casters)
+    Remove_GOL_from_GOL gol_others_within_range, sit_casting.gol_enemies_at_distant_range
+    Remove_GOL_from_GOL gol_others_within_range, sit_casting.gol_enemies_at_hitting_range
+    Remove_GOL_from_GOL gol_others_within_range, sit_casting.gol_enemies_at_shooting_range
+    Remove_GOL_from_GOL gol_others_within_range, sit_casting.gol_enemies_at_throwing_range
+    Remove_GOL_from_GOL gol_others_within_range, gol_friends
+    Remove_Targets_beyond_Range 0, Cvt_SCL_to_GOL(scl_casters), gol_others_within_range, sit_casting, d_spell_range, d_spell_effect_radius, d_days
+    Convert_Generic_Target_to_GOL = Combine_GObject_List(Convert_Generic_Target_to_GOL, GOBs_Within_Effect_Radius(gol_others_within_range, sit_casting, d_spell_range, d_spell_effect_radius, False, False))
+  
+  Case Else
+    Simulation_Warning "Unknown generic target #" & i_generic_target & " given", "msim_magic_generator_spell_symbol: Convert_Generic_Target_to_GOL"
+    Exit Function
+  
+  End Select
+  
+  If i_failure_reason = ci_SPELL_TARGET_FAILURE_SYSTEM_ERROR Then 'program would have exited on any system errors, so must be success instead
+    i_failure_reason = ci_SPELL_TARGET_FAILURE_NONE
+  End If
+  
+End Function
+
+Private Function GOBs_Within_Effect_Radius(gol_targets As Game_Object_List, sit_spellcasting As Situation, d_spell_range As Double, d_spell_effect_radius As Double, b_enemies As Boolean, b_spellcasters As Boolean) As Game_Object_List
+
+Dim l As Long
+Dim l_person_count As Long
+Dim d_probability_within_range As Double
+
+  GOBs_Within_Effect_Radius = gol_targets
+  If d_spell_effect_radius < 0 Then
+    If Not gol_targets.non_empty Then
+      d_probability_within_range = Probability_Within_Range(Count_Persons_In_GOL(gol_targets), sit_spellcasting, d_spell_range, d_spell_effect_radius, b_enemies, b_spellcasters)
+      If d_probability_within_range < 1 Then
+        For l = LBound(gol_targets.member) To UBound(gol_targets.member)
+          If Rnd > d_probability_within_range Then
+            Remove_GOB_from_GOL GOBs_Within_Effect_Radius, gol_targets.member(l)
+          End If
+        Next
+      End If
+      If b_enemies And Not GOBs_Within_Effect_Radius.non_empty Then
+        l = Random_Integer(Rnd, LBound(gol_targets.member), UBound(gol_targets.member))
+        GOBs_Within_Effect_Radius = Cvt_GObject_List(gol_targets.member(l))
+      End If
+    End If
+  End If
+
+End Function
+
+Private Function GOBs_Outside_Effect_Radius(gol_targets As Game_Object_List, sit_spellcasting As Situation, d_spell_range As Double, d_spell_effect_radius As Double, b_enemies As Boolean, b_spellcasters As Boolean) As Game_Object_List
+
+Dim l As Long
+Dim l_person_count As Long
+Dim d_probability_within_range As Double
+
+  If d_spell_effect_radius < 0 Then
+    If Not gol_targets.non_empty Then
+      d_probability_within_range = Probability_Within_Range(Count_Persons_In_GOL(gol_targets), sit_spellcasting, d_spell_range, d_spell_effect_radius, b_enemies, b_spellcasters)
+      If d_probability_within_range < 1 Then
+        For l = LBound(gol_targets.member) To UBound(gol_targets.member)
+          If Rnd > d_probability_within_range Then
+            GOBs_Outside_Effect_Radius = Combine_GObject_List(GOBs_Outside_Effect_Radius, Cvt_GObject_List(gol_targets.member(l)))
+          End If
+        Next
+      End If
+      If b_enemies And (GObject_List_Size(GOBs_Outside_Effect_Radius) = GObject_List_Size(gol_targets)) Then
+        l = Random_Integer(Rnd, LBound(gol_targets.member), UBound(gol_targets.member))
+        Remove_GOB_from_GOL GOBs_Outside_Effect_Radius, gol_targets.member(l)
+      End If
+    End If
+  End If
+
+End Function
+
+Private Function Probability_Within_Range(l_persons_in_target_group As Long, sit_spellcasting As Situation, d_spell_range As Double, d_spell_effect_radius As Double, b_enemies As Boolean, b_spellcasters As Boolean) As Double
+
+Dim l_person_count As Long
+
+  l_person_count = Maximum(1, l_persons_in_target_group)
+  If b_spellcasters Then
+    If 2 * d_spell_effect_radius >= d_spell_range Then
+      Probability_Within_Range = 1
+    Else
+      Probability_Within_Range = 0
+    End If
+  ElseIf sit_spellcasting.in_combat And sit_spellcasting.clear_space > 0 Then
+    Probability_Within_Range = (gcd_PI * d_spell_effect_radius ^ 2) / Minimum(l_person_count * cn_SPELL_RANGE_DISTANCE_BETWEEN_GROUP_MEMBERS, sit_spellcasting.clear_space) ^ 2
+  ElseIf sit_spellcasting.in_crowd Then
+    Probability_Within_Range = (gcd_PI * d_spell_effect_radius ^ 2) / (l_person_count * cn_SPELL_RANGE_DISTANCE_BETWEEN_CROWD_MEMBERS ^ 2)
+  Else
+    Probability_Within_Range = (gcd_PI * d_spell_effect_radius ^ 2) / (l_person_count * cn_SPELL_RANGE_DISTANCE_BETWEEN_GROUP_MEMBERS ^ 2)
+  End If
+  If b_enemies Then
+    Probability_Within_Range = Probability_Within_Range * cn_SPELL_RANGE_AREA_HIT_PROB_ENEMY
+  Else
+    Probability_Within_Range = Probability_Within_Range / cn_SPELL_RANGE_AREA_HIT_PROB_FRIEND
+  End If
+
+End Function
+
+Private Function Friends_Within_Range(gol_friends As Game_Object_List, d_spell_range As Double) As Game_Object_List
+
+Dim l As Long
+Dim l_person_count As Long
+Dim d_probability_within_range As Double
+
+  Friends_Within_Range = gol_friends
+  If Not gol_friends.non_empty Then
+    l_person_count = Maximum(1, Count_Persons_In_GOL(gol_friends))
+    d_probability_within_range = (d_spell_range ^ 2) / (l_person_count * cn_SPELL_RANGE_DISTANCE_BETWEEN_GROUP_MEMBERS ^ 2)
+    If d_probability_within_range < 1 Then
+      For l = LBound(gol_friends.member) To UBound(gol_friends.member)
+        If Rnd > d_probability_within_range Then
+          Remove_GOB_from_GOL Friends_Within_Range, gol_friends.member(l)
+        End If
+      Next
+    End If
+  End If
+  
+End Function
+
+
+
+Private Function Probability_by_Range(n_inner_range_limit As Single, n_outer_range_limit As Single, d_spell_range As Double) As Double
+
+  Probability_by_Range = (d_spell_range - n_inner_range_limit) / (n_outer_range_limit - n_inner_range_limit)
+  
+End Function
+
+Private Function Add_GOL_Randomly(gol_fixed As Game_Object_List, gol_rnd_add As Game_Object_List, d_probability_per_member As Double) As Game_Object_List
+
+Dim l_loop As Long
+
+  If gol_rnd_add.non_empty Then
+    '-- combine member lists --
+    Add_GOL_Randomly = gol_fixed
+    For l_loop = LBound(gol_rnd_add.member) To UBound(gol_rnd_add.member)
+      If Not GObject_inside_GObject_List(gol_rnd_add.member(l_loop), Add_GOL_Randomly) Then 'check for duplicates
+        If Random_Roll < d_probability_per_member Then 'add member only if random check succeeds
+          If Add_GOL_Randomly.non_empty Then
+            ReDim Preserve Add_GOL_Randomly.member(LBound(Add_GOL_Randomly.member) To UBound(Add_GOL_Randomly.member) + 1)
+          Else
+            ReDim Add_GOL_Randomly.member(0 To 0)
+            Add_GOL_Randomly.non_empty = True
+          End If
+          Add_GOL_Randomly.member(UBound(Add_GOL_Randomly.member)) = gol_rnd_add.member(l_loop)
+        End If
+      End If
+    Next
+    Add_GOL_Randomly.non_empty = True
+    
+  ElseIf gol_fixed.non_empty Then
+    Add_GOL_Randomly = gol_fixed
+  Else
+    Add_GOL_Randomly.non_empty = False
+  End If
+  
+End Function
+
+Private Function Generic_Target_Allowed_By_Symbol(i_generic_target As Integer, l_spell_symbol_id As Long) As Boolean
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_spell_symbol_x_generic_target WHERE fi_spell_symbol=" & l_spell_symbol_id & " AND fi_spell_generic_target=" & i_generic_target, dbOpenSnapshot)
+  If rs.EOF Then
+    Generic_Target_Allowed_By_Symbol = False
+  Else
+    Generic_Target_Allowed_By_Symbol = True
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Generic_Target_Allowed_By_Symbol_List(i_generic_target As Integer, ssl As Spell_Symbol_List) As Boolean
+
+Dim l As Long
+Dim rs As DAO.Recordset
+
+  Generic_Target_Allowed_By_Symbol_List = False 'default
+  For l = LBound(ssl.list) To UBound(ssl.list)
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_spell_symbol_x_generic_target WHERE fi_spell_symbol=" & ssl.list(l).l_symbol_id & " AND fi_spell_generic_target=" & i_generic_target, dbOpenSnapshot)
+    If Not rs.EOF Then
+      Generic_Target_Allowed_By_Symbol_List = True
+    End If
+    rs.Close
+    Set rs = Nothing
+    If Generic_Target_Allowed_By_Symbol_List Then Exit For
+  Next
+  
+End Function
+
+Private Function Game_Object_Target_Allowed_By_Symbol(i_game_object_type As Integer, l_spell_symbol_id As Long) As Boolean
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_spell_symbol_x_game_object WHERE fi_spell_symbol=" & l_spell_symbol_id & " AND fi_game_object=" & i_game_object_type, dbOpenSnapshot)
+  If rs.EOF Then
+    Game_Object_Target_Allowed_By_Symbol = False
+  Else
+    Game_Object_Target_Allowed_By_Symbol = True
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Game_Object_Target_Allowed_By_Symbol_List(i_game_object_type As Integer, ssl As Spell_Symbol_List) As Boolean
+
+Dim l As Long
+Dim rs As DAO.Recordset
+
+  Game_Object_Target_Allowed_By_Symbol_List = False 'default
+  For l = LBound(ssl.list) To UBound(ssl.list)
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_spell_symbol_x_game_object WHERE fi_spell_symbol=" & ssl.list(l).l_symbol_id & " AND fi_game_object=" & i_game_object_type, dbOpenSnapshot)
+    If Not rs.EOF Then
+      Game_Object_Target_Allowed_By_Symbol_List = True
+    End If
+    rs.Close
+    Set rs = Nothing
+    If Game_Object_Target_Allowed_By_Symbol_List Then Exit For
+  Next
+  
+End Function
+
+'*****************************************************************************
+' name: <Determine_Spell_Effect_Parameters>
+'
+' in: <l_report_id>
+'     <scl_casters>
+'     <i_skill>
+'     <ssl_symbols_used>
+'     <gol_specific_targets>
+'     <i_generic_targets>
+'     <sel_effect>
+'     <stl_target>
+'     <sit_casting>
+'     <d_days>
+'     <d_cast_duration_days_used>
+'     <d_symbol_combination_factor>
+'
+' out: a Boolean value, True if the parameters were successfully determined
+'
+' purpose: load all the parameters necessary for a spell
+'
+' history:  19.09.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Determine_Spell_Effect_Parameters(l_report_id As Long, scl_casters As Spell_Caster_List, i_skill As Integer, ssl_symbols_used As Spell_Symbol_List, gol_specific_targets As Game_Object_List, i_generic_targets() As Integer, ByRef sel_effect As Spell_Effect_List, ByRef stl_target As Spell_Target_List, sit_casting As Situation, d_days As Double, ByRef d_cast_duration_days_used As Double, ByRef d_symbol_combination_factor As Double, ByRef i_result As Integer) As Boolean
+On Local Error GoTo Determine_Spell_Effect_Parameters_Err
+
+Dim gol_targets As Game_Object_List
+Dim b_indirect_effect As Boolean
+Dim d_effect_duration As Double
+Dim d_spell_effect_radius As Double
+Dim d_spell_range As Double
+Dim l_max_GOB_count As Long
+Dim txt_time_available As Text_List
+Dim txt_time_needed As Text_List
+Dim b_singular As Boolean
+
+  Determine_Spell_Effect_Parameters = False 'default value
+  i_result = gci_EXE_SYSTEM_ERROR 'default value
+  
+  'check
+  If Not ssl_symbols_used.non_empty Then
+    Simulation_Warning "Empty spell symbol array given", "msim_magic_generator_spell_symbol: Determine_Spell_Effect_Parameters"
+    Exit Function
+  End If
+  
+  'call routines according to magic school (determine via skill)
+  Select Case QDLookup("fi_magic_school", "tfix_magic_skill", "fi_skill=" & i_skill, 0)
+  Case ci_MAGIC_SCHOOL_NO_MAGIC_SCHOOL
+    Simulation_Warning "Given skill #" & i_skill & " is not a magic skill", "msim_magic_generator_spell_symbol: Determine_Spell_Effect_Parameters"
+    Exit Function
+  
+  Case ci_MAGIC_SCHOOL_INTUITIVE_MAGIC
+    gol_targets = Determine_Targets(l_report_id, ci_MAGIC_SCHOOL_INTUITIVE_MAGIC, ssl_symbols_used, scl_casters, gol_specific_targets, i_generic_targets, sit_casting, d_days, d_spell_range, d_spell_effect_radius, l_max_GOB_count) 'determine list of actually affected GOBs and load spell range, etc.
+    d_effect_duration = Determine_Effect_Duration(ci_MAGIC_SCHOOL_INTUITIVE_MAGIC, ssl_symbols_used, scl_casters.member(LBound(scl_casters.member)).l_character_id) 'determines effect duration (in seconds)
+    If Not gol_targets.non_empty Then
+      i_result = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    End If
+    stl_target = Cvt_GOL_to_STL(gol_targets) 'convert to different data format
+    sel_effect = Determine_Effect(ci_MAGIC_SCHOOL_INTUITIVE_MAGIC, ssl_symbols_used, scl_casters, gol_targets) 'determine spell effects & load spell effect data
+    d_cast_duration_days_used = Determine_Cast_Duration(ssl_symbols_used, d_days) 'sum up cast duration (in seconds) for each symbol and apply player desired casting time
+    'indirect effect
+    b_indirect_effect = Determine_Indirect_Effect(ci_MAGIC_SCHOOL_INTUITIVE_MAGIC, ssl_symbols_used, scl_casters.member(LBound(scl_casters.member)).l_character_id)
+    d_symbol_combination_factor = Symbol_Combination_Factor(ssl_symbols_used, cd_CAST_SPELL_COMBINATION_VARIATION_EXPONENT_INTUITIONISM, scl_casters.member(LBound(scl_casters.member)).l_character_id) 'use main caster for combination factor
+    
+  Case ci_MAGIC_SCHOOL_SCHOLASTICISM
+    gol_targets = Determine_Targets(l_report_id, ci_MAGIC_SCHOOL_SCHOLASTICISM, ssl_symbols_used, scl_casters, gol_specific_targets, i_generic_targets, sit_casting, d_days, d_spell_range, d_spell_effect_radius, l_max_GOB_count) 'determine list of actually affected GOBs and load spell range, etc.
+    d_effect_duration = Determine_Effect_Duration(ci_MAGIC_SCHOOL_SCHOLASTICISM, ssl_symbols_used) 'determines effect duration (in seconds)
+    If Not gol_targets.non_empty Then
+      i_result = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    End If
+    stl_target = Cvt_GOL_to_STL(gol_targets) 'convert to different data format
+    sel_effect = Determine_Effect(ci_MAGIC_SCHOOL_SCHOLASTICISM, ssl_symbols_used, scl_casters, gol_targets) 'determine spell effects & load spell effect data
+    d_cast_duration_days_used = Determine_Cast_Duration(ssl_symbols_used, d_days) 'sum up cast duration (in seconds) for each symbol and apply player desired casting time
+    b_indirect_effect = Determine_Indirect_Effect(ci_MAGIC_SCHOOL_SCHOLASTICISM, ssl_symbols_used)
+    d_symbol_combination_factor = Symbol_Combination_Factor(ssl_symbols_used, cd_CAST_SPELL_COMBINATION_VARIATION_EXPONENT_SCHOLASTICISM)
+    
+  Case ci_MAGIC_SCHOOL_DIVINATION
+    gol_targets = Determine_Targets(l_report_id, ci_MAGIC_SCHOOL_DIVINATION, ssl_symbols_used, scl_casters, gol_specific_targets, i_generic_targets, sit_casting, d_days, d_spell_range, d_spell_effect_radius, l_max_GOB_count) 'determine list of actually affected GOBs and load spell range, etc.
+    d_effect_duration = Determine_Effect_Duration(ci_MAGIC_SCHOOL_DIVINATION, ssl_symbols_used) 'determines effect duration (in seconds)
+    If Not gol_targets.non_empty Then
+      i_result = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    End If
+    stl_target = Cvt_GOL_to_STL(gol_targets) 'convert to different data format
+    sel_effect = Determine_Effect(ci_MAGIC_SCHOOL_DIVINATION, ssl_symbols_used, scl_casters, gol_targets) 'determine spell effects & load spell effect data
+    d_cast_duration_days_used = Determine_Cast_Duration(ssl_symbols_used, d_days) 'sum up cast duration (in seconds) for each symbol and apply player desired casting time
+    b_indirect_effect = Determine_Indirect_Effect(ci_MAGIC_SCHOOL_DIVINATION, ssl_symbols_used)
+    d_symbol_combination_factor = Symbol_Combination_Factor(ssl_symbols_used, cd_CAST_SPELL_COMBINATION_VARIATION_EXPONENT_DIVINATION)
+    
+  End Select
+  
+  '-- same for all schools --
+  Spell_Target_List_Load_Subtargets scl_casters.member(LBound(scl_casters.member)).l_character_id, sel_effect, stl_target 'load subtargets into stl_target
+  Spell_Target_List_Calc_Energy_Portions scl_casters.member(LBound(scl_casters.member)).l_character_id, sel_effect, stl_target 'load energy portions into targets
+  If d_cast_duration_days_used > d_days Then
+    'message that cast failed because of lack of time
+    txt_time_available = Fancy_Time_String(d_days, , True, b_singular)
+    txt_time_needed = Fancy_Time_String(d_cast_duration_days_used, , True)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_NOT_ENOUGH_TIME), Array(txt_time_available.text, txt_time_needed.text, IIf(b_singular, 1, 2)), Array(txt_time_available.text_german, txt_time_needed.text_german))
+    Determine_Spell_Effect_Parameters = False
+    i_result = gci_EXE_USER_ERROR
+    gi_Order_Returned_Error_Code = gci_EXE_USER_ERROR_NOT_ENOUGH_TIME
+    Exit Function
+  End If
+  Load_Data_into_SEL sel_effect, b_indirect_effect, d_effect_duration, d_spell_effect_radius, d_spell_range, l_max_GOB_count  'load spell range and cast duration data
+  ssl_symbols_used.n_skill_alignment = QDLookup("dn_exponent", "tfix_alignment", "id_alignment = " & (QDLookup("fi_alignment", "tfix_magic_skill", "fi_skill=" & i_skill)))
+  Erase gol_targets.member 'free memory
+  
+  Determine_Spell_Effect_Parameters = True
+  
+Determine_Spell_Effect_Parameters_Exit:
+  Exit Function
+
+Determine_Spell_Effect_Parameters_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Determine_Spell_Effect_Parameters", , , err.Number
+  Resume Determine_Spell_Effect_Parameters_Exit
+
+End Function
+
+Private Function Determine_Item_Spell_Effect_Parameters(l_report_id As Long, scl_casters As Spell_Caster_List, i_skill As Integer, l_item_effect As Long, gol_specific_targets As Game_Object_List, i_generic_targets() As Integer, ByRef sel_effect As Spell_Effect_List, ByRef stl_target As Spell_Target_List, sit_casting As Situation, d_days As Double, ByRef d_cast_duration_days_used As Double, ByRef i_result As Integer) As Boolean
+On Local Error GoTo Determine_Item_Spell_Effect_Parameters_Err
+
+Dim gol_targets As Game_Object_List
+Dim gol_specific_targets_copy As Game_Object_List
+Dim txt_time_available As Text_List
+Dim txt_time_needed As Text_List
+Dim rs_spell_effect As DAO.Recordset
+
+Dim v_generic_targets_allowed() As Variant 'kept empty
+Dim v_specific_targets_allowed() As Variant 'kept empty
+Dim i_generic_targets_copy() As Integer
+
+Dim d_effect_duration As Double
+Dim d_spell_effect_radius As Double
+Dim d_spell_range As Double
+Dim l_max_GOB_count As Long
+Dim b_singular As Boolean
+Dim b_indirect_effect As Boolean
+
+  Determine_Item_Spell_Effect_Parameters = False 'default value
+  i_result = gci_EXE_SYSTEM_ERROR 'default value
+  gol_specific_targets_copy = gol_specific_targets
+  CopyIntegerArray i_generic_targets_copy, i_generic_targets
+  
+  'check
+  If l_item_effect = 0 Then
+    Simulation_Warning "Invalid item effect #" & l_item_effect & " given", "msim_magic_generator_spell_symbol: Determine_Item_Spell_Effect_Parameters"
+    Exit Function
+  End If
+  
+  Set rs_spell_effect = Sim_DB.OpenRecordset("SELECT * FROM tkey_spell_effect WHERE id_spell_effect=" & l_item_effect, dbOpenSnapshot)
+  If rs_spell_effect!fi_generic_target_restriction > 0 Then
+    'ignore all other targets except the given generic target
+    Erase gol_specific_targets_copy.member
+    gol_specific_targets_copy.non_empty = False
+    Erase i_generic_targets_copy
+    ReDim i_generic_targets_copy(0 To 0)
+    i_generic_targets_copy(0) = rs_spell_effect!fi_generic_target_restriction
+  End If
+  d_spell_effect_radius = rs_spell_effect!dn_effect_radius
+  d_spell_range = Effective_Spell_Range(rs_spell_effect!dn_range, d_spell_effect_radius)
+  l_max_GOB_count = rs_spell_effect!dl_max_gob_count
+  gol_targets = Determine_Targets_Kernel(l_report_id, scl_casters, gol_specific_targets_copy, v_specific_targets_allowed, i_generic_targets_copy, v_generic_targets_allowed, sit_casting, d_days, d_spell_range, d_spell_effect_radius, l_max_GOB_count) 'determine list of actually affected GOBs and load spell range, etc.
+  d_effect_duration = rs_spell_effect!dd_effect_duration 'determines effect duration (in seconds)
+  If Not gol_targets.non_empty Then
+    i_result = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  End If
+  stl_target = Cvt_GOL_to_STL(gol_targets) 'convert to different data format
+  sel_effect = Cvt_Spell_Effect_to_SEL(l_item_effect) 'load spell effect data
+  b_indirect_effect = rs_spell_effect!db_indirect_method
+  
+  '-- same for all schools --
+  Spell_Target_List_Load_Subtargets scl_casters.member(LBound(scl_casters.member)).l_character_id, sel_effect, stl_target 'load subtargets into stl_target
+  Spell_Target_List_Calc_Energy_Portions scl_casters.member(LBound(scl_casters.member)).l_character_id, sel_effect, stl_target 'load energy portions into targets
+  d_cast_duration_days_used = rs_spell_effect!dd_cast_duration
+  If d_days < d_cast_duration_days_used Then
+    'message that cast failed because of lack of time
+    txt_time_available = Fancy_Time_String(d_days, , True, b_singular)
+    txt_time_needed = Fancy_Time_String(d_cast_duration_days_used, , True)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_NOT_ENOUGH_TIME), Array(txt_time_available.text, txt_time_needed.text_german, IIf(b_singular, 1, 2)), Array(txt_time_available.text, txt_time_needed.text_german))
+    Determine_Item_Spell_Effect_Parameters = False
+    i_result = gci_EXE_USER_ERROR
+    gi_Order_Returned_Error_Code = gci_EXE_USER_ERROR_NOT_ENOUGH_TIME
+    Exit Function
+  End If
+  Load_Data_into_SEL sel_effect, b_indirect_effect, d_effect_duration, d_spell_effect_radius, d_spell_range, l_max_GOB_count  'load spell range and cast duration data
+  Erase gol_targets.member 'free memory
+  rs_spell_effect.Close
+  
+  Determine_Item_Spell_Effect_Parameters = True
+  
+Determine_Item_Spell_Effect_Parameters_Exit:
+  Exit Function
+
+Determine_Item_Spell_Effect_Parameters_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Determine_Item_Spell_Effect_Parameters", , , err.Number
+  Resume Determine_Item_Spell_Effect_Parameters_Exit
+
+End Function
+
+Private Sub Spell_Target_List_Determine_Short_Term(ByRef stl As Spell_Target_List, sit_casting As Situation, gob_main_caster As Game_Object)
+
+Dim l As Long
+Dim gob_location_caster As Game_Object
+Dim gob_location_caster2 As Game_Object
+Dim gol_inside As Game_Object_List
+
+  If sit_casting.during_dungeon_adventure Then
+    gob_location_caster = Physical_Location_Of(gob_main_caster)
+    If gob_location_caster.type = gci_DUNGEON Then
+      gol_inside = Cvt_GObject_to_Person_List(gob_location_caster)
+    Else
+      Simulation_Warning "Situation property 'during_dungeon_adventure' set to True despite not being in a dungeon", "msim_magic_generator_target: Spell_Target_List_Determine_Short_Term"
+      Exit Sub
+    End If
+  ElseIf sit_casting.in_combat Then
+    gol_inside = Combine_GObject_List(gol_inside, sit_casting.gol_enemies_at_hitting_range)
+    gol_inside = Combine_GObject_List(gol_inside, sit_casting.gol_enemies_at_throwing_range)
+    gol_inside = Combine_GObject_List(gol_inside, sit_casting.gol_enemies_at_shooting_range)
+    gol_inside = Combine_GObject_List(gol_inside, sit_casting.gol_enemies_at_distant_range)
+    gol_inside = Combine_GObject_List(gol_inside, sit_casting.gol_friendly_combatants)
+    gob_location_caster = Location_Of(gob_main_caster)
+    If gob_location_caster.type = gci_GROUP Then 'caster must be either in a group or a sub-group
+      gob_location_caster2 = Location_Of(gob_location_caster) 'find potential parent group
+      If gob_location_caster2.type = gci_GROUP Then
+        gob_location_caster = gob_location_caster2 'location is already a 'parent group'
+      End If
+    End If
+    gol_inside = Combine_GObject_List(gol_inside, Cvt_GObject_to_Person_List(gob_location_caster, , , , , , , , True))
+  End If
+
+  For l = LBound(stl.st_specific_spell_targets) To UBound(stl.st_specific_spell_targets)
+    If GObject_inside_GObject_List(stl.st_specific_spell_targets(l).gob_target, gol_inside) Then
+      stl.st_specific_spell_targets(l).b_short_term = True
+    End If
+  Next
+  
+End Sub
+
+'*****************************************************************************
+' name: <Determine_Targets>
+'
+' in: <l_report_id>
+'     <i_magic_school>
+'     <ssl_symbols_used>
+'     <scl_casters>
+'     <gol_specific_targets>
+'     <i_generic_targets>
+'     <sit_casting>
+'     <d_days>
+'     <d_spell_range>
+'     <d_spell_effect_radius>
+'     <l_max_GOB_count>
+'
+' out: a Game_Object_List value,
+'
+' purpose:
+'
+' history:  23.10.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Determine_Targets(l_report_id As Long, i_magic_school As Integer, ssl_symbols_used As Spell_Symbol_List, scl_casters As Spell_Caster_List, gol_specific_targets As Game_Object_List, i_generic_targets() As Integer, sit_casting As Situation, ByRef d_days As Double, ByRef d_spell_range As Double, ByRef d_spell_effect_radius As Double, ByRef l_max_GOB_count As Long) As Game_Object_List
+On Local Error GoTo Determine_Targets_Err
+
+Dim l_symbol_id_effect_type As Long
+Dim l_symbol_id_range As Long
+Dim l_symbol_id_radius As Long
+Dim l_symbol_id_max_gob_count As Long
+
+Dim ssl_effect_type As Spell_Symbol_List 'used by intuitive magic
+Dim ssl_max_gob_count As Spell_Symbol_List 'used by intuitive magic
+Dim l_main_caster As Long 'used by intuitive magic
+
+Dim v_generic_targets_allowed() As Variant 'load this array with all possible generic target types
+Dim v_specific_targets_allowed() As Variant 'load this array with all possible game object types
+
+  Select Case i_magic_school
+  Case ci_MAGIC_SCHOOL_SCHOLASTICISM
+    l_symbol_id_effect_type = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE)
+    l_symbol_id_radius = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_EXTENT_EFFECT)
+    l_symbol_id_max_gob_count = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_EXTENT_EFFECT)
+    l_symbol_id_range = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_RANGE)
+  Case ci_MAGIC_SCHOOL_DIVINATION
+    l_symbol_id_effect_type = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE)
+    l_symbol_id_radius = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_RADIUS)
+    l_symbol_id_max_gob_count = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_MAX_GOB_COUNT)
+    l_symbol_id_range = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_RANGE)
+  Case ci_MAGIC_SCHOOL_INTUITIVE_MAGIC
+    l_main_caster = scl_casters.member(LBound(scl_casters.member)).l_character_id
+    ssl_effect_type = Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE, l_main_caster)
+    ssl_max_gob_count = Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_MAX_GOB_COUNT, l_main_caster)
+  End Select
+  
+  '-- determine range, radius etc. --
+  If i_magic_school = ci_MAGIC_SCHOOL_INTUITIVE_MAGIC Then
+    d_spell_effect_radius = Average_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_RADIUS, l_main_caster), "dn_effect_radius")
+    d_spell_range = Effective_Spell_Range(Average_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_RANGE, l_main_caster), "dn_range"), d_spell_effect_radius)
+    l_max_GOB_count = Average_Symbol_Data(ssl_max_gob_count, "dl_max_gob_count")
+    Determine_Generic_Targets_Allowed_Inuitive_School ssl_effect_type, ssl_max_gob_count, v_generic_targets_allowed, i_generic_targets
+    Determine_Specific_Targets_Allowed_Intuitive_School ssl_effect_type, ssl_max_gob_count, v_specific_targets_allowed
+  Else
+    d_spell_effect_radius = QDLookup("dn_effect_radius", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_id_radius) * Random_Variation(cn_SPELL_RANGE_RANDOM_VARIATION, Random_Roll)
+    d_spell_range = Effective_Spell_Range(QDLookup("dn_range", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_id_range), d_spell_effect_radius)
+    l_max_GOB_count = QDLookup("dl_max_gob_count", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_id_max_gob_count)
+    Determine_Generic_Targets_Allowed_Non_Inuitive_School l_symbol_id_effect_type, l_symbol_id_max_gob_count, v_generic_targets_allowed, i_generic_targets
+    Determine_Specific_Targets_Allowed_Non_Intuitive_School l_symbol_id_effect_type, l_symbol_id_max_gob_count, v_specific_targets_allowed
+  End If
+  d_spell_range = d_spell_range * Random_Variation(cn_SPELL_RANGE_RANDOM_VARIATION, Random_Roll)
+  
+  Determine_Targets = Determine_Targets_Kernel(l_report_id, scl_casters, gol_specific_targets, v_specific_targets_allowed, i_generic_targets, v_generic_targets_allowed, sit_casting, d_days, d_spell_range, d_spell_effect_radius, l_max_GOB_count)
+  
+Determine_Targets_Exit:
+  Exit Function
+
+Determine_Targets_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Determine_Targets", , , err.Number
+  Resume Determine_Targets_Exit
+
+End Function
+
+Private Sub Determine_Generic_Targets_Allowed_Inuitive_School(ssl_effect_type As Spell_Symbol_List, ssl_max_gob_count As Spell_Symbol_List, ByRef v_generic_targets_allowed() As Variant, i_generic_targets() As Integer)
+'load allowed? into those elements of the array that are used by the player order
+
+Dim l As Long
+
+  Erase v_generic_targets_allowed
+  If Not IsEmptyDynamicIntegerArray(i_generic_targets) Then
+    ReDim v_generic_targets_allowed(1 To DMax("id_spell_generic_target", "tfix_spell_generic_target"))
+    For l = LBound(i_generic_targets) To UBound(i_generic_targets)
+      If IsEmpty(v_generic_targets_allowed(i_generic_targets(l))) Then
+        v_generic_targets_allowed(i_generic_targets(l)) = CBool((Generic_Target_Allowed_By_Symbol_List(i_generic_targets(l), ssl_effect_type) And Generic_Target_Allowed_By_Symbol_List(i_generic_targets(l), ssl_max_gob_count)))
+      End If
+    Next
+  End If
+  
+End Sub
+
+Private Sub Determine_Generic_Targets_Allowed_Non_Inuitive_School(l_symbol_id_effect_type As Long, l_symbol_id_max_gob_count As Long, ByRef v_generic_targets_allowed() As Variant, i_generic_targets() As Integer)
+'load allowed? into those elements of the array that are used by the player order
+
+Dim l As Long
+
+  Erase v_generic_targets_allowed
+  If Not IsEmptyDynamicIntegerArray(i_generic_targets) Then
+    ReDim v_generic_targets_allowed(1 To DMax("id_spell_generic_target", "tfix_spell_generic_target"))
+    For l = LBound(i_generic_targets) To UBound(i_generic_targets)
+      If IsEmpty(v_generic_targets_allowed(i_generic_targets(l))) Then
+        v_generic_targets_allowed(i_generic_targets(l)) = CBool((Generic_Target_Allowed_By_Symbol(i_generic_targets(l), l_symbol_id_effect_type) And Generic_Target_Allowed_By_Symbol(i_generic_targets(l), l_symbol_id_max_gob_count)))
+      End If
+    Next
+  End If
+  
+End Sub
+
+Private Sub Determine_Specific_Targets_Allowed_Intuitive_School(ssl_effect_type As Spell_Symbol_List, ssl_max_gob_count As Spell_Symbol_List, ByRef v_specific_targets_allowed() As Variant)
+'load allowed? into those elements of the array that are used by the player order
+
+Dim l As Long
+Dim rs As DAO.Recordset
+
+  Erase v_specific_targets_allowed
+  'go through all game object types that are targeted by spell symbols
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_spell_symbol_x_game_object.fi_game_object FROM trel_spell_symbol_x_game_object " & _
+    "GROUP BY trel_spell_symbol_x_game_object.fi_game_object;", dbOpenSnapshot)
+  If Not rs.EOF Then
+    ReDim v_specific_targets_allowed(1 To gci_MAX_GAME_OBJECT_TYPE_ID)
+    Do
+      If IsEmpty(v_specific_targets_allowed(rs!fi_game_object)) Then
+        v_specific_targets_allowed(rs!fi_game_object) = CBool((Game_Object_Target_Allowed_By_Symbol_List(rs!fi_game_object, ssl_effect_type) And Game_Object_Target_Allowed_By_Symbol_List(rs!fi_game_object, ssl_max_gob_count)))
+      End If
+      rs.MoveNext
+    Loop Until rs.EOF
+  End If
+  
+End Sub
+
+Private Sub Determine_Specific_Targets_Allowed_Non_Intuitive_School(l_symbol_id_effect_type As Long, l_symbol_id_max_gob_count As Long, ByRef v_specific_targets_allowed() As Variant)
+'load allowed? into those elements of the array that are used by the player order
+
+Dim l As Long
+Dim rs As DAO.Recordset
+
+  Erase v_specific_targets_allowed
+  'go through all game object types that are targeted by spell symbols
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_spell_symbol_x_game_object.fi_game_object FROM trel_spell_symbol_x_game_object " & _
+    "GROUP BY trel_spell_symbol_x_game_object.fi_game_object;", dbOpenSnapshot)
+  If Not rs.EOF Then
+    ReDim v_specific_targets_allowed(1 To gci_MAX_GAME_OBJECT_TYPE_ID)
+    Do
+      If IsEmpty(v_specific_targets_allowed(rs!fi_game_object)) Then
+        v_specific_targets_allowed(rs!fi_game_object) = CBool((Game_Object_Target_Allowed_By_Symbol(rs!fi_game_object, l_symbol_id_effect_type) And Game_Object_Target_Allowed_By_Symbol(rs!fi_game_object, l_symbol_id_max_gob_count)))
+      End If
+      rs.MoveNext
+    Loop Until rs.EOF
+  End If
+  
+End Sub
+
+'*****************************************************************************
+' name: <Determine_Targets_Kernel>
+'
+' in: <l_report_id>
+'     <scl_casters>
+'     <gol_specific_targets>
+'     <v_specific_targets_allowed>
+'     <i_generic_targets>
+'     <v_generic_targets_allowed>
+'     <sit_casting>
+'     <d_days>
+'     <d_spell_range>
+'     <d_spell_effect_radius>
+'     <l_max_GOB_count>
+'
+' out: a Game_Object_List value,
+'
+' purpose: kernel functionality of determine-targets
+
+'
+' history:  23.10.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Determine_Targets_Kernel(l_report_id As Long, scl_casters As Spell_Caster_List, gol_specific_targets As Game_Object_List, v_specific_targets_allowed() As Variant, i_generic_targets() As Integer, v_generic_targets_allowed() As Variant, sit_casting As Situation, ByRef d_days As Double, ByRef d_spell_range As Double, ByRef d_spell_effect_radius As Double, ByRef l_max_GOB_count As Long) As Game_Object_List
+On Local Error GoTo Determine_Targets_Kernel_Err
+
+Dim l_index As Long
+Dim l_index_new As Long
+Dim b_allowed As Boolean
+Dim i_generic_targets_filtered() As Integer
+Dim i_failure_reason As Integer
+Dim gol_generic_targets_filtered As Game_Object_List
+Dim b_touched_targets_in_combat As Boolean
+Dim b_added_no_enemy_text As Boolean
+Dim gol_specific_targets_filtered As Game_Object_List
+Dim gob_to_remove As Game_Object
+
+  '---- convert generic target list into game-object-list ----
+  '(and filter out generic targets not allowed by symbol for effect category (plus symbol for extent-of-effect (=max-gob-count)) and remove game objects beyond range)
+  If Not IsEmptyDynamicIntegerArray(i_generic_targets) Then
+    l_index_new = LBound(i_generic_targets) - 1 'init
+    For l_index = LBound(i_generic_targets) To UBound(i_generic_targets)
+      If IsEmptyDynamicArray(v_generic_targets_allowed) Then
+        b_allowed = True
+      Else
+        b_allowed = CBool(v_generic_targets_allowed(i_generic_targets(l_index)))
+      End If
+      If b_allowed Then 'generic target chosen by player is allowed
+        l_index_new = l_index_new + 1
+        ReDim Preserve i_generic_targets_filtered(LBound(i_generic_targets) To l_index_new)
+        i_generic_targets_filtered(l_index_new) = i_generic_targets(l_index)
+      End If
+    Next
+    If Not IsEmptyDynamicIntegerArray(i_generic_targets_filtered) Then
+      'convert remaining generic targets into a game-object-list (& combine with specific game-objects given by player)
+      For l_index = LBound(i_generic_targets_filtered) To UBound(i_generic_targets_filtered)
+        i_failure_reason = ci_SPELL_TARGET_FAILURE_NONE
+        b_touched_targets_in_combat = False
+        gol_generic_targets_filtered = Combine_GObject_List(gol_generic_targets_filtered, Convert_Generic_Target_to_GOL(i_generic_targets_filtered(l_index), scl_casters, sit_casting, d_spell_range, i_failure_reason, b_touched_targets_in_combat, d_spell_effect_radius, d_days))
+        If i_failure_reason = ci_SPELL_TARGET_FAILURE_SYSTEM_ERROR Then
+          Simulation_Warning "Conversion of generic spell targets failed", "msim_magic_generator_spell_symbol: Determine_Targets"
+          Exit Function
+        ElseIf i_failure_reason <> ci_SPELL_TARGET_FAILURE_NONE Then
+          Add_Text_to_Report l_report_id, Spell_Target_Failure_Text(i_failure_reason, CSng(d_spell_range))
+          If i_failure_reason = ci_SPELL_TARGET_FAILURE_NO_ENEMIES_PRESENT Or i_failure_reason = ci_SPELL_TARGET_FAILURE_NO_ENEMIES_WITHIN_RANGE Then b_added_no_enemy_text = True
+        ElseIf b_touched_targets_in_combat Then
+          Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_CAST_SPELL_TOUCHED_ENEMY_IN_COMBAT)
+        End If
+      Next
+    Else
+      '# TO DO #: report to player (if also no specific targets given) that no valid 'generic target' was given.
+    End If
+  End If
+    
+  '---- filter specific target list ----
+  '(filter out targets not allowed by symbol for effect category and remove game objects beyond range)
+  If gol_specific_targets.non_empty Then
+    gol_specific_targets_filtered = gol_specific_targets 'copy
+    
+    '-- filter out game object types not allowed by symbol for effect category AND symbol for extent-of-effect (=max-gob-count) --
+    If gol_specific_targets_filtered.non_empty Then
+      For l_index = UBound(gol_specific_targets_filtered.member) To LBound(gol_specific_targets_filtered.member)
+        If IsEmptyDynamicArray(v_specific_targets_allowed) Then
+          b_allowed = True
+        Else
+          b_allowed = CBool(v_specific_targets_allowed(gol_specific_targets_filtered.member(l_index).type))
+        End If
+        If Not b_allowed Then
+          'remove if specific target chosen by player is not allowed by both spell symbols
+          gob_to_remove = gol_specific_targets_filtered.member(l_index)
+          Remove_GOB_from_GOL gol_specific_targets_filtered, gob_to_remove
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_GOB_TYPE_NOT_ALLOWED), Gobject_Type_Name(gob_to_remove.type, gcs_ENGLISH, True), Gobject_Type_Name(gob_to_remove.type, gcs_GERMAN, True))
+        End If
+      Next
+    End If
+    
+    'remove specific targets beyond range
+    Remove_Targets_beyond_Range l_report_id, Cvt_SCL_to_GOL(scl_casters), gol_specific_targets_filtered, sit_casting, d_spell_range, d_spell_effect_radius, d_days   'set to player's specific targeting
+    
+    If Not gol_specific_targets_filtered.non_empty Then 'no more targets
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_SPECIFIC_TARGETS_NOT_FOUND), IIf(b_added_no_enemy_text, 1, 2), IIf(b_added_no_enemy_text, 1, 2), True)
+    End If
+    
+  End If
+
+  'combine both lists
+  gol_specific_targets_filtered = Combine_GObject_List(gol_specific_targets_filtered, gol_generic_targets_filtered)
+  
+  '-- check if maximum game-object count is exceeded and reduce accordingly --
+  If gol_specific_targets_filtered.non_empty And l_max_GOB_count > 0 Then
+    Remove_Targets_Exceeding_Max_Count gol_specific_targets_filtered, l_max_GOB_count
+    If Not gol_specific_targets_filtered.non_empty Then
+      'too many targets
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_MAX_EXCEEDED))
+    End If
+  ElseIf l_max_GOB_count = 0 Then
+    Simulation_Warning "Invalid maximum GOB count of " & l_max_GOB_count & "", "msim_magic_generator_spell_symbol: Determine_Targets"
+    gol_specific_targets_filtered.non_empty = False
+    Erase gol_specific_targets_filtered.member
+  End If
+  
+  Determine_Targets_Kernel = gol_specific_targets_filtered
+
+Determine_Targets_Kernel_Exit:
+  Exit Function
+
+Determine_Targets_Kernel_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Determine_Targets_Kernel", , , err.Number
+  Resume Determine_Targets_Kernel_Exit
+
+End Function
+
+Private Function Determine_Effect(i_magic_school As Integer, ssl_symbols_used As Spell_Symbol_List, scl_casters As Spell_Caster_List, gol_targets As Game_Object_List) As Spell_Effect_List
+
+Dim l_symbol_id_effect_type As Long
+Dim l_symbol_main_flavor As Long
+Dim l_symbol_secondary_flavor As Long
+Dim i_spell_effect_type As Integer
+Dim i_main_flavor As Integer
+Dim i_secondary_flavor As Integer
+Dim l_main_caster As Long
+Dim b_target_align_on_effect As Boolean
+Dim b_target_align_on_flux As Boolean
+
+  'get the spell slots
+  Select Case i_magic_school
+  Case ci_MAGIC_SCHOOL_SCHOLASTICISM
+    l_symbol_id_effect_type = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE)
+    l_symbol_main_flavor = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_MAIN_FLAVOR)
+    l_symbol_secondary_flavor = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_SECONDARY_FLAVOR)
+  Case ci_MAGIC_SCHOOL_DIVINATION
+    l_symbol_id_effect_type = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE)
+    l_symbol_main_flavor = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_MAIN_FLAVOR)
+    l_symbol_secondary_flavor = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_SECONDARY_FLAVOR)
+  End Select
+  
+  If i_magic_school = ci_MAGIC_SCHOOL_INTUITIVE_MAGIC Then
+    l_main_caster = scl_casters.member(LBound(scl_casters.member)).l_character_id
+    i_spell_effect_type = Majority_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE, l_main_caster), "fi_spell_effect_type", l_main_caster)
+    b_target_align_on_effect = Majority_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE, l_main_caster), "db_target_align_on_effect_exp", l_main_caster)
+    b_target_align_on_flux = Majority_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE, l_main_caster), "db_target_align_on_flux", l_main_caster)
+    i_main_flavor = Majority_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_MAIN_FLAVOR, l_main_caster), "fi_main_flavor", l_main_caster)
+    i_secondary_flavor = Majority_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_SECONDARY_FLAVOR, l_main_caster), "fi_secondary_flavor", l_main_caster)
+  Else
+    i_spell_effect_type = QDLookup("fi_spell_effect_type", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_id_effect_type, 0)
+    b_target_align_on_effect = QDLookup("db_target_align_on_effect_exp", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_id_effect_type, 0)
+    b_target_align_on_flux = QDLookup("db_target_align_on_flux", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_id_effect_type, 0)
+    i_main_flavor = QDLookup("fi_main_flavor", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_main_flavor, 0)
+    i_secondary_flavor = QDLookup("fi_secondary_flavor", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_secondary_flavor, 0)
+  End If
+  
+  ssl_symbols_used.i_effect_type = i_spell_effect_type
+  ssl_symbols_used.i_main_flavor = i_main_flavor
+  ssl_symbols_used.i_secondary_flavor = i_secondary_flavor
+  If CBool(QDLookup("db_target_alignment_allowed", "tfix_spell_effect_type", "id_spell_effect_type=" & i_spell_effect_type)) Then
+    ssl_symbols_used.b_target_align_on_effect = b_target_align_on_effect
+    ssl_symbols_used.b_target_align_on_flux = b_target_align_on_flux
+  Else 'not allowed
+    ssl_symbols_used.b_target_align_on_effect = False
+    ssl_symbols_used.b_target_align_on_flux = False
+  End If
+  Determine_Effect = Cvt_Spell_Effect_to_SEL(Lookup_Spell_Effect(i_spell_effect_type, i_main_flavor, i_secondary_flavor))
+  
+End Function
+
+'*****************************************************************************
+' name: <Determine_Effect_Check>
+'
+' in: <i_magic_school>      either divination, scholastic or intuitionistic magic
+'     <l_caster>            character id of caster
+'     <i_spell_effect_type>
+'     <i_main_flavor>
+'     <i_secondary_flavor>
+'     <v_symbols_used()>    any number of symbols used (0-symbols will replaced by previous non-0 symbol)
+'
+' out: a Long value, the spell effect id
+'
+' purpose: does the same as Determine_Effect, but just for testing spell symbol combinations
+'
+' history:  31.05.2002 Channing - created
+'
+'*****************************************************************************
+Public Function Determine_Effect_Check(i_magic_school As Integer, l_caster As Long, ByRef i_spell_effect_type As Integer, ByRef i_main_flavor As Integer, ByRef i_secondary_flavor As Integer, ParamArray v_symbols_used()) As Long
+On Local Error GoTo Determine_Effect_Check_Err
+
+Dim l_previous_symbol As Long
+Dim l_symbol_id_effect_type As Long
+Dim l_symbol_main_flavor As Long
+Dim l_symbol_secondary_flavor As Long
+Dim ssl_symbols_used As Spell_Symbol_List
+Dim i As Integer
+Dim i_symbol_index As Integer
+Dim rs_symbol As DAO.Recordset
+
+  i_symbol_index = 0
+  For i = LBound(v_symbols_used) To UBound(v_symbols_used)
+    If CLng(v_symbols_used(i)) = 0 Then
+      Set rs_symbol = Sim_DB.OpenRecordset("SELECT * FROM tkey_spell_symbol WHERE id_spell_symbol=" & l_previous_symbol, dbOpenSnapshot)
+    Else
+      Set rs_symbol = Sim_DB.OpenRecordset("SELECT * FROM tkey_spell_symbol WHERE id_spell_symbol=" & v_symbols_used(i), dbOpenSnapshot)
+    End If
+    If Not rs_symbol.EOF Then
+      ReDim Preserve ssl_symbols_used.list(0 To i_symbol_index)
+      ssl_symbols_used.list(i_symbol_index) = Cvt_RS_to_Spell_Symbol_Data(rs_symbol)
+      l_previous_symbol = ssl_symbols_used.list(i_symbol_index).l_symbol_id
+      i_symbol_index = i_symbol_index + 1
+    End If
+    rs_symbol.Close
+  Next
+  
+  'get the spell slots
+  Select Case i_magic_school
+  Case ci_MAGIC_SCHOOL_SCHOLASTICISM
+    l_symbol_id_effect_type = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE)
+    l_symbol_main_flavor = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_MAIN_FLAVOR)
+    l_symbol_secondary_flavor = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_SECONDARY_FLAVOR)
+  Case ci_MAGIC_SCHOOL_DIVINATION
+    l_symbol_id_effect_type = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE)
+    l_symbol_main_flavor = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_MAIN_FLAVOR)
+    l_symbol_secondary_flavor = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_SECONDARY_FLAVOR)
+  End Select
+  
+  If i_magic_school = ci_MAGIC_SCHOOL_INTUITIVE_MAGIC Then
+    i_spell_effect_type = Majority_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_TYPE, l_caster), "fi_spell_effect_type", l_caster)
+    i_main_flavor = Majority_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_MAIN_FLAVOR, l_caster), "fi_main_flavor", l_caster)
+    i_secondary_flavor = Majority_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_SECONDARY_FLAVOR, l_caster), "fi_secondary_flavor", l_caster)
+  Else
+    i_spell_effect_type = QDLookup("fi_spell_effect_type", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_id_effect_type, 0)
+    i_main_flavor = QDLookup("fi_main_flavor", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_main_flavor, 0)
+    i_secondary_flavor = QDLookup("fi_secondary_flavor", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_secondary_flavor, 0)
+  End If
+  
+  Determine_Effect_Check = Lookup_Spell_Effect(i_spell_effect_type, i_main_flavor, i_secondary_flavor)
+
+Determine_Effect_Check_Exit:
+  Exit Function
+
+Determine_Effect_Check_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Determine_Effect_Check", , , err.Number
+  Resume Determine_Effect_Check_Exit
+
+End Function
+
+Private Function Determine_Effect_Duration(i_magic_school As Integer, ssl_symbols_used As Spell_Symbol_List, Optional l_main_caster As Long = 0) As Double
+
+Dim l_symbol_id_effect_duration As Long
+
+  Select Case i_magic_school
+  Case ci_MAGIC_SCHOOL_SCHOLASTICISM
+    l_symbol_id_effect_duration = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_DURATION)
+  Case ci_MAGIC_SCHOOL_DIVINATION
+    l_symbol_id_effect_duration = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_DURATION)
+  End Select
+  
+  If i_magic_school = ci_MAGIC_SCHOOL_INTUITIVE_MAGIC Then
+    Determine_Effect_Duration = Average_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_EFFECT_DURATION, l_main_caster), "dd_effect_duration")
+  Else
+    Determine_Effect_Duration = QDLookup("dd_effect_duration", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_id_effect_duration, 0)
+  End If
+  
+End Function
+
+Private Function Determine_Cast_Duration(ssl_symbols_used As Spell_Symbol_List, d_cast_days_to_use As Double) As Double
+
+Dim l_index As Long
+Dim l_index2 As Long
+Dim d_effect_duration As Double
+Dim b_used_previously As Boolean
+
+  d_effect_duration = 0 'starting value
+  If ssl_symbols_used.non_empty Then
+    For l_index = LBound(ssl_symbols_used.list) To UBound(ssl_symbols_used.list)
+      b_used_previously = False
+      For l_index2 = LBound(ssl_symbols_used.list) To l_index - 1 'search if symbol already appears previously
+        If ssl_symbols_used.list(l_index2).l_symbol_id = ssl_symbols_used.list(l_index).l_symbol_id Then 'symbol is already being used
+          b_used_previously = True
+          Exit For
+        End If
+      Next
+      If Not b_used_previously Then
+        d_effect_duration = d_effect_duration + QDLookup("dd_cast_duration", "tkey_spell_symbol", "id_spell_symbol=" & ssl_symbols_used.list(l_index).l_symbol_id, 0)
+      End If
+    Next
+  End If
+  Determine_Cast_Duration = Maximum(d_effect_duration / gcn_SECONDS_PER_WORK_DAY, d_cast_days_to_use) 'player may raise the cast duration
+  
+End Function
+
+Private Function Determine_Indirect_Effect(i_magic_school As Integer, ssl_symbols_used As Spell_Symbol_List, Optional l_main_caster As Long = 0) As Boolean
+
+Dim l_symbol_id_indirect As Long
+
+  Select Case i_magic_school
+  Case ci_MAGIC_SCHOOL_SCHOLASTICISM
+    l_symbol_id_indirect = Symbol_Slot_Scholasticism(ssl_symbols_used, ci_SYMBOL_SLOT_INDIRECT_METHOD)
+  Case ci_MAGIC_SCHOOL_DIVINATION
+    l_symbol_id_indirect = Symbol_Slot_Divination(ssl_symbols_used, ci_SYMBOL_SLOT_INDIRECT_METHOD)
+  End Select
+  
+  If i_magic_school = ci_MAGIC_SCHOOL_INTUITIVE_MAGIC Then
+    Determine_Indirect_Effect = Majority_Symbol_Data(Symbol_Slot_Intuitionism(ssl_symbols_used, ci_SYMBOL_SLOT_INDIRECT_METHOD, l_main_caster), "db_indirect_method", l_main_caster)
+  Else
+    Determine_Indirect_Effect = QDLookup("db_indirect_method", "tkey_spell_symbol", "id_spell_symbol=" & l_symbol_id_indirect, 0)
+  End If
+
+End Function
+
+Private Function Symbol_Slot_Scholasticism(ssl_symbols_used As Spell_Symbol_List, i_slot As Integer) As Long
+
+  If UBound(ssl_symbols_used.list) - LBound(ssl_symbols_used.list) < i_slot Then
+    Symbol_Slot_Scholasticism = ssl_symbols_used.list(UBound(ssl_symbols_used.list)).l_symbol_id 'take next symbol to left if slot missing (assume array is not empty)
+  Else
+    Symbol_Slot_Scholasticism = ssl_symbols_used.list(i_slot).l_symbol_id
+  End If
+
+End Function
+
+Private Function Symbol_Slot_Divination(ssl_symbols_used As Spell_Symbol_List, i_slot As Integer) As Long
+
+Dim l As Long
+Dim i_priority_used As Integer
+Dim i_priority_this_symbol As Integer
+
+  i_priority_used = 0 'lowest priority
+  For l = UBound(ssl_symbols_used.list) To LBound(ssl_symbols_used.list) Step -1
+    i_priority_this_symbol = Symbol_Data_Priority(ssl_symbols_used.list(l), i_slot)
+    If i_priority_this_symbol >= i_priority_used Then
+      Symbol_Slot_Divination = ssl_symbols_used.list(l).l_symbol_id
+    End If
+  Next
+
+End Function
+
+Private Function Symbol_Data_Priority(ssd As Spell_Symbol_Data, i_slot As Integer) As Integer
+
+  With ssd
+    Select Case i_slot
+    Case ci_SYMBOL_SLOT_EFFECT_TYPE
+      Symbol_Data_Priority = .i_priority_spell_effect_type
+    Case ci_SYMBOL_SLOT_MAIN_FLAVOR
+      Symbol_Data_Priority = .i_priority_main_flavor
+    Case ci_SYMBOL_SLOT_SECONDARY_FLAVOR
+      Symbol_Data_Priority = .i_priority_secondary_flavor
+    Case ci_SYMBOL_SLOT_RANGE
+      Symbol_Data_Priority = .i_priority_range
+    Case ci_SYMBOL_SLOT_RADIUS
+      Symbol_Data_Priority = .i_priority_effect_radius
+    Case ci_SYMBOL_SLOT_MAX_GOB_COUNT
+      Symbol_Data_Priority = .i_priority_max_gob_count
+    Case ci_SYMBOL_SLOT_EFFECT_DURATION
+      Symbol_Data_Priority = .i_priority_effect_duration
+    Case ci_SYMBOL_SLOT_INDIRECT_METHOD
+      Symbol_Data_Priority = .i_priority_method
+    End Select
+  End With
+  
+End Function
+
+Private Function Symbol_Slot_Intuitionism(ssl_symbols_used As Spell_Symbol_List, i_slot As Integer, l_caster As Long) As Spell_Symbol_List
+'returns multiple symbols if cooperative
+
+Dim l_index As Long
+Dim l_last_symbol_index As Long
+Dim d_last_symbol_priority As Double
+Dim d As Double
+Dim ssl As Spell_Symbol_List
+
+  ssl.non_empty = False 'init
+  l_last_symbol_index = -1  'init
+  'first check for dominant symbols
+  For l_index = LBound(ssl_symbols_used.list) To UBound(ssl_symbols_used.list)
+    If Symbol_Data_Priority(ssl_symbols_used.list(l_index), i_slot) = ci_SYMBOL_PRIORITY_DOMINANT Then
+      If l_last_symbol_index = -1 Then
+        l_last_symbol_index = l_index
+        d_last_symbol_priority = Intuitionism_Symbol_Priority(ssl_symbols_used.list(l_index).l_symbol_id, l_caster)
+      Else
+        d = Intuitionism_Symbol_Priority(ssl_symbols_used.list(l_index).l_symbol_id, l_caster)
+        If d > d_last_symbol_priority Then
+          l_last_symbol_index = l_index
+          d_last_symbol_priority = d
+        End If
+      End If
+    End If
+  Next
+  If l_last_symbol_index > -1 Then
+    GoSub Add_Symbol_Entry
+  End If
+  
+  'then check for cooperative symbols
+  If Not ssl.non_empty Then
+    For l_index = LBound(ssl_symbols_used.list) To UBound(ssl_symbols_used.list)
+      If Symbol_Data_Priority(ssl_symbols_used.list(l_index), i_slot) = ci_SYMBOL_PRIORITY_COOPERATIVE Then
+        'add symbol to list
+        l_last_symbol_index = l_index
+        GoSub Add_Symbol_Entry
+      End If
+    Next
+  End If
+  
+  'then remaining weak symbols
+  If Not ssl.non_empty Then
+    l_last_symbol_index = -1  'init
+    For l_index = LBound(ssl_symbols_used.list) To UBound(ssl_symbols_used.list)
+      If Symbol_Data_Priority(ssl_symbols_used.list(l_index), i_slot) = ci_SYMBOL_PRIORITY_WEAK Then
+        If l_last_symbol_index = -1 Then
+          l_last_symbol_index = l_index
+          d_last_symbol_priority = Intuitionism_Symbol_Priority(ssl_symbols_used.list(l_index).l_symbol_id, l_caster)
+        Else
+          d = Intuitionism_Symbol_Priority(ssl_symbols_used.list(l_index).l_symbol_id, l_caster)
+          If d > d_last_symbol_priority Then
+            l_last_symbol_index = l_index
+            d_last_symbol_priority = d
+          End If
+        End If
+      End If
+    Next
+    If l_last_symbol_index > -1 Then
+      GoSub Add_Symbol_Entry
+    End If
+  End If
+  
+  Symbol_Slot_Intuitionism = ssl
+  Exit Function
+  
+Add_Symbol_Entry:
+  If ssl.non_empty Then
+    ReDim Preserve ssl.list(LBound(ssl.list) To UBound(ssl.list) + 1)
+  Else
+    ssl.non_empty = True
+    ReDim ssl.list(0 To 0)
+  End If
+  ssl.list(UBound(ssl.list)) = ssl_symbols_used.list(l_last_symbol_index)
+  Return
+  
+End Function
+
+Public Function Intuitionism_Symbol_Priority(l_symbol_id As Long, l_caster As Long) As Double
+
+  Intuitionism_Symbol_Priority = Magic_Factor_By_Scenario(Current_Scenario(), cd_CAST_SPELL_SYMBOL_PRIORITY_INTUITIONISM_BASE _
+                                  + l_symbol_id * cd_CAST_SPELL_SYMBOL_PRIORITY_INTUITIONISM_FACTOR_SYMBOL _
+                                  + l_caster * cd_CAST_SPELL_SYMBOL_PRIORITY_INTUITIONISM_FACTOR_CASTER, , True)
+  
+End Function
+
+Public Function Average_Symbol_Data(ssl As Spell_Symbol_List, s_field_name As String) As Double
+'get the averge value of symbol data
+'used for: range, radius, duration
+
+Dim l As Long
+Dim d_sum As Double
+Dim d As Double
+
+  d_sum = 0
+  If ssl.non_empty Then
+    For l = LBound(ssl.list) To UBound(ssl.list)
+      d = QDLookup(s_field_name, "tkey_spell_symbol", "id_spell_symbol=" & ssl.list(l).l_symbol_id)
+      If d < 0 Then
+        Average_Symbol_Data = d 'assume some "infinite" type value
+        Exit Function
+      Else
+        d_sum = d_sum + d
+      End If
+    Next
+  End If
+  Average_Symbol_Data = d_sum / Symbol_Count(ssl)
+  
+End Function
+
+Private Function Majority_Symbol_Data(ssl As Spell_Symbol_List, s_field_name As String, l_caster As Long) As Variant
+'get symbol data by majority
+'used for: type, flavors
+
+Dim rs As DAO.Recordset
+Dim l As Long
+Dim s_sql_insert As String
+
+  'build the IN-string
+  For l = LBound(ssl.list) To UBound(ssl.list)
+    If l = LBound(ssl.list) Then
+      s_sql_insert = CStr(ssl.list(l).l_symbol_id)
+    Else
+      s_sql_insert = s_sql_insert & "," & ssl.list(l).l_symbol_id
+    End If
+  Next
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_spell_symbol." & s_field_name & " FROM tkey_spell_symbol WHERE (((tkey_spell_symbol.id_spell_symbol) " & _
+    "IN (" & s_sql_insert & "))) GROUP BY tkey_spell_symbol." & s_field_name & " ORDER BY Count(tkey_spell_symbol.id_spell_symbol) " & _
+    "DESC , Sum(Intuitionism_Symbol_Priority([id_spell_symbol]," & l_caster & ")) DESC;", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Improper symbols given. Could not determine majority", "msim_magic_generator_spell_symbol: Majority_Symbol_Data"
+  Else
+    Majority_Symbol_Data = rs(s_field_name)
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Effective_Spell_Range(d_spell_range As Double, d_spell_effect_radius As Double) As Double
+
+  Effective_Spell_Range = Maximum(0, d_spell_range, d_spell_effect_radius)
+  
+End Function
+
+'*****************************************************************************
+' name: <Remove_Targets_beyond_Range>
+'
+' in: <l_report_id>
+'     <gol_casters>
+'     <gol_targets>
+'     <sit_casting>
+'     <d_spell_range>
+'     <d_spell_effect_radius>
+'     <d_days>
+'
+' out: --
+'
+' purpose:
+'
+' history:  23.10.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Remove_Targets_beyond_Range(l_report_id As Long, gol_casters As Game_Object_List, ByRef gol_targets As Game_Object_List, sit_casting As Situation, d_spell_range As Double, d_spell_effect_radius As Double, d_days As Double)
+On Local Error GoTo Remove_Targets_beyond_Range_Err
+
+Dim gob_main_caster As Game_Object
+Dim gob_location_caster As Game_Object 'location of caster
+Dim gob_location_caster2 As Game_Object 'location of location of ... caster
+Dim gob_location_target As Game_Object 'location of target
+Dim gob_target As Game_Object 'the current game object being examined from gol_targets
+
+Dim l_index As Long 'loop over all targets
+Dim d As Double 'temporarily store side length of area of group or building
+Dim d_modified_spell_range As Double 'spell range plus effect radius
+Dim d_caster_combat_skill As Double 'store the combat skill of the casters
+Dim d_target_combat_skill As Double
+Dim d_probability As Double 'used for enemy range calculations
+Dim n_caster_luck_level As Single
+Dim n_net_luck_level As Single
+Dim b_belongs_to_same_position As Boolean
+Dim gob_owning_character As Game_Object
+Dim txt As Text_List
+
+  d_caster_combat_skill = -1 'to mark that is has not been determined yet
+  d_modified_spell_range = d_spell_range + d_spell_effect_radius
+  gob_main_caster = gol_casters.member(LBound(gol_casters.member))
+  n_caster_luck_level = Luck_level(gob_main_caster.id)
+  
+  If gol_targets.non_empty Then
+    gob_location_caster = Location_Of(gob_main_caster)
+    '-- go through each game-object and skip if within range otherwise remove from member list --
+    For l_index = UBound(gol_targets.member) To LBound(gol_targets.member)
+      gob_target = gol_targets.member(l_index) 'copy for shorter code below
+      If gob_target.type = gci_CHARACTER Then
+        n_net_luck_level = Luck_Level_Modified_by_Opposition(n_caster_luck_level, Luck_level(gob_target.id))
+      Else
+        n_net_luck_level = n_caster_luck_level
+      End If
+      b_belongs_to_same_position = Belongs_to_Same_Game_Position(gob_main_caster, Correct_Target_GOB(gob_target, gob_main_caster))
+      If Not b_belongs_to_same_position Then
+        If Correct_Target_GOB(gob_target, gob_main_caster).type = gci_CHARACTER Then
+          gob_owning_character = Correct_Target_GOB(gob_target, gob_main_caster)
+        Else
+          gob_owning_character = Cvt_Gobject(gci_CHARACTER, Owning_Character(Correct_Target_GOB(gob_target, gob_main_caster)))
+        End If
+        'alliances with arcane cooperation count as same position
+        b_belongs_to_same_position = Belongs_to_Same_Alliance(gob_main_caster.id, gob_owning_character.id, gcl_ALLIANCE_TYPE_ARCANE)
+      End If
+      If gob_target.type = gci_GROUP Then
+        'target is same group as the one the caster is in, then assume 'touch' range can be acheived
+        If Is_Same_GObject(gob_target, gob_location_caster) Then
+          GoTo Do_Next_Loop
+        End If
+      Else 'only appropriate for non-group game object targets
+        '-- if within friendly combatants then assume 'touch' range can be acheived --
+        If sit_casting.gol_friendly_combatants.non_empty And sit_casting.in_combat Then
+          If GObject_inside_GObject_List(gob_target, sit_casting.gol_friendly_combatants) Then
+            GoTo Do_Next_Loop
+          End If
+        End If
+        '-- if within same group then assume that 'touch' range can be acheived --
+        If gob_location_caster.type = gci_GROUP Then
+          gob_location_target = Location_Of_Until(Correct_Target_GOB(gob_target, gob_main_caster), gci_GROUP, gci_AREA)
+          If Is_Same_GObject(gob_location_caster, gob_location_target) Then
+            GoTo Do_Next_Loop
+          End If
+        End If
+        '-- go through range-GOLs in situation --
+        If sit_casting.in_combat Then
+          If d_modified_spell_range < cn_SPELL_RANGE_NEED_COMBAT_SKILL_CHECK * Random_Variation(cn_SPELL_RANGE_NEED_COMBAT_SKILL_CHECK_RND_VARIATION, Personal_Luck(, n_net_luck_level, True)) Then
+            If GObject_inside_GObject_List(gob_target, sit_casting.gol_enemies_at_hitting_range) Then
+              d_target_combat_skill = Eff_Skill_Level_GOB(gob_target, gci_SKILL_PERSONAL_COMBAT)
+              If d_caster_combat_skill < 0 Then d_caster_combat_skill = Eff_Skill_Level_GOL(gol_casters, gci_SKILL_PERSONAL_COMBAT) 'calculate if necessary
+              Get_Skill_Experience_by_Doing_GOL gol_casters, CSng(d_target_combat_skill), gci_SKILL_PERSONAL_COMBAT, cd_CAST_SPELL_COMBAT_EXP_FACTOR, True, True, , sit_casting.during_dungeon_adventure, sit_casting.in_combat
+              If Personal_Luck(, n_net_luck_level, True) < Opposed_Skill_Test_Prob(d_caster_combat_skill, d_target_combat_skill) Then
+                'successfuly "touched" the enemy
+                GoTo Do_Next_Loop
+              Else
+                GoTo Remove_GOB
+                txt = Description_Of(gob_target, gob_main_caster, gci_CASE_NOMINATIVE, False)
+                If l_report_id > 0 Then Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_SPECIFIC_ENEMY_EVADED_TOUCH), txt.text, txt.text_german)
+              End If
+            End If
+          Else
+            '-- go through all range categories and check if belongs to enemies within that range --
+            If Personal_Luck(, n_net_luck_level, True) < Probability_by_Range(0, cn_SPELL_RANGE_HITTING, d_modified_spell_range) Then
+              If GObject_inside_GObject_List(gob_target, sit_casting.gol_enemies_at_hitting_range) Then
+                GoTo Do_Next_Loop
+              End If
+            End If
+            If d_modified_spell_range > cn_SPELL_RANGE_HITTING Then
+              If Personal_Luck(, n_net_luck_level, True) < Probability_by_Range(cn_SPELL_RANGE_HITTING, cn_SPELL_RANGE_THROWING, d_modified_spell_range) Then
+                If GObject_inside_GObject_List(gob_target, sit_casting.gol_enemies_at_throwing_range) Then
+                  GoTo Do_Next_Loop
+                End If
+              End If
+              If d_modified_spell_range > cn_SPELL_RANGE_THROWING Then
+                If Personal_Luck(, n_net_luck_level, True) < Probability_by_Range(cn_SPELL_RANGE_THROWING, cn_SPELL_RANGE_SHOOTING, d_modified_spell_range) Then
+                  If GObject_inside_GObject_List(gob_target, sit_casting.gol_enemies_at_shooting_range) Then
+                    GoTo Do_Next_Loop
+                  End If
+                End If
+                If d_modified_spell_range > cn_SPELL_RANGE_SHOOTING Then
+                  If Personal_Luck(, n_net_luck_level, True) < Probability_by_Range(cn_SPELL_RANGE_SHOOTING, cn_SPELL_RANGE_DISTANT, d_modified_spell_range) Then
+                    If GObject_inside_GObject_List(gob_target, sit_casting.gol_enemies_at_distant_range) Then
+                      GoTo Do_Next_Loop
+                    End If
+                  End If
+                End If
+              End If
+            End If
+          End If
+        End If
+      End If
+
+      '-- if target within same building --
+      gob_location_caster2 = Location_Of_Until(gob_location_caster, gci_BUILDING, gci_AREA)
+      If gob_location_caster2.type = gci_BUILDING Then
+        gob_location_target = Location_Of_Until(Correct_Target_GOB(gob_target, gob_main_caster), gci_BUILDING, gci_AREA)
+        If Is_Same_GObject(gob_location_caster2, gob_location_target) Then
+          d = Building_Area(gob_location_caster2.id)
+          If Target_Within_Effect_Radius(d_modified_spell_range, d, n_net_luck_level) Then
+            GoTo Do_Next_Loop
+          ElseIf b_belongs_to_same_position Then
+            'use same constant for distance within a habitation
+            d_days = d_days - (Sqr(d) / 2 - d_modified_spell_range) * cn_SPELL_RANGE_REDUCTION_SECONDS_PER_METER / gcn_SECONDS_PER_WORK_DAY 'spend time reducing distance to target
+            GoTo Do_Next_Loop
+          End If
+        End If
+      End If
+      
+      '-- if within same parent group then assume certain 'minimal' distance OR touch range if plenty of time available --
+      If gob_location_caster.type = gci_GROUP Then 'caster must be either in a group or a sub-group
+        gob_location_caster2 = Location_Of(gob_location_caster) 'find potential parent group
+        If gob_location_caster2.type <> gci_GROUP Then
+          gob_location_caster2 = gob_location_caster 'location is already a 'parent group'
+        End If
+        If Inside_Same_Parent_Group(gob_location_caster2, gob_target) Then
+          d = (Group_Size(gob_location_caster2.id) * cn_SPELL_RANGE_DISTANCE_BETWEEN_GROUP_MEMBERS ^ 2) ^ cn_SPELL_RANGE_WITHIN_SAME_PARENT_GROUP_EXPONENT / 2 'assume group is formed like a longish square
+          If d_modified_spell_range >= d Then
+            GoTo Do_Next_Loop
+          ElseIf (d * cn_SPELL_RANGE_REDUCTION_SECONDS_PER_METER) / gcn_SECONDS_PER_WORK_DAY < d_days Then 'otherwise if enough time available then...
+            d_days = d_days - (d * cn_SPELL_RANGE_REDUCTION_SECONDS_PER_METER) / gcn_SECONDS_PER_WORK_DAY 'spend time reducing distance to target
+            GoTo Do_Next_Loop
+          End If
+        End If
+      End If
+      
+      '-- if target within same dungeon (check dungeon levels) --
+      gob_location_caster2 = Location_Of_Until(gob_location_caster, gci_DUNGEON, gci_AREA)
+      If gob_location_caster2.type = gci_DUNGEON Then
+        gob_location_target = Location_Of_Until(Correct_Target_GOB(gob_target, gob_main_caster), gci_DUNGEON, gci_AREA)
+        If Is_Same_GObject(gob_location_caster2, gob_location_target) Then
+          If d_modified_spell_range >= Intra_Dungeon_Distance(gob_location_caster2.id, gob_location_target, gob_location_caster2) Then
+            GoTo Do_Next_Loop
+          End If
+        End If
+      End If
+      
+      '-- if target within same habitation --
+      gob_location_caster2 = Location_Of_Until(gob_location_caster, gci_HABITATION, gci_AREA)
+      If gob_location_caster2.type = gci_HABITATION Then
+        gob_location_target = Location_Of_Until(Correct_Target_GOB(gob_target, gob_main_caster), gci_HABITATION, gci_AREA)
+        If Is_Same_GObject(gob_location_caster2, gob_location_target) Then
+          d = Habitation_Area(gob_location_caster2.id)
+          If Target_Within_Effect_Radius(d_modified_spell_range, d, n_net_luck_level) Then
+            GoTo Do_Next_Loop
+          ElseIf b_belongs_to_same_position Then
+            'use same constant for distance within a habitation
+            d_days = d_days - (Sqr(d) / 2 - d_modified_spell_range) * cn_SPELL_RANGE_REDUCTION_SECONDS_PER_METER / gcn_SECONDS_PER_WORK_DAY 'spend time reducing distance to target
+            GoTo Do_Next_Loop
+          End If
+        End If
+      End If
+      
+      'if target within same estate
+      gob_location_caster2 = Location_Of_Until(gob_location_caster, gci_ESTATE, gci_AREA)
+      If gob_location_caster2.type = gci_ESTATE Then
+        gob_location_target = Location_Of_Until(Correct_Target_GOB(gob_target, gob_main_caster), gci_ESTATE, gci_AREA)
+        If Is_Same_GObject(gob_location_caster2, gob_location_target) Then
+          d = Estate_Area(gob_location_caster2.id)
+          If Target_Within_Effect_Radius(d_modified_spell_range, Estate_Area(gob_location_caster2.id), n_net_luck_level) Then
+            GoTo Do_Next_Loop
+          ElseIf b_belongs_to_same_position Then
+            'use same constant for distance within a habitation
+            d_days = d_days - (Sqr(d) / 2 - d_modified_spell_range) * cn_SPELL_RANGE_REDUCTION_SECONDS_PER_METER / gcn_SECONDS_PER_WORK_DAY 'spend time reducing distance to target
+            GoTo Do_Next_Loop
+          End If
+        End If
+      End If
+      
+      'if target within same area
+      gob_location_caster2 = Location_Of_Until(gob_location_caster, gci_AREA)
+      gob_location_target = Location_Of_Until(Correct_Target_GOB(gob_target, gob_main_caster), gci_AREA)
+      If Is_Same_GObject(gob_location_caster2, gob_location_target) Then
+        If d_modified_spell_range >= Intra_Area_Distance(gob_main_caster, gob_target, gob_location_caster2) Then
+          GoTo Do_Next_Loop
+        End If
+      Else
+        'otherwise, if at least on same map then calculate distance in areas (areas already determined above)
+        If gob_location_caster2.id = gob_location_target.id Then
+          If d_modified_spell_range >= Dist(gob_location_caster2.id2, gob_location_caster2.id3, gob_location_target.id2, gob_location_target.id3) Then
+            GoTo Do_Next_Loop
+          End If
+        End If
+      
+      End If
+      
+      
+Remove_GOB: 'not found to be within range, therefore remove
+      Remove_GOB_from_GOL gol_targets, gob_target
+      
+Do_Next_Loop:
+    Next
+    
+  End If
+  
+Remove_Targets_beyond_Range_Exit:
+  Exit Sub
+
+Remove_Targets_beyond_Range_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Remove_Targets_beyond_Range", , , err.Number
+  Resume Remove_Targets_beyond_Range_Exit
+
+End Sub
+
+Private Function Target_Within_Effect_Radius(d_spell_range As Double, d_target_location_area As Double, n_luck_level As Single) As Boolean
+'a simple probability is calculated by comparing how much of the total area necessary is covered
+
+  If Personal_Luck(, n_luck_level, True) <= d_spell_range ^ 2 * gcd_PI / d_target_location_area Then
+    Target_Within_Effect_Radius = True
+  Else
+    Target_Within_Effect_Radius = False
+  End If
+  
+End Function
+
+Private Sub Remove_Targets_Outside_Effect_Radius(gol_casters As Game_Object_List, ByRef gol_targets As Game_Object_List, sit_casting As Situation, d_spell_range As Double, d_spell_effect_radius As Double)
+
+Dim gob_location As Game_Object
+Dim gol_friends As Game_Object_List
+Dim gol_others As Game_Object_List
+
+  'remove spellcasters
+  Remove_GOL_from_GOL gol_targets, GOBs_Outside_Effect_Radius(gol_casters, sit_casting, d_spell_range, d_spell_effect_radius, False, True)
+  
+  'remove friends outside area of effect
+  If sit_casting.gol_friendly_combatants.non_empty And sit_casting.in_combat Then
+    gol_friends = sit_casting.gol_friendly_combatants
+  Else
+    gob_location = Location_Of(Cvt_Gobject(gci_CHARACTER, gol_casters.member(LBound(gol_casters.member)).id)) 'get location of leader
+    If gob_location.type = gci_GROUP Then
+      gol_friends = Cvt_GObject_to_Person_List(gob_location, False, , True, False, False, True, False)
+    End If
+  End If
+  Remove_GOL_from_GOL gol_friends, gol_casters
+  Remove_GOL_from_GOL gol_targets, GOBs_Outside_Effect_Radius(gol_friends, sit_casting, d_spell_range, d_spell_effect_radius, False, False)
+
+  'remove enemies
+  gol_others = gol_targets
+  Remove_GOL_from_GOL gol_others, gol_casters
+  Remove_GOL_from_GOL gol_others, gol_friends
+  Remove_GOL_from_GOL gol_targets, GOBs_Within_Effect_Radius(gol_others, sit_casting, d_spell_range, d_spell_effect_radius, True, False)
+  
+End Sub
+
+'*****************************************************************************
+' name: <Remove_Targets_Exceeding_Max_Count>
+'
+' in: <gol_targets>
+'     <l_max_count>
+'
+' out: a Game_Object_List value,
+'
+' purpose:
+'
+' history:  23.10.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Remove_Targets_Exceeding_Max_Count(ByRef gol_targets As Game_Object_List, l_max_count As Long) As Game_Object_List
+On Local Error GoTo Remove_Targets_Exceeding_Max_Count_Err
+
+Dim gob_to_remove As Game_Object
+Dim l_max_count_countdown As Long
+Dim l_gob_individual_count As Long
+Dim l_gol_index_count As Long
+Dim l_failed_removal_attempts As Long
+Dim l_index As Long
+Dim b_remove As Boolean
+  
+  If gol_targets.non_empty Then
+    l_failed_removal_attempts = 0
+    l_max_count_countdown = GObject_List_Person_Count(gol_targets)
+    For l_index = LBound(gol_targets.member) To UBound(gol_targets.member) 'add item slots
+      If gol_targets.member(l_index).type = gci_ITEM Then l_max_count_countdown = l_max_count_countdown + 1
+    Next
+    l_gol_index_count = UBound(gol_targets.member) - LBound(gol_targets.member) + 1
+    Do While l_max_count_countdown > l_max_count And gol_targets.non_empty
+      l_index = Random_Index_From_GOL(gol_targets, Random_Roll)
+      gob_to_remove = gol_targets.member(l_index)
+      If gob_to_remove.type = gci_ITEM Then
+        l_gob_individual_count = 1 'count items per slot
+      Else
+        l_gob_individual_count = Person_Count(gob_to_remove)
+      End If
+      'remove gob if it does not reduce below max-count or there have been too many failed attempts already
+      b_remove = (l_gob_individual_count <= l_max_count_countdown - l_max_count)
+      If b_remove Or l_failed_removal_attempts > l_gol_index_count ^ 2 Then 'do as many attempts as number of array elements squared
+        If Not b_remove Then 'if removal due to failed attempts maximum then
+          If Random_Roll() <= l_max_count / l_max_count_countdown Then 'possibly keep target even though maximum exceeded
+            Exit Do 'can keep target despite maximum being exceeded
+          Else 'lost roll so everything is lost
+            Erase gol_targets.member
+            gol_targets.non_empty = False
+          End If
+        End If
+        If Remove_GOB_from_GOL(gol_targets, gob_to_remove, l_index) Then
+          l_max_count_countdown = l_max_count_countdown - l_gob_individual_count
+        Else
+          l_failed_removal_attempts = l_failed_removal_attempts + 1
+        End If
+      Else
+        l_failed_removal_attempts = l_failed_removal_attempts + 1
+      End If
+    Loop
+  End If
+  
+Remove_Targets_Exceeding_Max_Count_Exit:
+  Exit Function
+
+Remove_Targets_Exceeding_Max_Count_Err:
+  Simulation_Warning Error, "msim_magic_generator_spell_symbol: Remove_Targets_Exceeding_Max_Count", , , err.Number
+  Resume Remove_Targets_Exceeding_Max_Count_Exit
+
+End Function
+
+Private Function Intra_Dungeon_Distance(l_dungeon_id As Long, gob_location1 As Game_Object, gob_location2 As Game_Object) As Double
+'calculate the minimal distance between to locations within the same dungeon
+
+Dim d_distance_by_level As Double
+
+  d_distance_by_level = Abs(gob_location1.id2 - gob_location2.id2) * cn_SPELL_RANGE_DISTANCE_BETWEEN_DUNGEON_LEVELS * Attribute_Effect_Factor(DAvg("dn_size", "tkey_dungeon_level", "fi_dungeon=" & l_dungeon_id))
+  Intra_Dungeon_Distance = Maximum(Sqr(Dungeon_Area(l_dungeon_id)) / 2, d_distance_by_level)
+  
+End Function
+
+Private Function Intra_Area_Distance(gob1 As Game_Object, gob2 As Game_Object, gob_area As Game_Object) As Double
+
+  Intra_Area_Distance = Subarea_Map_Distance(Subarea_Location_In(gob1), Subarea_Location_In(gob2), gob_area) * gcn_METERS_PER_KM
+  Intra_Area_Distance = Abs(Intra_Area_Distance + IIf(Random_Roll < 0.5, 1#, -1#) * Random_Roll * Area_Side_Length(gob_area) * cn_SPELL_RANGE_INTRA_AREA_ERROR_RATE * gcn_METERS_PER_KM) 'add/subtract certain absolute distance
+  
+End Function
+
+Private Function Cvt_GOL_to_STL(gol As Game_Object_List) As Spell_Target_List
+'fills in only the game-object property, other properties are filled automatically
+' by routine Spell_into_Effect()
+
+Dim l_index As Long
+
+  Cvt_GOL_to_STL.non_empty = gol.non_empty
+  If Cvt_GOL_to_STL.non_empty Then
+    For l_index = LBound(gol.member) To UBound(gol.member)
+      ReDim Preserve Cvt_GOL_to_STL.st_specific_spell_targets(LBound(gol.member) To l_index)
+      Cvt_GOL_to_STL.st_specific_spell_targets(l_index).gob_target = gol.member(l_index)
+    Next
+  End If
+  
+End Function
+
+Private Function Cvt_STL_to_GOL(stl As Spell_Target_List) As Game_Object_List
+
+Dim l_index As Long
+
+  Cvt_STL_to_GOL.non_empty = stl.non_empty
+  If Cvt_STL_to_GOL.non_empty Then
+    For l_index = LBound(stl.st_specific_spell_targets) To UBound(stl.st_specific_spell_targets)
+      ReDim Preserve Cvt_STL_to_GOL.member(LBound(stl.st_specific_spell_targets) To l_index)
+      Cvt_STL_to_GOL.member(l_index) = stl.st_specific_spell_targets(l_index).gob_target
+    Next
+  End If
+  
+End Function
+
+Private Function Cvt_Spell_Effect_to_SEL(l_spell_effect_id As Long, Optional d_energy_portion As Double = 1) As Spell_Effect_List
+'converts to an 'atomic' spell-effects-list (i.e. all spell effect collections have been converted)
+
+Dim rs_spell_effect As DAO.Recordset
+Dim rs_spell_effect_collection As DAO.Recordset
+Dim sel As Spell_Effect_List
+Dim d_sum As Double
+Dim d_minimum_portion As Double
+
+  If d_energy_portion > 1 Then
+    Simulation_Warning "Energy portion >1 given", "msim_magic_generator_spell_symbol: Cvt_Spell_Effect_to_SEL"
+    Exit Function
+  End If
+  
+  ReDim Preserve Cvt_Spell_Effect_to_SEL.sed_spell_effects(0 To 0)
+  Cvt_Spell_Effect_to_SEL.non_empty = True
+  Set rs_spell_effect = Sim_DB.OpenRecordset("SELECT * FROM tkey_spell_effect WHERE id_spell_effect=" & l_spell_effect_id, dbOpenSnapshot)
+  If Not rs_spell_effect.EOF Then
+    With Cvt_Spell_Effect_to_SEL.sed_spell_effects(0)
+      .l_spell_effect_id = l_spell_effect_id
+      .b_effect_beneficial_to_target = rs_spell_effect!db_effect_beneficial_to_target
+      .l_max_GOB_count = Nz(rs_spell_effect!dl_max_gob_count, 1)
+      .d_energy_portion = d_energy_portion
+      .b_information_spell = CBool(Nz(rs_spell_effect!db_information_spell, 0))
+      .n_energy_factor = rs_spell_effect!dn_energy_factor
+      
+      'can be overridden by spell symbol:
+      .b_indirect_effect = Nz(rs_spell_effect!db_indirect_method, False)
+      .d_effect_duration = Nz(rs_spell_effect!dd_effect_duration, gcd_SPELL_EFFECT_DURATION_PERMANENT)
+      .d_range = Nz(rs_spell_effect!dn_range, 0)
+      .d_effect_radius = Nz(rs_spell_effect!dn_effect_radius, 0)
+    End With
+  Else
+    Simulation_Warning "Unknown spell effect #" & l_spell_effect_id & "", "msim_magic_generator_spell_symbol: Cvt_Spell_Effect_to_SEL"
+  End If
+  rs_spell_effect.Close
+
+  Set rs_spell_effect_collection = Sim_DB.OpenRecordset("SELECT * FROM trel_spell_effect_collection WHERE fi_master_spell_effect=" & l_spell_effect_id & " ORDER BY di_sequence,fi_sub_spell_effect", dbOpenSnapshot)
+  If Not rs_spell_effect_collection.EOF Then
+    Do
+      sel = Combine_SELs(sel, Cvt_Spell_Effect_to_SEL(rs_spell_effect_collection!fi_sub_spell_effect, rs_spell_effect_collection!dn_fixed_energy_portion))
+      rs_spell_effect_collection.MoveNext
+    Loop Until rs_spell_effect_collection.EOF
+  
+    'distribute & normalize
+    Energy_Portions_SEL_Distribute sel
+    d_sum = Energy_Portions_SEL_Sum(sel, d_minimum_portion)
+    If d_minimum_portion <= 0 Then
+      Simulation_Warning "A mimimum energy portion of 0 was calculated", "msim_magic_generator_spell_symbol: Cvt_Spell_Effect_to_SEL"
+      Exit Function
+    End If
+    If d_sum < 1 Then
+      Cvt_Spell_Effect_to_SEL.sed_spell_effects(0).d_energy_portion = 1 - d_sum
+      Cvt_Spell_Effect_to_SEL = Combine_SELs(Cvt_Spell_Effect_to_SEL, sel)
+    Else
+      Cvt_Spell_Effect_to_SEL.sed_spell_effects(0).d_energy_portion = d_minimum_portion
+      Cvt_Spell_Effect_to_SEL = Combine_SELs(Cvt_Spell_Effect_to_SEL, sel)
+      Energy_Portions_SEL_Distribute Cvt_Spell_Effect_to_SEL
+    End If
+    If d_energy_portion > 0 And d_energy_portion < 1 Then
+      Energy_Portions_SEL_Scalar_Multiply Cvt_Spell_Effect_to_SEL, d_energy_portion
+    End If
+    
+  End If
+  rs_spell_effect_collection.Close
+    
+End Function
+
+Private Function Load_Data_into_SEL(sel As Spell_Effect_List, b_indirect_effect As Boolean, d_effect_duration As Double, d_effect_radius As Double, d_range As Double, l_max_GOB_count As Long) As Boolean
+'this is where the spell symbol parameters "override" the spell effect parameters
+Dim l_index As Long
+
+  If sel.non_empty Then
+    For l_index = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+      sel.sed_spell_effects(l_index).b_indirect_effect = b_indirect_effect
+      sel.sed_spell_effects(l_index).d_effect_duration = d_effect_duration
+      sel.sed_spell_effects(l_index).d_effect_radius = d_effect_radius
+      sel.sed_spell_effects(l_index).d_range = d_range
+      sel.sed_spell_effects(l_index).l_max_GOB_count = l_max_GOB_count
+    Next
+  End If
+  Load_Data_into_SEL = True
+  
+End Function
+
+Public Function Energy_Portions_SEL_Distribute(ByRef sel As Spell_Effect_List) As Boolean
+'loads the 'fixed_energy_portion'-properties of the spell-effect-list with values>0
+
+Dim l_index As Long
+Dim l_count_portion0 As Long 'number of spell effects with portion = 0
+Dim d_min_portion As Double 'the smallest portion
+Dim d_sum_energy As Double 'the total of all portions
+Dim d As Double
+
+  If sel.non_empty Then
+    l_count_portion0 = 0
+    d_sum_energy = 0
+    d_min_portion = 1
+    For l_index = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+      If sel.sed_spell_effects(l_index).d_energy_portion > 0 Then
+        d_sum_energy = d_sum_energy + sel.sed_spell_effects(l_index).d_energy_portion
+        d_min_portion = Minimum(d_min_portion, sel.sed_spell_effects(l_index).d_energy_portion)
+      Else
+        l_count_portion0 = l_count_portion0 + 1
+      End If
+    Next
+    If d_sum_energy > 0 Then
+      d = d_sum_energy + l_count_portion0 * d_min_portion 'portions with 0% must have at least the smallest portion size
+      If d > 1 Then 'too many portions, so divide evenly
+        d_sum_energy = 0 'reset for new calcuation
+        For l_index = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+          If sel.sed_spell_effects(l_index).d_energy_portion > 0 Then
+            sel.sed_spell_effects(l_index).d_energy_portion = sel.sed_spell_effects(l_index).d_energy_portion / d
+            d_sum_energy = d_sum_energy + sel.sed_spell_effects(l_index).d_energy_portion
+          End If
+        Next
+      End If
+      'divide up remainder
+      If l_count_portion0 > 0 Then
+        For l_index = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+          If sel.sed_spell_effects(l_index).d_energy_portion <= 0 Then
+            sel.sed_spell_effects(l_index).d_energy_portion = (1 - d_sum_energy) / l_count_portion0
+          End If
+        Next
+      End If
+    Else 'give each spell effect the same portion
+      For l_index = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+        sel.sed_spell_effects(l_index).d_energy_portion = 1 / l_count_portion0
+      Next
+    End If
+  End If
+  Energy_Portions_SEL_Distribute = True
+  
+End Function
+
+Private Function Energy_Portions_SEL_Sum(ByRef sel As Spell_Effect_List, Optional ByRef d_minimum_portion As Double) As Double
+
+Dim l As Long
+
+  Energy_Portions_SEL_Sum = 0
+  d_minimum_portion = 1
+  If sel.non_empty Then
+    For l = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+      Energy_Portions_SEL_Sum = Energy_Portions_SEL_Sum + sel.sed_spell_effects(l).d_energy_portion
+      d_minimum_portion = Minimum(d_minimum_portion, sel.sed_spell_effects(l).d_energy_portion)
+    Next
+  End If
+  
+End Function
+
+Private Sub Energy_Portions_SEL_Scalar_Multiply(sel As Spell_Effect_List, d_scalar_factor As Double)
+
+Dim l As Long
+
+  If sel.non_empty Then
+    For l = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+      sel.sed_spell_effects(l).d_energy_portion = sel.sed_spell_effects(l).d_energy_portion * d_scalar_factor
+    Next
+  End If
+  
+End Sub
+
+Private Function Combine_SELs(sel1 As Spell_Effect_List, sel2 As Spell_Effect_List) As Spell_Effect_List
+
+Dim l_index As Long
+
+  If Not sel1.non_empty And Not sel2.non_empty Then
+    Combine_SELs.non_empty = False
+  ElseIf Not sel1.non_empty Then
+    Combine_SELs = sel2
+  ElseIf Not sel2.non_empty Then
+    Combine_SELs = sel1
+  Else
+    Combine_SELs = sel1
+    For l_index = LBound(sel2.sed_spell_effects) To UBound(sel2.sed_spell_effects)
+      If Not Spell_Effect_in_SEL(sel2.sed_spell_effects(l_index).l_spell_effect_id, Combine_SELs) Then
+        ReDim Preserve Combine_SELs.sed_spell_effects(LBound(Combine_SELs.sed_spell_effects) To UBound(Combine_SELs.sed_spell_effects) + 1)
+        Combine_SELs.sed_spell_effects(UBound(Combine_SELs.sed_spell_effects)) = sel2.sed_spell_effects(l_index)
+      End If
+    Next
+  End If
+  
+End Function
+
+Private Function Spell_Effect_in_SEL(l_spell_effect_id As Long, sel_to_search As Spell_Effect_List) As Boolean
+
+Dim l_index As Long
+
+  Spell_Effect_in_SEL = False 'default value
+  If sel_to_search.non_empty Then
+    For l_index = LBound(sel_to_search.sed_spell_effects) To UBound(sel_to_search.sed_spell_effects)
+      If sel_to_search.sed_spell_effects(l_index).l_spell_effect_id = l_spell_effect_id Then
+        Spell_Effect_in_SEL = True
+        Exit For
+      End If
+    Next
+  End If
+  
+End Function
+
+Private Function Cvt_SCL_to_GOL(scl As Spell_Caster_List) As Game_Object_List
+
+Dim l As Long
+
+  If scl.non_empty Then
+    ReDim Cvt_SCL_to_GOL.member(LBound(scl.member) To UBound(scl.member))
+    For l = LBound(Cvt_SCL_to_GOL.member) To UBound(Cvt_SCL_to_GOL.member)
+      Cvt_SCL_to_GOL.member(l) = Cvt_Gobject(gci_CHARACTER, scl.member(l).l_character_id)
+    Next
+    Cvt_SCL_to_GOL.non_empty = True
+  End If
+  
+End Function
+
+Public Function Add_GOB_to_SCL(ByRef scl_casters As Spell_Caster_List, l_caster As Long, d_aura_to_use As Double, b_go_below_zero_aura As Boolean, l_focus_item As Long, pol_ingredients_to_use As Possession_List, gol_ingredients_to_use As Game_Object_List) As Boolean
+
+Dim rs As DAO.Recordset
+
+  If scl_casters.non_empty Then
+    ReDim Preserve scl_casters.member(LBound(scl_casters.member) To UBound(scl_casters.member) + 1)
+  Else
+    ReDim Preserve scl_casters.member(0 To 0)
+  End If
+  scl_casters.non_empty = True
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character=" & l_caster, dbOpenSnapshot)
+  With scl_casters.member(UBound(scl_casters.member))
+    .l_character_id = l_caster
+    .b_cast_below_aura_zero = b_go_below_zero_aura
+    .d_aura = rs!dd_current_soul_health
+    .d_aura_to_use = d_aura_to_use
+    .d_aura_loss = 0 'intialize
+    .i_celestial_rank = rs!fi_celestial_rank
+    .l_essence = rs!cf_essence_points
+    If l_focus_item > 0 Then
+      If QDLookup("dl_amount", "trel_character_x_item", "fi_item=" & l_focus_item & " AND fi_character=" & l_caster, 0) >= 1 Then
+        .l_focus_item = l_focus_item
+      Else
+        .l_focus_item = 0
+      End If
+    Else
+      .l_focus_item = 0
+    End If
+    .i_focus_burnout_tests = 0
+    .d_freshness = rs!dd_current_freshness
+    .d_freshness_loss_factor = 1
+    .d_health = rs!dd_current_health
+    .d_skill_check_factor = 1
+    .gol_ingredients_to_use = gol_ingredients_to_use
+    .pol_ingredients_to_use = pol_ingredients_to_use
+  End With
+  rs.Close
+  Add_GOB_to_SCL = True
+  
+End Function
+
+Private Sub Remove_Caster_from_SCL(l_index As Long, ByRef scl As Spell_Caster_List)
+
+  If scl.non_empty Then
+    If LBound(scl.member) = UBound(scl.member) Then 'only one element in array
+      Erase scl.member
+      scl.non_empty = False
+    Else
+      If l_index < UBound(scl.member) Then
+        scl.member(l_index) = scl.member(UBound(scl.member))
+      End If
+      ReDim Preserve scl.member(LBound(scl.member) To UBound(scl.member) - 1)
+    End If
+  End If
+  
+End Sub
+
+Private Function Get_Skill_Levels_for_SCL(ByRef scl As Spell_Caster_List, i_skill As Integer, ByRef txt_error_msg As Text_List) As Boolean
+
+Dim l As Long
+Dim txt_name_caster As Text_List
+Dim txt_name_skill As Text_List
+
+  txt_error_msg = Empty_Text_List
+  If scl.non_empty Then
+    For l = UBound(scl.member) To LBound(scl.member) Step -1
+      scl.member(l).n_skill_level = Skill_Level(scl.member(l).l_character_id, i_skill, True)
+      If scl.member(l).n_skill_level <= 0 Then
+        'report that this caster does not have the necessary skill:
+        txt_name_caster = scl.member(l).txt_name
+        txt_name_skill = Name_Of(Cvt_Gobject(gci_SKILL, i_skill))
+        txt_error_msg = Concat_Texts(txt_error_msg, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_CASTER_DOES_NOT_HAVE_SKILL), Array(txt_name_caster.text, txt_name_skill.text), Array(txt_name_caster.text_german, txt_name_skill.text_german)))
+        If l = LBound(scl.member) Then
+          Remove_Caster_from_SCL l, scl 'remove last caster from list
+          scl.non_empty = False
+          Exit For
+        Else
+          Remove_Caster_from_SCL l, scl 'remove caster from list
+        End If
+      Else
+        scl.member(l).n_eff_skill_level = Eff_Skill_Level(scl.member(l).l_character_id, i_skill, , True)
+      End If
+    
+If gb_Debug_Output_Spellcast Then '###
+If scl.member(l).n_eff_skill_level < scl.member(l).n_skill_level - 0.2 Then
+Debug.Print "Warning: spellcaster's (#" & scl.member(l).l_character_id & ") current, effective skill level (" & Round(scl.member(l).n_eff_skill_level, 2) & ") " & _
+  "is far below his usual skill level (" & Round(scl.member(l).n_skill_level, 2) & ")."
+End If
+End If '###
+   
+    Next
+  End If
+  
+  Get_Skill_Levels_for_SCL = scl.non_empty 'successful if at least one caster has skill
+  
+End Function
+
+Private Function Symbol_Combination_Factor(ssl_symbols_used As Spell_Symbol_List, d_variation_exponent As Double, Optional l_caster As Long = 0) As Double
+
+Dim ssl_calc As Spell_Symbol_List 'used only for internal calculation
+Dim l As Long
+Dim d_sum As Double
+Dim d_base As Double
+  
+  Symbol_Combination_Factor = 1 'default value
+  'expand to full list of 12 symbols
+  If ssl_symbols_used.non_empty Then
+    ssl_calc = ssl_symbols_used
+    If UBound(ssl_calc.list) - LBound(ssl_calc.list) + 1 < ci_CAST_SPELL_SYMBOL_MAXIMUM Then
+      For l = UBound(ssl_symbols_used.list) + 1 To ci_CAST_SPELL_SYMBOL_MAXIMUM + LBound(ssl_symbols_used.list) - 1
+        ReDim Preserve ssl_calc.list(LBound(ssl_calc.list) To l)
+        ssl_calc.list(l) = ssl_symbols_used.list(UBound(ssl_symbols_used.list)) 'copy last symbol to all remaing slots
+      Next
+    End If
+  End If
+  d_sum = cd_CAST_SPELL_COMBINATION_BASE_FOR_SINTORND + l_caster * cd_CAST_SPELL_COMBINATION_FACTOR_MULTIPLIER_CASTER_FACTOR_INITIAL
+  d_base = cd_CAST_SPELL_COMBINATION_FACTOR_MULTIPLIER _
+            + l_caster * cd_CAST_SPELL_COMBINATION_FACTOR_MULTIPLIER_CASTER_FACTOR_BASE
+  For l = UBound(ssl_calc.list) To LBound(ssl_calc.list) Step -1
+    d_sum = d_sum + ssl_calc.list(l).l_symbol_id * d_base ^ (UBound(ssl_calc.list) - l + 1)
+  Next
+  Symbol_Combination_Factor = Magic_Factor_By_Scenario(Current_Scenario(), d_sum, d_variation_exponent) 'need to make each scenario different
+
+End Function
+
+Private Sub Cast_Skill_Check(l_report_id As Long, n_spell_complexity As Single, i_skill As Integer, sit_casting As Situation, d_casting_days As Double, ByRef scd As Spell_Caster_Data, Optional b_give_experience As Boolean = True)
+
+Dim rs_character As DAO.Recordset
+Dim d_cast_success_prob As Double
+Dim d_experience_factor As Double
+Dim n_luck_level As Single
+Dim l_report_text As Long
+Dim i_successes As Integer
+
+  d_cast_success_prob = Unopposed_Skill_Test_Prob(CDbl(scd.n_eff_skill_level), CDbl(n_spell_complexity))
+  n_luck_level = Luck_level(scd.l_character_id)
+  i_successes = Multiple_Successes(d_cast_success_prob, 4, n_luck_level)
+  If i_successes = 4 Then 'make critical/good success more rare
+    If Rnd < 0.5 Then i_successes = i_successes - 1
+    If Rnd < 0.5 Then i_successes = i_successes - 1
+  Else
+    If i_successes = 3 Then
+      If Rnd < 0.5 Then i_successes = i_successes - 1
+    End If
+  End If
+  
+If gb_Debug_Output_Spellcast Then '###
+If i_successes > 0 Then
+Debug.Print "spellcast success! (" & i_successes & ")"
+Else
+Debug.Print "spellcast failure! (" & i_successes & ")"
+End If
+End If '###
+
+  Select Case i_successes
+  Case 4 'critical success
+    scd.d_freshness_loss_factor = 0.25
+    scd.d_health_loss = 0
+    scd.d_skill_check_factor = 1.5
+    scd.i_focus_burnout_tests = 0
+    l_report_text = cl_TEXT_CAST_SPELL_CRITICAL_SUCCESS
+  Case 3 'good success
+    scd.d_freshness_loss_factor = 0.5
+    scd.d_health_loss = 0
+    scd.d_skill_check_factor = 1.2
+    scd.i_focus_burnout_tests = Random_Round(0.25, Personal_Luck(, n_luck_level, False))
+    l_report_text = cl_TEXT_CAST_SPELL_GOOD_SUCCESS
+  Case 2 'standard success
+    scd.d_freshness_loss_factor = 1
+    scd.d_health_loss = 0
+    scd.d_skill_check_factor = 1
+    scd.i_focus_burnout_tests = Random_Round(0.5, Personal_Luck(, n_luck_level, False))
+    l_report_text = cl_TEXT_CAST_SPELL_STANDARD_SUCCESS
+  Case 1 'barely succeeded
+    scd.d_freshness_loss_factor = 1.5
+    scd.d_health_loss = 0
+    scd.d_skill_check_factor = 0.8
+    scd.i_focus_burnout_tests = 1
+    l_report_text = cl_TEXT_CAST_SPELL_CLOSE_SUCCESS
+  Case 0
+    Simulation_Warning "0 spellcast skill sucesses returned by Multiple_Successes()", "msim_magic_generator_spell_symbol: Cast_Skill_Check"
+    Exit Sub
+  Case -1 'harmless fizzle
+    scd.d_freshness_loss_factor = 2
+    scd.d_health_loss = 0
+    scd.d_skill_check_factor = 0
+    scd.i_focus_burnout_tests = 1
+    l_report_text = cl_TEXT_CAST_SPELL_HARMLESS_FAILURE
+  Case -2 'bad failure
+    scd.d_freshness_loss_factor = 4
+    scd.d_health_loss = (1 - d_cast_success_prob)
+    scd.d_skill_check_factor = 0
+    scd.i_focus_burnout_tests = 2
+    l_report_text = cl_TEXT_CAST_SPELL_BAD_FAILURE
+  Case -3 'very bad failure
+    scd.d_freshness_loss_factor = 8
+    scd.d_health_loss = Sqr(1 - d_cast_success_prob)
+    scd.d_skill_check_factor = 0
+    scd.i_focus_burnout_tests = 3
+    l_report_text = cl_TEXT_CAST_SPELL_VERY_BAD_FAILURE
+  Case -4 'critical failure
+    scd.d_freshness_loss_factor = 16
+    scd.d_health_loss = (1 - d_cast_success_prob) ^ (1 / 4)
+    scd.d_skill_check_factor = 0
+    scd.i_focus_burnout_tests = 4
+    l_report_text = cl_TEXT_CAST_SPELL_CRITICAL_FAILURE
+  Case Else
+    Simulation_Warning "Invalid number of spellcast skill sucesses returned by Multiple_Successes()", "msim_magic_generator_spell_symbol: Cast_Skill_Check"
+    Exit Sub
+  End Select
+        
+  If scd.d_health_loss > 0 Then
+    Set rs_character = Sim_DB.OpenRecordset("SELECT dn_life, dn_willpower, dn_supernaturalism FROM tkey_character WHERE id_character=" & scd.l_character_id, dbOpenSnapshot)
+    scd.d_health_loss = scd.d_health_loss / (Attribute_Effect_Factor(rs_character!dn_life) * Magic_Resistance_Factor(rs_character!dn_willpower, rs_character!dn_supernaturalism))
+    rs_character.Close
+  End If
+  
+  If i_successes > 0 Then
+    d_experience_factor = 1 / i_successes
+  Else
+    d_experience_factor = Abs(i_successes) ^ 2
+  End If
+  If b_give_experience Then Get_Skill_Experience_by_Doing scd.l_character_id, n_spell_complexity, i_skill, d_experience_factor, True, False, d_casting_days, sit_casting.during_dungeon_adventure, sit_casting.in_combat
+  If l_report_id > 0 Then Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_report_text), scd.txt_name.text, scd.txt_name.text_german)
+  
+End Sub
+
+Private Function Symbol_Count(ssl As Spell_Symbol_List) As Integer
+  
+  Symbol_Count = UBound(ssl.list) - LBound(ssl.list) + 1
+
+End Function
+
+Private Function Symbol_Count_Test_Level_Factor(i_symbol_count As Integer) As Double
+
+  Symbol_Count_Test_Level_Factor = (cd_CAST_SPELL_SYMBOL_COUNT_MAX_FACTOR - 1) / (ci_CAST_SPELL_SYMBOL_MAXIMUM ^ cd_CAST_SPELL_SYMBOL_COUNT_FACTOR_EXPONENT - 1) * i_symbol_count ^ cd_CAST_SPELL_SYMBOL_COUNT_FACTOR_EXPONENT + (1 - 1 / (ci_CAST_SPELL_SYMBOL_MAXIMUM ^ cd_CAST_SPELL_SYMBOL_COUNT_FACTOR_EXPONENT - 1))
+  
+End Function
+
+Private Sub Calc_Spell_Complexity(ByRef ssl_symbols_used As Spell_Symbol_List)
+
+Dim l_index As Long
+Dim d_average As Double
+Dim d_maximum As Double
+
+  If ssl_symbols_used.non_empty Then
+    d_average = 0
+    d_maximum = 0
+    For l_index = LBound(ssl_symbols_used.list) To UBound(ssl_symbols_used.list)
+      d_average = d_average + ssl_symbols_used.list(l_index).n_complexity
+      d_maximum = Maximum(d_maximum, ssl_symbols_used.list(l_index).n_complexity)
+    Next
+    d_average = d_average / (UBound(ssl_symbols_used.list) - LBound(ssl_symbols_used.list) + 1)
+    ssl_symbols_used.n_complexity_energy = (d_average + d_maximum) / 2
+    ssl_symbols_used.n_complexity_test = ssl_symbols_used.n_complexity_energy * Symbol_Count_Test_Level_Factor(Symbol_Count(ssl_symbols_used))
+  Else
+    Simulation_Warning "Empty spell symbol list given", "msim_magic_generator_spell_symbol: Calc_Spell_Complexity"
+  End If
+  
+End Sub
+
+Private Function Caster_Count(scl As Spell_Caster_List) As Long
+
+  If scl.non_empty Then
+    Caster_Count = UBound(scl.member) - LBound(scl.member) + 1
+  Else
+    Caster_Count = 0
+  End If
+  
+End Function
+
+Private Function Spell_Target_Failure_Text(i_failure_reason As Integer, n_spell_range As Single) As Text_List
+
+Dim txt_range As Text_List
+
+  Select Case i_failure_reason
+  Case ci_SPELL_TARGET_FAILURE_NO_ENEMIES_PRESENT
+    Spell_Target_Failure_Text = Get_Text(Random_Select(Rnd, cl_TEXT_CAST_SPELL_NO_ENEMIES_PRESENT1, cl_TEXT_CAST_SPELL_NO_ENEMIES_PRESENT2))
+  Case ci_SPELL_TARGET_FAILURE_NO_ENEMIES_WITHIN_RANGE
+    txt_range = Describe_Length(n_spell_range, "no distance", "keiner Entfernung")
+    Spell_Target_Failure_Text = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CAST_SPELL_NO_ENEMIES_WITHIN_RANGE1, cl_TEXT_CAST_SPELL_NO_ENEMIES_WITHIN_RANGE2)), txt_range.text, txt_range.text_german)
+  Case ci_SPELL_TARGET_FAILURE_ENEMY_EVADED_TOUCH
+    Spell_Target_Failure_Text = Get_Text(cl_TEXT_CAST_SPELL_ENEMY_EVADED_TOUCH)
+  Case ci_SPELL_TARGET_FAILURE_NOT_WITHIN_GROUP
+    Spell_Target_Failure_Text = Get_Text(cl_TEXT_CAST_SPELL_NOT_IN_OWN_GROUP)
+  End Select
+
+End Function
+
+Public Function Correct_Target_GOB(gob_target As Game_Object, gob_main_caster As Game_Object) As Game_Object
+'if the targeted game object is an item then correct this to caster
+'(because if an item is targeted it is always assumed to be such in caster's possession)
+
+  If gob_target.type = gci_ITEM Then
+    Correct_Target_GOB = gob_main_caster
+  Else
+    Correct_Target_GOB = gob_target
+  End If
+
+End Function
+
+'#####################################################
+'######### TESTING
+'#####################################################
+Public Sub Test_Cast_Spell(l_caster_char As Long, gol_targets As Game_Object_List, s_spell As String, Optional d_days As Double = 1, Optional d_aura_to_use As Double = 1, Optional d_fixed_effect_factor As Double = 0, Optional i_generic_target = 0, Optional b_in_combat = False, Optional ByVal l_report As Long = 0, Optional b_empty_report As Boolean = False, Optional l_enemy_group As Long = 0, Optional s_range_to_enemy As String = "hit", Optional l_enemy_combatant As Long = 0)
+'do not remove this!
+
+Dim i() As Integer
+Dim pol As Possession_List
+Dim sit As Situation
+
+  Debug.Print vbCrLf & "*** Starting Spellcast Test (" & Format(Now, "hh:mm:ss") & ")... ***"
+  
+  'preparation
+  Prep_Debug False, 1, False, (gl_Module_Date <> 0 Or gi_Game > 0)
+  gb_Debug_Output_Spellcast = True
+  DSave "dd_current_soul_health", "tkey_character", 1, "id_character=" & l_caster_char
+  DSave "dd_current_freshness", "tkey_character", 1, "id_character=" & l_caster_char
+  
+  If i_generic_target > 0 Then
+    ReDim i(0 To 0)
+    i(0) = i_generic_target
+  End If
+  
+  'situation
+  sit = Situation_Of(Cvt_Gobject(gci_CHARACTER, l_caster_char))
+  sit.in_combat = b_in_combat
+  If l_enemy_group > 0 Then
+    Select Case s_range_to_enemy
+    Case "hit"
+      sit.gol_enemies_at_hitting_range = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_enemy_group))
+    Case "throw"
+      sit.gol_enemies_at_throwing_range = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_enemy_group))
+    Case "shoot"
+      sit.gol_enemies_at_shooting_range = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_enemy_group))
+    Case "distant"
+      sit.gol_enemies_at_distant_range = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_enemy_group))
+    End Select
+  End If
+  If l_enemy_combatant > 0 Then
+    sit.gol_enemies_at_hitting_range = Combine_GObject_List(sit.gol_enemies_at_hitting_range, Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, l_enemy_combatant)))
+  End If
+  
+  If l_report = 0 Then l_report = DMin("id_report", "tdta_report", "id_report>0")
+  If b_empty_report Then
+    DSave "dm_text", "tdta_report", Null, "id_report=" & l_report
+    DSave "dm_text_german", "tdta_report", Null, "id_report=" & l_report
+  End If
+  
+  'spellcast
+  If Cast_Spell(l_report, l_caster_char, s_spell, gol_targets, i, sit, d_days, False, d_fixed_effect_factor, d_aura_to_use, False, 0, pol, Empty_GOL) = gci_EXE_FINISHED_SUCCESSFUL Then
+    Debug.Print "*** Cast Successful! ***"
+  Else
+    Debug.Print "# Cast Failed! :-( #"
+  End If
+
+End Sub
+

@@ -1,0 +1,33 @@
+Attribute VB_Name = "Form_fdlg_author_settings"
+Attribute VB_Base = "0{CAA22644-970E-40F5-AC49-DA0644EC66B7}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_cancel_Click()
+
+  If Me.Dirty <> False Then
+    Rec_Undo
+  End If
+  DoCmd.Close
+  
+End Sub
+
+Private Sub cmd_ok_Click()
+
+  Rec_Save
+  DoCmd.Close
+  
+End Sub
+
+Private Sub Form_Load()
+
+  If Current_Author() > 0 Then
+    Me!lbl_authors_settings.Caption = Current_Programmer(True) & "'s Settings"
+  End If
+  
+End Sub

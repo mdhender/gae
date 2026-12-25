@@ -1,0 +1,45 @@
+Attribute VB_Name = "Form_fmnu_database_select"
+Attribute VB_Base = "0{645E6D5C-DE96-4E0F-A330-2E95129E2901}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_select_none_Click()
+
+  DoCmd.Close
+
+End Sub
+
+Private Sub Form_Load()
+
+Dim rs_task As DAO.Recordset 'also called 'Aufgabe'
+Dim i_access As Integer 'binary set of flags
+  
+  Set rs_task = Sim_DB.OpenRecordset("SELECT tfix_Aufgabe.db_Zugriff_Original_DB, tfix_Aufgabe.db_Zugriff_Spiel_DB FROM " & _
+    "tfix_Aufgabe INNER JOIN tkey_Mitarbeiter ON tfix_Aufgabe.id_Aufgabe = tkey_Mitarbeiter.fi_Aufgabe " & _
+    "WHERE (((tkey_Mitarbeiter.id_Mitarbeiter_Nr)=" & Current_Author() & "));", dbOpenSnapshot)
+  i_access = 0
+  If CBool(rs_task!db_Zugriff_Original_DB) Then i_access = 1
+  If CBool(rs_task!db_Zugriff_Spiel_DB) Then i_access = i_access + 2
+  
+  Select Case i_access
+  Case 1 'Author
+    Me!lst_select_database.RowSource = "SELECT DISTINCTROW tkey_Mystic_Realms_scenario.ds_original_database_name FROM tkey_Mystic_Realms_scenario WHERE id_scenario>0;"
+  Case 2 'Gamemaster
+    Me!lst_select_database.RowSource = "SELECT DISTINCTROW tkey_Mystic_Realms_scenario.ds_database_name FROM tkey_Mystic_Realms_scenario WHERE id_scenario>0;"
+  Case 3 'Programmer
+    Me!lst_select_database.RowSource = "(SELECT DISTINCTROW tkey_Mystic_Realms_scenario.ds_database_name FROM tkey_Mystic_Realms_scenario WHERE id_scenario>0) UNION (SELECT DISTINCTROW tkey_Mystic_Realms_scenario.ds_original_database_name FROM tkey_Mystic_Realms_scenario WHERE id_scenario>0);"
+  End Select
+  
+End Sub
+
+Private Sub lst_select_database_Click()
+
+  gs_Database_Select = Me!lst_select_database.Column(0)
+  DoCmd.Close
+
+End Sub

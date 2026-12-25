@@ -1,0 +1,16 @@
+Attribute VB_Name = "Form_fsub_dungeon_level_item"
+Attribute VB_Base = "0{2A49F07B-22E2-4C46-AF79-33C2D4FBBE96}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+
+    Me.Parent!lst_dungeon_level_item.Requery
+
+End Sub
+

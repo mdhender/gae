@@ -1,0 +1,374 @@
+Attribute VB_Name = "msim_message"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_message
+'
+' PURPOSE: contains the routine for in-game communication between players
+'
+' HISTORY: 13.05.2001 Björn - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global Const gci_SEND_MESSAGE_NO_SEAL = 0
+Global Const gci_CURRENT_USAGE_NOT_IN_GAME = 0
+Global Const gci_CURRENT_USAGE_PASSIVE_NPC = 1
+Global Const gci_CURRENT_USAGE_ACTIVE_NPC = 2
+Global Const gci_CURRENT_USAGE_SIDE_PLAYER = 3
+Global Const gci_CURRENT_USAGE_MAIN_PLAYER = 4
+
+Const cd_SEND_MESSAGE_MONEY_VARIATION = 2.5
+Const cd_SEND_MESSAGE_AVERAGE_MONEY_SPENT = 2
+Const cd_SEND_MESSAGE_EXACTNESS = 1
+Const cd_SEND_MESSAGE_FACTOR = 0.005
+Const cd_SEND_MESSAGE_CHANCE = 1
+Const cd_SEND_MESSAGE_100PERCENT_SQR_DISTANCE_AREA = 10
+Const cd_SEND_MESSAGE_100PERCENT_SQR_DISTANCE_HABITATION = 12
+Const cd_SEND_MESSAGE_100PERCENT_SQR_DISTANCE_WILDERNESS = 8
+Const cd_SEND_MESSAGE_ADD_TO_LOG = 1
+Const cd_SEND_MESSAGE_AVERAGE_TRAVEL_SPEED_MESSENGER = 70 'km per day
+Const cd_SEND_MESSAGE_HIDDENESS_DIVISOR = 0.5
+Const cd_SEND_MESSAGE_HIDDNESS_CONSTANT = 1
+Const cd_SEND_MESSAGE_MINIMUM_PRESTIGE = 1
+Const cd_SEND_MESSAGE_TO_LOG10 = 10
+Const cd_SEND_MESSAGE_TIME_TO_SEND_MESSAGE = 0.02
+Const cd_SEND_MESSAGE_TIME_VARIATION = 0.5
+Const cd_SEND_MESSAGE_MINIMUM_ABLENESS = 0.1
+Const cd_SEND_MESSAGE_MINIMUM_AGE = 5
+
+Const cd_SEND_MESSAGE_TEST_LEVEL_WILDERNESS = 4
+Const cd_SEND_MESSAGE_TEST_LEVEL_NO_WILDERNESS = 2.5
+Const cd_SEND_MESSAGE_TEST_LEVEL_HABITATION = 1
+
+Const cl_TEXT_SEND_MESSAGE_START = 8299
+Const cl_TEXT_SEND_MESSAGE_START_ALT1 = 8298
+Const cl_TEXT_SEND_MESSAGE_DUNGEON = 8297
+Const cl_TEXT_SEND_MESSAGE_WILDERNESS = 8296
+Const cl_TEXT_SEND_MESSAGE_NO_MESSENGER = 8295
+Const cl_TEXT_SEND_MESSAGE_NO_MONEY = 8294
+Const cl_TEXT_SEND_MESSAGE_AREA = 8293
+Const cl_TEXT_SEND_MESSAGE_AREA_ALT1 = 8292
+Const cl_TEXT_SEND_MESSAGE_SEAL_NOT_THERE = 8291
+Const cl_TEXT_SEND_MESSAGE_SEAL_DIFFENT_POSITION = 8290
+Const cl_TEXT_SEND_MESSAGE_SEAL_NOT_EXISTING = 8289
+Const cl_TEXT_SEND_MESSAGE_HABITATION = 8288
+Const cl_TEXT_SEND_MESSAGE_HABITATION_ALT1 = 8287
+Const cl_TEXT_SEND_MESSAGE_WILDERNESS_SUCCESS = 8286
+Const cl_TEXT_SEND_MESSAGE_HABITATION_UNSUCCESSUL = 8285
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES = 8284
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA = 8283
+Const cl_TEXT_SEND_MESSAGE_HABITATION_UNSUCCESSUL_ALT1 = 8282
+Const cl_TEXT_SEND_MESSAGE_AREA_UNSUCCESSFUL = 8281
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA_ALT1 = 8280
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA_ALT2 = 8279
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_ALT1 = 8278
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_ALT2 = 8277
+Const cl_TEXT_SEND_MESSAGE_NO_OWNER = 8276
+Const cl_TEXT_SEND_MESSAGE_NO_TIME = 8275
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_ALT3 = 8274
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_ALT4 = 8273
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA_ALT3 = 8272
+Const cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA_ALT4 = 8271
+
+'*****************************************************************************
+' name: <Send_Message>
+'
+' in: <l_report_id>  the report's ID
+'     <l_messenger>  the character sending a message
+'     <gob_recipent> the game object the message is sent to, if no character,
+'                    the owner receives the message
+'     <d_days>       the time to execute this action
+'     <s_message>    the message to be delivered
+'
+'     the following are optional:
+'     <l_seal_of_character> if given, then the message is sealed with the seal
+'                           of this character this character must belong to the
+'                           same game position and must be near to the messenger
+'     <b_send_without_seal> if FALSE, the message will be sent also if the seal of the
+'                           character could not be used
+'
+' out: a Integer value, the success of this action
+'
+' purpose: to let the player's communicate "through the game"
+'
+' history:  29.01.2001 Bjoern - created
+'           22.03.2002 Alexis - shortened and debugged
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character
+' target(s):             character, group, building, habitation
+' execution space:       outside spirit space
+' execution location:    habitation or area where building is located
+' execution distance:    -
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/ -
+' while enslaved:        NO/ -
+' while inhospitalized:  NO/ -
+' while imprisoned:      NO/ -
+' need material body:    YES
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         heraldry
+'
+' description:           The character writes a short message, then looks for a messenger and
+'                        pays him little money. Then the message may be delivered, depending on
+'                        different parameters. Short distance messages will be delivered with high
+'                        probability!
+'
+'***************************************************************
+Public Function Send_Message(l_report_id As Long, l_messenger As Long, gob_recipent As Game_Object, d_days As Double, s_message As String, Optional l_seal_of_character As Long = gci_SEND_MESSAGE_NO_SEAL, Optional b_send_without_seal As Boolean = True) As Integer
+On Local Error GoTo Send_Message_Err
+
+Dim rs_character As DAO.Recordset
+Dim txt_messenger As Text_List
+Dim txt_owner As Text_List
+Dim txt_recipent As Text_List
+Dim txt_date As Text_List
+Dim txt_seal As Text_List
+Dim txt_seal_recipent As Text_List
+Dim d_money_spent As Double
+Dim d_money_owned As Double
+Dim d_distance As Double
+Dim d_hiddeness_factor As Double
+Dim d_time As Double
+Dim l_message_travelling_days As Long
+Dim l_owner As Long
+Dim l_recipent_report As Long
+Dim i_gender As Integer
+Dim i_gender_recipent As Integer
+Dim gob_location As Game_Object
+Dim gob_recipent_location As Game_Object
+Dim gob_recipent_location_area As Game_Object
+  
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_messenger), gob_recipent, Empty_Game_Object, d_days, _
+            Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , gci_CHECK_MUST_BE_TRUE), _
+            Cvt_Check_Parameter(), gci_CHARACTER, Array(gci_CHARACTER, gci_BUILDING, gci_HABITATION, gci_DUNGEON, gci_ESTATE), , False, , cd_SEND_MESSAGE_MINIMUM_ABLENESS, cd_SEND_MESSAGE_MINIMUM_AGE, , , , , _
+            "a message was to be sent", "eine Nachricht versandt werden sollte") Then
+    Send_Message = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  txt_date = Date_Text
+  txt_messenger = Name_Of(Cvt_Gobject(gci_CHARACTER, l_messenger))
+  txt_recipent = Name_Of(gob_recipent)
+  If Not gob_recipent.type = gci_CHARACTER Then
+    l_owner = Owning_Character(gob_recipent)
+    If l_owner <> 0 Then
+      txt_owner = Name_Of(Cvt_Gobject(gci_CHARACTER, l_owner))
+      i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_owner), gcs_GERMAN)
+      Select Case gob_recipent.type
+        Case gci_BUILDING
+          If i_gender = gci_GENDER_FEMALE Then
+            txt_recipent = Cvt_Text_List("the responsible person for the building '" & txt_recipent.text & "', " & txt_owner.text & ",", "die Verantwortliche für das Gebäude '" & txt_recipent.text_german & "', " & txt_owner.text_german & ",")
+          Else
+            txt_recipent = Cvt_Text_List("the responsible person for the building '" & txt_recipent.text & "', " & txt_owner.text & ",", "den Verantwortlichen für das Gebäude '" & txt_recipent.text_german & "', " & txt_owner.text_german & ",")
+          End If
+        Case gci_HABITATION
+          If i_gender = gci_GENDER_FEMALE Then
+            txt_recipent = Cvt_Text_List("the responsible person for the town '" & txt_recipent.text & "', " & txt_owner.text & ",", "die Verantwortliche für die Stadt '" & txt_recipent.text_german & "', " & txt_owner.text_german & ",")
+          Else
+            txt_recipent = Cvt_Text_List("the responsible person for the town '" & txt_recipent.text & "', " & txt_owner.text & ",", "den Verantwortlichen für die Stadt '" & txt_recipent.text_german & "', " & txt_owner.text_german & ",")
+          End If
+        Case gci_GROUP
+          If i_gender = gci_GENDER_FEMALE Then
+            txt_recipent = Cvt_Text_List("the responsible person for the group '" & txt_recipent.text & "', " & txt_owner.text & ",", "die Verantwortliche für das Gebäude '" & txt_recipent.text_german & "', " & txt_owner.text_german & ",")
+          Else
+            txt_recipent = Cvt_Text_List("the responsible person for the group" & txt_recipent.text & ", " & txt_owner.text & ",", "den Verantwortlichen für das Gebäude '" & txt_recipent.text_german & "', " & txt_owner.text_german & ",")
+          End If
+        Case Else
+          If i_gender = gci_GENDER_FEMALE Then
+            txt_recipent = Cvt_Text_List("the responsible person for '" & txt_recipent.text & "', " & txt_owner.text & ",", "die Verantwortliche für '" & txt_recipent.text_german & "', " & txt_owner.text_german & ",")
+          Else
+            txt_recipent = Cvt_Text_List("the responsible person for '" & txt_recipent.text & ", " & txt_owner.text & ",", "den Verantwortlichen für '" & txt_recipent.text_german & "', " & txt_owner.text_german & ",")
+          End If
+      End Select
+    Else
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEND_MESSAGE_NO_OWNER), _
+        Array(txt_date.text, txt_messenger.text, txt_recipent.text), _
+        Array(txt_date.text_german, txt_messenger.text_german, txt_recipent.text_german))
+      Send_Message = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+    
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SEND_MESSAGE_START, cl_TEXT_SEND_MESSAGE_START_ALT1)), _
+    Array(txt_date.text, txt_messenger.text, txt_recipent.text), _
+    Array(txt_date.text_german, txt_messenger.text_german, txt_recipent.text_german)), False
+  
+  d_time = cd_SEND_MESSAGE_TIME_TO_SEND_MESSAGE * Random_Variation(cd_SEND_MESSAGE_TIME_VARIATION, Rnd)
+  If d_days < d_time Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEND_MESSAGE_NO_TIME), _
+      Array(txt_messenger.text), _
+      Array(txt_messenger.text_german))
+    Send_Message = gci_EXE_FINISHED_UNSUCCESSFUL
+    Exit Function
+  Else
+    d_days = d_days - d_time
+  End If
+  
+  txt_seal = Cvt_Text_List("", "")
+  txt_seal_recipent = txt_seal
+  
+  If l_seal_of_character > 0 Then
+    If GOB_Exists(Cvt_Gobject(gci_CHARACTER, l_seal_of_character)) Then
+      txt_owner = Cvt_Text_List(Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, l_seal_of_character)), Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, l_seal_of_character), gcs_GERMAN))
+      If Are_At_Same_Location(Cvt_Gobject(gci_CHARACTER, l_messenger), Cvt_Gobject(gci_CHARACTER, l_seal_of_character)) Then
+        If Belongs_to_Same_Game_Position(Cvt_Gobject(gci_CHARACTER, l_messenger), Cvt_Gobject(gci_CHARACTER, l_seal_of_character)) Or l_seal_of_character = l_messenger Or True Then
+          txt_seal = Cvt_Text_List(" Then, the message was sealed with the seal of " & txt_owner.text & ".", " Dann wurde die Nachricht mit dem Siegel von " & txt_owner.text_german & " verschlossen.")
+          txt_seal_recipent = Cvt_Text_List(" The message bore the seal of " & txt_owner.text & ".", " Die Nachricht trug außerdem das Siegel von " & txt_owner.text & ".")
+        ElseIf Not b_send_without_seal Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEND_MESSAGE_SEAL_DIFFENT_POSITION), _
+            Array(txt_owner.text, txt_messenger.text), _
+            Array(txt_owner.text_german, txt_messenger.text_german))
+          Send_Message = gci_EXE_USER_ERROR
+          Exit Function
+        End If
+      ElseIf Not b_send_without_seal Then
+        Send_Message = gci_EXE_USER_ERROR
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEND_MESSAGE_SEAL_NOT_THERE), _
+          Array(txt_owner.text, txt_messenger.text), _
+          Array(txt_owner.text_german, txt_messenger.text_german))
+        Exit Function
+      End If
+    ElseIf Not b_send_without_seal Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEND_MESSAGE_SEAL_NOT_EXISTING), _
+        Array(l_seal_of_character, txt_messenger.text_german), _
+        Array(l_seal_of_character, txt_messenger.text_german))
+      Send_Message = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+  
+  i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_messenger), gcs_GERMAN)
+  
+  d_money_spent = Round(cd_SEND_MESSAGE_AVERAGE_MONEY_SPENT * Random_Variation(cd_SEND_MESSAGE_MONEY_VARIATION, Rnd), 2)
+  d_money_owned = Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_messenger))
+  
+  If d_money_spent > d_money_owned Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEND_MESSAGE_NO_MONEY), _
+      Array(txt_messenger.text), _
+      Array(txt_messenger.text_german))
+    Send_Message = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  gob_location = Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_messenger), gci_HABITATION, gci_AREA, gci_DUNGEON)
+  
+  Select Case gob_location.type
+    Case gci_DUNGEON
+      Send_Message = gci_EXE_USER_ERROR
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEND_MESSAGE_DUNGEON), _
+        Array(txt_messenger.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+        Array(txt_messenger.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+      Exit Function
+    Case gci_AREA
+      If Is_Wilderness(Region_Of(gob_location).id) Then
+        If Personal_Luck(l_messenger) < Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_messenger, gci_SKILL_HERALDRY), cd_SEND_MESSAGE_TEST_LEVEL_WILDERNESS) Then
+          Send_Message = gci_EXE_FINISHED_SUCCESSFUL
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_SEND_MESSAGE_WILDERNESS_SUCCESS), _
+            Array(txt_messenger.text, Number_Description(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS), gcs_ENGLISH, "no", "one") & " " & IIf(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS) = 1, Money_Name(gcs_ENGLISH, False), Money_Name(gcs_ENGLISH, True)), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), s_message, txt_seal.text), _
+            Array(txt_messenger.text_german, Number_Description(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS), gcs_GERMAN, "keinen", "einen") & " " & IIf(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS) = 1, Money_Name(gcs_GERMAN, False), Money_Name(gcs_GERMAN, True)), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), s_message, txt_seal.text_german))
+        Else
+          Send_Message = gci_EXE_FINISHED_UNSUCCESSFUL
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SEND_MESSAGE_WILDERNESS, cl_TEXT_SEND_MESSAGE_AREA_UNSUCCESSFUL)), _
+            Array(txt_messenger.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE)), _
+            Array(txt_messenger.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE)))
+          Exit Function
+        End If
+      Else
+        If Not Personal_Luck(l_messenger) < Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_messenger, gci_SKILL_HERALDRY), cd_SEND_MESSAGE_TEST_LEVEL_NO_WILDERNESS) Then
+          Send_Message = gci_EXE_FINISHED_UNSUCCESSFUL
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SEND_MESSAGE_NO_MESSENGER, cl_TEXT_SEND_MESSAGE_AREA_UNSUCCESSFUL)), _
+            Array(txt_messenger.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE)), _
+            Array(txt_messenger.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE)))
+          Exit Function
+        Else
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SEND_MESSAGE_AREA, cl_TEXT_SEND_MESSAGE_AREA_ALT1)), _
+            Array(txt_messenger.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), s_message, txt_seal.text, Number_Description(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS), gcs_ENGLISH, "no", "one") & " " & IIf(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS) = 1, Money_Name(gcs_ENGLISH, False), Money_Name(gcs_ENGLISH, True))), _
+            Array(txt_messenger.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), s_message, txt_seal.text_german, Number_Description(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS), gcs_GERMAN, "keinen", "einen") & " " & IIf(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS) = 1, Money_Name(gcs_GERMAN, False), Money_Name(gcs_GERMAN, True))))
+          Send_Message = gci_EXE_FINISHED_SUCCESSFUL
+        End If
+      End If
+    Case gci_HABITATION
+      If Personal_Luck(l_messenger) < Unopposed_Skill_Test_Prob(Eff_Skill_Level(l_messenger, gci_SKILL_HERALDRY), cd_SEND_MESSAGE_TEST_LEVEL_HABITATION) Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SEND_MESSAGE_HABITATION, cl_TEXT_SEND_MESSAGE_HABITATION_ALT1)), _
+          Array(txt_messenger.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), s_message, txt_seal.text, Number_Description(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS), gcs_ENGLISH, "no", "one") & " " & IIf(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS) = 1, Money_Name(gcs_ENGLISH, False), Money_Name(gcs_ENGLISH, True))), _
+          Array(txt_messenger.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), s_message, txt_seal.text_german, Number_Description(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS), gcs_GERMAN, "keinen", "einen") & " " & IIf(Round(d_money_spent, cd_SEND_MESSAGE_EXACTNESS) = 1, Money_Name(gcs_GERMAN, False), Money_Name(gcs_GERMAN, True))))
+        Send_Message = gci_EXE_FINISHED_SUCCESSFUL
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SEND_MESSAGE_HABITATION_UNSUCCESSUL, cl_TEXT_SEND_MESSAGE_HABITATION_UNSUCCESSUL_ALT1)), _
+          Array(txt_messenger.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE)), _
+          Array(txt_messenger.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE)))
+        Send_Message = gci_EXE_FINISHED_UNSUCCESSFUL
+        Exit Function
+      End If
+  End Select
+  
+  Get_Money_From Cvt_Gobject(gci_CHARACTER, l_messenger), d_money_spent, txt_dummy
+  gob_location = Location_Of_Until(gob_location, gci_AREA)
+  gob_recipent_location = gob_recipent
+  gob_recipent_location = Location_Of_Until(gob_recipent_location, gci_AREA, gci_HABITATION, gci_DUNGEON)
+  gob_recipent_location_area = Location_Of_Until(gob_recipent_location, gci_AREA)
+  d_distance = Dist(gob_recipent_location_area.id2, gob_location.id2, gob_recipent_location_area.id3, gob_location.id3) * Area_Side_Length(gob_recipent_location_area)
+  l_message_travelling_days = CLng(Round(d_distance / cd_SEND_MESSAGE_AVERAGE_TRAVEL_SPEED_MESSENGER))
+  txt_date = Date_Text(Current_Date + l_message_travelling_days)
+    
+  If gob_recipent.type <> gci_CHARACTER Then
+    gob_recipent = Cvt_Gobject(gci_CHARACTER, l_owner)
+  End If
+  txt_recipent = Name_Of(gob_recipent)
+  i_gender_recipent = Get_Gramatical_Gender(gob_recipent, gcs_GERMAN)
+  
+  Set rs_character = Sim_DB.OpenRecordset("SELECT fi_current_usage, db_enslaved, db_imprisoned FROM tkey_character WHERE id_character = " & gob_recipent.id)
+  
+  If Game_Position_Of(gob_recipent) = 0 Or CBool(rs_character!db_enslaved) Or CBool(rs_character!db_imprisoned) Then
+    Exit Function
+  End If
+  
+  d_hiddeness_factor = Maximum(Hiddeness_Of(gob_recipent), 0) / cd_SEND_MESSAGE_HIDDENESS_DIVISOR + cd_SEND_MESSAGE_HIDDNESS_CONSTANT
+  
+  If gob_recipent_location.type = gci_DUNGEON Then Exit Function
+  If Personal_Luck(l_messenger) <= ((Log10(Maximum(Abs(Prestige_Of(gob_recipent)), cd_SEND_MESSAGE_ADD_TO_LOG) * cd_SEND_MESSAGE_TO_LOG10)) - ((Sqr(d_distance) - cd_SEND_MESSAGE_100PERCENT_SQR_DISTANCE_AREA) * cd_SEND_MESSAGE_FACTOR)) / d_hiddeness_factor Then
+    l_recipent_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS, , Current_Date + l_message_travelling_days)
+    Link_Report gob_recipent, l_recipent_report
+    Select Case gob_recipent_location.type
+      Case gci_HABITATION
+        Add_Text_to_Report l_recipent_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_ALT1, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_ALT2, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_ALT3, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_ALT4)), _
+          Array(txt_date.text, txt_recipent.text, Personal_Pronoun(gcs_ENGLISH, i_gender_recipent, gci_CASE_NOMINATIVE), txt_seal_recipent.text, s_message, IIf(i_gender = gci_GENDER_FEMALE, "Aunt", "Uncle"), Possessive_Pronoun(gcs_ENGLISH, i_gender_recipent, gci_CASE_DATIVE, gci_GENDER_MALE)), _
+          Array(txt_date.text_german, txt_recipent.text_german, Personal_Pronoun(gcs_GERMAN, i_gender_recipent, gci_CASE_NOMINATIVE), txt_seal_recipent.text_german, s_message, IIf(i_gender = gci_GENDER_FEMALE, "Tante", "Onkel"), Possessive_Pronoun(gcs_GERMAN, i_gender_recipent, gci_CASE_DATIVE, gci_GENDER_MALE)))
+      Case gci_AREA
+        Add_Text_to_Report l_recipent_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA_ALT1, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA_ALT2, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA_ALT3, cl_TEXT_SEND_MESSAGE_MESSAGE_ARRIVES_AREA_ALT4)), _
+          Array(txt_date.text, txt_recipent.text, Personal_Pronoun(gcs_ENGLISH, i_gender_recipent, gci_CASE_NOMINATIVE), Random_Select(Rnd, "Radon Rerolus", "Bardus Nielon", "Vlado Hasala", "Miam Chocci"), s_message, txt_seal_recipent.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE, , gci_GENDER_MALE), Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE), Personal_Pronoun(gcs_ENGLISH, i_gender_recipent, gci_CASE_ACCUSATIVE)), _
+          Array(txt_date.text_german, txt_recipent.text_german, Personal_Pronoun(gcs_GERMAN, i_gender_recipent, gci_CASE_NOMINATIVE), Random_Select(Rnd, "Radon Rerolus", "Bardus Nielon", "Vlado Hasala", "Miam Chocci"), s_message, txt_seal_recipent.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE, , gci_GENDER_MALE), Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, , gci_GENDER_FEMALE), Personal_Pronoun(gcs_GERMAN, i_gender_recipent, gci_CASE_ACCUSATIVE)))
+    End Select
+  End If
+      
+Send_Message_Exit:
+  Exit Function
+
+Send_Message_Err:
+  Simulation_Warning Error, "msim_message: Send_Message", , , err.Number
+  Resume Send_Message_Exit
+
+End Function
+
+Public Function Test_Send_Message()
+Dim i As Integer
+  
+  For i = 1 To 5
+    Call Send_Message(638, 9001, Cvt_Gobject(gci_BUILDING, 93000), 1, "Hallo Kumpel! Was machen die Geschäfte? Ein Freund", 9005, False)
+    
+  Next
+End Function
+

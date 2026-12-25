@@ -1,0 +1,1033 @@
+Attribute VB_Name = "Form_fdlg_habitation"
+Attribute VB_Base = "0{1EE07683-4B51-4512-B69C-1A49258AE53F}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim b_new_record_added As Boolean
+
+Private Sub chk_force_update_AfterUpdate()
+
+  If CBool(Me!chk_force_update) Then
+    'also update all population groups
+    If MsgBox("Update the population groups of this habitation too?", vbYesNo) = vbYes Then
+      Sim_DB.Execute "UPDATE tkey_urban_pop_group SET db_force_update=-1 WHERE fi_habitation=" & Me!txt_id_habitation
+    End If
+  End If
+  
+End Sub
+
+Private Sub cmd_add_Click()
+
+  Open_New_GOB Right(Me.name, Len(Me.name) - 5)
+  b_new_record_added = True
+  
+End Sub
+
+Private Sub cmd_add_dungeon_Click()
+
+    DoCmd.OpenForm "fmnu_hab_bld_new_dungeon", , , , , , "habitation"
+
+End Sub
+
+Private Sub cmd_add_group_Click()
+
+    DoCmd.OpenForm "fmnu_hab_bld_new_group", , , , , , "habitation"
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+  
+  DoCmd.SelectObject acForm, Me.name
+  DoCmd.ApplyFilter , "[id_habitation]>=" & l_lower_bound & " AND " & "[id_habitation]<=" & l_upper_bound
+
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "fdlg_habitation: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+    
+End Sub
+
+Private Sub cmd_calc_size_and_wall_length_Click()
+
+Dim b_calc_size As Boolean
+Dim b_calc_wall_length As Boolean
+Dim d_size As Double
+Dim d_wall_length As Double
+Dim n_density_level As Single
+Dim i_number_of_towers As Integer
+Dim s_info As String
+
+  If Me!txt_dn_size > 0 Then
+    b_calc_size = (MsgBox("This habitation already has a size of " & Format(Me!txt_dn_size, "0.00%") & " of the area." & _
+      vbCrLf & "Discard this size and recalculate?", vbYesNo + vbDefaultButton1 + vbQuestion, gcs_PROGRAMNAME) = vbYes)
+  Else
+    b_calc_size = True
+  End If
+
+  If b_calc_size Then
+    If IsNull(QDLookup("id_urban_pop_group", "tkey_urban_pop_group", "[fi_habitation]=" & Me!txt_id_habitation)) Then
+      b_calc_size = False
+      If MsgBox("This habitation has no population!" & vbCrLf & "Cannot calculate a size." & _
+        vbCrLf & "Continue with wall length calculation?", vbYesNo + vbExclamation + vbDefaultButton2, gcs_PROGRAMNAME) = vbNo Then
+          Exit Sub
+      End If
+    End If
+  End If
+  
+  If Me!cbo_fi_wall_fortification_type > 0 Then
+    b_calc_wall_length = True
+  Else
+    If b_calc_size Then
+      If MsgBox("This habitation has no fortification!" & vbCrLf & "Cannot calculate a wall length." & _
+        vbCrLf & "Just do size calculation?", vbYesNo + vbDefaultButton2 + vbExclamation, gcs_PROGRAMNAME) = vbNo Then
+          Exit Sub
+      Else
+        b_calc_wall_length = False
+      End If
+    Else
+      MsgBox "This habitation has no fortification!" & vbCrLf & "Cannot calculate a wall length.", vbOKOnly + vbExclamation, gcs_PROGRAMNAME
+      Exit Sub
+    End If
+  End If
+  
+  'get the size of an area
+  If Area_Size_in_Hectars < 0 Then
+    Warning "No proper area size for map or no proper map given for this habitation.", "Form_fdlg_habitation:cmd_calc_size_and_wall_length"
+    Exit Sub
+  End If
+  
+  Do
+    'calculate the size of the habitation
+    If b_calc_size Then
+      d_size = Habitation_Calc_Size(Me!txt_id_habitation, n_density_level)
+    Else
+      n_density_level = 0
+      d_size = Me!txt_dn_size
+    End If
+    
+    'calculate the length of the wall
+    If b_calc_wall_length And d_size > 0 Then
+      d_wall_length = Habitation_Calc_Wall_Length(Me!txt_id_habitation, d_size)
+      i_number_of_towers = Habitation_Calc_No_of_Towers(d_wall_length)
+    ElseIf d_size <= 0 Then
+      Exit Sub
+    End If
+
+    'offer result
+    If n_density_level > 0 Then
+      Select Case n_density_level
+      Case 0 To 2
+        s_info = " (low population density)"
+      Case 1.5 To 4.5
+        s_info = " (medium population density)"
+      Case Else
+        s_info = " (high population density)"
+      End Select
+    Else
+      s_info = ""
+    End If
+    s_info = "This habitation will have a size of " & Int(d_size * Area_Size_in_Hectars) & " hectars" & s_info
+    If b_calc_wall_length Then
+      s_info = s_info & "," & vbCrLf & "and a wall length of " & Round(d_wall_length) & " meters with " & i_number_of_towers & " towers."
+    Else
+      s_info = s_info & "."
+    End If
+    s_info = s_info & vbCrLf & vbCrLf & "Is this OK?"
+    Select Case MsgBox(s_info, vbYesNoCancel, gcs_PROGRAMNAME)
+    Case vbCancel
+      Exit Sub
+    Case vbYes
+      Exit Do
+    End Select
+  Loop
+  
+  'store result
+  If b_calc_size Then Me!txt_dn_size = d_size
+  If b_calc_wall_length Then
+    Me!txt_dd_wall_length = d_wall_length
+    Me!txt_di_number_of_towers = i_number_of_towers
+  End If
+  
+End Sub
+
+Private Sub cmd_calc_storehouse_capacity_Click()
+
+  Me!txt_dd_storehouse_capacity = Round(Habitation_Set_Storehouse_Capacity_by_Merchants_Count(Me!txt_id_habitation, True))
+
+End Sub
+
+Private Sub cmd_close_Click()
+
+  DoCmd.Close acForm, "fmnu_hab_est_new_building" 'close possibly opened menu-forms
+  DoCmd.Close acForm, "fmnu_hab_bld_grp_new_character"
+  DoCmd.Close
+  
+End Sub
+
+Private Sub cmd_edit_building_Click()
+  
+  If Not IsNull(Me!lst_buildings) Then
+    DoCmd.OpenForm "fdlg_building", acNormal, , "[id_building]=" & Me!lst_buildings, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_edit_character_Click()
+
+  If Not IsNull(Me!lst_characters) Then
+    DoCmd.OpenForm "fdlg_character", acNormal, , "[id_character]=" & Me!lst_characters, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_edit_dungeon_Click()
+    
+  If Not IsNull(Me!lst_dungeons) Then
+    DoCmd.OpenForm "fdlg_dungeon", acNormal, , "[id_dungeon]=" & Me!lst_dungeons, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_edit_group_Click()
+
+  If Not IsNull(Me!lst_groups) Then
+    DoCmd.OpenForm "fdlg_group", acNormal, , "[id_group]=" & Me!lst_groups, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_generate_guards_Click()
+
+Static l_free_start_id As Long
+
+  l_free_start_id = Val(Null_to_Zero(InputBox("Enter free id search start.", gcs_PROGRAMNAME, l_free_start_id)))
+  If l_free_start_id > 0 Then
+    Rec_Save
+    If Habitation_Guards_Generation(l_free_start_id, Me!txt_id_habitation) > 0 Then
+      Me!lst_groups.Requery
+    End If
+  End If
+  
+End Sub
+
+Private Sub cmd_insert_standard_supply_Click()
+
+  If MsgBox("Delete all existing items on market?", vbYesNo + vbDefaultButton2, gcs_PROGRAMNAME) = vbYes Then
+    Sim_DB.Execute "DELETE * FROM trel_market_x_item WHERE fi_market=" & Me!txt_id_habitation
+  End If
+  Habitation_Standard_Consumption_Creation_Exec Me!txt_id_habitation
+  Me!lst_market_item.Requery
+
+End Sub
+
+Private Sub cmd_new_building_Click()
+  
+  gob_Generate_Building_Location = Cvt_Gobject(gci_HABITATION, Me!txt_id_habitation)
+  DoCmd.OpenForm "fmnu_generate_building"
+
+End Sub
+
+Private Sub cmd_new_character_Click()
+
+  gob_Generate_Character_Location = Cvt_Gobject(gci_HABITATION, Me!txt_id_habitation)
+  DoCmd.OpenForm "fmnu_generate_character"
+  
+End Sub
+
+Private Sub cmd_new_group_Click()
+
+  gob_Generate_Soldier_Group_Location = Cvt_Gobject(gci_HABITATION, Me!txt_id_habitation)
+  DoCmd.OpenForm "fmnu_generate_soldier_group"
+  
+End Sub
+
+Private Sub cmd_recalc_all_prices_Click()
+
+  Habitation_Prices_Update Me!txt_id_habitation, Economic_Period_Days(Game_Of(Cvt_Gobject(gci_HABITATION, Me!txt_id_habitation)))
+  Me!lst_market_item.Requery
+  
+End Sub
+
+Private Sub cmd_recalc_Click()
+
+  'update calculated field
+  Me!cf_inhabitants = Me!txt_cf_inhabitants
+  Me.Refresh
+  
+End Sub
+
+Private Sub cmd_relocate_dungeon_Click()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_dungeons
+  
+  If IsNull(ctl) Then
+    MsgBox "Please select a dungeon for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_DUNGEON, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "dungeon " & ctl & " was relocated to area 1/0/0.", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    ctl.Requery
+    ctl = ctl.ItemData(ctl.ListCount - 1)
+  End If
+  
+End Sub
+
+Private Sub cmd_relocate_group_Click()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_groups
+  
+  If IsNull(ctl) Then
+    MsgBox "Please select a group for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_GROUP, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "Group " & ctl & " was relocated to area 1/0/0.", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    ctl.Requery
+    ctl = ctl.ItemData(ctl.ListCount - 1)
+  End If
+  
+
+End Sub
+
+Private Sub cmd_reset_production_Click()
+
+Dim rs As DAO.Recordset
+Dim d_sum As Double
+Dim d_factor As Double
+Dim i_tries As Integer
+Dim s_people_list As String
+
+  i_tries = 0
+  s_people_list = "(SELECT fi_people FROM tkey_urban_pop_group WHERE fi_habitation=" & Me!txt_id_habitation & ")"
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_market_x_item WHERE fi_market=" & Me!txt_id_habitation, dbOpenDynaset)
+  Do While d_sum = 0
+    Do While Not rs.EOF
+      rs.Edit
+      rs!dd_production_capacity = IIf(Rnd < QDLookup("dn_frequency_production", "trel_item_representation_for_standard_supply", "(fi_people IN " & s_people_list & ")  AND fi_item=" & rs!fi_item & " ORDER BY dn_frequency_production DESC;", 0), rs!dd_consumption * rs!dd_buy_price, 0)
+      d_sum = d_sum + rs!dd_production_capacity
+      rs.Update
+      rs.MoveNext
+    Loop
+    rs.MoveFirst
+    i_tries = i_tries + 1
+    If i_tries >= 3 Then
+      MsgBox "Production setting failed after 3rd attempt."
+      Exit Do
+    End If
+  Loop
+  If d_sum > 0 Then
+    d_factor = Habitation_Productivity(Me!txt_id_habitation, , 1) * gcn_SUBSISTENCE_INCOME * 1.2 / d_sum 'adapt to constant: cn_HABITATION_VALUE_PER_PRODUCTIVITY
+    If d_factor > 0 Then
+      Do While Not rs.EOF
+        If rs!dd_production_capacity > 0 Then
+          rs.Edit
+          rs!dd_production_capacity = d_factor * rs!dd_production_capacity / rs!dd_buy_price
+          rs.Update
+        End If
+        rs.MoveNext
+      Loop
+    End If
+  End If
+  rs.Close
+  Me!lst_market_item.Requery
+  
+End Sub
+
+Private Sub cmd_set_aquatic_access_point_Click()
+On Error Resume Next
+
+  If Nz(Me!txt_aquatic_access_point, 0) > 0 Then
+    If MsgBox("This habitation already has an aquatic access point." & vbCrLf & _
+      "Do you wish to determine a new one randomly?", vbYesNo) = vbNo Then
+      Exit Sub
+    Else
+      Me!txt_aquatic_access_point = 0
+    End If
+  End If
+  RunCommand acCmdSaveRecord
+  If Not Habitation_Harbor_Access_Point_Determination(Me!txt_id_habitation) Then
+    MsgBox "This habitation has no access to the sea or water." & vbCrLf & _
+      "Therefore no aquatic access point could be determined.", , gcs_PROGRAMNAME
+  Else
+    Me.Requery
+  End If
+  
+End Sub
+
+Private Sub cmd_set_stored_amount_to_consumption_Click()
+
+Dim rs As DAO.Recordset
+Dim d_days As Double
+
+  d_days = Economic_Period_Days(Game_Of(Cvt_Gobject(gci_HABITATION, Me!txt_id_habitation)))
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_market_x_item WHERE fi_market=" & Me!txt_id_habitation, dbOpenDynaset)
+  Do While Not rs.EOF
+    rs.Edit
+    rs!dd_amount_stored = rs!dd_consumption * d_days
+    rs.Update
+    rs.MoveNext
+  Loop
+  Me!lst_market_item.Requery
+  
+End Sub
+
+Private Sub cmd_show_upcoming_supply_Click()
+
+  MsgBox Habitation_Supply_Info(Me!txt_id_habitation), , gcs_PROGRAMNAME
+  
+End Sub
+
+Private Sub cmd_storehouse_capacity_left_Click()
+
+  MsgBox "Free storehouse capacity leftover: " & Format_Number(Round(Habitation_Market_Capacity_Left(Me!txt_id_habitation, Economic_Period_Days(Game_Of(Cvt_Gobject(gci_HABITATION, Me!txt_id_habitation)))), 2), gcs_ENGLISH) & " m³"
+  
+End Sub
+
+Private Sub cmd_unapply_filter_Click()
+  DoCmd.ShowAllRecords
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  If b_new_record_added Then
+    Refresh_All_Combo_Boxes "tkey_habitation"
+    b_new_record_added = False
+  End If
+
+End Sub
+
+Private Sub Form_Current()
+
+  Listbox_Requery Me!lst_buildings
+  
+  Listbox_Requery Me!lst_dungeons
+  
+  Listbox_Requery Me!lst_characters
+  
+  Listbox_Requery Me!lst_groups
+  
+  Listbox_Requery Me!lst_urban_pop_group
+  
+  Listbox_Requery Me!lst_subgroup
+  
+  Listbox_Requery Me!lst_export, False
+  Listbox_Requery Me!lst_import, False
+  Listbox_Requery Me!lst_export_item, False
+  Listbox_Requery Me!lst_import_item, False
+  
+  Listbox_Requery Me!lst_dislike
+  Listbox_Requery Me!lst_ailment
+  Listbox_Requery Me!lst_item
+  
+  Listbox_Requery Me!lst_market_item, False
+    
+  If Not IsNull(Me!market) Then
+    Me!tgl_create_market = True
+    Enable_Market_Fields True
+  Else
+    Me!tgl_create_market = False
+    Enable_Market_Fields False
+  End If
+  
+  Set_Region_of_Location
+  
+End Sub
+
+Private Sub Set_Region_of_Location()
+
+  If Nz(Me!cbo_fi_map, 0) > 0 Then
+    Me!txt_region_of_location = Report_GOB_Name(Region_Of(Cvt_Gobject(gci_AREA, Me!cbo_fi_map, Me!txt_fi_x_coord, Me!txt_fi_y_coord), True), gcs_ENGLISH)
+  Else
+    Me!txt_region_of_location = Null
+  End If
+
+End Sub
+
+Private Sub lst_buildings_DblClick(Cancel As Integer)
+
+  cmd_edit_building_Click
+
+End Sub
+
+Private Sub lst_characters_DblClick(Cancel As Integer)
+
+  cmd_edit_character_Click
+
+End Sub
+
+Private Sub lst_dungeons_DblClick(Cancel As Integer)
+
+  cmd_edit_dungeon_Click
+  
+End Sub
+
+Private Sub lst_groups_DblClick(Cancel As Integer)
+
+  cmd_edit_group_Click
+  
+End Sub
+
+Private Sub tgl_create_market_Click()
+  
+Dim l_habitation As Long 'go back to this habitation
+
+  If CBool(Me!tgl_create_market) Then
+    'create market record if necessary
+    If IsNull(QDLookup("fi_habitation", "tkey_market", "fi_habitation=" & Nz(Me!txt_id_habitation, 0))) Then
+      Sim_DB.Execute "INSERT INTO tkey_market ( fi_habitation ) SELECT " & _
+                    Me!txt_id_habitation & " AS Expr1;"
+                    
+      l_habitation = Me!txt_id_habitation
+      Me.Requery
+      DoCmd.GoToControl "txt_id_habitation"
+      DoCmd.FindRecord l_habitation
+      DoCmd.GoToControl "tgl_create_market"
+    End If
+  End If
+
+End Sub
+
+Private Sub Enable_Market_Fields(b_enable As Boolean)
+
+  Me!tgl_create_market.locked = b_enable
+
+  Me!cbo_fi_fair_good.Enabled = b_enable
+  Me!txt_dn_fair_annual_frequency.Enabled = b_enable
+  Me!txt_dd_trade_account.Enabled = b_enable
+  Me!txt_dd_storehouse_capacity.Enabled = b_enable
+  
+  Me!txt_dn_arms.Enabled = b_enable
+  Me!txt_dn_food.Enabled = b_enable
+  Me!txt_dn_manufactured_goods.Enabled = b_enable
+  Me!txt_dn_luxury_goods.Enabled = b_enable
+  Me!txt_dn_raw_materials.Enabled = b_enable
+  
+  Me!lst_market_item.Enabled = b_enable
+  Me!cmd_add_market_item.Enabled = b_enable
+  Me!cmd_sub_market_item.Enabled = b_enable
+  Me!sub_habitation_market_item.Enabled = b_enable
+  Me!cmd_recalc_all_prices.Enabled = b_enable
+  
+End Sub
+
+Private Sub cmd_add_building_Click()
+On Local Error GoTo Err_cmd_add_building_Click
+
+    DoCmd.OpenForm "fmnu_hab_est_new_building", , , , , , "habitation"
+
+Exit_cmd_add_building_Click:
+    Exit Sub
+Err_cmd_add_building_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_add_building_Click"
+    Resume Exit_cmd_add_building_Click
+End Sub
+
+Private Sub cmd_relocate_building_Click()
+On Local Error GoTo cmd_relocate_building_Click_Err
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_buildings
+  If IsNull(ctl) Then
+    MsgBox "Please select a building for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_BUILDING, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "Building " & ctl & " was relocated to area 1/0/0.", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    Listbox_Requery ctl
+  End If
+  
+cmd_relocate_building_Click_Exit:
+  Exit Sub
+cmd_relocate_building_Click_Err:
+  Warning Error, "Form_fdlg_habitation: cmd_relocate_building_Click"
+  Resume cmd_relocate_building_Click_Exit
+End Sub
+
+Private Sub cmd_add_character_Click()
+On Local Error GoTo Err_cmd_add_character_Click
+
+    DoCmd.OpenForm "fmnu_hab_bld_grp_new_character", , , , , , "habitation"
+
+Exit_cmd_add_character_Click:
+    Exit Sub
+Err_cmd_add_character_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_add_character_Click"
+    Resume Exit_cmd_add_character_Click
+End Sub
+
+Private Sub cmd_relocate_character_Click()
+On Local Error GoTo cmd_relocate_character_Click_Err
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_characters
+  
+  If IsNull(ctl) Then
+    MsgBox "Please select a character for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_CHARACTER, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "Character " & ctl & " was relocated to area " & gci_MAP_EDITOR_DEFAULT_MAP & "/" & gci_MAP_PLACEMENT_DEFAULT_X & "/" & gci_MAP_PLACEMENT_DEFAULT_Y & ".", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    Listbox_Requery ctl
+  End If
+  
+cmd_relocate_character_Click_Exit:
+  Exit Sub
+cmd_relocate_character_Click_Err:
+  Warning Error, "Form_fdlg_habitation: cmd_relocate_character_Click"
+  Resume cmd_relocate_character_Click_Exit
+End Sub
+
+
+Private Sub cmd_add_ailment_Click()
+On Local Error GoTo Err_cmd_add_ailment_Click
+
+  Sim_DB.Execute "INSERT INTO trel_urban_pop_group_x_ailment ( fi_urban_pop_group, fi_ailment ) SELECT " & Me!lst_urban_pop_group & " AS Expr1, 0 AS Expr2;"
+  Listbox_Requery Me!lst_ailment, , 0
+    
+Exit_cmd_add_ailment_Click:
+    Exit Sub
+Err_cmd_add_ailment_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_add_ailment_Click"
+    Resume Exit_cmd_add_ailment_Click
+End Sub
+
+Private Sub cmd_add_pop_group_Click()
+On Local Error GoTo Err_cmd_add_pop_group_Click
+
+Dim l_id As Long
+
+  l_id = DMax("id_urban_pop_group", "tkey_urban_pop_group") + 1
+  Sim_DB.Execute "INSERT INTO tkey_urban_pop_group ( fi_habitation, id_urban_pop_group, fi_people, fi_race, fi_faith, dn_tax_rate, dn_children, dn_grown_females, dn_grown_males, dd_investment_productivity, dn_morale, dn_loyalty ) " & _
+                 "SELECT " & Me!txt_id_habitation & " AS Expr1, " & l_id & " AS Expr2, 0 AS Expr3, 0 AS Expr4, 0 AS Expr5, 0.1 AS Expr6, 0.3 AS Expr7, 0.33 AS Expr8, 0.33 AS Expr9, 1 AS Expr10, 3 AS Expr11, 3 AS Expr12;", dbFailOnError
+  
+  Me!lst_urban_pop_group.Requery
+  Me!lst_urban_pop_group = l_id
+  lst_urban_pop_group_AfterUpdate
+    
+Exit_cmd_add_pop_group_Click:
+    Exit Sub
+Err_cmd_add_pop_group_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_add_pop_group_Click"
+    Resume Exit_cmd_add_pop_group_Click
+End Sub
+
+Private Sub cmd_add_dislike_Click()
+On Local Error GoTo Err_cmd_add_dislike_Click
+
+  Sim_DB.Execute "INSERT INTO trel_urban_pop_group_dislike ( fi_urban_pop_group, fi_character, fi_background_text ) SELECT " & Me!lst_urban_pop_group & " AS Expr1, 0 AS Expr2, 0 AS Expr3;"
+  Listbox_Requery Me!lst_dislike, , 0
+    
+Exit_cmd_add_dislike_Click:
+    Exit Sub
+Err_cmd_add_dislike_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_add_dislike_Click"
+    Resume Exit_cmd_add_dislike_Click
+End Sub
+
+Private Sub cmd_add_item_Click()
+On Local Error GoTo Err_cmd_add_item_Click
+
+  Sim_DB.Execute "INSERT INTO trel_urban_pop_group_x_item ( fi_urban_pop_group, fi_item ) SELECT " & Me!lst_urban_pop_group & " AS Expr1, 0 AS Expr2;"
+  Listbox_Requery Me!lst_item, , 0
+    
+Exit_cmd_add_item_Click:
+    Exit Sub
+Err_cmd_add_item_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_add_item_Click"
+    Resume Exit_cmd_add_item_Click
+End Sub
+
+Private Sub cmd_add_subgroup_Click()
+On Local Error GoTo Err_cmd_add_subgroup_Click
+
+  Sim_DB.Execute "INSERT INTO trel_urban_pop_subgroup ( fi_urban_pop_group, fi_profession_category ) SELECT " & Me!lst_urban_pop_group & " AS Expr1, 0 AS Expr2;"
+  Listbox_Requery Me!lst_subgroup
+    
+Exit_cmd_add_subgroup_Click:
+    Exit Sub
+Err_cmd_add_subgroup_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_add_subgroup_Click"
+    Resume Exit_cmd_add_subgroup_Click
+End Sub
+
+Private Sub cmd_sub_ailment_Click()
+On Local Error GoTo Err_cmd_sub_ailment_Click
+
+Dim rs As DAO.Recordset
+Dim id As Long
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_urban_pop_group_x_ailment WHERE [fi_urban_pop_group]=" & Me!lst_urban_pop_group & " AND [fi_ailment]=" & Me!lst_ailment, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_ailment
+    
+Exit_cmd_sub_ailment_Click:
+    Exit Sub
+Err_cmd_sub_ailment_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_sub_ailment_Click"
+    Resume Exit_cmd_sub_ailment_Click
+End Sub
+
+Private Sub cmd_sub_pop_group_Click()
+On Local Error GoTo Err_cmd_sub_pop_group_Click
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_urban_pop_group WHERE [id_urban_pop_group]=" & Me!lst_urban_pop_group, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_urban_pop_group
+  lst_urban_pop_group_AfterUpdate
+    
+Exit_cmd_sub_pop_group_Click:
+    Exit Sub
+Err_cmd_sub_pop_group_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_sub_pop_group_Click"
+    Resume Exit_cmd_sub_pop_group_Click
+End Sub
+
+Private Sub cmd_sub_dislike_Click()
+On Local Error GoTo Err_cmd_sub_dislike_Click
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_urban_pop_group_dislike WHERE [fi_urban_pop_group]=" & Me!lst_urban_pop_group & " AND [fi_character]=" & Me!lst_dislike, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_dislike
+    
+Exit_cmd_sub_dislike_Click:
+    Exit Sub
+Err_cmd_sub_dislike_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_sub_dislike_Click"
+    Resume Exit_cmd_sub_dislike_Click
+End Sub
+
+Private Sub cmd_sub_item_Click()
+On Local Error GoTo Err_cmd_sub_item_Click
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_urban_pop_group_x_item WHERE [fi_urban_pop_group]=" & Me!lst_urban_pop_group & " AND [fi_item]=" & Me!lst_item, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_item
+    
+Exit_cmd_sub_item_Click:
+  Exit Sub
+Err_cmd_sub_item_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_sub_item_Click"
+  Resume Exit_cmd_sub_item_Click
+End Sub
+
+Private Sub cmd_sub_subgroup_Click()
+On Local Error GoTo Err_cmd_sub_subgroup_Click
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_urban_pop_subgroup WHERE [fi_urban_pop_group]=" & Me!lst_urban_pop_group & " AND [fi_profession_category]=" & Me!lst_subgroup, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_subgroup
+  
+Exit_cmd_sub_subgroup_Click:
+  Exit Sub
+Err_cmd_sub_subgroup_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_sub_subgroup_Click"
+  Resume Exit_cmd_sub_subgroup_Click
+End Sub
+
+Private Sub lst_urban_pop_group_AfterUpdate()
+On Local Error GoTo Err_lst_urban_pop_group_AfterUpdate
+
+  Listbox_Requery Me!lst_subgroup
+  Listbox_Requery Me!lst_ailment
+  Listbox_Requery Me!lst_item
+  Listbox_Requery Me!lst_dislike
+
+Exit_lst_urban_pop_group_AfterUpdate:
+  Exit Sub
+Err_lst_urban_pop_group_AfterUpdate:
+  Warning Error, "Form_fdlg_habitation: lst_urban_pop_group_AfterUpdate"
+  Resume Exit_lst_urban_pop_group_AfterUpdate
+End Sub
+
+Private Sub lst_urban_pop_group_Click()
+  
+  Me!txt_no_of_individuals.Requery
+
+End Sub
+
+Private Sub cmd_add_export_Click()
+On Local Error GoTo Err_cmd_add_export_Click
+
+Dim l_id As Long
+
+  l_id = DMax("id_trade_route", "tkey_trade_route", "") + 1
+  Sim_DB.Execute "INSERT INTO tkey_trade_route ( id_trade_route, fi_exporting_habitation, fi_importing_habitation ) SELECT " & l_id & " AS Expr1, " & Me!id_habitation & " AS Expr2, 0 AS Expr3;"
+  
+  Me!lst_export.Requery
+  Me!lst_export = l_id
+  lst_export_AfterUpdate
+    
+Exit_cmd_add_export_Click:
+    Exit Sub
+Err_cmd_add_export_Click:
+    Warning Error, "Form_fdlg_habitation: cmd_add_export_Click"
+    Resume Exit_cmd_add_export_Click
+End Sub
+
+Private Sub cmd_add_export_item_Click()
+On Local Error GoTo Err_cmd_add_export_item_Click
+
+  Sim_DB.Execute "INSERT INTO trel_trade_route_x_item ( fi_trade_route, fi_item, di_priority ) SELECT " & Me!lst_export & " AS Expr1, 0 AS Expr2, " & (Nz(DMax("di_priority", "trel_trade_route_x_item", "fi_trade_route=" & Me!lst_export), 0) + 1) & " AS Expr3;"
+  Listbox_Requery Me!lst_export_item, , 0
+   
+Exit_cmd_add_export_item_Click:
+  Exit Sub
+Err_cmd_add_export_item_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_add_export_item_Click"
+  Resume Exit_cmd_add_export_item_Click
+End Sub
+
+Private Sub cmd_add_import_Click()
+On Local Error GoTo Err_cmd_add_import_Click
+
+Dim l_id As Long
+
+  l_id = DMax("id_trade_route", "tkey_trade_route", "") + 1
+  Sim_DB.Execute "INSERT INTO tkey_trade_route ( id_trade_route, fi_exporting_habitation, fi_importing_habitation ) SELECT " & l_id & " AS Expr1, 0 AS Expr2, " & Me!id_habitation & " AS Expr3;"
+    
+  Me!lst_import.Requery
+  Me!lst_import = l_id
+  lst_import_AfterUpdate
+    
+Exit_cmd_add_import_Click:
+  Exit Sub
+Err_cmd_add_import_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_add_import_Click"
+  Resume Exit_cmd_add_import_Click
+End Sub
+
+Private Sub cmd_add_import_item_Click()
+On Local Error GoTo Err_cmd_add_import_item_Click
+
+  Sim_DB.Execute "INSERT INTO trel_trade_route_x_item ( fi_trade_route, fi_item, di_priority ) SELECT " & Me!lst_import & " AS Expr1, 0 AS Expr2, " & (Nz(DMax("di_priority", "trel_trade_route_x_item", "fi_trade_route=" & Me!lst_import), 0) + 1) & " AS Expr3;"
+  Listbox_Requery Me!lst_import_item, , 0
+    
+Exit_cmd_add_import_item_Click:
+  Exit Sub
+Err_cmd_add_import_item_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_add_import_item_Click"
+  Resume Exit_cmd_add_import_item_Click
+End Sub
+
+Private Sub cmd_add_market_item_Click()
+On Local Error GoTo Err_cmd_add_item_Click
+
+  Sim_DB.Execute "INSERT INTO trel_market_x_item ( fi_market, fi_item ) SELECT " & Me!id_habitation & " AS Expr1, 0 AS Expr2;"
+  Listbox_Requery Me!lst_market_item, , 0
+    
+Exit_cmd_add_item_Click:
+  Exit Sub
+Err_cmd_add_item_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_add_item_Click"
+  Resume Exit_cmd_add_item_Click
+End Sub
+
+Private Sub cmd_sub_export_Click()
+On Local Error GoTo Err_cmd_sub_export_Click
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_trade_route WHERE id_trade_route=" & Me!lst_export, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_export
+  lst_export_AfterUpdate
+    
+Exit_cmd_sub_export_Click:
+  Exit Sub
+Err_cmd_sub_export_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_sub_export_Click"
+  Resume Exit_cmd_sub_export_Click
+End Sub
+
+Private Sub cmd_sub_export_item_Click()
+On Local Error GoTo Err_cmd_sub_export_item_Click
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_trade_route_x_item WHERE [fi_trade_route]=" & lst_export & " AND [fi_item]=" & lst_export_item, dbOpenDynaset, dbSeeChanges)
+  If Not rs.NoMatch Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_export_item
+    
+Exit_cmd_sub_export_item_Click:
+  Exit Sub
+Err_cmd_sub_export_item_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_sub_export_item_Click"
+  Resume Exit_cmd_sub_export_item_Click
+End Sub
+
+Private Sub cmd_sub_import_Click()
+On Local Error GoTo Err_cmd_sub_import_Click
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_trade_route WHERE [id_trade_route]=" & Me!lst_import, dbOpenDynaset, dbSeeChanges)
+  If Not rs.NoMatch Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_import
+  lst_import_AfterUpdate
+    
+Exit_cmd_sub_import_Click:
+  Exit Sub
+Err_cmd_sub_import_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_sub_import_Click"
+  Resume Exit_cmd_sub_import_Click
+End Sub
+
+Private Sub cmd_sub_import_item_Click()
+On Local Error GoTo Err_cmd_sub_import_item_Click
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_trade_route_x_item WHERE [fi_trade_route]=" & Me!lst_import & " AND [fi_item]=" & Me!lst_import_item, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_import_item
+    
+Exit_cmd_sub_import_item_Click:
+  Exit Sub
+Err_cmd_sub_import_item_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_sub_import_item_Click"
+  Resume Exit_cmd_sub_import_item_Click
+End Sub
+
+Private Sub cmd_sub_market_item_Click()
+On Local Error GoTo Err_cmd_sub_item_Click
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_market_x_item WHERE [fi_market]=" & Me!txt_id_habitation & " And [fi_item]=" & Me!lst_market_item, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+  
+  Listbox_Requery Me!lst_market_item
+    
+Exit_cmd_sub_item_Click:
+  Exit Sub
+Err_cmd_sub_item_Click:
+  Warning Error, "Form_fdlg_habitation: cmd_sub_item_Click"
+  Resume Exit_cmd_sub_item_Click
+End Sub
+
+Private Sub lst_export_AfterUpdate()
+On Local Error GoTo Err_lst_export_AfterUpdate
+
+  Listbox_Requery Me!lst_export_item, False
+    
+Exit_lst_export_AfterUpdate:
+  Exit Sub
+Err_lst_export_AfterUpdate:
+  Warning Error, "Form_fdlg_habitation: lst_export_AfterUpdate"
+  Resume Exit_lst_export_AfterUpdate
+End Sub
+
+Private Sub lst_import_AfterUpdate()
+On Local Error GoTo Err_lst_import_AfterUpdate
+
+  Listbox_Requery Me!lst_import_item, False
+    
+Exit_lst_import_AfterUpdate:
+  Exit Sub
+Err_lst_import_AfterUpdate:
+  Warning Error, "Form_fdlg_habitation: lst_import_AfterUpdate"
+  Resume Exit_lst_import_AfterUpdate
+End Sub
+
+Private Function Area_Size_in_Hectars() As Double
+
+Static i_map As Integer
+Static d_area_size As Double
+
+  If d_area_size = 0 Or i_map <> Null_to_Zero(Me!cbo_fi_map) Then
+    i_map = Null_to_Zero(Me!cbo_fi_map)
+    d_area_size = Null_to_Zero(QDLookup("dn_area_size", "tkey_map", "[id_map]=" & i_map)) ^ 2 * gcn_HECTARS_PER_SQUARE_KM
+  End If
+  Area_Size_in_Hectars = d_area_size
+
+End Function
+
+Private Sub cbo_fi_map_AfterUpdate()
+
+  Set_Region_of_Location
+
+End Sub
+
+Private Sub txt_fi_x_coord_AfterUpdate()
+
+  Set_Region_of_Location
+  
+End Sub
+
+Private Sub txt_fi_y_coord_AfterUpdate()
+
+  Set_Region_of_Location
+  
+End Sub

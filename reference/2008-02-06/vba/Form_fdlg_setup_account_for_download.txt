@@ -1,0 +1,77 @@
+Attribute VB_Name = "Form_fdlg_setup_account_for_download"
+Attribute VB_Base = "0{C18E53B5-BF8B-4467-B120-3A28DCD5C955}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const ci_DOWNLOAD_STATUS_NOT_DONE = 0
+Const ci_DOWNLOAD_STATUS_RELEASED = 1
+Const ci_DOWNLOAD_STATUS_SUCCESSFUL = 2
+Const ci_DOWNLOAD_STATUS_REJECTED_MANDATORY_DATA = 3
+Const ci_DOWNLOAD_STATUS_REJECTED_OTHER = 4
+
+Private Sub cmd_reject_Click()
+On Error GoTo Err_
+
+Dim s As String
+
+  If Nz(Me!txt_ds_download_rejection_reason, "") = "" Then
+    s = InputBox("Enter reason for rejection:", gcs_PROGRAMNAME)
+    If Nz(s, "") = "" Then
+      Me!cbo_fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_MANDATORY_DATA
+    Else
+      Me!txt_ds_download_rejection_reason = s
+      Me!cbo_fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_OTHER
+    End If
+  Else
+    Me!cbo_fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_OTHER
+  End If
+  DoCmd.GoToRecord , , acNext
+  
+Exit_:
+  Exit Sub
+  
+Err_:
+  If err.Number = 2105 Then 'at end of recordset
+    RunCommand acCmdSaveRecord
+    DoCmd.Close acForm, Me.name
+  Else
+    Warning err.description, "fdlg_setup_account_for_download: cmd_reject_click"
+  End If
+  Resume Exit_
+  
+End Sub
+
+Private Sub cmd_release_setup_Click()
+On Error GoTo Err_
+
+  Me!txt_ds_download_rejection_reason = Null
+  Me!cbo_fi_download_status = ci_DOWNLOAD_STATUS_RELEASED 'released for download
+  DoCmd.GoToRecord , , acNext
+  
+Exit_:
+  Exit Sub
+  
+Err_:
+  If err.Number = 2105 Then 'at end of recordset
+    RunCommand acCmdSaveRecord
+    DoCmd.Close acForm, Me.name
+  Else
+    Warning err.description, "fdlg_setup_account_for_download: cmd_release_setup_click"
+  End If
+  Resume Exit_
+  
+End Sub
+
+Private Sub Form_Load()
+
+  If Me.Filter = "" Then
+    Me.Filter = "fi_download_status=0"
+    Me.FilterOn = True
+  End If
+  
+End Sub

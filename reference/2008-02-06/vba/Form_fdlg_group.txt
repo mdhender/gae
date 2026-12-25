@@ -1,0 +1,783 @@
+Attribute VB_Name = "Form_fdlg_group"
+Attribute VB_Base = "0{1BA6DDD5-0AD2-44B6-A409-A5C46EA21B94}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim b_new_record_added As Boolean
+
+Private Sub cbo_fi_building_AfterUpdate()
+
+  Me!cbo_fi_habitation = 0
+  Me!cbo_fi_map = 0
+  Me!txt_fi_x_coord = 0
+  Me!txt_fi_y_coord = 0
+  Me!cbo_fi_dungeon = 0
+  Me!cbo_fi_dungeon_level = 0
+
+End Sub
+
+Private Sub cbo_fi_dungeon_AfterUpdate()
+
+  Me!cbo_fi_habitation = 0
+  Me!cbo_fi_map = 0
+  Me!txt_fi_x_coord = 0
+  Me!txt_fi_y_coord = 0
+  Me!cbo_fi_building = 0
+
+End Sub
+
+Private Sub cbo_fi_dungeon_Change()
+
+  Me!cbo_fi_dungeon_level.Requery
+  
+End Sub
+
+Private Sub cbo_fi_habitation_AfterUpdate()
+  
+  Me!cbo_fi_building = 0
+  Me!cbo_fi_map = 0
+  Me!txt_fi_x_coord = 0
+  Me!txt_fi_y_coord = 0
+  Me!cbo_fi_dungeon = 0
+  Me!cbo_fi_dungeon_level = 0
+
+End Sub
+
+Private Sub cbo_fi_map_AfterUpdate()
+  
+  Me!cbo_fi_habitation = 0
+  Me!cbo_fi_building = 0
+  Me!cbo_fi_dungeon = 0
+  Me!cbo_fi_dungeon_level = 0
+
+End Sub
+
+Private Sub cmd_add_Click()
+
+  Open_New_GOB Right(Me.name, Len(Me.name) - 5)
+  b_new_record_added = True
+  
+End Sub
+
+Private Sub cmd_add_soldier_unit_Click()
+
+Static l_free_id_start As Long
+Dim gob_soldier_unit As Game_Object
+Dim gob_group As Game_Object
+Dim ctl As Control
+
+  '-- get start id --
+  If l_free_id_start = 0 Then l_free_id_start = 1000 * Int(Me!txt_id_group / 1000)
+  l_free_id_start = Null_to_Zero(InputBox("Enter number to start from for a free id:", gcs_PROGRAMNAME, l_free_id_start))
+  
+  '-- generate a new entry --
+  gob_group = Cvt_Gobject(gci_GROUP, Me!txt_id_group)
+  gob_soldier_unit = Create_GOB(gci_SOLDIER_UNIT, Empty_Text_List(), gob_group, Owner_Of(gob_group), l_free_id_start, False)
+
+  '-- refresh the listbox --
+  Set ctl = Me!lst_soldier_units
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+
+  DoCmd.ApplyFilter , "[id_group]>=" & l_lower_bound & " AND " & "[id_group]<=" & l_upper_bound
+
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "fdlg_group: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+End Sub
+
+Private Sub cmd_calc_position_Click()
+
+Dim gob_group As Game_Object
+Dim i_map As Integer
+
+  gob_group = Cvt_Gobject(gci_GROUP, Me!txt_id_group)
+  i_map = Location_Of_Until(gob_group, gci_AREA).id
+  Me!txt_cf_physical_game = QDLookup("fi_game", "tkey_map", "id_map=" & i_map, 0)
+  Me!txt_cf_ordering_game_position = Game_Position_Of(gob_group, False)
+  Me!txt_cf_ordering_game = QDLookup("fi_game", "tkey_Mystic_Realms_position", "id_position=" & Me!txt_cf_ordering_game_position, 0)
+  
+End Sub
+
+Private Sub cmd_close_Click()
+
+  DoCmd.Close acForm, "fmnu_hab_bld_grp_new_character"
+  DoCmd.Close
+
+End Sub
+
+Private Sub cmd_del_alliance_attitude_Click()
+On Local Error GoTo cmd_del_alliance_attitude_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked alliance?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_alliance_attitude_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_group_vs_alliance_attitude.* FROM trel_group_vs_alliance_attitude WHERE trel_group_vs_alliance_attitude.fi_group=" & Me!id_group _
+    & " And trel_group_vs_alliance_attitude.fi_target_alliance=" & Me!lst_vs_alliance_attitude & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_alliance_attitude
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_alliance_attitude_Click_Exit:
+  Exit Sub
+cmd_del_alliance_attitude_Click_err:
+  Warning Error, "fdlg_group: cmd_del_alliance_attitude_Click"
+  Resume cmd_del_alliance_attitude_Click_Exit
+End Sub
+
+Private Sub cmd_del_character_attitude_Click()
+On Local Error GoTo cmd_del_character_attitude_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked character?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_character_attitude_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_group_vs_character_attitude.* FROM trel_group_vs_character_attitude WHERE trel_group_vs_character_attitude.fi_group=" & Me!id_group _
+    & " And trel_group_vs_character_attitude.fi_target_character=" & Me!lst_vs_character_attitude & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_character_attitude
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_character_attitude_Click_Exit:
+  Exit Sub
+cmd_del_character_attitude_Click_err:
+  Warning Error, "fdlg_group: cmd_del_character_attitude_Click"
+  Resume cmd_del_character_attitude_Click_Exit
+End Sub
+
+Private Sub cmd_del_group_attitude_Click()
+On Local Error GoTo cmd_del_group_attitude_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked group?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_group_attitude_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_group_vs_group_attitude.* FROM trel_group_vs_group_attitude WHERE trel_group_vs_group_attitude.fi_group=" & Me!id_group _
+    & " And trel_group_vs_group_attitude.fi_target_group=" & Me!lst_vs_group_attitude & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_group_attitude
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_group_attitude_Click_Exit:
+  Exit Sub
+cmd_del_group_attitude_Click_err:
+  Warning Error, "fdlg_group: cmd_del_group_attitude_Click"
+  Resume cmd_del_group_attitude_Click_Exit
+End Sub
+
+Private Sub cmd_del_race_attitude_Click()
+On Local Error GoTo cmd_del_race_attitude_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked race?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_race_attitude_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_group_vs_race_attitude.* FROM trel_group_vs_race_attitude WHERE trel_group_vs_race_attitude.fi_group=" & Me!id_group _
+    & " And trel_group_vs_race_attitude.fi_target_race=" & Me!lst_vs_race_attitude & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_race_attitude
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_race_attitude_Click_Exit:
+  Exit Sub
+cmd_del_race_attitude_Click_err:
+  Warning Error, "fdlg_group: cmd_del_race_attitude_Click"
+  Resume cmd_del_race_attitude_Click_Exit
+End Sub
+
+Private Sub cmd_del_realm_attitude_Click()
+On Local Error GoTo cmd_del_realm_attitude_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked realm?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_realm_attitude_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_group_vs_realm_attitude.* FROM trel_group_vs_realm_attitude WHERE trel_group_vs_realm_attitude.fi_group=" & Me!id_group _
+    & " And trel_group_vs_realm_attitude.fi_target_realm=" & Me!lst_vs_realm_attitude & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_realm_attitude
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_realm_attitude_Click_Exit:
+  Exit Sub
+cmd_del_realm_attitude_Click_err:
+  Warning Error, "fdlg_group: cmd_del_realm_attitude_Click"
+  Resume cmd_del_realm_attitude_Click_Exit
+End Sub
+
+Private Sub cmd_del_soldier_unit_Click()
+
+
+Dim i_answer As Integer
+Dim ctl As Control
+
+  ' -- ask for user confirmation
+  If IsNull(Me!lst_soldier_units) Then
+    MsgBox "Select a soldier unit first.", vbOKOnly, gcs_PROGRAMNAME
+    Exit Sub
+  End If
+  i_answer = MsgBox("Do you really want to DELETE the marked soldier unit?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then Exit Sub
+
+  ' -- database operation --
+
+  Sim_DB.Execute "DELETE * FROM tkey_soldier_unit WHERE id_soldier_unit=" & Me!lst_soldier_units
+  
+  ' -- refresh the listbox --
+  Set ctl = Me!lst_soldier_units
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+End Sub
+
+Private Sub cmd_goto_subgroup_Click()
+  
+  If Not IsNull(Me!lst_subgroup) Then
+    Goto_Subgroup Me!lst_subgroup
+  End If
+  
+End Sub
+
+Private Sub Goto_Subgroup(ByVal l_subgroup_id As Long)
+
+  If Me!lst_subgroup.ItemsSelected.count > 0 Then
+    Me.Requery 'in case subgroup was just created
+    Me!cbo_fi_leading_character.Requery 'in case subgroup-leader was just created
+    DoCmd.GoToControl "txt_id_group"
+    DoCmd.FindRecord l_subgroup_id
+  End If
+
+End Sub
+
+Private Sub cmd_new_alliance_attitude_Click()
+On Local Error GoTo cmd_new_alliance_attitude_Click_Err
+    
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_group_vs_alliance_attitude")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_group = Me!id_group
+  rs!fi_target_alliance = 0
+  rs!fi_strategy = 0
+  rs!fi_tactic = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_alliance_attitude
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_alliance_attitude_Click_Exit:
+  Exit Sub
+cmd_new_alliance_attitude_Click_Err:
+  Warning Error, "fdlg_group: cmd_new_alliance_attitude_Click"
+  Resume cmd_new_alliance_attitude_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_character_attitude_Click()
+On Local Error GoTo cmd_new_character_attitude_Click_Err
+    
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_group_vs_character_attitude")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_group = Me!id_group
+  rs!fi_target_character = 0
+  rs!fi_strategy = 0
+  rs!fi_tactic = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_character_attitude
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_character_attitude_Click_Exit:
+  Exit Sub
+cmd_new_character_attitude_Click_Err:
+  Warning Error, "fdlg_group: cmd_new_character_attitude_Click"
+  Resume cmd_new_character_attitude_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_character_Click()
+  
+  gob_Generate_Character_Location = Cvt_Gobject(gci_GROUP, Me!txt_id_group)
+  DoCmd.OpenForm "fmnu_generate_character"
+
+End Sub
+
+Private Sub cmd_new_group_attitude_Click()
+On Local Error GoTo cmd_new_group_attitude_Click_Err
+    
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_group_vs_group_attitude")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_group = Me!txt_id_group
+  rs!fi_target_group = 0
+  rs!fi_strategy = 0
+  rs!fi_tactic = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_group_attitude
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_group_attitude_Click_Exit:
+  Exit Sub
+cmd_new_group_attitude_Click_Err:
+  Warning Error, "fdlg_group: cmd_new_group_attitude_Click"
+  Resume cmd_new_group_attitude_Click_Exit
+End Sub
+
+Private Sub cmd_new_group_Click()
+
+  gob_Generate_Soldier_Group_Location = Cvt_Gobject(gci_GROUP, Me!txt_id_group)
+  DoCmd.OpenForm "fmnu_generate_soldier_group"
+  
+End Sub
+
+Private Sub cmd_new_item_Click()
+On Local Error GoTo cmd_new_item_Click_Err
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("trel_group_x_item")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_group = Me!id_group
+  rs!fi_item = 0
+  rs!dl_amount = 0
+  rs!dn_fraction = 0
+  rs!dn_item_condition = 1
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_item
+
+  ctl.Requery
+  ctl.Value = 0
+
+cmd_new_item_Click_Exit:
+  Exit Sub
+cmd_new_item_Click_Err:
+  Warning Error, "fdlg_group: cmd_new_item_Click"
+  Resume cmd_new_item_Click_Exit
+
+End Sub
+Private Sub cmd_del_item_Click()
+On Local Error GoTo cmd_del_item_Click_Err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked item?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_item_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_group_x_item.* FROM trel_group_x_item WHERE trel_group_x_item.fi_group=" & Me!id_group _
+    & " And trel_group_x_item.fi_item=" & Me!lst_item & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_item
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_item_Click_Exit:
+  Exit Sub
+cmd_del_item_Click_Err:
+  Warning Error, "fdlg_group: cmd_del_item_Click"
+  Resume cmd_del_item_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_race_attitude_Click()
+On Local Error GoTo cmd_new_race_attitude_Click_Err
+    
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_group_vs_race_attitude")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_group = Me!txt_id_group
+  rs!fi_target_race = 0
+  rs!fi_strategy = 0
+  rs!fi_tactic = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_race_attitude
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+cmd_new_race_attitude_Click_Exit:
+  Exit Sub
+cmd_new_race_attitude_Click_Err:
+  Warning Error, "fdlg_group: cmd_new_race_attitude_Click"
+  Resume cmd_new_race_attitude_Click_Exit
+End Sub
+
+Private Sub cmd_new_realm_attitude_Click()
+On Local Error GoTo cmd_new_realm_attitude_Click_Err
+    
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_group_vs_realm_attitude")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_group = Me!txt_id_group
+  rs!fi_target_realm = 0
+  rs!fi_strategy = 0
+  rs!fi_tactic = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_vs_realm_attitude
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+cmd_new_realm_attitude_Click_Exit:
+  Exit Sub
+cmd_new_realm_attitude_Click_Err:
+  Warning Error, "fdlg_group: cmd_new_realm_attitude_Click"
+  Resume cmd_new_realm_attitude_Click_Exit
+End Sub
+
+'*****************************************************************************
+' name: <cmd_total_del_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose: remove a group and all of its contents
+'
+' history:  08.04.2000 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_total_del_Click()
+On Local Error GoTo cmd_total_del_Click_Err
+  
+  Warnings_Off
+  
+  If MsgBox("You are about to delete *everything* inside this group." & vbCrLf & _
+    "Including all subgroups, characters and items!" & vbCrLf & _
+    "Are you sure you want to do this?", vbYesNo + vbDefaultButton1 + vbExclamation, gcs_PROGRAMNAME) = vbYes Then
+    
+    If Delete_GOB(Cvt_Gobject(gci_GROUP, Me!txt_id_group), False) Then
+      DoCmd.RunCommand acCmdDeleteRecord
+      Me.Requery
+    End If
+
+  End If
+  
+  Warnings_On
+
+cmd_total_del_Click_Exit:
+  Exit Sub
+
+cmd_total_del_Click_Err:
+  If err.Number = 3197 Then
+    Resume Next
+  Else
+    Warning Error, "Form_fdlg_group: cmd_total_del_Click"
+    Resume cmd_total_del_Click_Exit
+  End If
+
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  If b_new_record_added Then
+    Refresh_All_Combo_Boxes "tkey_group"
+    b_new_record_added = False
+  End If
+  
+End Sub
+
+'*****************************************************************************
+' name: <Form_Open>
+'
+' in:  <Cancel>
+' out: --
+'
+' purpose: check if <openargs> equals a number, and if so go to record with that id
+'          if <openargs> = "new", then set the coordinates of the current record
+'          if <openargs> = "", then do nothing
+'
+' history: 07.07.1996 Channing - created
+'
+'*****************************************************************************
+Private Sub Form_Open(Cancel As Integer)
+On Local Error GoTo Form_Open_Err
+  
+Dim s_group_id As String
+
+  If Me.OpenArgs <> "" Then
+
+    '-- when OpenArgs <>"" then form is being opened from map editor --
+    s_group_id = Me.OpenArgs
+    If s_group_id <> "new" Then
+      DoCmd.GoToControl "txt_id_group"
+      DoCmd.FindRecord s_group_id, , , , , , True
+    End If
+    Me![cbo_fi_map].DefaultValue = Forms![fdlg_map_editor]![fi_map]
+    Me![txt_fi_x_coord].DefaultValue = Forms![fdlg_map_editor]![id_x_coord]
+    Me![txt_fi_y_coord].DefaultValue = Forms![fdlg_map_editor]![id_y_coord]
+  End If
+
+  Exit Sub
+  
+Form_Open_Err:
+  Warning Error, "fdlg_group: Group Form Open"
+  Exit Sub
+
+End Sub
+
+Private Sub Form_Current()
+Dim ctl As Control
+
+  Set ctl = lst_vs_group_attitude
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+  Set ctl = lst_vs_realm_attitude
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+  Set ctl = lst_vs_race_attitude
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+  Set ctl = lst_vs_character_attitude
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+  Set ctl = lst_vs_alliance_attitude
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = lst_item
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = lst_subgroup
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = lst_characters
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+  Set ctl = lst_soldier_units
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+End Sub
+
+Private Sub lst_characters_Click()
+  
+  DoCmd.OpenForm "fdlg_character", acNormal, , "[id_character]=" & Me!lst_characters
+  
+End Sub
+
+Private Sub lst_subgroup_DblClick(Cancel As Integer)
+
+  cmd_goto_subgroup_Click
+  
+End Sub
+
+Private Sub cmd_add_character_Click()
+On Local Error GoTo Err_cmd_add_character_Click
+
+    DoCmd.OpenForm "fmnu_hab_bld_grp_new_character", , , , , , "group"
+
+Exit_cmd_add_character_Click:
+    Exit Sub
+Err_cmd_add_character_Click:
+    Warning Error, "Form_fdlg_group: cmd_add_character_Click"
+    Resume Exit_cmd_add_character_Click
+End Sub
+
+Private Sub cmd_relocate_character_Click()
+On Local Error GoTo cmd_relocate_character_Click_Err
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_characters
+  
+  If ctl.ItemsSelected.count <= 0 Then
+    MsgBox "Please select a character for relocation.", vbOKOnly, gcs_PROGRAMNAME
+  ElseIf Relocate_GObject(Cvt_Gobject(gci_CHARACTER, ctl), Cvt_Gobject(gci_AREA, gci_MAP_EDITOR_DEFAULT_MAP, gci_MAP_PLACEMENT_DEFAULT_X, gci_MAP_PLACEMENT_DEFAULT_Y)) Then
+    MsgBox "Character " & ctl & " was relocated to area " & gci_MAP_EDITOR_DEFAULT_MAP & "/" & gci_MAP_PLACEMENT_DEFAULT_X & "/" & gci_MAP_PLACEMENT_DEFAULT_Y & ".", vbOKOnly, gcs_PROGRAMNAME
+    ' -- refresh the listbox --
+    ctl.Requery
+    ctl = ctl.ItemData(ctl.ListCount - 1)
+  End If
+  
+cmd_relocate_character_Click_Exit:
+  Exit Sub
+cmd_relocate_character_Click_Err:
+  Warning Error, "Form_fdlg_group: cmd_relocate_character_Click"
+  Resume cmd_relocate_character_Click_Exit
+End Sub

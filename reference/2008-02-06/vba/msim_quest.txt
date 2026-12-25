@@ -1,0 +1,1004 @@
+Attribute VB_Name = "msim_quest"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_quest
+'
+' PURPOSE: routines for getting info and finishing quest (=deeds)
+'
+' HISTORY: 28.08.2001 Channing - renamed from msim_query_quest
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global Const gcl_QUERY_QUEST_ANY_DEED = -1
+
+Const cd_QUERY_QUEST_MINIMUM_AGE = 1
+Const cd_QUERY_QUEST_MINIMUM_ABLENESS = 0.05
+
+Const cd_CLAIM_REWARD_MIMINUM_ABLENESS_COLLECTOR = 0.05
+Const cd_CLAIM_REWARD_MIMINUM_AGE_COLLECTOR = 1
+Const cd_CLAIM_REWARD_MINIMUM_ABLENESS_REWARDING = 0.05
+Const cl_CLAIM_REWARD_MAX_GROUP_SIZE = 25
+Const cd_CLAIM_REWARD_MAX_GROUP_SIZE_VARIATION = 0.2
+
+Const cl_TEXT_QUERY_QUEST_STARTING_TEXT = 8800 'ok
+Const cl_TEXT_QUERY_QUEST_WRONG_GOB_REWARDING_QUEST = 8801 'ok
+Const cl_TEXT_QUERY_QUEST_GOB_ENQUIRING_IS_IN_GROUP = 8802 ' ok
+Const cl_TEXT_QUERY_QUEST_GOB_ENQUIRING_INSIDE_BUILDING = 8803 'ok
+Const cl_TEXT_QUERY_QUEST_WRONG_LOCATION = 8804 'ok
+Const cl_TEXT_QUERY_QUEST_GOB_ENQUIRING_INSIDE_DUNGEON = 8805 'ok
+Const cl_TEXT_QUERY_QUEST_STARTING_TEXT_ALT1 = 8806 'ok
+Const cl_TEXT_QUERY_QUEST_STARTING_TEXT_ALT2 = 8807 'ok
+Const cl_TEXT_QUERY_QUEST_BUILDING_REWARDS = 8808 'ok
+Const cl_TEXT_QUERY_QUEST_BUILDING_REWARDS_ALT1 = 8809 'ok
+Const cl_TEXT_QUERY_QUEST_BUILDING_REWARDS_ALT2 = 8810 'ok
+Const cl_TEXT_QUERY_QUEST_SPECIAL_QUEST_NOT_REWARDED = 8811 'ok
+Const cl_TEXT_QUERY_QUEST_SPECIAL_QUEST_NOT_REWARDED_ALT1 = 8812 'ok
+Const cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED = 8813 'ok
+Const cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_ALT1 = 8814 'ok
+Const cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_ALT2 = 8815 'ok
+Const cl_TEXT_QUERY_QUEST_GIVE_DEED = 8816 'ok
+Const cl_TEXT_QUERY_QUEST_GIVE_DEED_ALT1 = 8817 'ok
+Const cl_TEXT_QUERY_QUEST_GIVE_DEED_ALT2 = 8818 'ok
+Const cl_TEXT_QUERY_QUEST_GIVE_DEED_ALT3 = 8819 'ok
+Const cl_TEXT_QUERY_QUEST_THINK_ABOUT_DEED = 8820 'ok
+Const cl_TEXT_QUERY_QUEST_THINK_ABOUT_DEED_ALT1 = 8821 'ok
+Const cl_TEXT_QUERY_QUEST_THINK_ABOUT_DEED_ALT2 = 8822 'ok
+Const cl_TEXT_QUERY_QUEST_CHARACTER_HAS_TO_BE_BROUGHT = 8823 'ok
+Const cl_TEXT_QUERY_QUEST_CHARACTER_HAS_TO_BE_BROUGHT_ALT1 = 8824 'ok
+Const cl_TEXT_QUERY_QUEST_ALIVE = 8825 'ok
+Const cl_TEXT_QUERY_QUEST_ALIVE_ALT1 = 8826 'ok
+Const cl_TEXT_QUERY_QUEST_DEAD = 8827 'ok
+Const cl_TEXT_QUERY_QUEST_DEAD_ALT1 = 8828 'ok
+Const cl_TEXT_QUERY_QUEST_ITEMS = 8829 'ok
+Const cl_TEXT_QUERY_QUEST_ITEMS_ALT1 = 8830 'ok
+Const cl_TEXT_QUERY_QUEST_REWARD = 8831 'ok
+Const cl_TEXT_QUERY_QUEST_REWARD_ALT1 = 8832 'ok
+Const cl_TEXT_QUERY_QUEST_REWARD_ALT2 = 8833 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_HAB = 8834 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_HAB_ALT1 = 8835 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_HAB_ALT2 = 8836 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_HAB_ALT3 = 8837 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_AREA = 8838 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_AREA_ALT1 = 8839 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_AREA_ALT2 = 8840 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_AREA_ALT3 = 8841 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_BUILDING = 8842 'ok
+Const cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_BUILDING_ALT1 = 8843 'ok
+Const cl_TEXT_QUERY_QUEST_CHARACTER_REWARDS = 8844 'ok
+Const cl_TEXT_QUERY_QUEST_CHARACTER_REWARDS_ALT1 = 8845 'ok
+Const cl_TEXT_QUERY_QUEST_CHARACTER_REWARDS_ALT2 = 8846 'ok
+Const cl_TEXT_QUERY_QUEST_CHARACTER_REWARDS_ALT3 = 8847 'ok
+Const cl_TEXT_QUERY_QUEST_SPECIAL_QUEST_NOT_REWARDED_BY_CHARACTER = 8848 'ok
+Const cl_TEXT_QUERY_QUEST_SPECIAL_QUEST_NOT_REWARDED_BY_CHARACTER_ALT1 = 8849 'ok
+Const cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_BY_CHARACTER = 8850 'ok
+Const cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_BY_CHARACTER_ALT1 = 8851 'ok
+Const cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_BY_CHARACTER_ALT2 = 8852 'ok
+Const cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_BY_CHARACTER_ALT3 = 8853 'ok
+Const cl_TEXT_QUERY_QUEST_TITLE = 8854 'ok
+Const cl_TEXT_QUERY_QUEST_TITLE_ALT1 = 8855 'ok
+Const cl_TEXT_QUERY_QUEST_PRESTIGE_GAINED = 8856 'ok
+Const cl_TEXT_QUERY_QUEST_PRESTIGE_GAINED_ALT1 = 8857 'ok
+Const cl_TEXT_QUERY_QUEST_PRESTIGE_LOSS = 8858 'ok
+Const cl_TEXT_QUERY_QUEST_PRESTIGE_LOSS_ALT1 = 8859 'ok
+Const cl_TEXT_QUERY_QUEST_DIFFERENT_SPACES = 8780
+
+Const cl_TEXT_CLAIM_REWARD_START = 8860 'ok
+Const cl_TEXT_CLAIM_REWARD_START_ALT1 = 8861 'ok
+Const cl_TEXT_CLAIM_REWARD_START_ALT2 = 8862 'ok
+Const cl_TEXT_CLAIM_REWARD_WRONG_LOCATION_COLLECTOR_IN_HAB = 8863 'ok
+Const cl_TEXT_CLAIM_REWARD_WRONG_REWARDING_TYPE = 8864 'ok
+Const cl_TEXT_CLAIM_REWARD_INSIDE_WRONG_BUILDING = 8865 'ok
+Const cl_TEXT_CLAIM_REWARD_REWARDING_NOT_IN_BUILDING = 8866 'ok
+Const cl_TEXT_CLAIM_REWARD_WRONG_AREA = 8867 ' ok
+Const cl_TEXT_CLAIM_REWARD_REWARDING_MINIMUM_ABLENESS = 8868
+Const cl_TEXT_CLAIM_REWARD_BUILDING_FOUND = 8869 'ok
+Const cl_TEXT_CLAIM_REWARD_BUILDING_FOUND_ALT1 = 8870 'ok
+Const cl_TEXT_CLAIM_REWARD_BUILDING_FOUND_ALT2 = 8871 'ok
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_FOUND = 8872 'ok
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_FOUND_ALT1 = 8873 'ok
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_FOUND_ALT2 = 8874 'ok
+Const cl_TEXT_CLAIM_REWARD_BUILDING_DEED_WAS_DONE = 8875 'ok
+Const cl_TEXT_CLAIM_REWARD_BUILDING_DEED_WAS_DONE_ALT1 = 8876 'ok
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_DEED_WAS_DONE = 8877
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_DEED_WAS_DONE_ALT1 = 8878
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_NOT_FREED = 8879
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_NOT_FREED_ALT1 = 8880
+Const cl_TEXT_CLAIM_REWARD_RACE_NOT_BROUGHT = 8881
+Const cl_TEXT_CLAIM_REWARD_RACE_NOT_BROUGHT_ALT1 = 8882
+Const cl_TEXT_CLAIM_REWARD_ITEMS_MISSING = 8883
+Const cl_TEXT_CLAIM_REWARD_NOT_EVERYTHING_BROUGHT = 8884
+Const cl_TEXT_CLAIM_REWARD_NOT_EVERYTHING_BROUGHT_ALT1 = 8885
+Const cl_TEXT_CLAIM_REWARD_REWARD_GIVEN_ALT1 = 8886 ' not used
+Const cl_TEXT_CLAIM_REWARD_REWARD_INCOMPLETE_NOT_TAKEN = 8887 ' ok
+Const cl_TEXT_CLAIM_REWARD_ITEMS_GIVEN = 8888 'ok
+Const cl_TEXT_CLAIM_REWARD_ITEMS_GIVEN_ALT1 = 8889 'ok
+Const cl_TEXT_CLAIM_REWARD_REWARD_INCOMPLETE_TAKEN = 8890 'ok
+Const cl_TEXT_CLAIM_REWARD_NO_REWARD_TAKEN = 8891 'ok
+Const cl_TEXT_CLAIM_REWARD_TITLE_GIVEN_TO_GROUP_LEADER = 8896
+Const cl_TEXT_CLAIM_REWARD_TITLE_GIVEN_TO_CHARACTER = 8897
+Const cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_TO_GROUP_LEADER = 8898
+Const cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_BUT_REWARD_TAKEN = 8899
+Const cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_AND_REWARD_NOT_TAKEN = 8750
+Const cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_TO_CHARACTER = 8751
+Const cl_TEXT_CLAIM_REWARD_SOLDIER_GROUP = 8752
+Const cl_TEXT_CLAIM_REWARD_GROUP_TO_BIG = 8753
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_DEAD = 8754
+Const cl_TEXT_CLAIM_REWARD_ALTERNATIVE_THANK_TEXT = 8755
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_BROUGHT = 8886
+Const cl_TEXT_CLAIM_REWARD_CHARACTER_FREED = 8756
+Const cl_TEXT_CLAIM_REWARD_NO_REWARD = 8731
+Const cl_TEXT_CLAIM_REWARD_MULTIPLE_REWARDS = 8732
+Const cl_TEXT_CLAIM_REWARD_NOT_THIS_REWARD = 8733
+
+'*****************************************************************************
+' name: <Query_Quest>
+'
+' in: <l_report_id>          the report id
+'     <d_days>               the time to execute the action
+'     <gob_enquiring_quest>  the character or group asking for a quest
+'     <gob_rewarding_quest>  the character or building rewarding the quest/s
+'
+'     the following are optional:
+'     <l_deed>               a special deed to ask for
+'
+' out: a Integer value, the function result
+'
+' purpose: to get to know quest and the prequisites to solve them
+'
+' history:  10.10.2000 Björn - created
+'           21.08.2001 Alexis - inserted new Ensure_*
+'           27.08.2001 Channing - corrected spelling of english texts
+'           14.04.2002 Alexis - inserted Add_GOB_Description_to_Report
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, groups
+' target(s):             character, building
+' execution space:       both inside and outside spirit space if target is a character
+'                        outside spirit space if target is a building
+' execution location:    any location
+' execution distance:    same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/ YES
+' while enslaved:        NO/ YES
+' while inhospitalized:  NO/ YES (minimum ableness)
+' while imprisoned:      NO/ YES
+' need material body:    NO
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           find out about quests reward by the target and what needs to be done
+'                        to fulfil them
+'
+'*********************************************************************
+Public Function Query_Quest(l_report_id As Long, d_days As Double, gob_enquiring_quest As Game_Object, gob_rewarding_quest As Game_Object, Optional l_deed As Long = gcl_QUERY_QUEST_ANY_DEED) As Integer
+On Local Error GoTo Query_Quest_Err
+
+Dim txt As Text_List
+Dim txt_enquiring As Text_List
+Dim txt_enquiring_with_article As Text_List
+Dim txt_personal_pronoun As Text_List
+Dim txt_gob_enquiring_loc_name As Text_List
+Dim txt_rewarding_name As Text_List
+Dim txt_inhabitant As Text_List
+Dim txt_possessive_pronoun As Text_List
+Dim s_self As String
+Dim i_gender As Integer
+Dim gob_enquiring_location As Game_Object
+Dim gob_rewarding_location As Game_Object
+Dim d_rnd As Double
+Dim rs As DAO.Recordset
+Dim rs_ As DAO.Recordset
+Dim rs2 As DAO.Recordset
+Dim rs3 As DAO.Recordset
+Dim l As Long
+Dim l1 As Long
+Dim txt_deed As Text_List
+Dim pol As Possession_List
+Dim l_title As Long
+Dim n_prestige_gain As Single
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_enquiring_quest, gob_rewarding_quest, Empty_Game_Object, d_days, _
+                                              Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_SAME_AS_OTHER, , gci_CHECK_MUST_BE_SAME_AS_OTHER), _
+                                              Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_SAME_AS_OTHER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_SAME_AS_OTHER), _
+                                              Array(gci_CHARACTER, gci_GROUP), Array(gci_CHARACTER, gci_BUILDING)) Then
+    Query_Quest = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' needs to be watched closely for a while...   Lexi 14.07.2002
+  Stop
+  
+  If gob_enquiring_quest.type = gci_CHARACTER Then
+    ' enquiring character
+    i_gender = Get_Gramatical_Gender(gob_enquiring_quest, gcs_GERMAN)
+    txt_enquiring = Name_Of(gob_enquiring_quest)
+    txt_enquiring_with_article = txt_enquiring
+    txt_personal_pronoun = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+    txt_possessive_pronoun = Cvt_Text_List(Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, True, gci_GENDER_NEUTER), Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE, True, gci_GENDER_NEUTER))
+    If i_gender = gci_GENDER_FEMALE Then
+      s_self = "herself"
+    Else
+      s_self = "himself"
+    End If
+  Else
+    ' enquiring group
+    txt_enquiring = Group_Name(gob_enquiring_quest.id)
+    txt_enquiring_with_article = Cvt_Text_List("the " & txt_enquiring.text, "die " & txt_enquiring.text_german)
+    txt_personal_pronoun = Cvt_Text_List("it", "man")
+    txt_possessive_pronoun = Cvt_Text_List("its", "ihr")
+    s_self = "itself"
+  End If
+  txt_rewarding_name = Name_Of(gob_rewarding_quest)
+    
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_STARTING_TEXT, cl_TEXT_QUERY_QUEST_STARTING_TEXT_ALT1, cl_TEXT_QUERY_QUEST_STARTING_TEXT_ALT2)), _
+    Array(txt_enquiring_with_article.text, Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH)), _
+    Array(txt_enquiring_with_article.text_german, Datenumber_to_Fancystring(Current_Date, gcs_GERMAN))), False
+  ' add some multimedia
+  Add_GOB_Description_to_Report l_report_id, gob_rewarding_quest, gob_enquiring_quest
+  
+  gob_enquiring_location = gob_enquiring_quest
+  gob_enquiring_location = Location_Of_Until_Not(gob_enquiring_location, gci_GROUP)
+  gob_rewarding_location = gob_rewarding_quest
+  gob_rewarding_location = Location_Of_Until_Not(gob_rewarding_location, gci_GROUP)
+  txt_gob_enquiring_loc_name = Name_Of(gob_enquiring_location)
+  Select Case gob_enquiring_location.type
+    ' characte in group or subgroup
+    Case gci_GROUP
+      txt_gob_enquiring_loc_name = Group_Name(gob_enquiring_location.id)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_QUEST_GOB_ENQUIRING_IS_IN_GROUP), _
+        Array(txt_enquiring_with_article.text, txt_gob_enquiring_loc_name.text), _
+        Array(txt_enquiring_with_article.text_german, txt_gob_enquiring_loc_name.text_german)), False
+      Query_Quest = gci_EXE_USER_ERROR
+      Exit Function
+    Case gci_BUILDING
+      If Not Is_Same_GObject(gob_enquiring_location, gob_rewarding_quest) Or Is_Same_GObject(gob_enquiring_location, gob_rewarding_location) Then
+        ' NOT: enquiring is inside rewarding building or enquiring and rewarding are inside the same building
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_QUEST_GOB_ENQUIRING_INSIDE_BUILDING), _
+          Array(txt_enquiring_with_article.text, txt_gob_enquiring_loc_name.text), _
+          Array(txt_enquiring_with_article.text_german, txt_gob_enquiring_loc_name.text_german)), False
+        Query_Quest = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+    Case gci_DUNGEON
+      ' enquiring inside dungeon
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_QUEST_GOB_ENQUIRING_INSIDE_DUNGEON), _
+        Array(txt_enquiring_with_article.text, txt_gob_enquiring_loc_name.text), _
+        Array(txt_enquiring_with_article.text_german, txt_gob_enquiring_loc_name.text_german)), False
+      Query_Quest = gci_EXE_USER_ERROR
+      Exit Function
+    Case gci_AREA
+      If Not Is_Same_GObject(gob_enquiring_location, gob_rewarding_location) Then
+        ' different areas
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_QUEST_WRONG_LOCATION), _
+          Array(txt_personal_pronoun.text), _
+          Array(txt_personal_pronoun.text_german)), False
+        Query_Quest = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+  End Select
+          
+  If gob_rewarding_quest.type = gci_BUILDING Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_BUILDING_REWARDS, cl_TEXT_QUERY_QUEST_BUILDING_REWARDS_ALT1, cl_TEXT_QUERY_QUEST_BUILDING_REWARDS_ALT2)), _
+      Array(txt_personal_pronoun.text, txt_rewarding_name.text), _
+      Array(txt_personal_pronoun.text_german, txt_rewarding_name.text_german)), False
+    Query_Quest = Find_Main(l_report_id, gob_enquiring_quest, gob_rewarding_quest, d_days)
+    If Query_Quest <> gci_EXE_FINISHED_SUCCESSFUL Then
+      Exit Function
+    End If
+    If l_deed <> gcl_QUERY_QUEST_ANY_DEED Then
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_deed.id_deed, tkey_deed.fi_title_gained, tkey_deed.dn_prestige_gained FROM tkey_deed INNER JOIN trel_building_rewarding_deed ON tkey_deed.id_deed = trel_building_rewarding_deed.fi_deed WHERE tkey_deed.fi_character = 0 AND trel_building_rewarding_deed.fi_building = " & gob_rewarding_quest.id, dbOpenSnapshot)
+      If rs.EOF Then
+        ' special quest not rewarded
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_SPECIAL_QUEST_NOT_REWARDED, cl_TEXT_QUERY_QUEST_SPECIAL_QUEST_NOT_REWARDED_ALT1)), _
+          Array(txt_personal_pronoun.text, txt_enquiring_with_article.text), _
+          Array(txt_personal_pronoun.text_german, txt_enquiring_with_article.text_german)), False
+        Query_Quest = gci_EXE_FINISHED_UNSUCCESSFUL
+        Exit Function
+      End If
+    Else
+      Set rs = Sim_DB.OpenRecordset("SELECT fi_deed as id_deed, db_take_items_brought, db_take_character_brought,fi_title_gained, dn_prestige_gained FROM trel_building_rewarding_deed,tkey_deed WHERE (fi_building = " & gob_rewarding_quest.id & ")AND(fi_deed=id_deed)", dbOpenSnapshot)
+      If rs.EOF Then
+        ' no quest found
+        d_rnd = Rnd
+        txt_inhabitant = Get_Building_Inhabitant(QDLookup("fi_building_type", "tfix_building_type", "id_building = " & gob_rewarding_quest.id), gci_CASE_ACCUSATIVE)
+        txt.text = Random_Select(d_rnd, "to fetch down a cat from a tree", "to find a little girl's rattle", "to sweep the street in front of the building", "to empty all chamber pot in the sleeping rooms", "to massage the neck of an old and ugly women", "to clean the blood from some weapons", "to get a bottle of milk")
+        txt.text_german = Random_Select(d_rnd, "eine Katze von einem Baum zu holen", "die Rassel eines kleinen Mädchens zu finden", "die Straße vor dem Gebäude zu fegen", "alle Nachttöpfe in den Schlafzimmern zu leeren", "einer alten, häßlichen Frau den Nacken zu massieren", "einige Waffen von Blut zusäubern", "eine Flasche Milch zu besorgen")
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED, cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_ALT1, cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_ALT2)), _
+          Array(txt_personal_pronoun.text, txt_enquiring_with_article.text, txt.text, txt_inhabitant.text), _
+          Array(txt_personal_pronoun.text_german, txt_enquiring_with_article.text_german, txt.text_german, txt_inhabitant.text_german)), False
+        Query_Quest = gci_EXE_FINISHED_UNSUCCESSFUL
+        Exit Function
+      End If
+    End If
+    txt_inhabitant = Get_Building_Inhabitant(QDLookup("fi_building_type", "tkey_building", "id_building = " & gob_rewarding_quest.id), gci_CASE_ACCUSATIVE)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_GIVE_DEED, cl_TEXT_QUERY_QUEST_GIVE_DEED_ALT1, cl_TEXT_QUERY_QUEST_GIVE_DEED_ALT2, cl_TEXT_QUERY_QUEST_GIVE_DEED_ALT3)), _
+      Array(txt_enquiring_with_article.text, txt_personal_pronoun.text, txt_inhabitant.text), _
+      Array(txt_enquiring_with_article.text_german, txt_personal_pronoun.text_german, txt_inhabitant.text_german)), False
+  Else
+    'rewarding character
+    ' check if both in same space
+    If Not Is_Inside_Spirit_Space(gob_enquiring_quest) = Is_Inside_Spirit_Space(gob_rewarding_quest) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_QUERY_QUEST_DIFFERENT_SPACES), _
+        Array(), _
+        Array(txt_enquiring.text_german, txt_rewarding_name.text_german))
+      Query_Quest = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    i_gender = Get_Gramatical_Gender(gob_rewarding_quest, gcs_GERMAN) 'same in english and german?
+    If gob_enquiring_location.type = gci_HABITATION Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_HAB, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_HAB_ALT1, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_HAB_ALT2, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_HAB_ALT3)), _
+        Array(txt_personal_pronoun.text, txt_rewarding_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE)), _
+        Array(txt_personal_pronoun.text_german, txt_rewarding_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE))), False
+    ElseIf gci_AREA Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_AREA, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_AREA_ALT1, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_AREA_ALT2, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_AREA_ALT3)), _
+        Array(txt_personal_pronoun.text, txt_rewarding_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE)), _
+        Array(txt_personal_pronoun.text_german, txt_rewarding_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE), Definite_Article(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))), False
+    Else
+      ' gci_building
+      txt_inhabitant = Get_Building_Inhabitant(QDLookup("fi_building_type", "tkey_building", "id_building = " & gob_enquiring_location.id), gci_CASE_ACCUSATIVE)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_BUILDING, cl_TEXT_QUERY_QUEST_REWARDING_GOB_IS_CHARACTER_IN_BUILDING_ALT1)), _
+        Array(txt_personal_pronoun.text, txt_inhabitant.text, txt_enquiring_with_article.text, txt_rewarding_name.text_german), _
+        Array(txt_personal_pronoun.text_german, txt_inhabitant.text_german, txt_enquiring_with_article.text_german, txt_rewarding_name.text_german, Definite_Article(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))), False
+    End If
+    Query_Quest = Find_Main(l_report_id, gob_enquiring_quest, gob_rewarding_quest, d_days)
+    If Query_Quest <> gci_EXE_FINISHED_SUCCESSFUL Then
+      Exit Function
+    End If
+    If l_deed <> gcl_QUERY_QUEST_ANY_DEED Then
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_deed.id_deed, tkey_deed.fi_title_gained, tkey_deed.dn_prestige_gained FROM tkey_deed INNER JOIN trel_character_rewarding_deed ON tkey_deed.id_deed = trel_character_rewarding_deed.fi_deed WHERE tkey_deed.fi_character = 0 AND trel_character_rewarding_deed.fi_character = " & gob_rewarding_quest.id, dbOpenSnapshot)
+      If rs.EOF Then
+        ' special quest not rewarded
+        i_gender = Get_Gramatical_Gender(gob_rewarding_quest, gcs_GERMAN) 'same in english and german?
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_SPECIAL_QUEST_NOT_REWARDED_BY_CHARACTER, cl_TEXT_QUERY_QUEST_SPECIAL_QUEST_NOT_REWARDED_BY_CHARACTER_ALT1)), _
+          Array(txt_enquiring_with_article.text, txt_rewarding_name.text, txt_possessive_pronoun.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), txt_personal_pronoun.text), _
+          Array(txt_enquiring_with_article.text_german, txt_rewarding_name.text_german, txt_possessive_pronoun.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), txt_personal_pronoun.text_german)), False
+        Query_Quest = gci_EXE_FINISHED_UNSUCCESSFUL
+        Exit Function
+      End If
+    Else
+      Set rs = Sim_DB.OpenRecordset("SELECT fi_deed as id_deed, db_take_items_brought, db_take_character_brought FROM trel_character_rewarding_deed WHERE fi_character = " & gob_rewarding_quest.id, dbOpenSnapshot)
+      If rs.EOF Then
+        ' no quest found
+        d_rnd = Rnd
+        txt.text = Random_Select(d_rnd, "to fetch down a cat from a tree", "to find a little girl's rattle", "to sweep the street in front of the building", "to empty all chamber pots in the bedrooms", "to massage the neck of an old and ugly woman", "to clean off the blood from some weapons", "to get a bottle of milk")
+        txt.text_german = Random_Select(d_rnd, "eine Katze von einem Baum zu holen", "die Rassel eines kleinen Mädchens zu finden", "die Straße vor dem Gebäude zu fegen", "alle Nachttöpfe in den Schlafzimmern zu leeren", "einer alten, häßlichen Frau den Nacken zu massieren", "einige Waffen von Blut zusäubern", "eine Flasche Milch zu besorgen")
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_BY_CHARACTER, cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_BY_CHARACTER_ALT1, cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_BY_CHARACTER_ALT2, cl_TEXT_QUERY_QUEST_NO_QUEST_REWARDED_BY_CHARACTER_ALT3)), _
+          Array(txt_enquiring_with_article.text, txt_rewarding_name.text, txt_possessive_pronoun.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), txt_personal_pronoun.text, txt.text), _
+          Array(txt_enquiring_with_article.text_german, txt_rewarding_name.text_german, txt_possessive_pronoun.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), txt_personal_pronoun.text_german, txt.text_german)), False
+        Query_Quest = gci_EXE_FINISHED_UNSUCCESSFUL
+        Exit Function
+      End If
+    End If
+    i_gender = Get_Gramatical_Gender(gob_rewarding_quest, gcs_GERMAN) 'same in english and german?
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_CHARACTER_REWARDS, cl_TEXT_QUERY_QUEST_CHARACTER_REWARDS_ALT1, cl_TEXT_QUERY_QUEST_CHARACTER_REWARDS_ALT2, cl_TEXT_QUERY_QUEST_CHARACTER_REWARDS_ALT3)), _
+      Array(txt_personal_pronoun.text, txt_rewarding_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), txt_enquiring_with_article.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_GENITIVE, , gci_GENDER_FEMALE), s_self), _
+      Array(txt_personal_pronoun.text_german, txt_rewarding_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE), txt_enquiring_with_article.text_german, Possessive_Pronoun(gcs_GERMAN, i_gender, gci_CASE_GENITIVE, , gci_GENDER_FEMALE))), False
+  End If
+  
+  rs.MoveFirst
+  Do
+    l_deed = rs!id_deed
+    l_title = rs!fi_title_gained
+    n_prestige_gain = rs!dn_prestige_gained
+    Set rs_ = Sim_DB.OpenRecordset("SELECT id_deed, fi_quest_text, fi_bring_character, fi_bring_race_member, db_character_alive FROM tkey_deed WHERE id_deed = " & l_deed, dbOpenSnapshot)
+    Set rs2 = Sim_DB.OpenRecordset("SELECT dl_amount, fi_item, dn_fraction FROM trel_deed_reward WHERE fi_deed = " & l_deed, dbOpenSnapshot)
+    Set rs3 = Sim_DB.OpenRecordset("SELECT fi_item, dl_amount, dn_fraction FROM trel_deed_bring_item WHERE fi_deed = " & l_deed, dbOpenSnapshot)
+    txt_deed = Get_Text(rs_!fi_quest_text)
+    Add_Text_to_Report l_report_id, Get_Text(QDLookup("fi_quest_text", "tkey_deed", "id_deed = " & l_deed)), False
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_THINK_ABOUT_DEED, cl_TEXT_QUERY_QUEST_THINK_ABOUT_DEED_ALT1, cl_TEXT_QUERY_QUEST_THINK_ABOUT_DEED_ALT2)), _
+      Array(txt_enquiring_with_article.text), _
+      Array(txt_enquiring_with_article.text_german)), False
+    If rs_!fi_bring_character <> 0 Then
+      txt = Name_Of(Cvt_Gobject(gci_CHARACTER, rs_!fi_bring_character))
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_CHARACTER_HAS_TO_BE_BROUGHT, cl_TEXT_QUERY_QUEST_CHARACTER_HAS_TO_BE_BROUGHT_ALT1)), _
+        Array(txt.text), _
+        Array(txt.text_german)), False
+      If rs_!db_character_alive Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_QUERY_QUEST_ALIVE), False
+      Else
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_QUERY_QUEST_DEAD), False
+      End If
+    End If
+    If rs_!fi_bring_race_member <> 0 Then
+      txt = Name_Of(Cvt_Gobject(gci_RACE, rs_!fi_bring_race_member))
+      i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_RACE, rs_!fi_bring_race_member), gcs_GERMAN)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_CHARACTER_HAS_TO_BE_BROUGHT, cl_TEXT_QUERY_QUEST_CHARACTER_HAS_TO_BE_BROUGHT_ALT1)), _
+        Array(Indefinite_Article(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE, txt.text) & " " & txt.text), _
+        Array(Indefinite_Article(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE) & " " & txt.text_german)), False
+      If rs_!db_character_alive Then
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_QUERY_QUEST_ALIVE), False
+      Else
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_QUERY_QUEST_DEAD), False
+      End If
+    End If
+    If Not rs3.EOF Then
+      pol = Empty_POL
+    End If
+    While Not rs3.EOF
+      Add_to_Possession_List pol, rs3!fi_item, rs3!dl_amount + rs3!dn_fraction
+      rs3.MoveNext
+    Wend
+    If pol.non_empty Then
+      Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_ITEMS, cl_TEXT_QUERY_QUEST_ITEMS_ALT1)), False
+      Add_Text_to_Report l_report_id, Create_Enumeration_from_POL(pol), False
+      Add_Text_to_Report l_report_id, Cvt_Text_List(".", "."), False
+    End If
+    If Not rs2.EOF Then
+      pol = Empty_POL
+    End If
+    While Not rs2.EOF
+      Add_to_Possession_List pol, rs2!fi_item, rs2!dl_amount + rs2!dn_fraction
+      rs2.MoveNext
+    Wend
+    If pol.non_empty Then
+      Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_REWARD, cl_TEXT_QUERY_QUEST_REWARD_ALT1, cl_TEXT_QUERY_QUEST_REWARD_ALT2)), False
+      Add_Text_to_Report l_report_id, Create_Enumeration_from_POL(pol), False
+      Add_Text_to_Report l_report_id, Cvt_Text_List(".", "."), False
+    End If
+    If l_title <> 0 Then
+      txt = Name_Of(Cvt_Gobject(gci_TITLE, l_title))
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_TITLE, cl_TEXT_QUERY_QUEST_TITLE_ALT1)), _
+        Array(txt.text), _
+        Array(txt.text_german)), False
+    End If
+    If n_prestige_gain > 0 Then
+      Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_PRESTIGE_GAINED, cl_TEXT_QUERY_QUEST_PRESTIGE_GAINED_ALT1)), False
+    ElseIf n_prestige_gain < 0 Then
+      Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_QUERY_QUEST_PRESTIGE_LOSS, cl_TEXT_QUERY_QUEST_PRESTIGE_LOSS_ALT1)), False
+    End If
+    rs.MoveNext
+    If Not rs.EOF Then
+      Add_Text_to_Report l_report_id, Cvt_Text_List(Random_Select(Rnd, "But that is not all: ", "There is another quest to do: "), Random_Select(Rnd, "Außerdem wäre da noch dieses: ", "Das ist aber noch nicht alles: ", "Und hört Euch das hier an: "))
+    End If
+  Loop Until rs.EOF
+    
+Query_Quest_Exit:
+  Exit Function
+
+Query_Quest_Err:
+  Simulation_Warning Error, "msim_quest: Query_Quest", , , err.Number
+  Resume Query_Quest_Exit
+
+End Function
+
+
+'*****************************************************************************
+' name: <Claim_Reward>
+'
+' in: <l_report_id>   the report id
+'     <d_days>        the time to execute the action
+'     <gob_claiming>  the character or group that claims its reward
+'     <gob_rewarding> the character or building handing out the reward
+'
+'     the following are optional:
+'     <l_deed>           the deed that is done, if missing and rewarding side only has a single
+'                        deed then that will be taken, use =0 to trigger this
+'     <l_race_character> this is the character of the races wanted by rewarding gob
+'     <b_take_if_reward_is_imcomplete> if TRUE, then claimer will give its items to rewarder even
+'                                      if the reward cannot be given completetly (default is FALSE)
+'
+' out: a Integer value, the result of the function
+'
+' purpose: to give item and/or character to a rewarder of a deed and get the reward if the deed was done correctly
+'
+' history:  10.10.2000 Björn - created
+'           14.01.2001 Alexis - adapted to changes in "Free"
+'           21.08.2001 Alexis - inserted new Ensure_*
+'           27.08.2001 Channing - some variable renaming and added call of Committed_Deed at end
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            character action
+'
+' executor:              character, groups
+' target(s):             character, building
+' execution space:       both inside and outside spirit space if target is a character,
+'                        outside spirit space if target is a building
+' execution location:    any location
+' execution distance:    same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       NO/ YES
+' while enslaved:        NO/ YES
+' while inhospitalized:  NO/ YES (minimum ableness)
+' while imprisoned:      NO/ YES
+' need material body:    NO
+'
+' understandability:     somewhat easy
+' morality:              neutral
+' legality:              legal
+' danger:                no danger
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           find out about quests reward by the target and what needs to be done
+'                        to fulfil them
+'
+'*********************************************************************
+Public Function Claim_Reward(l_report_id As Long, d_days As Double, gob_claiming As Game_Object, gob_rewarding As Game_Object, Optional ByVal l_deed As Long = 0, Optional l_race_character As Long, Optional b_take_if_reward_is_imcomplete As Boolean = False) As Integer
+On Local Error GoTo Claim_Reward_Err
+
+Dim txt_claiming_name As Text_List
+Dim txt_claiming_name_with_article As Text_List
+Dim txt_personal_pronoun_nominative As Text_List
+Dim txt_personal_pronoun_accusative As Text_List
+Dim txt_inhabitant_nominative As Text_List
+Dim txt_inhabitant_accusative As Text_List
+Dim txt_rewarding_name As Text_List
+Dim txt2 As Text_List
+Dim txt As Text_List
+Dim gob_claiming_location As Game_Object
+Dim gob_rewarding_location As Game_Object
+Dim gol_characters As Game_Object_List
+Dim rs_deed As DAO.Recordset
+Dim rs_deed_reward As DAO.Recordset
+Dim rs_deed_bring As DAO.Recordset
+Dim rs_rewarding_gob As DAO.Recordset
+
+Dim pol As Possession_List
+Dim pol2 As Possession_List
+Dim pol3 As Possession_List
+Dim pol4 As Possession_List
+Dim pol_possession As Possession
+
+Dim b_everything_brought As Boolean
+Dim i As Integer
+Dim i_gender As Integer
+Dim i_gender2 As Integer
+Dim i_building_type As Integer
+Dim l As Long
+Dim l_group As Long
+Dim l_entitled_character As Long
+Dim l_character As Long
+Dim l_text As Long
+Dim d As Double
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_claiming, gob_rewarding, Empty_Game_Object, d_days, _
+                                              Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_SAME_AS_OTHER, , gci_CHECK_MUST_BE_SAME_AS_OTHER), _
+                                              Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_SAME_AS_OTHER, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_SAME_AS_OTHER), _
+                                              Array(gci_CHARACTER, gci_GROUP), Array(gci_CHARACTER, gci_BUILDING)) Then
+    Claim_Reward = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If gob_claiming.type = gci_CHARACTER Then
+    i_gender = Get_Gramatical_Gender(gob_claiming, gcs_GERMAN)
+    txt_claiming_name = Name_Of(gob_claiming)
+    txt_claiming_name_with_article = txt_claiming_name
+    txt_personal_pronoun_nominative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+    txt_personal_pronoun_accusative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_ACCUSATIVE))
+  Else
+    txt_claiming_name = Group_Name(gob_claiming.id)
+    txt_claiming_name_with_article = Cvt_Text_List("the " & txt_claiming_name.text, "die " & txt_claiming_name.text_german)
+    txt_personal_pronoun_nominative = Cvt_Text_List("the group", "man")
+    txt_personal_pronoun_accusative = Cvt_Text_List("the group", "die Gruppe")
+  End If
+  txt_rewarding_name = Name_Of(gob_rewarding)
+  
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CLAIM_REWARD_START, cl_TEXT_CLAIM_REWARD_START_ALT1, cl_TEXT_CLAIM_REWARD_START_ALT2)), _
+    Array(txt_claiming_name_with_article.text, Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH)), _
+    Array(txt_claiming_name_with_article.text_german, Datenumber_to_Fancystring(Current_Date, gcs_GERMAN)))
+  
+  If Not Value_In_Set(gob_rewarding.type, gci_BUILDING, gci_CHARACTER) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_WRONG_REWARDING_TYPE), _
+      Array(txt_personal_pronoun_nominative.text), _
+      Array(txt_personal_pronoun_nominative.text_german))
+    Claim_Reward = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  gob_claiming_location = gob_claiming
+  gob_rewarding_location = gob_rewarding
+  gob_claiming_location = Location_Of_Until_Not(gob_claiming_location, gci_GROUP)
+  gob_rewarding_location = Location_Of_Until_Not(gob_rewarding_location, gci_GROUP)
+  
+  Select Case gob_claiming_location.type
+    Case gci_HABITATION
+      If Not Is_Same_GObject(gob_claiming_location, gob_rewarding_location) Then
+        txt = Name_Of(gob_claiming_location)
+        If gob_rewarding.type = gci_BUILDING Then
+          txt_rewarding_name = Cvt_Text_List("the building '" & txt_rewarding_name.text & "'", "das Gebäude '" & txt_rewarding_name.text_german & "'")
+        End If
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_WRONG_LOCATION_COLLECTOR_IN_HAB), _
+          Array(txt_rewarding_name.text, txt.text), _
+          Array(txt_rewarding_name.text_german, txt.text_german))
+        Exit Function
+      End If
+    Case gci_BUILDING
+      If gob_rewarding.type = gci_BUILDING Then
+        If Not Is_Same_GObject(gob_claiming_location, gob_rewarding) Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_INSIDE_WRONG_BUILDING), _
+            Array(txt_personal_pronoun_nominative.text), _
+            Array(txt_personal_pronoun_nominative.text_german))
+        End If
+      Else
+        If Is_Same_GObject(gob_claiming_location, gob_rewarding_location) Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_REWARDING_NOT_IN_BUILDING), _
+            Array(txt_personal_pronoun_nominative.text, txt_rewarding_name.text), _
+            Array(txt_personal_pronoun_nominative.text_german, txt_rewarding_name.text_german))
+        End If
+      End If
+    Case gci_AREA
+      If Is_Same_GObject(gob_claiming_location, gob_rewarding_location) Then
+        If Not Is_Same_Subarea_Location(Subarea_Location_In(gob_claiming), Subarea_Location_In(gob_rewarding_location)) Then
+          '## TO DO: group/character moves towards rewarding GOB:  Claim_Reward = Movement_Main(...)
+          If Claim_Reward <> gci_EXE_FINISHED_SUCCESSFUL Then
+            Exit Function
+          End If
+        Else
+          If gob_rewarding.type = gci_BUILDING Then
+            txt_rewarding_name = Cvt_Text_List("the building '" & txt_rewarding_name.text & "'", "das Gebäude '" & txt_rewarding_name.text_german & "'")
+          End If
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_WRONG_AREA), _
+            Array(txt_rewarding_name.text), _
+            Array(txt_rewarding_name.text_german))
+        End If
+      End If
+  End Select
+  
+  Claim_Reward = Find_Main(l_report_id, gob_claiming, gob_rewarding, d_days)
+  If Claim_Reward <> gci_EXE_FINISHED_SUCCESSFUL Then
+    Exit Function
+  End If
+      
+  If gob_rewarding.type = gci_CHARACTER Then
+    If Current_Ableness(gob_rewarding.id) < cd_CLAIM_REWARD_MINIMUM_ABLENESS_REWARDING Then
+      i_gender2 = Get_Gramatical_Gender(gob_rewarding, gcs_GERMAN)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_REWARDING_MINIMUM_ABLENESS), _
+        Array(txt_rewarding_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender2, gci_CASE_NOMINATIVE), txt_claiming_name_with_article.text), _
+        Array(txt_rewarding_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender2, gci_CASE_NOMINATIVE), txt_claiming_name_with_article.text_german))
+      Claim_Reward = gci_EXE_FINISHED_UNSUCCESSFUL
+      Exit Function
+    End If
+  End If
+  
+  If gob_claiming.type = gci_GROUP Then
+    gol_characters = Characters_Of_GOL(Cvt_GObject_to_Person_List(gob_claiming))
+    If Not gol_characters.non_empty Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_SOLDIER_GROUP), _
+        Array(txt_rewarding_name.text, txt_claiming_name_with_article.text), _
+        Array(txt_rewarding_name.text_german, txt_claiming_name_with_article.text_german))
+      Claim_Reward = gci_EXE_USER_ERROR
+      Exit Function
+    Else
+      l = Group_Size(gob_claiming.id)
+      If l > cl_CLAIM_REWARD_MAX_GROUP_SIZE * cd_CLAIM_REWARD_MAX_GROUP_SIZE_VARIATION Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_GROUP_TO_BIG), _
+          Array(txt_rewarding_name.text, txt_claiming_name_with_article.text), _
+          Array(txt_rewarding_name.text_german, txt_claiming_name_with_article.text_german))
+        Claim_Reward = gci_EXE_USER_ERROR
+        Exit Function
+      End If
+    End If
+  End If
+  
+  If l_deed = 0 Then
+    If gob_rewarding.type = gci_BUILDING Then
+      Set rs_rewarding_gob = Sim_DB.OpenRecordset("SELECT fi_deed, fi_thank_text, db_take_items_brought, db_take_character_brought, db_free_character FROM trel_building_rewarding_deed WHERE fi_building = " & gob_rewarding.id, dbOpenSnapshot)
+    Else
+      Set rs_rewarding_gob = Sim_DB.OpenRecordset("SELECT fi_deed, fi_thank_text, db_take_items_brought, db_take_character_brought, db_free_character FROM trel_character_rewarding_deed WHERE fi_character = " & gob_rewarding.id, dbOpenSnapshot)
+    End If
+    If rs_rewarding_gob.EOF Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_NO_REWARD), _
+        Array(txt_rewarding_name.text), _
+        Array(txt_rewarding_name.text_german))
+      Claim_Reward = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    rs_rewarding_gob.MoveLast
+    If rs_rewarding_gob.RecordCount > 1 Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_MULTIPLE_REWARDS), _
+        Array(txt_rewarding_name.text), _
+        Array(txt_rewarding_name.text_german))
+      Claim_Reward = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    l_deed = rs_rewarding_gob!fi_deed 'use this deed as default
+  Else
+    If gob_rewarding.type = gci_BUILDING Then
+      Set rs_rewarding_gob = Sim_DB.OpenRecordset("SELECT fi_thank_text, db_take_items_brought, db_take_character_brought, db_free_character FROM trel_building_rewarding_deed WHERE fi_deed = " & l_deed & " AND fi_building = " & gob_rewarding.id, dbOpenSnapshot)
+    Else
+      Set rs_rewarding_gob = Sim_DB.OpenRecordset("SELECT fi_thank_text, db_take_items_brought, db_take_character_brought, db_free_character FROM trel_character_rewarding_deed WHERE fi_deed = " & l_deed & " AND fi_character = " & gob_rewarding.id, dbOpenSnapshot)
+    End If
+    If rs_rewarding_gob.EOF Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_NOT_THIS_REWARD), _
+        Array(txt_rewarding_name.text), _
+        Array(txt_rewarding_name.text_german))
+      Claim_Reward = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+  End If
+  Set rs_deed = Sim_DB.OpenRecordset("SELECT * FROM tkey_deed WHERE id_deed = " & l_deed, dbOpenDynaset)
+  Set rs_deed_reward = Sim_DB.OpenRecordset("SELECT dl_amount, dn_fraction, fi_item FROM trel_deed_reward WHERE fi_deed = " & l_deed, dbOpenSnapshot)
+  Set rs_deed_bring = Sim_DB.OpenRecordset("SELECT fi_item, dl_amount, dn_fraction FROM trel_deed_bring_item WHERE fi_deed = " & l_deed, dbOpenSnapshot)
+  
+  If rs_deed!fi_character <> 0 Then
+    ' quest is already done
+    Claim_Reward = gci_EXE_FINISHED_UNSUCCESSFUL
+    If gob_rewarding.type = gci_BUILDING Then
+      txt_inhabitant_accusative = Get_Building_Inhabitant(QDLookup("fi_building_type", "tkey_building", "id_building = " & gob_rewarding.id), gci_CASE_ACCUSATIVE)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CLAIM_REWARD_BUILDING_DEED_WAS_DONE, cl_TEXT_CLAIM_REWARD_BUILDING_DEED_WAS_DONE_ALT1)), _
+        Array(txt_claiming_name_with_article.text, txt_inhabitant_accusative.text), _
+        Array(txt_claiming_name_with_article.text_german, txt_inhabitant_accusative.text_german))
+    Else
+      i_gender2 = Get_Gramatical_Gender(gob_rewarding, gcs_GERMAN)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CLAIM_REWARD_CHARACTER_DEED_WAS_DONE, cl_TEXT_CLAIM_REWARD_CHARACTER_DEED_WAS_DONE_ALT1)), _
+        Array(txt_claiming_name_with_article.text, txt_rewarding_name.text, Personal_Pronoun(gcs_ENGLISH, i_gender2, gci_CASE_NOMINATIVE)), _
+        Array(txt_claiming_name_with_article.text_german, txt_rewarding_name.text_german, Personal_Pronoun(gcs_GERMAN, i_gender2, gci_CASE_NOMINATIVE)))
+    End If
+    Exit Function
+  End If
+    
+  If gob_rewarding.type = gci_BUILDING Then
+    i_building_type = QDLookup("fi_building_type", "tkey_building", "id_building = " & gob_rewarding.id)
+    txt_inhabitant_accusative = Get_Building_Inhabitant(CLng(i_building_type), gci_CASE_ACCUSATIVE)
+    txt_inhabitant_nominative = Get_Building_Inhabitant(CLng(i_building_type), gci_CASE_NOMINATIVE)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CLAIM_REWARD_BUILDING_FOUND, cl_TEXT_CLAIM_REWARD_BUILDING_FOUND_ALT1, cl_TEXT_CLAIM_REWARD_BUILDING_FOUND_ALT2)), _
+      Array(txt_claiming_name_with_article.text, txt_inhabitant_nominative.text, txt_personal_pronoun_accusative.text, txt_personal_pronoun_nominative.text, txt_inhabitant_accusative.text), _
+      Array(txt_claiming_name_with_article.text_german, txt_inhabitant_nominative.text_german, txt_personal_pronoun_accusative.text_german, txt_personal_pronoun_nominative.text_german, txt_inhabitant_accusative.text_german))
+  Else
+    i_gender2 = Get_Gramatical_Gender(gob_rewarding, gcs_GERMAN)
+    txt = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender2, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender2, gci_CASE_NOMINATIVE))
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CLAIM_REWARD_CHARACTER_FOUND, cl_TEXT_CLAIM_REWARD_CHARACTER_FOUND_ALT1, cl_TEXT_CLAIM_REWARD_CHARACTER_FOUND_ALT2)), _
+      Array(txt_rewarding_name.text, txt_claiming_name_with_article.text, txt.text, txt_personal_pronoun_accusative.text), _
+      Array(txt_rewarding_name.text_german, txt_claiming_name_with_article.text_german, txt.text_german, txt_personal_pronoun_accusative.text_german))
+  End If
+  
+  b_everything_brought = True
+  
+  If rs_deed!fi_bring_character <> 0 Then
+    txt = Name_Of(Cvt_Gobject(gci_CHARACTER, rs_deed!fi_bring_character))
+    If Not (gob_claiming.type = gci_GROUP And QDLookup("fi_group", "tkey_character", "id_character = " & rs_deed!fi_bring_character) = gob_claiming.id) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CLAIM_REWARD_CHARACTER_NOT_FREED, cl_TEXT_CLAIM_REWARD_CHARACTER_NOT_FREED_ALT1)), _
+        Array(txt.text), _
+        Array(txt.text_german))
+      b_everything_brought = False
+    Else
+      If rs_deed!db_character_alive Then
+        If Current_Ableness(rs_deed!fi_bring_character) <= 0 Then
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_CHARACTER_DEAD), _
+            Array(txt_rewarding_name.text, txt.text, txt_claiming_name_with_article.text), _
+            Array(txt_rewarding_name.text_german, txt.text_german, txt_claiming_name_with_article.text_german))
+          Claim_Reward = gci_EXE_FINISHED_UNSUCCESSFUL
+          Exit Function
+        End If
+      End If
+      If rs_rewarding_gob!db_free_character Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_CHARACTER_FREED), _
+          Array(txt.text), _
+          Array(txt.text_german))
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_CHARACTER_BROUGHT), _
+          Array(txt.text), _
+          Array(txt.text_german))
+      End If
+    End If
+  End If
+      
+  If rs_deed!fi_bring_race_member <> 0 Then
+    If Not l_race_character <> 0 And gob_claiming.type = gci_GROUP And QDLookup("fi_group", "tkey_character", "id_character = " & l_race_character) = gob_claiming.id And Get_Race(Cvt_Gobject(gci_CHARACTER, l_race_character)) = rs_deed!fi_bring_race <> 0 Then
+      txt = Name_Of(Cvt_Gobject(gci_RACE, rs_deed!fi_bring_race))
+      i_gender2 = Get_Gramatical_Gender(Cvt_Gobject(gci_RACE, rs_deed!fi_bring_race), gcs_GERMAN)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CLAIM_REWARD_RACE_NOT_BROUGHT, cl_TEXT_CLAIM_REWARD_RACE_NOT_BROUGHT_ALT1)), _
+        Array(Indefinite_Article(gcs_ENGLISH, i_gender2, gci_CASE_ACCUSATIVE, txt.text) & " " & txt.text, txt.text), _
+        Array(Indefinite_Article(gcs_GERMAN, i_gender2, gci_CASE_ACCUSATIVE) & " " & txt.text_german, Definite_Article(gcs_GERMAN, i_gender2, gci_CASE_NOMINATIVE), txt.text_german))
+      b_everything_brought = False
+    End If
+  End If
+  
+  pol = Get_Possession_List(gob_claiming)
+  pol2 = Empty_POL
+  While Not rs_deed_bring.EOF
+    d = Item_Amount_In_POL(rs_deed_bring!fi_item, pol) - (rs_deed_bring!dl_amount + rs_deed_bring!dn_fraction)
+    If d <= 0 Then
+      Add_to_Possession_List pol2, rs_deed_bring!fi_item, d
+    End If
+    rs_deed_bring.MoveNext
+  Wend
+  
+  If pol2.non_empty Then
+    txt = Create_Enumeration_from_POL(pol2)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_ITEMS_MISSING), _
+      Array(txt.text), _
+      Array(txt.text_german))
+    b_everything_brought = False
+  End If
+  
+  If b_everything_brought Then
+    If Null_to_Zero(rs_rewarding_gob!fi_thank_text) = 0 Then
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_CLAIM_REWARD_ALTERNATIVE_THANK_TEXT)
+    Else
+      Add_Text_to_Report l_report_id, Get_Text(rs_rewarding_gob!fi_thank_text)
+    End If
+    Claim_Reward = gci_EXE_FINISHED_SUCCESSFUL
+    If Not rs_deed_reward.EOF Then
+      pol = Empty_POL
+      pol2 = Get_Possession_List(gob_rewarding)
+      pol3 = Empty_POL
+      rs_deed_reward.MoveFirst
+      While Not rs_deed_reward.EOF
+        pol_possession = Possession_In_POL(rs_deed_reward!fi_item, pol2)
+        If pol_possession.amount - rs_deed_reward!dl_amount + rs_deed_reward!dn_fraction < 0 Then
+          Add_to_Possession_List pol3, rs_deed_reward!fi_item, rs_deed_reward!dl_amount + rs_deed_reward!dn_fraction - pol_possession.amount, CDbl(pol_possession.condition)
+          Add_to_Possession_List pol, rs_deed_reward!fi_item, pol_possession.amount, CDbl(pol_possession.condition)
+        Else
+          Add_to_Possession_List pol, rs_deed_reward!fi_item, rs_deed_reward!dl_amount + rs_deed_reward!dn_fraction, CDbl(pol_possession.condition)
+        End If
+        rs_deed_reward.MoveNext
+      Wend
+      If pol3.non_empty Then
+        If Not b_take_if_reward_is_imcomplete Then
+          txt = Create_Enumeration_from_POL(pol3)
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_REWARD_INCOMPLETE_NOT_TAKEN), _
+            Array(txt_rewarding_name.text, txt_claiming_name_with_article.text, txt.text), _
+            Array(txt_rewarding_name.text_german, txt_claiming_name_with_article.text_german, txt.text_german))
+          Claim_Reward = gci_EXE_FINISHED_UNSUCCESSFUL
+          Exit Function
+        ElseIf pol.non_empty Then
+          txt = Create_Enumeration_from_POL(pol)
+          txt2 = Create_Enumeration_from_POL(pol3)
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_REWARD_INCOMPLETE_TAKEN), _
+            Array(txt_rewarding_name.text, txt_claiming_name_with_article.text, txt.text, txt2.text, txt_personal_pronoun_nominative.text), _
+            Array(txt_rewarding_name.text_german, txt_claiming_name_with_article.text_german, txt.text_german, txt2.text_german, txt_personal_pronoun_nominative.text_german))
+          Claim_Reward = gci_EXE_FINISHED_HALF_SUCCESSFUL
+          If rs_deed!fi_title_gained <> 0 Then
+            l_entitled_character = IIf(gob_claiming.type = gci_GROUP, QDLookup("fi_leading_character", "tkey_group", "id_group = " & gob_claiming.id), gob_claiming.id)
+            i = Entitle_Character(l_entitled_character, rs_deed!fi_title_gained, txt2)
+            txt = Name_Of(Cvt_Gobject(gci_CHARACTER, l_entitled_character))
+            If i = gci_EXE_FINISHED_SUCCESSFUL Then
+              txt2.text = Title_Name(rs_deed!fi_title_gained)
+              txt2.text_german = txt2.text
+              l_text = IIf((gob_claiming.type = gci_GROUP), cl_TEXT_CLAIM_REWARD_TITLE_GIVEN_TO_GROUP_LEADER, cl_TEXT_CLAIM_REWARD_TITLE_GIVEN_TO_CHARACTER)
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_text), _
+                Array(txt.text, txt2.text), _
+                Array(txt.text_german, txt2.text_german))
+            Else
+              l_text = IIf((gob_claiming.type = gci_GROUP), cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_TO_GROUP_LEADER, cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_TO_CHARACTER)
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_text), _
+                Array(txt.text, txt2.text), _
+                Array(txt.text_german, txt2.text_german))
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_BUT_REWARD_TAKEN), _
+                Array(txt_claiming_name_with_article.text), _
+                Array(txt_claiming_name_with_article.text_german))
+            End If
+          End If
+          Give_Possession_List_To_GOB pol, gob_claiming
+          Take_Away_Possession_List_From_GOB pol, gob_rewarding
+        Else
+          txt2 = Create_Enumeration_from_POL(pol3)
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_NO_REWARD_TAKEN), _
+            Array(txt_rewarding_name.text, txt_claiming_name_with_article.text, txt2.text), _
+            Array(txt_rewarding_name.text_german, txt_claiming_name_with_article.text_german, txt2.text_german))
+          If rs_deed!fi_title_gained <> 0 Then
+            l_entitled_character = IIf(gob_claiming.type = gci_GROUP, QDLookup("fi_leading_character", "tkey_group", "id_group = " & gob_claiming.id), gob_claiming.id)
+            i = Entitle_Character(l_entitled_character, rs_deed!fi_title_gained, txt2)
+            txt = Name_Of(Cvt_Gobject(gci_CHARACTER, l_entitled_character))
+            If i = gci_EXE_FINISHED_SUCCESSFUL Then
+              txt2.text = Title_Name(rs_deed!fi_title_gained)
+              txt2.text_german = txt2.text
+              l_text = IIf((gob_claiming.type = gci_GROUP), cl_TEXT_CLAIM_REWARD_TITLE_GIVEN_TO_GROUP_LEADER, cl_TEXT_CLAIM_REWARD_TITLE_GIVEN_TO_CHARACTER)
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_text), _
+                Array(txt.text, txt2.text), _
+                Array(txt.text_german, txt2.text_german))
+              Claim_Reward = gci_EXE_FINISHED_HALF_SUCCESSFUL
+            Else
+              l_text = IIf((gob_claiming.type = gci_GROUP), cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_TO_GROUP_LEADER, cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_TO_CHARACTER)
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_text), _
+                Array(txt.text, txt2.text), _
+                Array(txt.text_german, txt2.text_german))
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_BUT_REWARD_TAKEN), _
+                Array(txt_claiming_name_with_article.text), _
+                Array(txt_claiming_name_with_article.text_german))
+              Claim_Reward = gci_EXE_FINISHED_HALF_SUCCESSFUL
+            End If
+          Else
+            Claim_Reward = gci_EXE_FINISHED_UNSUCCESSFUL
+          End If
+        End If
+      Else
+        If rs_deed!fi_title_gained <> 0 Then
+          l_entitled_character = IIf(gob_claiming.type = gci_GROUP, QDLookup("fi_leading_character", "tkey_group", "id_group = " & gob_claiming.id), gob_claiming.id)
+          i = Entitle_Character(l_entitled_character, rs_deed!fi_title_gained, txt2)
+          txt = Name_Of(Cvt_Gobject(gci_CHARACTER, l_entitled_character))
+          If i = gci_EXE_FINISHED_SUCCESSFUL Then
+            txt2.text = Title_Name(rs_deed!fi_title_gained)
+            txt2.text_german = txt2.text
+            l_text = IIf((gob_claiming.type = gci_GROUP), cl_TEXT_CLAIM_REWARD_TITLE_GIVEN_TO_GROUP_LEADER, cl_TEXT_CLAIM_REWARD_TITLE_GIVEN_TO_CHARACTER)
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_text), _
+              Array(txt.text, txt2.text), _
+              Array(txt.text_german, txt2.text_german))
+            Claim_Reward = gci_EXE_FINISHED_SUCCESSFUL
+          Else
+            l_text = IIf((gob_claiming.type = gci_GROUP), cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_TO_GROUP_LEADER, cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_TO_CHARACTER)
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(l_text), _
+              Array(txt.text, txt2.text), _
+              Array(txt.text_german, txt2.text_german))
+            If b_take_if_reward_is_imcomplete Then
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_BUT_REWARD_TAKEN), _
+                Array(txt_claiming_name_with_article.text), _
+                Array(txt_claiming_name_with_article.text_german))
+              Claim_Reward = gci_EXE_FINISHED_HALF_SUCCESSFUL
+            Else
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CLAIM_REWARD_TITLE_NOT_GIVEN_AND_REWARD_NOT_TAKEN), _
+                Array(txt_claiming_name_with_article.text), _
+                Array(txt_claiming_name_with_article.text_german))
+              Claim_Reward = gci_EXE_FINISHED_UNSUCCESSFUL
+              Exit Function
+            End If
+          End If
+        End If
+        Give_Possession_List_To_GOB pol, gob_claiming
+        Take_Away_Possession_List_From_GOB pol, gob_rewarding
+        txt = Create_Enumeration_from_POL(pol, True)
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CLAIM_REWARD_ITEMS_GIVEN, cl_TEXT_CLAIM_REWARD_ITEMS_GIVEN_ALT1)), _
+          Array(txt_claiming_name_with_article.text, txt.text), _
+          Array(txt_claiming_name_with_article.text_german, txt.text_german))
+        Claim_Reward = gci_EXE_FINISHED_SUCCESSFUL
+      End If
+    End If
+  Else
+    Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_CLAIM_REWARD_NOT_EVERYTHING_BROUGHT, cl_TEXT_CLAIM_REWARD_NOT_EVERYTHING_BROUGHT_ALT1))
+    Claim_Reward = gci_EXE_FINISHED_UNSUCCESSFUL
+  End If
+  If Claim_Reward = gci_EXE_FINISHED_SUCCESSFUL Or Claim_Reward = gci_EXE_FINISHED_HALF_SUCCESSFUL Then
+    If rs_deed!fi_bring_character > 0 Then
+      If CBool(rs_rewarding_gob!db_take_character_brought) Then
+        If gob_rewarding.type = gci_BUILDING Then
+          Call Relocate_GObject(Cvt_Gobject(gci_CHARACTER, rs_deed!fi_bring_character), gob_rewarding)
+        Else
+         '# TO DO: Create_Character_Group gob_claiming.id, l_group ' ACHTUNGBABY!!!
+         '# TO DO: Call Relocate_GObject(Cvt_GObject(gci_CHARACTER, rs_deed!fi_bring_character), Cvt_GObject(gci_GROUP, l_group))
+        End If
+      End If
+      If rs_rewarding_gob!db_free_character Then
+        Call Free(l_report_id, Random_Select_From_GOL(gol_characters).id, Cvt_Gobject(gci_CHARACTER, rs_deed!fi_bring_character), d_days, , True)
+      End If
+    End If
+    If rs_deed!fi_bring_race_member > 0 Then
+      If CBool(rs_deed!db_take_character_brought) Then
+        If gob_rewarding.type = gci_BUILDING Then
+          Call Relocate_GObject(Cvt_Gobject(gci_CHARACTER, l_race_character), gob_rewarding)
+        Else
+          '# TO DO: Create_Character_Group gob_claiming.id, l_group
+          '# TO DO: Call Relocate_GObject(Cvt_GObject(gci_CHARACTER, l_race_character), Cvt_GObject(gci_GROUP, l_group))
+        End If
+      End If
+    End If
+    '-- must store that these people have committed this deed --
+    txt = Empty_Text_List
+    Select Case gob_claiming.type = gci_CHARACTER
+    Case gci_CHARACTER
+      Committed_Deed gob_claiming.id, l_deed, txt
+    Case gci_GROUP
+      Committed_Deed_Group gob_claiming.id, l_deed, txt
+    End Select
+    If Not Is_Empty_Text_List(txt) Then
+      Add_Text_to_Report l_report_id, txt
+    End If
+  End If
+  
+Claim_Reward_Exit:
+  Exit Function
+
+Claim_Reward_Err:
+  Simulation_Warning Error, "msim_quest: Claim_Reward", , , err.Number
+  Resume Claim_Reward_Exit
+
+End Function
+
+

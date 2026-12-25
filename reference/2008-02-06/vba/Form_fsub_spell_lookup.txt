@@ -1,0 +1,15 @@
+Attribute VB_Name = "Form_fsub_spell_lookup"
+Attribute VB_Base = "0{D9F1A909-C3DA-4CE2-8017-AF9927867046}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_spell_lookup.Requery
+  
+End Sub
+

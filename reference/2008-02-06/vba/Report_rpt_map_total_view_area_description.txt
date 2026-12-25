@@ -1,0 +1,55 @@
+Attribute VB_Name = "Report_rpt_map_total_view_area_description"
+Attribute VB_Base = "0{121A0B5A-6151-446E-B6C2-21EC87169061}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rs As DAO.Recordset
+Dim l_color As Long
+
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.fi_terrain_type, tkey_area.id_x_coord, tkey_area.id_y_coord, tkey_area.fi_appearance_text, " & _
+           "tfix_terrain_type.fi_standard_text, tfix_terrain_type.fi_terrain_type_category " & _
+           "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+           "WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND ((tkey_area.id_x_coord)>0) AND ((tkey_area.id_y_coord)>0));", dbOpenSnapshot)
+  
+  'set scale to twips.
+  Me.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  
+  'draw map area by area
+  While Not rs.EOF
+    If rs!fi_appearance_text = 0 Then
+      l_color = vbBlack
+    ElseIf rs!fi_terrain_type_category = gci_LAND_TERRAIN Then
+      If rs!fi_appearance_text = rs!fi_standard_text Then
+        l_color = RGB(0, 128, 0)
+      Else
+        l_color = vbYellow
+      End If
+    Else
+      If rs!fi_appearance_text = rs!fi_standard_text Then
+        l_color = RGB(0, 0, 255)
+      Else
+        l_color = RGB(0, 255, 255)
+      End If
+    End If
+
+    Me.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH))-Step(gci_TOTAL_MAP_DOT_WIDTH, gci_TOTAL_MAP_DOT_WIDTH), l_color, BF
+    rs.MoveNext
+  Wend
+  
+  rs.Close
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid Me, False, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid Me, False
+  End If
+  
+End Sub

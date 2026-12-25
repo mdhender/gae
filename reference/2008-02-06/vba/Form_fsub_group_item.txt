@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_group_item"
+Attribute VB_Base = "0{DF798E00-CE7C-4A45-BA8F-34D18ACFDBF1}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+ Me.Parent!lst_item.Requery
+End Sub

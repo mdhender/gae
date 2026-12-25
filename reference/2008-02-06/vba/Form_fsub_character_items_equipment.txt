@@ -1,0 +1,18 @@
+Attribute VB_Name = "Form_fsub_character_items_equipment"
+Attribute VB_Base = "0{50D59F3C-FDDC-4A3C-A8C4-CB7009DE04AE}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub cmd_clear_Click()
+
+  Me!cbo_clinch_weapon = 0
+  Me!cbo_melee_weapon = 0
+  Me!cbo_mount = 0
+  Me!cbo_ranged_weapon = 0
+  Me!cbo_secondary_melee_weapon = 0
+  
+End Sub

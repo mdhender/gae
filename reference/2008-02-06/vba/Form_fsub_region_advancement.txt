@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_region_advancement"
+Attribute VB_Base = "0{515876A7-F51D-47B9-B9C2-26DF0EBDD311}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_advancement.Requery
+End Sub

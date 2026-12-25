@@ -1,0 +1,1214 @@
+Attribute VB_Name = "msim_magic_generator_energy"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_magic_generator_energy
+'
+' PURPOSE: calculates strength of casted spells
+'          using the player input, also known as
+'
+'          universal magic generator - UMG
+'
+' HISTORY: 17.01.1997 Channing - created from obsolete module
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          04.03.2001 Channing - renamed module
+'          02.09.2001 Channing - added many routines
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'--- spell effect result calculations ---
+'the exponent that is used when converting the spell effect relation to a factor >1
+Const cd_SPELL_RELATION_CONVERSION_TO_FACTOR_EXPONENT = 4
+Const cd_SPELL_RELATION_TEMPERING_BASE = 2
+Const cd_SPELL_RELATION_TEMPERING_ADDEND = 1
+Const cd_SPELL_RELATION_TEMPERING_EXPONENT = 1.55
+
+'basis for logarithmic function for, amongst other things, ingredients factor
+Const cd_SPELL_ENERGY_BASE As Double = 10 'note that this value is not 'coincidental' but rather the approximation of the square of medium attribute values = 3*3
+Const cd_SPELL_EFFECT_OPPONENTS_DEFEATABLE_PER_FULL_AURA As Double = gcn_DAYS_PER_MONTH / 3 'the number of opponents of same level that a caster can defeat when having full spell points (note that approx. a month is needed to regenerate full aura)
+Const cd_SPELL_DURATION_CURVE_EXPONONENT = 1 / 8 'the higher this value is the less effect rituals with a long duration have
+Const cd_SPELL_ENERGY_FLUX_EFFICIENCY_EXPONENT = 0.5
+Const cd_SPELL_ENERGY_COMPLEXITY_EXPONENT = 1.5
+Const cd_SPELL_ENERGY_CELESTIAL_RANK_EXPONENT = 2
+Const cd_SPELL_ENERGY_FOCUS_ITEM_AMOUNT_MAXIMUM = 1 'the maximum number of focus items
+Const cd_SPELL_ENERGY_RANDOM_VARIATION = 0.1 '10% random varation on the spell energy generated
+Const cd_SPELL_ENERGY_DISTANCE_COST_1_AREA = 100 'the cost for casting a distance of 1 area
+Const cd_SPELL_ENERGY_FLUX_LUNAR_PHASE_FACTOR_BASE_FACTOR = 1 'the factor to the base for use of the lunar phase as factor
+Const cd_SPELL_ENERGY_NAMED_INGREDIENT_FACTOR = 3 'the factor factor to item energy given to specifically named ingredients
+Const cd_SPELL_RESIST_CELESTIAL_RANK_EXPONENT = 4
+Const cd_SPELL_RESIST_ESSENCE_FACTOR_MINIMUM = 0.00001 'the mimimum essence factor when resisting
+Const cd_SPELL_RESIST_INDIRECT_FACTOR = 3 'resist with a factor of 3 against indirect spells (no isolator resistance)
+Const cd_SPELL_RESIST_MAX_METAL_COVERAGE = 0.95 'a maximum of 95% metal coverage shall be considered for isolator resistance, this results in a maximum resist factor of 20
+
+'flavor compatibility factor
+Const cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_IDENTICAL = 1
+Const cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_RELATED = 0.56
+Const cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_2ND_RELATED = 0.32
+Const cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_SAME_CATEGORY = 0.18
+Const cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_NOT_OPPOSITE = 0.1
+Const cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_OPPOSITE = -0.1 'note that this creates negative energy!
+Const cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_NO_FLAVOR = 0.1
+Const cd_SPELL_MAIN_FLAVOR_WEIGHT = 4 / 5
+Const cd_SPELL_SECONDARY_FLAVOR_WEIGHT = 1 / 5
+
+'-- aura regeneration --
+Const cd_AURA_REGENERATION_CLOSE_ZERO_RATE = 1 / 3 'regenerate at one third of usual rate if aura is close to 0%
+
+'-- texts --
+Const cl_TEXT_CAST_SPELL_COULD_NOT_OVERCOME_WARDS = 428
+Const cl_TEXT_CAST_SPELL_NOT_ENOUGH_AURA = 429
+Const cl_TEXT_CAST_SPELL_SOMETHING_HAPPENED_TO_FOCUS = 430
+Const cl_TEXT_CAST_SPELL_SOMETHING_CANNOT_USE_AS_FOCUS = 431
+Const cl_TEXT_CAST_SPELL_CASTER_COVERED_IN_METAL = 432
+Const cl_TEXT_CAST_SPELL_NO_ENERGY = 433
+Const cl_TEXT_CAST_SPELL_NO_INGREDIENT = 434
+Const cl_TEXT_CAST_SPELL_SPELL_FLAVOR_SOMETHING = 435
+
+Dim d_lunar_phase_factor_base As Double
+
+Public Function Spellcast_Energy_Calculation(l_report_id As Long, scl_casters As Spell_Caster_List, stl_targets As Spell_Target_List, sel_to_apply As Spell_Effect_List, i_skill As Integer, ByRef ssl_symbols_used As Spell_Symbol_List, gol_ritual_sacrifices As Game_Object_List, pol_ritual_items As Possession_List, d_days_spent As Double, d_spell_symbol_combination_factor As Double) As Double
+'needs to an 'atomic' spell-effects-list (i.e. all spell effect collections have been converted)
+
+'note: effort is also named 'energy'
+'spell effort  = quality * maturity * caster energy * item energy
+'              = (complexity / effect duration * celestial rank   focus) * maturity * (flux * aligned flux * flux-efficiency * essence * / magic wards) * (ingredients used * ritual items/sacrifices)
+'              = net energy factor * (celestial rank * focus) * (flux * aligned flux * essence * / magic wards) * (ingredients used * ritual items/sacrifices)
+'              = Min{#opponents per month constant * aura-remaining * skill-level^2; maturity / effect duration * flux efficiency * complexity / distance} * (celestial rank * focus) * (flux * aligned flux * essence * / magic wards) * (ingredients used * ritual items/sacrifices)
+
+Dim txt As Text_List
+Dim gob_caster As Game_Object
+Dim gob_target_location As Game_Object
+Dim gob_target_location_prev As Game_Object
+Dim pol_caster As Possession_List
+Dim pol_caster_used_up As Possession_List
+Dim pos_focus_item As Possession
+Dim d_effect_duration_divisor As Double
+Dim d_cast_duration_factor As Double
+Dim d_flux_efficency_factor As Double
+Dim d_symbol_catalytic_factor As Double
+Dim d_complexity_factor As Double
+Dim d_distance_divisor As Double
+Dim d_spell_ingredients_factor As Double
+Dim d_magic_wards_value As Double 'the level of magic wards
+Dim d_magic_wards_factor As Double 'the resulting factor the given level of magic wards
+Dim d_random_variation_factor As Double
+Dim d_net_energy As Double
+Dim d_energy_sum As Double
+Dim d_focus_effectivity_factor As Double
+Dim d_flux_factor As Double
+Dim d_flux_factor_prev As Double
+Dim d_isolator_resist_factor As Double
+Dim d_additional_factors As Double
+Dim d As Double
+Dim d_spell_effect_relation 'the final result
+Dim l_index As Long
+Dim i As Integer
+Dim b_mostly_beneficial As Boolean
+
+  If Not scl_casters.non_empty Then
+    Simulation_Warning "No casters given", "msim_magic_generator_energy: Spell_Energy_Calculation"
+    Exit Function
+  End If
+  If ssl_symbols_used.i_effect_type = 0 Then
+    Simulation_Warning "No spell effect type given", "msim_magic_generator_energy: Spell_Energy_Calculation"
+  End If
+  
+  Spellcast_Energy_Calculation = 0 'default value
+  
+  '---- calculate the effort factors & aura loss ----
+  d_cast_duration_factor = Spell_Duration_Factor(d_days_spent * gcn_SECONDS_PER_WORK_DAY)
+  d_effect_duration_divisor = Spell_Duration_Factor(Calc_Effect_Duration(sel_to_apply))
+  d_complexity_factor = (ssl_symbols_used.n_complexity_energy) ^ cd_SPELL_ENERGY_COMPLEXITY_EXPONENT
+  d_distance_divisor = Spell_Distance_Factor(scl_casters, sel_to_apply)
+  d_symbol_catalytic_factor = Symbol_List_Catalytic_Factor(ssl_symbols_used)
+  gob_caster = Cvt_Gobject(gci_CHARACTER, scl_casters.member(LBound(scl_casters.member)).l_character_id) 'assume all casters are at same location
+  d_magic_wards_value = Magic_Wards_Value(gob_caster)
+  '-- calculate the contribution for each caster --
+  d_energy_sum = 0 'initialize
+  For l_index = LBound(scl_casters.member) To UBound(scl_casters.member)
+    With scl_casters.member(l_index)
+      gob_caster = Cvt_Gobject(gci_CHARACTER, .l_character_id)
+      If .n_eff_skill_level <= 0 Then 'caster must be able
+        Simulation_Warning "Caster has invalid skill level of " & .n_eff_skill_level & ". Should have been caught by earlier code", "msim_magic_generator_energy: Spellcast_Energy_Calculation"
+      Else
+        d_magic_wards_factor = (.n_eff_skill_level - d_magic_wards_value) / .n_eff_skill_level
+        If d_magic_wards_factor <= 0 Then 'caster must overcome magic wards
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_COULD_NOT_OVERCOME_WARDS), .txt_name.text, .txt_name.text_german)
+        Else
+          d_flux_efficency_factor = .n_eff_skill_level ^ cd_SPELL_ENERGY_FLUX_EFFICIENCY_EXPONENT
+          d_random_variation_factor = Random_Variation(cd_SPELL_ENERGY_RANDOM_VARIATION, Personal_Luck(.l_character_id, , False))
+          'calculate interim net-energy as maximum available by caster's aura (so that is can be used for aura-loss)
+          d = IIf(.b_cast_below_aura_zero, 1, 0) 'can use an additional 100% if going below 0% (up to -100%)
+          d_net_energy = cd_SPELL_EFFECT_OPPONENTS_DEFEATABLE_PER_FULL_AURA _
+                      * Minimum((.d_aura + d) * .n_skill_level ^ (cd_SPELL_ENERGY_FLUX_EFFICIENCY_EXPONENT + cd_SPELL_ENERGY_COMPLEXITY_EXPONENT), _
+                      Minimum(.d_aura_to_use, .d_aura + d) * d_flux_efficency_factor * d_complexity_factor * Sqr(d_random_variation_factor) * _
+                      1)
+          If d_net_energy <= 0 Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_NOT_ENOUGH_AURA), .txt_name.text, .txt_name.text_german)
+          Else
+            'calculate the aura loss
+            .d_aura_loss = d_net_energy / (cd_SPELL_EFFECT_OPPONENTS_DEFEATABLE_PER_FULL_AURA * .n_skill_level ^ (cd_SPELL_ENERGY_FLUX_EFFICIENCY_EXPONENT + cd_SPELL_ENERGY_COMPLEXITY_EXPONENT))
+            
+            '-- additional factors ("outside" aura) --
+            d_additional_factors = d_cast_duration_factor / d_effect_duration_divisor _
+                / d_distance_divisor _
+                * d_magic_wards_factor _
+                * .i_celestial_rank ^ cd_SPELL_ENERGY_CELESTIAL_RANK_EXPONENT
+                
+            'focus item factor
+            pol_caster = Get_Possession_List(gob_caster)
+            pos_focus_item = Possession_In_POL(.l_focus_item, pol_caster)
+            If pos_focus_item.amount > 0 Then 'must have at least one focus item
+              d_focus_effectivity_factor = QDLookup("dn_focus_effectivity", "trel_item_as_cast_focus", "fi_item=" & .l_focus_item & " AND fi_skill=" & i_skill, 0)
+              If d_focus_effectivity_factor > 0 Then
+                pos_focus_item.amount = Minimum(cd_SPELL_ENERGY_FOCUS_ITEM_AMOUNT_MAXIMUM, pos_focus_item.amount)
+                d_additional_factors = d_additional_factors * Item_Focus_Factor(pos_focus_item, d_focus_effectivity_factor, ssl_symbols_used.i_main_flavor, ssl_symbols_used.i_secondary_flavor)
+                Remove_Item_from_POL pol_caster, .l_focus_item, pos_focus_item.amount
+                txt = Empty_Text_List
+                For i = 1 To .i_focus_burnout_tests
+                  If Break_Test(.l_focus_item, CSng(pos_focus_item.condition), gob_caster, Personal_Luck(.l_character_id), txt) Then
+                    txt = Concat_Texts(Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_SOMETHING_HAPPENED_TO_FOCUS)), txt, True)
+                    Add_Text_to_Report l_report_id, txt
+                    Exit For
+                  End If
+                Next
+              Else
+                txt = Name_of_Item_with_Article(.l_focus_item, gci_CASE_NOMINATIVE, False, True)
+                Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_SOMETHING_CANNOT_USE_AS_FOCUS), Array(.txt_name.text), Array(.txt_name.text_german))
+              End If
+            End If
+          
+            'ingredients factor
+            pol_caster_used_up = Empty_POL()
+            d_spell_ingredients_factor = Spell_Ingredients_Factor(l_report_id, ssl_symbols_used, scl_casters.member(l_index).pol_ingredients_to_use, pol_caster, pol_caster_used_up)
+            If d_spell_ingredients_factor > 0 Then 'continue calculation only if factor >0
+              d_additional_factors = d_additional_factors * d_spell_ingredients_factor
+              Take_Away_Possession_List_From_GOB pol_caster_used_up, gob_caster 'remove items from possession
+            End If
+            
+            'isolator resistance also reduces energy
+            d_isolator_resist_factor = Isolator_Resist_Factor(gob_caster, True)
+            If d_isolator_resist_factor = 0 Then
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_CASTER_COVERED_IN_METAL), Array(.txt_name.text), Array(.txt_name.text_german))
+              Exit Function
+            Else
+              d_additional_factors = d_additional_factors * d_isolator_resist_factor 'divisor use via boolean flag
+            End If
+            
+            'factor due to failure/success of skill check
+            d_additional_factors = d_additional_factors * .d_skill_check_factor
+            
+            'essence factor
+            d_additional_factors = d_additional_factors * Essence_Factor(scl_casters.member(l_index).d_aura, scl_casters.member(l_index).l_essence)
+            d_net_energy = d_net_energy * d_additional_factors
+            .d_energy_portion = d_net_energy 'store for possible freshness or skill check loss
+          
+          End If
+          
+          'final result:
+          d_energy_sum = d_energy_sum + d_net_energy
+        End If
+      End If
+    End With
+    Erase pol_caster_used_up.slot 'free memory
+    Erase pol_caster.slot
+  Next
+  'end loop over all casters
+  
+  If d_energy_sum <= 0 Then
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_CAST_SPELL_NO_ENERGY)
+    Exit Function
+  End If
+  
+  '-- final determination of energy portion (for possible freshness or skill check loss) --
+  For l_index = LBound(scl_casters.member) To UBound(scl_casters.member)
+    scl_casters.member(l_index).d_energy_portion = scl_casters.member(l_index).d_energy_portion / d_energy_sum
+  Next
+  
+  '---- factors which are constant in relation to all casters ----
+  gob_caster = Cvt_Gobject(gci_CHARACTER, scl_casters.member(LBound(scl_casters.member)).l_character_id) 'assume all casters are at same location
+  '-- flux --
+  If ssl_symbols_used.b_target_align_on_flux Then b_mostly_beneficial = Effect_Mostly_Beneficial(sel_to_apply) 'used for target-align flux
+  d_flux_factor = 0
+  If stl_targets.non_empty Then
+    For l_index = LBound(stl_targets.st_specific_spell_targets) To UBound(stl_targets.st_specific_spell_targets)
+      If stl_targets.st_specific_spell_targets(l_index).d_energy_portion_calcd > 0 Then
+        gob_target_location = Location_Of(Correct_Target_GOB(stl_targets.st_specific_spell_targets(l_index).gob_target, gob_caster))
+        If Not Is_Same_GObject(gob_target_location, gob_target_location_prev, False) Then 'check location to avoid multilple flux-calls on same location
+          d_flux_factor_prev = Local_Flux_Of(Correct_Target_GOB(stl_targets.st_specific_spell_targets(l_index).gob_target, gob_caster)) _
+                                   * stl_targets.st_specific_spell_targets(l_index).d_energy_portion_calcd
+Debug.Print "Energy portion of target: " & stl_targets.st_specific_spell_targets(l_index).d_energy_portion_calcd & " (should be <=1)"
+          'if target-aligned for aura flux and then apply this factor: aura-flux ^ target-alignment
+          If ssl_symbols_used.b_target_align_on_flux Then
+            d_flux_factor_prev = d_flux_factor_prev * (Local_Aligned_Aura_Of(stl_targets.st_specific_spell_targets(l_index).gob_target) ^ (IIf(b_mostly_beneficial, 1, -1) * Alignment_Of(stl_targets.st_specific_spell_targets(l_index).gob_target)))
+          End If
+       gob_target_location_prev = gob_target_location
+        End If
+        d_flux_factor = d_flux_factor + d_flux_factor_prev
+      Else
+        Simulation_Warning "Spell target, " & Print_GOB(stl_targets.st_specific_spell_targets(l_index).gob_target) & ", does not have an energy portion >0", "msim_magic_generator_energy: Spellcast_Energy_Calculation"
+      End If
+    Next
+    d_flux_factor = Sqr(d_flux_factor)
+  End If
+  d_flux_factor = Local_Flux_Of(gob_caster) * d_flux_factor
+  'aligned flux factor of casters location
+  d_flux_factor = d_flux_factor * (Local_Aligned_Aura_Of(gob_caster) ^ ssl_symbols_used.n_skill_alignment)
+  'aligned flux factor for lunar phase
+  d_flux_factor = d_flux_factor * (Lunar_Phase_Factor_Base() ^ (Current_Lunar_Phase() * ssl_symbols_used.n_skill_alignment))
+
+  '## TO DO: ritual items/sacrifices
+  
+'## DEBUG ##
+Debug.Print "symbol combination factor= " & Round(d_spell_symbol_combination_factor, 2)
+Debug.Print "flux factor= " & Round(d_flux_factor, 2)
+'## DEBUG - end ##
+
+  'final effort calculation
+  d_energy_sum = d_energy_sum * d_flux_factor _
+                              * d_spell_symbol_combination_factor * d_symbol_catalytic_factor _
+                              * QDLookup("dn_effect_factor", "tfix_spell_effect_type", "id_spell_effect_type=" & ssl_symbols_used.i_effect_type, 1) _
+                              * Random_Variation(cd_SPELL_ENERGY_RANDOM_VARIATION, Random_Roll)
+                                
+  'scalar multiplication of individual factors for spell effect itself
+  With sel_to_apply
+    d = 0
+    For i = LBound(.sed_spell_effects) To UBound(.sed_spell_effects) 'first check if sum of portions is 1
+      If .sed_spell_effects(i).n_energy_factor = 0 Then
+        Simulation_Warning "Energy factor for spell effect #" & .sed_spell_effects(i).l_spell_effect_id & " equals 0.", "msim_magic_generator_energy: Spellcast_Energy_Calculation"
+      End If
+      d = d + .sed_spell_effects(i).d_energy_portion
+    Next
+    If d <> 1 Then
+      Simulation_Warning "Sum of energy portions for spell effects equals " & Str(d) & " (should be 1 instead).", "msim_magic_generator_energy: Spellcast_Energy_Calculation"
+    Else
+      d = 0
+      For i = LBound(.sed_spell_effects) To UBound(.sed_spell_effects) 'first check if sum of portions is 1
+        d = d + .sed_spell_effects(i).d_energy_portion * .sed_spell_effects(i).n_energy_factor
+      Next
+      d_energy_sum = d_energy_sum * d 'energy sum is modified by spell effect factors
+    End If
+  End With
+  
+  Spellcast_Energy_Calculation = d_energy_sum
+  
+End Function
+
+'*****************************************************************************
+' name: <Spell_Target_Resist_Calculation>
+'
+' in: <l_report_id>     the report containin the results of the spellcast
+'     <stl_targets>     the target list
+'     <gob_main_caster> the main caster of the spell
+'
+' out: a Double value, the total resistance of the targets versus the spellcast
+'
+' purpose: get a value as divisor against the spell effort, the resistance of
+'          of the targets of the spell
+'
+' history:  14.09.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Spell_Target_Resist_Calculation(l_report_id As Long, stl_targets As Spell_Target_List, gob_main_caster As Game_Object) As Double
+On Local Error GoTo Spell_Target_Resist_Calculation_Err
+
+Dim l_index As Long
+Dim d_resist_sum As Double
+Dim d As Double
+Dim gob_target As Game_Object
+Dim d_portion_isolator_resist As Double
+Dim d_portion_non_isolator_resist As Double
+Dim d_isolator_resist_factor As Double
+ 
+  '-- effect (target) calculation --
+  d_resist_sum = 0 'initialize
+  If stl_targets.non_empty Then
+    For l_index = LBound(stl_targets.st_specific_spell_targets) To UBound(stl_targets.st_specific_spell_targets)
+      gob_target = Correct_Target_GOB(stl_targets.st_specific_spell_targets(l_index).gob_target, gob_main_caster)
+      'resistance & celestial rank
+      d = Resistance_by_Attributes_Factor(gob_target) * Celestial_Rank_Of(gob_target) ^ cd_SPELL_RESIST_CELESTIAL_RANK_EXPONENT
+      'essence
+      d = d * Maximum(Essence_Factor_of_GOB(gob_target), cd_SPELL_RESIST_ESSENCE_FACTOR_MINIMUM)
+      'isolator/indirect resistance
+      d_portion_non_isolator_resist = stl_targets.st_specific_spell_targets(l_index).d_energy_portion_calcd_indirect
+      d_portion_isolator_resist = stl_targets.st_specific_spell_targets(l_index).d_energy_portion_calcd - d_portion_non_isolator_resist
+      If d_portion_isolator_resist > 0 Then
+        d_isolator_resist_factor = Isolator_Resist_Factor(gob_target, False)
+      Else
+        d_isolator_resist_factor = 0 'no isolator resistance at all
+      End If
+      d_resist_sum = d_resist_sum + d * d_portion_non_isolator_resist * cd_SPELL_RESIST_INDIRECT_FACTOR _
+                                  + d * d_portion_isolator_resist * d_isolator_resist_factor
+                                  
+      'multiply by the number of persons in a GOB (if applicable)
+      If gob_target.type <> gci_GROUP Then
+        d_resist_sum = d_resist_sum * Maximum(Person_Count(gob_target), 1)
+      End If
+    Next
+    'due to subtargets
+    d_resist_sum = d_resist_sum * stl_targets.d_resistance_factor
+  End If
+  
+  If d_resist_sum <= 0 Then
+    Simulation_Warning "Invalid sum of spell targets resistance: " & d_resist_sum, "msim_magic_generator_energy: Spellcast_Energy_Calculation"
+    Exit Function
+  End If
+
+  Spell_Target_Resist_Calculation = d_resist_sum
+  
+Spell_Target_Resist_Calculation_Exit:
+  Exit Function
+
+Spell_Target_Resist_Calculation_Err:
+  Simulation_Warning Error, "msim_magic_generator_energy: Spell_Target_Resist_Calculation", , , err.Number
+  Resume Spell_Target_Resist_Calculation_Exit
+
+End Function
+
+Public Function Spell_Effect_Relation(d_spell_energy As Double, d_spell_resist As Double) As Double
+'the resulting relation of spell effort to needed spell effect
+'note: energy=effort and resist=effect
+
+  Spell_Effect_Relation = d_spell_energy / d_spell_resist
+  
+End Function
+
+Public Function Spell_Effect_Factor(d_spell_effect_relation As Double, b_beneficial_intent_towards_target As Boolean, b_higher_is_better_for_target As Boolean) As Double
+'convert the spell effect relation to a factor to be used on target fields
+
+  Spell_Effect_Factor = Cvt_Relation_to_Factor(d_spell_effect_relation)
+  If (Not b_beneficial_intent_towards_target) Xor (Not b_higher_is_better_for_target) Then
+    Spell_Effect_Factor = 1 / Spell_Effect_Factor
+  End If
+  
+End Function
+
+Public Function Spell_Effect_Addend(d_spell_effect_relation As Double, d_target_field_base_value As Double, b_beneficial_intent_towards_target As Boolean, b_higher_is_better_for_target As Boolean) As Double
+'convert the spell effect relation to an addend to be used on target fields
+
+  Spell_Effect_Addend = (Cvt_Relation_to_Factor(d_spell_effect_relation) - 1) * d_target_field_base_value
+  If (Not b_beneficial_intent_towards_target) Xor (Not b_higher_is_better_for_target) Then
+    Spell_Effect_Addend = -Spell_Effect_Addend
+  End If
+
+End Function
+
+Private Function Spell_Distance_Factor(scl_casters As Spell_Caster_List, sel As Spell_Effect_List) As Double
+
+' distance      factor
+' 0m            1
+' 10m           1.62
+' 100m          3.89
+' 1000m         14.42    (lies within range of most habitations)
+' 6000m         45       (usually when inside same area)
+' 20km          100      (distance between neighboring areas)
+' 100km         2476     (5 areas distance)
+
+Dim l_index As Long
+Dim gob_area As Game_Object
+Dim d_spell_range_in_km As Double 'the range of the spell in kilometers
+Dim d_factor As Double
+Dim d_addend As Double
+Dim d_exponent As Double
+
+  'calculate spell range
+  d_spell_range_in_km = 0
+  For l_index = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+    If sel.sed_spell_effects(l_index).d_energy_portion <= 0 Then
+      Simulation_Warning "Spell portion for spell effect #" & sel.sed_spell_effects(l_index).l_spell_effect_id & " not calculated yet", "msim_magic_generator_energy: Spell_Distance_Factor"
+    Else
+      d_spell_range_in_km = d_spell_range_in_km + sel.sed_spell_effects(l_index).d_range / gcn_METERS_PER_KM * sel.sed_spell_effects(l_index).d_energy_portion
+    End If
+  Next
+  
+  'get area of one caster (assume all to be in same area)
+  gob_area = Coords_Of(Cvt_Gobject(gci_CHARACTER, scl_casters.member(LBound(scl_casters.member)).l_character_id))
+  
+  'variate function depending on distance
+  If d_spell_range_in_km < Area_Side_Length(gob_area) Then
+    d_exponent = 0.667
+  Else
+    d_exponent = 2
+  End If
+  
+  d_addend = Spell_Duration_Factor(gcn_SECONDS_PER_COMBAT_ROUND) 'should be 0.01
+  d_factor = (1 - d_addend) / (Area_Side_Length(gob_area) ^ d_exponent)
+  Spell_Distance_Factor = (d_factor * d_spell_range_in_km ^ d_exponent + d_addend) * cd_SPELL_ENERGY_DISTANCE_COST_1_AREA
+  
+End Function
+
+Public Function Spell_Distance_Factor_test(d_spell_range As Double, Optional b_output_all_standard_distances As Boolean = False) As Double
+
+' distance      factor
+' 0m            1
+' 10m           1.62
+' 100m          3.89
+' 1000m         14.42    (lies within range of most habitations)
+' 6000m         45       (usually when inside same area)
+' 20km          100      (distance between neighboring areas)
+' 100km         2476     (5 areas distance)
+
+Dim l_index As Long
+Dim gob_area As Game_Object
+Dim d_factor As Double
+Dim d_addend As Double
+Dim d_exponent As Double
+
+  'get area of one caster (assume all to be in same area)
+  gob_area = Cvt_Gobject(gci_AREA, 1, 3, 3)
+  
+  'variate function depending on distance
+  If d_spell_range < Area_Side_Length(gob_area) Then
+    d_exponent = 0.667
+  Else
+    d_exponent = 2
+  End If
+  
+  d_addend = Spell_Duration_Factor(gcn_SECONDS_PER_COMBAT_ROUND)
+  d_factor = (1 - d_addend) / (Area_Side_Length(gob_area) ^ d_exponent)
+  Spell_Distance_Factor_test = (d_factor * d_spell_range ^ d_exponent + d_addend) * cd_SPELL_ENERGY_DISTANCE_COST_1_AREA
+  
+  If b_output_all_standard_distances Then
+    Debug.Print "distance:   factor:"
+    Debug.Print "0m          " & Round(Spell_Distance_Factor_test(0), 2)
+    Debug.Print "10m         " & Round(Spell_Distance_Factor_test(0.01), 2)
+    Debug.Print "100m        " & Round(Spell_Distance_Factor_test(0.1), 2)
+    Debug.Print "1000m       " & Round(Spell_Distance_Factor_test(1), 2)
+    Debug.Print "6000m       " & Round(Spell_Distance_Factor_test(6))
+    Debug.Print "20km        " & Round(Spell_Distance_Factor_test(20))
+    Debug.Print "100km       " & Round(Spell_Distance_Factor_test(100))
+  End If
+  
+End Function
+
+Private Function Calc_Effect_Duration(sel_to_apply As Spell_Effect_List) As Double
+
+Dim l As Long
+
+  Calc_Effect_Duration = 0 'intialize
+  If sel_to_apply.non_empty Then 'calculating the arithmetic mean of seconds
+    For l = LBound(sel_to_apply.sed_spell_effects) To UBound(sel_to_apply.sed_spell_effects)
+      If sel_to_apply.sed_spell_effects(l).d_energy_portion = 0 Then
+        Simulation_Warning "Spell effect with id #" & sel_to_apply.sed_spell_effects(l).l_spell_effect_id & " in list has energy portion 0", "msim_magic_generator_energy: Calc_Effect_Duration"
+        Exit For
+      ElseIf sel_to_apply.sed_spell_effects(l).d_effect_duration = gcd_SPELL_EFFECT_DURATION_PERMANENT Then
+        Calc_Effect_Duration = gcd_SPELL_EFFECT_DURATION_PERMANENT
+        Exit Function
+      Else
+        Calc_Effect_Duration = Calc_Effect_Duration + sel_to_apply.sed_spell_effects(l).d_effect_duration * sel_to_apply.sed_spell_effects(l).d_energy_portion
+      End If
+    Next
+  End If
+  Calc_Effect_Duration = Maximum(Calc_Effect_Duration, gcn_SECONDS_PER_COMBAT_ROUND) 'duration may not be below a combat round
+  
+End Function
+
+Private Function Cvt_Relation_to_Factor(d_relation As Double) As Double
+
+  Cvt_Relation_to_Factor = (1 + Spell_Relation_Tempering(d_relation) ^ cd_SPELL_RELATION_CONVERSION_TO_FACTOR_EXPONENT) ^ (1 / cd_SPELL_RELATION_CONVERSION_TO_FACTOR_EXPONENT)
+
+End Function
+
+Public Function Cvt_Factor_to_Relation(ByVal d_factor As Double) As Double
+'needed in msim_magic_generator_spell_symbol
+
+Dim b_reducing As Boolean
+
+  If d_factor <= 0 Then
+    Cvt_Factor_to_Relation = 0 'what else to do?
+    Exit Function
+  ElseIf d_factor < 1 Then
+    d_factor = 1 / d_factor 'assume reducing target value
+  Else
+    b_reducing = False
+  End If
+  Cvt_Factor_to_Relation = Spell_Relation_Tempering_Inverse((d_factor ^ cd_SPELL_RELATION_CONVERSION_TO_FACTOR_EXPONENT - 1) ^ (1 / cd_SPELL_RELATION_CONVERSION_TO_FACTOR_EXPONENT))
+  
+End Function
+
+Public Function Cvt_Addend_to_Relation(d_addend As Double, d_target_field_base_value As Double)
+'needed in msim_magic_generator_target
+
+  Cvt_Addend_to_Relation = Cvt_Factor_to_Relation(Abs(d_addend) / d_target_field_base_value + 1)
+  
+End Function
+
+Private Function Spell_Relation_Tempering(d_relation As Double) As Double
+'reduces relation for large values (i.e. >5); this prevents exceedingly strong effects for larget spell relations
+'        effect:
+' relation      tempered
+' 0             0
+' 0.5           0.435
+' 1             1
+' 1.5           1.54
+' 2             2.04
+' 4             3.69
+' 6             4.95
+' 8             5.97
+' 10            6.84
+' 20            9.91
+' 40            13.48
+' 100           18.88
+' 1000          35.30
+
+  Spell_Relation_Tempering = LogX(d_relation + cd_SPELL_RELATION_TEMPERING_ADDEND, cd_SPELL_RELATION_TEMPERING_BASE) ^ cd_SPELL_RELATION_TEMPERING_EXPONENT
+  
+End Function
+
+Public Function Spell_Relation_Tempering_Inverse(d_tempered_relation As Double) As Double
+'inverse of tempering function; brings back to "normal" relation
+
+  Spell_Relation_Tempering_Inverse = cd_SPELL_RELATION_TEMPERING_BASE ^ (d_tempered_relation ^ (1 / cd_SPELL_RELATION_TEMPERING_EXPONENT)) - cd_SPELL_RELATION_TEMPERING_ADDEND
+
+End Function
+
+Public Function Cvt_Item_Spell_Energy_to_Factor(d_energy As Double) As Double
+'note negative energy causes the appropriate reciprocal value to be applied
+
+  If d_energy = 0 Then
+    Cvt_Item_Spell_Energy_to_Factor = 1 'for perfomance shorten to here
+  Else
+    Cvt_Item_Spell_Energy_to_Factor = (1 + LogX(1 + Abs(d_energy), cd_SPELL_ENERGY_BASE)) ^ Sgn(d_energy)
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Spell_Ingredients_Factor>
+'
+' in: <l_report_id>       in case a necessary ingredient is missing
+'     <ssd_requirements>
+'     <pol_to_use>        the items the casters want to voluntarily use
+'     <pol_available>     the items currently in possession of the casters
+'     <pol_used_up>       the remaining items after finishing the spellcast
+'
+' out: a Double value, the factor to be applied the spell result
+'
+' purpose:
+'
+' history:  18.09.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Spell_Ingredients_Factor(l_report_id As Long, ssd_requirements As Spell_Symbol_List, pol_to_use As Possession_List, pol_available As Possession_List, pol_used_up As Possession_List) As Double
+On Local Error GoTo Spell_Ingredients_Factor_Err
+
+Dim l_symbol_index As Long
+Dim l_POL_index As Long
+Dim d_sum As Double
+Dim pos_available As Possession
+Dim d_amount_to_use As Double
+Dim ssd_countdown As Spell_Symbol_List 'work with this variable couting down the requirements
+Dim txt As Text_List
+
+  d_sum = 0 'initialize
+  ssd_countdown = Unique_Symbol_List(ssd_requirements) 'create working copy with only uniquely different symbols
+  
+  '---- go through required first then go through non-required ingredients ----
+  '-- first go through all symbols with specifically named ingredients --
+  For l_symbol_index = LBound(ssd_countdown.list) To UBound(ssd_countdown.list)
+    With ssd_countdown.list(l_symbol_index)
+      If .b_ingredient_required And .l_ingredient_item > 0 And .n_ingredient_amount > 0 And Not .b_by_default Then
+        pos_available = Possession_In_POL(.l_ingredient_item, pol_available)
+        If pos_available.amount > 0 Then
+          If .n_ingredient_amount > pos_available.amount Then
+            d_amount_to_use = pos_available.amount
+            .n_ingredient_amount = .n_ingredient_amount - d_amount_to_use
+          Else
+            d_amount_to_use = Value_In_Bounds(Item_Amount_In_POL(pos_available.item, pol_to_use), .n_ingredient_amount, pos_available.amount)
+            .n_ingredient_amount = 0 'nothing required left
+          End If
+          Add_to_Possession_List pol_used_up, pos_available.item, d_amount_to_use
+          Remove_Item_from_POL pol_available, pos_available.item, d_amount_to_use
+          Remove_Item_from_POL pol_to_use, pos_available.item, d_amount_to_use
+          d_sum = d_sum + cd_SPELL_ENERGY_NAMED_INGREDIENT_FACTOR * Item_Spell_Energy(pos_available.item, d_amount_to_use, pos_available.condition, ssd_countdown.i_main_flavor, ssd_countdown.i_secondary_flavor)
+        End If
+      End If
+    End With
+  Next l_symbol_index
+  '-- then go through all symbols with just spell flavors --
+  For l_symbol_index = LBound(ssd_countdown.list) To UBound(ssd_countdown.list)
+    With ssd_countdown.list(l_symbol_index)
+      If .b_ingredient_required And .i_ingredient_flavor > 0 And .n_ingredient_amount > 0 And Not .b_by_default Then
+        'check all available spell flavors
+        If pol_available.non_empty Then
+          For l_POL_index = UBound(pol_available.slot) To LBound(pol_available.slot) Step -1
+            pos_available = pol_available.slot(l_POL_index)
+            If pos_available.amount > 0 Then
+              If QDLookup("fi_spell_flavor", "tkey_item", "id_item=" & pos_available.item, 0) = .i_ingredient_flavor Then
+                If .n_ingredient_amount > pos_available.amount Then
+                  d_amount_to_use = pos_available.amount
+                  .n_ingredient_amount = .n_ingredient_amount - d_amount_to_use
+                Else
+                  d_amount_to_use = Value_In_Bounds(Item_Amount_In_POL(pos_available.item, pol_to_use), .n_ingredient_amount, pos_available.amount)
+                  .n_ingredient_amount = 0 'nothing required left
+                End If
+                Add_to_Possession_List pol_used_up, pos_available.item, d_amount_to_use
+                Remove_Item_from_POL pol_available, pos_available.item, d_amount_to_use
+                Remove_Item_from_POL pol_to_use, pos_available.item, d_amount_to_use
+                d_sum = d_sum + Item_Spell_Energy(pos_available.item, d_amount_to_use, pos_available.condition, ssd_countdown.i_main_flavor, ssd_countdown.i_secondary_flavor)
+              End If
+            End If
+          Next l_POL_index
+        End If
+      End If
+    End With
+  Next l_symbol_index
+    
+  '-- check if requirements have been fulfilled --
+  For l_symbol_index = LBound(ssd_countdown.list) To UBound(ssd_countdown.list)
+    If (ssd_countdown.list(l_symbol_index).l_ingredient_item > 0 Or ssd_countdown.list(l_symbol_index).i_ingredient_flavor > 0) And ssd_countdown.list(l_symbol_index).b_ingredient_required And ssd_countdown.list(l_symbol_index).n_ingredient_amount > 0 And Not ssd_countdown.list(l_symbol_index).b_by_default Then
+      If ssd_countdown.list(l_symbol_index).l_ingredient_item > 0 Then 'a specific item
+        txt = Create_Enumeration_from_POL(Cvt_Possession_List(ssd_countdown.list(l_symbol_index).l_ingredient_item, CDbl(ssd_countdown.list(l_symbol_index).n_ingredient_amount), 1), True)
+      ElseIf ssd_countdown.list(l_symbol_index).i_ingredient_flavor > 0 Then 'any item with this flavor
+        txt = Cvt_Text_List(QDLookup("ds_spell_flavor_name", "tfix_spell_flavor", "id_spell_flavor=" & ssd_countdown.list(l_symbol_index).i_ingredient_flavor), QDLookup("ds_spell_flavor_name_german", "tfix_spell_flavor", "id_spell_flavor=" & ssd_countdown.list(l_symbol_index).i_ingredient_flavor))
+        txt = Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_SPELL_FLAVOR_SOMETHING), Array(Number_Description(ssd_countdown.list(l_symbol_index).n_ingredient_amount, gcs_ENGLISH), txt.text), Array(Number_Description(ssd_countdown.list(l_symbol_index).n_ingredient_amount, gcs_GERMAN), txt.text_german))
+      Else 'some being of certain race
+      '## TO DO: error text that being/racial ingredient was not available
+      End If
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CAST_SPELL_NO_INGREDIENT), Array(txt.text), Array(txt.text_german))
+      Spell_Ingredients_Factor = 0 'spell fails (factor 0)
+      GoTo Spell_Ingredients_Factor_Exit
+    End If
+  Next
+  
+  '---- next go through non-required ingredients ----
+  '-- first go through all symbols with specifically named ingredients --
+  For l_symbol_index = LBound(ssd_countdown.list) To UBound(ssd_countdown.list)
+    With ssd_countdown.list(l_symbol_index)
+      If Not .b_ingredient_required And .l_ingredient_item > 0 And .n_ingredient_amount > 0 And Not .b_by_default Then
+        pos_available = Possession_In_POL(.l_ingredient_item, pol_available)
+        If pos_available.amount > 0 Then
+          d_amount_to_use = Minimum(Item_Amount_In_POL(pos_available.item, pol_to_use), pos_available.amount)
+          If d_amount_to_use > 0 Then
+            Add_to_Possession_List pol_used_up, pos_available.item, d_amount_to_use
+            Remove_Item_from_POL pol_available, pos_available.item, d_amount_to_use
+            Remove_Item_from_POL pol_to_use, pos_available.item, d_amount_to_use
+            d_sum = d_sum + cd_SPELL_ENERGY_NAMED_INGREDIENT_FACTOR * Item_Spell_Energy(pos_available.item, d_amount_to_use, pos_available.condition, ssd_countdown.i_main_flavor, ssd_countdown.i_secondary_flavor)
+          End If
+        End If
+      End If
+    End With
+  Next l_symbol_index
+  '-- then go through all symbols with just spell flavors --
+  For l_symbol_index = LBound(ssd_countdown.list) To UBound(ssd_countdown.list)
+    With ssd_countdown.list(l_symbol_index)
+      If Not .b_ingredient_required And .i_ingredient_flavor > 0 And .n_ingredient_amount > 0 And Not .b_by_default Then
+        'check all available spell flavors
+        For l_POL_index = UBound(pol_available.slot) To LBound(pol_available.slot) Step -1
+          pos_available = pol_available.slot(l_POL_index)
+          If pos_available.amount > 0 Then
+            If QDLookup("fi_spell_flavor", "tkey_item", "id_item=" & pos_available.item, 0) = .i_ingredient_flavor Then
+              d_amount_to_use = Minimum(Item_Amount_In_POL(pos_available.item, pol_to_use), pos_available.amount)
+              If d_amount_to_use > 0 Then
+                Add_to_Possession_List pol_used_up, pos_available.item, d_amount_to_use
+                Remove_Item_from_POL pol_available, pos_available.item, d_amount_to_use
+                Remove_Item_from_POL pol_to_use, pos_available.item, d_amount_to_use
+                d_sum = d_sum + Item_Spell_Energy(pos_available.item, d_amount_to_use, pos_available.condition, ssd_countdown.i_main_flavor, ssd_countdown.i_secondary_flavor)
+              End If
+            End If
+          End If
+        Next l_POL_index
+      End If
+    End With
+  Next l_symbol_index
+  
+  '## TO DO: race (i.e. character, soldier units, population) requirements
+  ssd_countdown = Unique_Symbol_List(ssd_requirements) 'recreate working copy from original
+  '...
+  
+  'done
+  Spell_Ingredients_Factor = Cvt_Item_Spell_Energy_to_Factor(d_sum)
+  
+Spell_Ingredients_Factor_Exit:
+  Erase ssd_countdown.list 'free memory
+  Exit Function
+
+Spell_Ingredients_Factor_Err:
+  Simulation_Warning Error, "msim_magic_generator_energy: Spell_Ingredients_Factor", , , err.Number
+  Resume Spell_Ingredients_Factor_Exit
+
+End Function
+
+Private Function Unique_Symbol_List(ssd As Spell_Symbol_List) As Spell_Symbol_List
+'creates a symbol list where every symbol appears only once
+
+Dim l_index1 As Long
+Dim l_index2 As Long
+Dim l_count As Long
+Dim b_found_previously As Boolean
+
+  l_count = -1
+  If ssd.non_empty Then
+    l_count = LBound(ssd.list) - 1 'initalize
+    For l_index1 = LBound(ssd.list) To UBound(ssd.list)
+      b_found_previously = False
+      If Unique_Symbol_List.non_empty Then
+        For l_index2 = LBound(Unique_Symbol_List.list) To UBound(Unique_Symbol_List.list)
+          If Unique_Symbol_List.list(l_index2).l_symbol_id = ssd.list(l_index1).l_symbol_id Then
+            b_found_previously = True
+            Exit For
+          End If
+        Next
+      End If
+      If Not b_found_previously Then
+        l_count = l_count + 1
+        ReDim Preserve Unique_Symbol_List.list(LBound(ssd.list) To LBound(ssd.list) + l_count)
+        Unique_Symbol_List.list(l_count) = ssd.list(l_index1)
+      End If
+    Next
+  End If
+  
+End Function
+
+Private Function Item_Focus_Factor(pos_focus_item As Possession, d_focus_effectivity_factor As Double, i_main_spell_flavor As Integer, i_secondary_spell_flavor As Integer) As Double
+
+Dim d_flavor_compatibility As Double
+
+  d_flavor_compatibility = Item_Flavor_Compatibility_Factor(QDLookup("fi_spell_flavor", "tkey_item", "id_item=" & pos_focus_item.item, 0), i_main_spell_flavor, i_secondary_spell_flavor)
+  Item_Focus_Factor = Cvt_Item_Spell_Energy_to_Factor(Item_Spell_Energy(pos_focus_item.item, pos_focus_item.amount, pos_focus_item.condition, i_main_spell_flavor, i_secondary_spell_flavor, d_flavor_compatibility))
+  Item_Focus_Factor = Item_Focus_Factor * d_focus_effectivity_factor ^ d_flavor_compatibility
+  
+End Function
+
+Private Function Item_Spell_Energy(l_item_id As Long, d_amount As Double, d_condition As Double, i_main_spell_flavor As Integer, i_secondary_spell_flavor As Integer, Optional v_flavor_compatibility_factor As Variant) As Double
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT dd_spell_energy, fi_spell_flavor FROM tkey_item WHERE id_item=" & l_item_id, dbOpenSnapshot)
+  If IsMissing(v_flavor_compatibility_factor) Then
+    v_flavor_compatibility_factor = Item_Flavor_Compatibility_Factor(Nz(rs!fi_spell_flavor, 0), i_main_spell_flavor, i_secondary_spell_flavor)
+  End If
+  Item_Spell_Energy = Nz(rs!dd_spell_energy, 0) * d_amount * d_condition * v_flavor_compatibility_factor
+  
+End Function
+
+Private Function Item_Flavor_Compatibility_Factor(i_item_flavor As Integer, i_main_spell_flavor As Integer, i_secondary_spell_flavor As Integer) As Double
+
+  If i_secondary_spell_flavor = 0 Then
+    'use only main flavor
+    Item_Flavor_Compatibility_Factor = Flavor_Comparison_Factor(i_item_flavor, i_main_spell_flavor)
+  Else
+    'calculated weighted average
+    Item_Flavor_Compatibility_Factor = Flavor_Comparison_Factor(i_item_flavor, i_main_spell_flavor) * cd_SPELL_MAIN_FLAVOR_WEIGHT _
+                                        + Flavor_Comparison_Factor(i_item_flavor, i_secondary_spell_flavor) * cd_SPELL_SECONDARY_FLAVOR_WEIGHT
+  End If
+  
+End Function
+
+Private Function Flavor_Comparison_Factor(i_flavor1 As Integer, i_flavor2 As Integer) As Double
+
+Dim rs1 As DAO.Recordset
+Dim rs2 As DAO.Recordset
+
+  If i_flavor1 = 0 Or i_flavor2 = 0 Then 'if one flavor is 'none'
+    Flavor_Comparison_Factor = cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_NO_FLAVOR
+  ElseIf i_flavor1 = i_flavor2 Then 'if they are the exact same flavor
+    Flavor_Comparison_Factor = cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_IDENTICAL
+  Else
+    Set rs1 = Sim_DB.OpenRecordset("SELECT * FROM tfix_spell_flavor WHERE id_spell_flavor=" & i_flavor1, dbOpenSnapshot)
+    Set rs2 = Sim_DB.OpenRecordset("SELECT * FROM tfix_spell_flavor WHERE id_spell_flavor=" & i_flavor2, dbOpenSnapshot)
+    If rs1!fi_opposite_flavor = i_flavor2 Or rs2!fi_opposite_flavor = i_flavor1 Then 'opposite flavor
+      Flavor_Comparison_Factor = cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_OPPOSITE
+    ElseIf rs1!fi_related_flavor = i_flavor2 Or rs2!fi_related_flavor = i_flavor1 Then 'related flavor
+      Flavor_Comparison_Factor = cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_RELATED
+    Else
+      If QDLookup("fi_related_flavor", "tfix_spell_flavor", "id_spell_flavor=" & rs1!fi_related_flavor) = i_flavor2 Then '2nd degree relation
+        Flavor_Comparison_Factor = cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_2ND_RELATED
+      ElseIf QDLookup("fi_related_flavor", "tfix_spell_flavor", "id_spell_flavor=" & rs2!fi_related_flavor) = i_flavor1 Then '2nd degree relation
+        Flavor_Comparison_Factor = cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_2ND_RELATED
+      ElseIf rs1!fi_spell_flavor_type = rs2!fi_spell_flavor_type Then 'at least of same type
+        Flavor_Comparison_Factor = cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_SAME_CATEGORY
+      Else 'otherwise (not opposite at least)
+        Flavor_Comparison_Factor = cd_SPELL_FLAVOR_COMPATIBILITY_FACTOR_NOT_OPPOSITE
+      End If
+    End If
+  End If
+
+End Function
+
+Public Function Spell_Duration_Factor(d_seconds As Double) As Double
+' this function is for both *cast* duration and *effect* duration
+' note that a duration cannot effectively last less than a combat round
+' for permanent effect duration use a factor of 1
+'
+' time          result
+' 3 seconds     0.01
+' 1 work day    0.1
+' 30 works day  0.37
+' infinite      1
+
+Static d_factor As Double
+Static d_addend As Double
+Static d_exponent As Double
+
+  If d_seconds = gcd_SPELL_EFFECT_DURATION_PERMANENT Then
+    Spell_Duration_Factor = 1 'permanent duration
+  ElseIf d_seconds <= 0 Then
+    Simulation_Warning "Invalid spell duration of " & d_seconds & " seconds given", "msim_magic_generator_energy: Spell_Duration_Factor"
+  Else
+    If d_exponent = 0 Then 'use as criteria if variables have been loaded yet
+      d_exponent = cd_SPELL_DURATION_CURVE_EXPONONENT
+      Calc_Spell_Duration_Curve gcn_SECONDS_PER_COMBAT_ROUND, 1 / cd_SPELL_ENERGY_BASE ^ 2, gcn_SECONDS_PER_WORK_DAY, 1 / cd_SPELL_ENERGY_BASE, 1 / d_exponent, d_factor, d_addend
+    End If
+    Spell_Duration_Factor = 1 - (1 / (d_seconds * d_factor + d_addend)) ^ d_exponent
+  End If
+  
+End Function
+
+Private Sub Calc_Spell_Duration_Curve(d_seconds_combat_round As Double, d_effect_factor_combat As Double, d_seconds_work_day As Double, d_effect_factor_day As Double, d_reciprocal_exponent As Double, ByRef d_factor As Double, ByRef d_addend As Double)
+
+  d_factor = ((1 - d_effect_factor_combat) ^ -d_reciprocal_exponent - (1 - d_effect_factor_day) ^ -d_reciprocal_exponent) / d_seconds_combat_round / (1 - d_seconds_work_day / d_seconds_combat_round)
+  d_addend = (1 - d_effect_factor_day) ^ -d_reciprocal_exponent - d_seconds_work_day * d_factor
+  
+End Sub
+
+Private Function Magic_Wards_Value(gob_protected As Game_Object) As Double
+'calculates how much a game-object is protected by magic wards, in the usual 0-6+ range
+
+Dim gob_location As Game_Object
+
+  Magic_Wards_Value = 0 'default value
+  gob_location = Location_Of_Until(gob_protected, gci_BUILDING, gci_AREA)
+  If gob_location.type = gci_BUILDING Then
+    Magic_Wards_Value = Magic_Wards_Value + QDLookup("dn_protective_magic_ward", "tkey_building", "id_building=" & gob_location.type, 0)
+  End If
+  
+End Function
+
+Private Function Symbol_List_Catalytic_Factor(ssl As Spell_Symbol_List) As Double
+'calculated geometric mean of catalytic factors
+
+Dim l As Long
+Dim l_count As Long
+
+  Symbol_List_Catalytic_Factor = 1
+  l_count = 0
+  For l = LBound(ssl.list) To UBound(ssl.list)
+    If Not ssl.list(l).b_by_default Then
+      Symbol_List_Catalytic_Factor = Symbol_List_Catalytic_Factor * ssl.list(l).n_catalytic_factor
+      l_count = l_count + 1
+    End If
+  Next
+  Symbol_List_Catalytic_Factor = Symbol_List_Catalytic_Factor ^ (1 / l_count)
+  
+End Function
+
+Private Function Resistance_by_Attributes_Factor(gob_resisting As Game_Object) As Double
+'includes magic wards
+
+Dim rs As DAO.Recordset
+Dim d_magic_wards_value As Double
+
+  d_magic_wards_value = Magic_Wards_Value(gob_resisting) 'start with magic wards value
+  Select Case gob_resisting.type
+  Case gci_CHARACTER
+    Set rs = Sim_DB.OpenRecordset("SELECT dn_willpower, dn_supernaturalism FROM tkey_character WHERE id_character=" & gob_resisting.id, dbOpenSnapshot)
+    Resistance_by_Attributes_Factor = Magic_Resistance_Factor(rs!dn_willpower + d_magic_wards_value, rs!dn_supernaturalism) * gci_MEDIUM_ATTRIBUTE ^ 2
+    rs.Close
+  Case gci_SOLDIER_UNIT
+    'use racial standard value
+    Set rs = Sim_DB.OpenRecordset("SELECT dn_willpower, dn_supernaturalism FROM tkey_race WHERE id_race=" & Soldier_Unit_Race(gob_resisting.id), dbOpenSnapshot)
+    Resistance_by_Attributes_Factor = Magic_Resistance_Factor(rs!dn_willpower + d_magic_wards_value, rs!dn_supernaturalism) * gci_MEDIUM_ATTRIBUTE ^ 2
+    rs.Close
+  Case gci_RURAL_POP_GROUP
+    'use racial standard value
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_race.dn_willpower, tkey_race.dn_supernaturalism FROM tkey_race INNER " & _
+      "JOIN tkey_rural_pop_group ON tkey_race.id_race = tkey_rural_pop_group.fi_race " & _
+      "WHERE (((tkey_rural_pop_group.fi_estate)=123));", dbOpenSnapshot)
+    Resistance_by_Attributes_Factor = Magic_Resistance_Factor(rs!dn_willpower + d_magic_wards_value, rs!dn_supernaturalism) * gci_MEDIUM_ATTRIBUTE ^ 2
+    rs.Close
+  Case gci_URBAN_POP_GROUP
+    'use racial standard value
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_race.dn_willpower, tkey_race.dn_supernaturalism FROM tkey_race INNER " & _
+      "JOIN tkey_urban_pop_group ON tkey_race.id_race = tkey_urban_pop_group.fi_race " & _
+      "WHERE (((tkey_urban_pop_group.id_urban_pop_group)=" & gob_resisting.id & "));", dbOpenSnapshot)
+    Resistance_by_Attributes_Factor = Magic_Resistance_Factor(rs!dn_willpower + d_magic_wards_value, rs!dn_supernaturalism) * gci_MEDIUM_ATTRIBUTE ^ 2
+  Case gci_BUILDING
+    'use fixed value
+    Resistance_by_Attributes_Factor = Magic_Resistance_Factor(gci_MEDIUM_ATTRIBUTE + d_magic_wards_value, gci_MEDIUM_ATTRIBUTE) * gci_MEDIUM_ATTRIBUTE ^ 2
+  Case gci_HABITATION
+    'use fixed value
+    Resistance_by_Attributes_Factor = Magic_Resistance_Factor(gci_MEDIUM_ATTRIBUTE + d_magic_wards_value, gci_MEDIUM_ATTRIBUTE) * gci_MEDIUM_ATTRIBUTE ^ 2
+  Case gci_GROUP
+    'use group morale if targeted as a whole
+    Resistance_by_Attributes_Factor = Magic_Resistance_Factor(QDLookup("dd_morale", "tkey_group", "id_group=" & gob_resisting.id, 0) + d_magic_wards_value, gci_MEDIUM_ATTRIBUTE) * gci_MEDIUM_ATTRIBUTE ^ 2
+  End Select
+  
+End Function
+
+Private Function Celestial_Rank_Of(gob_target As Game_Object) As Integer
+
+Dim rs As DAO.Recordset
+
+  Select Case gob_target.id
+  Case gci_CHARACTER
+    Celestial_Rank_Of = QDLookup("fi_celestial_rank", "tkey_character", "id_character=" & gob_target.id, 0)
+  Case gci_SOLDIER_UNIT
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_type.fi_celestial_rank FROM tkey_soldier_type INNER JOIN tkey_soldier_unit " & _
+      "ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type WHERE " & _
+      "(((tkey_soldier_unit.id_soldier_unit)=" & gob_target.id & "));", dbOpenSnapshot)
+    Celestial_Rank_Of = rs!fi_celestial_rank
+  Case Else
+    'for simplicity assume rank of mortal (=1)
+    Celestial_Rank_Of = gci_CELESTIAL_RANK_MORTAL
+  End Select
+  
+End Function
+
+Private Function Essence_Factor(d_current_aura As Double, l_essence As Long) As Double
+
+  If l_essence < 1 Then
+    Simulation_Warning "Invalid essence level <1 given", "msim_magic_generator_energy: Essence_Factor"
+    Essence_Factor = Sqr(Maximum(d_current_aura, 0)) 'assume some error occurred and essence was not loaded
+  Else
+    Essence_Factor = Sqr(Maximum(d_current_aura, 0)) + l_essence - 1 'subtract one because it is replaced with sqr(aura)
+  End If
+
+End Function
+
+Private Function Essence_Factor_of_GOB(gob As Game_Object) As Double
+
+Dim rs As DAO.Recordset
+
+  Select Case gob.type
+  Case gci_CHARACTER
+    Set rs = Sim_DB.OpenRecordset("SELECT dd_current_soul_health, cf_essence_points FROM tkey_character WHERE id_character=" & gob.id, dbOpenSnapshot)
+    Essence_Factor_of_GOB = Essence_Factor(rs!dd_current_soul_health, rs!cf_essence_points)
+    rs.Close
+  Case Else 'assume no special essence
+    Essence_Factor_of_GOB = Essence_Factor(1, 1)
+  End Select
+  
+End Function
+
+Private Function Isolator_Resist_Factor(gob_resisting As Game_Object, b_as_divisor As Boolean) As Double
+
+Dim d_metal_coverage As Double 'percentage of body covered in metal armor
+Dim l_current_equipment As Long
+Dim l_body_zones_covered As Long
+Dim rs As DAO.Recordset
+
+  Select Case gob_resisting.type
+  Case gci_CHARACTER
+    'find which body zones are covered
+    l_current_equipment = Current_Equipment(gob_resisting.id)
+    Set rs = Sim_DB.OpenRecordset("SELECT trel_equipment_x_item_worn.fi_body_zone, Minimum([trel_equipment_x_item_worn].[dl_amount],[trel_character_x_item].[dl_amount]) " & _
+      "AS amount, trel_character_x_item.dn_item_condition AS condition FROM (trel_character_x_item " & _
+      "INNER JOIN trel_equipment_x_item_worn ON trel_character_x_item.fi_item = trel_equipment_x_item_worn.fi_item) " & _
+      "INNER JOIN tkey_item ON trel_equipment_x_item_worn.fi_item = tkey_item.id_item " & _
+      "WHERE (((tkey_item.db_magic_isolator)<>False) AND ((trel_equipment_x_item_worn.dl_amount)>0) " & _
+      "AND ((trel_character_x_item.dl_amount)>0) AND ((trel_character_x_item.fi_character)=" & gob_resisting.id & ") " & _
+      "AND ((trel_equipment_x_item_worn.fi_equipment)=" & l_current_equipment & "));", dbOpenSnapshot)
+    l_body_zones_covered = 0
+    Do While Not rs.EOF
+      If Random_Roll < CSng(rs!amount) * CSng(rs!condition) Then 'if armor not in full condition then chance that magic gets through all of it
+        l_body_zones_covered = (l_body_zones_covered Or CLng(rs!fi_body_zone))
+      End If
+      rs.MoveNext
+    Loop
+    rs.Close
+    'sum up area of body zones
+    If l_body_zones_covered <> 0 Then
+      Set rs = Sim_DB.OpenRecordset("SELECT Sum(tfix_body_zone.dn_area" & IIf(Is_Monster(gob_resisting), "_for_beast", "") & ") AS sum_area FROM tfix_body_zone WHERE (((tfix_body_zone.db_combined)=False) " & _
+        "AND (Bitwise_And(tfix_body_zone.id_body_zone," & l_body_zones_covered & ")<>0));", dbOpenSnapshot)
+      d_metal_coverage = Nz(rs!sum_area, 0)
+      rs.Close
+    Else
+      d_metal_coverage = 0
+    End If
+    
+  Case gci_SOLDIER_UNIT
+    'find which body zones are covered
+    Set rs = Sim_DB.OpenRecordset("SELECT trel_soldier_type_x_item_worn.fi_body_zone FROM tkey_item INNER JOIN (trel_soldier_type_x_item_worn " & _
+      "INNER JOIN tkey_soldier_unit ON trel_soldier_type_x_item_worn.fi_soldier_type " & _
+      "= tkey_soldier_unit.fi_soldier_type) ON tkey_item.id_item = trel_soldier_type_x_item_worn.fi_item " & _
+      "WHERE (((tkey_item.db_magic_isolator)<>False) AND ((tkey_soldier_unit.db_equipped)<>False) " & _
+      "AND ((trel_soldier_type_x_item_worn.dl_amount)>0) AND ((tkey_soldier_unit.id_soldier_unit)=" & gob_resisting.id & "));", dbOpenSnapshot)
+    Do While Not rs.EOF
+      l_body_zones_covered = (l_body_zones_covered Or CLng(rs!fi_body_zone))
+      rs.MoveNext
+    Loop
+    rs.Close
+    'sum up area of body zones
+    If l_body_zones_covered <> 0 Then
+      Set rs = Sim_DB.OpenRecordset("SELECT Sum(tfix_body_zone.dn_area" & IIf(Is_Monster(gob_resisting), "_for_beast", "") & ") AS sum_area FROM tfix_body_zone WHERE (((tfix_body_zone.db_combined)=False) " & _
+        "AND (Bitwise_And(tfix_body_zone.id_body_zone," & l_body_zones_covered & ")<>0));", dbOpenSnapshot)
+      d_metal_coverage = Nz(rs!sum_area, 0)
+      rs.Close
+    Else
+      d_metal_coverage = 0
+    End If
+    
+  Case Else 'for simplicity assume no coverage of metal
+    d_metal_coverage = 0
+    
+  End Select
+  
+  If b_as_divisor Then
+    Isolator_Resist_Factor = (1 - Minimum(1, d_metal_coverage)) 'if used as divisor anyway then don't do 1/x
+  Else
+    Isolator_Resist_Factor = 1 / (1 - Minimum(cd_SPELL_RESIST_MAX_METAL_COVERAGE, d_metal_coverage))
+  End If
+  
+End Function
+'-------------------------------------------------------------------------------------------
+'------------------------------------ AURA REGENERATION ------------------------------------
+'-------------------------------------------------------------------------------------------
+'*****************************************************************************
+' name: <Aura_Regeneration>
+'
+' in: <d_current_soul_health> the current soul health (before regeneration)
+'
+' out: a Double value, the new aura level (=soul health) after a full day has passed
+'
+' purpose: give characters new aura over time (each day)
+'          regenerate like this: Current-Aura * 1.076 + 1.2% Aura per day
+'          get 100% aura after ca. 28 days
+'          if close to 0% get about 3.66% Aura
+'          if close to 90% then get about 10% Aura
+'          get to 100% Aura after 8 days if starting at 50%
+'          (also works for negative auras/soul health)
+'
+' history:  10.09.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Aura_Regeneration(d_current_soul_health As Double) As Double
+On Local Error GoTo Aura_Regeneration_Err
+
+Static l_last_scenario As Long
+Static d_regeneration_factor As Double
+Static d_regeneration_addend As Double
+
+  If l_last_scenario = 0 Or l_last_scenario <> Current_Scenario() Then 'recalculate regeneration rate in case scenario has been switched
+    l_last_scenario = Current_Scenario()
+    d_regeneration_factor = Calc_Aura_Regeneration_Rate(Lunar_Cycle_Days(l_last_scenario))
+    d_regeneration_addend = 1 / (Lunar_Cycle_Days(l_last_scenario)) * cd_AURA_REGENERATION_CLOSE_ZERO_RATE
+  End If
+  
+  If d_current_soul_health >= 0 Then
+    Aura_Regeneration = d_current_soul_health * d_regeneration_factor + d_regeneration_addend
+  Else
+    Aura_Regeneration = d_current_soul_health / d_regeneration_factor + d_regeneration_addend
+  End If
+  
+Aura_Regeneration_Exit:
+  Exit Function
+
+Aura_Regeneration_Err:
+  Simulation_Warning Error, "msim_magic_generator_energy: Aura_Regeneration", , , err.Number
+  Resume Aura_Regeneration_Exit
+
+End Function
+
+Private Function Aura_Regeneration_Minimum_Rate(d_lunar_cycle_days As Double) As Double
+' at least this aura is regenerated every day regardless of current aura
+
+  Aura_Regeneration_Minimum_Rate = cd_AURA_REGENERATION_CLOSE_ZERO_RATE / d_lunar_cycle_days
+  
+End Function
+
+Private Function Calc_Aura_Regeneration_Rate(d_lunar_cycle_days As Double)
+'note: use this routine only to set a variable which is then re-used
+'      uses Newton-Iteration (or something like that)
+
+Const cd_START_VALUE = 1.5
+Const cd_MAX_ERROR_DIFF = 0.00001
+
+Dim i As Integer
+Dim d_aura As Double
+Dim d_factor As Double
+Dim d_factor_prev As Double
+Dim d_addend As Double
+Dim d As Double
+
+  d_factor_prev = 1
+  d_factor = cd_START_VALUE
+  d_addend = Aura_Regeneration_Minimum_Rate(Lunar_Cycle_Days())
+  Do
+    d_aura = 0 'starting value
+    For i = 1 To d_lunar_cycle_days
+      d_aura = d_aura * d_factor + d_addend
+    Next
+    d = d_factor
+    If d_aura < 1 Then
+      d_factor = d_factor + Abs(d_factor - d_factor_prev) / 2
+    Else
+      d_factor = d_factor - Abs(d_factor - d_factor_prev) / 2
+    End If
+    d_factor_prev = d
+  Loop Until Abs(d_aura - 1) < cd_MAX_ERROR_DIFF
+  
+  Calc_Aura_Regeneration_Rate = d_factor
+  
+End Function
+
+Private Function Effect_Mostly_Beneficial(sel As Spell_Effect_List) As Boolean
+
+Dim l As Long
+Dim d_beneficial As Double
+Dim d_detrimental As Double
+
+  d_beneficial = 0
+  d_detrimental = 0
+  For l = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+    If sel.sed_spell_effects(l).b_effect_beneficial_to_target Then
+      d_beneficial = d_beneficial + sel.sed_spell_effects(l).d_energy_portion
+    Else
+      d_detrimental = d_detrimental + sel.sed_spell_effects(l).d_energy_portion
+    End If
+  Next
+  If d_beneficial > d_detrimental Then
+    Effect_Mostly_Beneficial = True
+  ElseIf d_beneficial < d_detrimental Then
+    Effect_Mostly_Beneficial = False
+  Else 'equal => count number of subtargets
+    d_beneficial = 0
+    d_detrimental = 0
+    For l = LBound(sel.sed_spell_effects) To UBound(sel.sed_spell_effects)
+      If sel.sed_spell_effects(l).b_effect_beneficial_to_target Then
+        d_beneficial = d_beneficial + sel.sed_spell_effects(l).d_count_subtargets
+      Else
+        d_detrimental = d_detrimental + sel.sed_spell_effects(l).d_count_subtargets
+      End If
+    Next
+    Effect_Mostly_Beneficial = (d_beneficial >= d_detrimental)
+  End If
+
+End Function
+
+Public Function Magic_Factor_By_Scenario(i_scenario As Integer, d_sum_of_casting_parameters As Double, Optional d_variation_exponent As Double = 1, Optional b_return_random_number As Boolean = False, Optional b_reload As Boolean = False) As Double
+'makes sure that spells cast in different scenarios have different effect levels/random numbers
+'if b_return_random_number=True then returns a number between 0 and 1, otherwise a number around 1 to be used as factor
+
+Static i_prev_scenario As Integer
+Static n_magic_factor As Single
+Static i_magic_fluctuation_seed As Integer
+Static n_magic_fluctuation_variable As Single
+
+Dim rs As DAO.Recordset
+
+  If i_prev_scenario = 0 Or i_prev_scenario <> i_scenario Or b_reload Then
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_scenario WHERE id_scenario=" & i_scenario, dbOpenSnapshot)
+    n_magic_factor = rs!dn_magic_factor
+    i_magic_fluctuation_seed = rs!di_magic_fluctuation_seed
+    n_magic_fluctuation_variable = rs!dn_magic_fluctuation_variable
+    d_lunar_phase_factor_base = rs!dn_magic_fluctuation_variable 'also set the lunar phase base here because a reload is called through this routine at the start of the simulation
+    rs.Close
+  End If
+  If b_return_random_number Then
+    Magic_Factor_By_Scenario = SinToRnd(d_sum_of_casting_parameters + i_magic_fluctuation_seed)
+  Else
+    Magic_Factor_By_Scenario = n_magic_factor * (n_magic_fluctuation_variable ^ d_variation_exponent) ^ Sin(d_sum_of_casting_parameters + i_magic_fluctuation_seed)
+  End If
+  
+End Function
+
+Public Function Lunar_Phase_Factor_Base() As Double
+  
+  If d_lunar_phase_factor_base = 0 Then
+    d_lunar_phase_factor_base = QDLookup("dn_magic_fluctuation_variable", "tkey_Mystic_Realms_scenario", "id_scenario=" & Current_Scenario()) * cd_SPELL_ENERGY_FLUX_LUNAR_PHASE_FACTOR_BASE_FACTOR
+  End If
+  Lunar_Phase_Factor_Base = d_lunar_phase_factor_base
+  
+End Function

@@ -1,0 +1,57 @@
+Attribute VB_Name = "Form_fdlg_gamemaster_task"
+Attribute VB_Base = "0{5921E989-A838-46E1-9216-0D70407892A5}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub chk_task_completed_AfterUpdate()
+
+  If CBool(Me!chk_task_completed) And Nz(Me!cbo_fi_ingame_report, 0) > 0 And Nz(Me!cbo_fi_creation_origin, 0) = gci_CREATION_ORIGIN_PLAYER Then
+    If Not Special_Action_OK() Then
+      Me!chk_task_completed.Value = False
+    End If
+  End If
+  
+End Sub
+
+Private Sub cmd_edit_report_Click()
+
+  If Nz(Me!cbo_fi_ingame_report, 0) > 0 Then
+    DoCmd.OpenForm "fdlg_report", , , "id_report=" & Me!cbo_fi_ingame_report
+  Else
+    MsgBox "Please select a proper report first.", , gcs_PROGRAMNAME
+  End If
+
+End Sub
+
+Private Function Special_Action_OK() As Boolean
+'checks if everything necessary for a special action has been entered:
+
+  Special_Action_OK = False 'default
+  
+  If Trim(Nz(DLookup("[dm_text]&[dm_text_german]", "tdta_report", "id_report=" & Me!cbo_fi_ingame_report), "")) = "" Then
+    MsgBox "You need to write a report" & vbCRLF & "(be sure to write it in the correct language!)."
+    DoCmd.OpenForm "fdlg_report", , , "id_report=" & Me!cbo_fi_ingame_report
+    Exit Function
+  End If
+  
+  If Nz(Me!cbo_fi_special_action_execution_status, 0) = 0 Then
+    MsgBox "You need to select an execution status (i.e. whether successful or not)."
+    Me!cbo_fi_special_action_execution_status.SetFocus
+    Me!cbo_fi_special_action_execution_status.Dropdown
+    Exit Function
+  End If
+    
+  If IsNull(Me!txt_dn_minutes_spent) Then
+    MsgBox "You need to enter the number of minutes you spent doing this task."
+    Me!txt_dn_minutes_spent.SetFocus
+    Exit Function
+  End If
+  
+  Special_Action_OK = True
+  
+End Function

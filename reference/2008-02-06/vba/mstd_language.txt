@@ -1,0 +1,255 @@
+Attribute VB_Name = "mstd_language"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_language
+'
+' PURPOSE: contains constants and functions for languages
+'
+' HISTORY: 26.06.1999 Alexis - created
+'          27.06.1999 Alexis - Knowing_A_Related_Language
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' for languages spoken in habitations:
+Const cd_POP_GROUP_BEING_LARGE_ENOUGH_FOR_KNOWING_THEIR_LANGUAGE = 5# / 100
+
+'-- language & story understanding --
+Global Const gcn_NONFLUENT_LANGUAGE_UNDERSTAND = 0.8 'understand 80% of a learned language that is not mother's tongue when hearing
+
+'*****************************************************************************
+' name: <Languages_At_Location>
+'
+' in: <gob_where>            a certain location
+'
+' out: a Game_Object_List value, containing a list of languages
+'
+' purpose: this sub returns a list of languages which are spoken at a certain location
+'
+' history:  26.06.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Languages_At_Location(gob_where As Game_Object) As Game_Object_List
+On Local Error GoTo Languages_At_Location_Err
+
+  Dim gob_location As Game_Object
+  Dim rs As DAO.Recordset
+
+  gob_location = Physical_Location_Of(gob_where)
+  Languages_At_Location.non_empty = False
+  
+  Select Case gob_location.type
+    Case gci_BUILDING, gci_DUNGEON
+      Languages_At_Location = Languages_At_Location(Location_Of(gob_where))
+    Case gci_HABITATION
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_people.fi_language, Sum(trel_urban_pop_subgroup.dl_number_of_individuals) AS dl_number_of_individuals, tkey_habitation.cf_inhabitants " & _
+                                "FROM ((tkey_people INNER JOIN tkey_urban_pop_group ON tkey_people.id_people = tkey_urban_pop_group.fi_people) INNER JOIN trel_urban_pop_subgroup ON tkey_urban_pop_group.id_urban_pop_group = trel_urban_pop_subgroup.fi_urban_pop_group) INNER JOIN tkey_habitation ON tkey_urban_pop_group.fi_habitation = tkey_habitation.id_habitation " & _
+                                "WHERE (((tkey_urban_pop_group.fi_habitation) = " & gob_location.id & ")) GROUP BY tkey_people.fi_language, tkey_habitation.cf_inhabitants HAVING (((tkey_people.fi_language)>0));", dbOpenSnapshot)
+      Do Until rs.EOF
+        If rs!dl_number_of_individuals >= cd_POP_GROUP_BEING_LARGE_ENOUGH_FOR_KNOWING_THEIR_LANGUAGE * rs!cf_inhabitants Then
+          Languages_At_Location = Combine_GObject_List(Languages_At_Location, Cvt_GObject_List(Cvt_Gobject(gci_LANGUAGE, rs!fi_language)))
+        End If
+        rs.MoveNext
+      Loop
+      rs.Close
+    Case gci_ESTATE
+      Dim l_sum As Long
+    
+      Set rs = Sim_DB.OpenRecordset("SELECT Sum(trel_rural_pop_subgroup.dl_number_of_individuals) AS dl_number_of_individuals, tkey_people.fi_language " & _
+                                "FROM tkey_people INNER JOIN (tkey_rural_pop_group INNER JOIN trel_rural_pop_subgroup ON tkey_rural_pop_group.fi_estate = trel_rural_pop_subgroup.fi_estate) ON tkey_people.id_people = tkey_rural_pop_group.fi_people " & _
+                                "WHERE (((tkey_rural_pop_group.fi_estate) = " & gob_location.id & ")) GROUP BY tkey_people.fi_language HAVING (((tkey_people.fi_language)>0));", dbOpenSnapshot)
+      If Not rs.EOF Then
+        l_sum = 0
+        Do Until rs.EOF
+          l_sum = l_sum + rs!dl_number_of_individuals
+          rs.MoveNext
+        Loop
+        rs.MoveFirst
+        Do Until rs.EOF
+          If rs!dl_number_of_individuals >= cd_POP_GROUP_BEING_LARGE_ENOUGH_FOR_KNOWING_THEIR_LANGUAGE * l_sum Then
+            Languages_At_Location = Combine_GObject_List(Languages_At_Location, Cvt_GObject_List(Cvt_Gobject(gci_LANGUAGE, rs!fi_language)))
+          End If
+          rs.MoveNext
+        Loop
+      End If
+      rs.Close
+    Case Else
+      gob_location = Region_Of(gob_location)
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_people.fi_language FROM tkey_people INNER JOIN (tkey_realm INNER JOIN tkey_region ON tkey_realm.id_realm = tkey_region.fi_realm) ON tkey_people.id_people = tkey_realm.fi_dominant_people WHERE tkey_region.id_region=" & gob_location.id, dbOpenSnapshot)
+      If Not rs.EOF Then Languages_At_Location = Cvt_GObject_List(Cvt_Gobject(gci_LANGUAGE, rs!fi_language))
+      rs.Close
+  End Select
+
+Languages_At_Location_Exit:
+  Exit Function
+
+Languages_At_Location_Err:
+  Simulation_Warning Error, "mstd_language: Languages_At_Location", , , err.Number
+  Resume Languages_At_Location_Exit
+End Function
+'*****************************************************************************
+' name: <Languages_By_Character>
+'
+' in: <l_character>
+'
+'     the following are optional:
+'     <b_fluent>
+'     <b_literate>
+'
+' out: a Game_Object_List value,
+'
+' purpose:
+'
+' history:  26.06.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Languages_By_Character(l_character As Long, Optional b_fluent As Boolean = True, Optional b_literate As Boolean = False) As Game_Object_List
+On Local Error GoTo Languages_By_Character_Err
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_language WHERE fi_character=" & l_character, dbOpenSnapshot)
+  Do Until rs.EOF
+    If (Not CBool(rs!db_momentarily_forgotten)) And _
+       (CBool(rs!db_literate) Or (Not b_literate)) And _
+       (CBool(rs!db_fluent) Or (Not b_fluent)) Then
+      Languages_By_Character = Combine_GObject_List(Languages_By_Character, Cvt_GObject_List(Cvt_Gobject(gci_LANGUAGE, rs!fi_language)))
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+  
+Languages_By_Character_Exit:
+  Exit Function
+
+Languages_By_Character_Err:
+  Simulation_Warning Error, "mstd_language: Languages_By_Character", , , err.Number
+  Resume Languages_By_Character_Exit
+End Function
+'*****************************************************************************
+' name: <Knowing_A_Related_Language>
+'
+' in: <l_character>   the character
+'     <i_language>    the primary language
+'     <b_written>     if set to TRUE then the character must also can write/read this language
+'
+' out: a Double value, from 0% to 100%
+'
+' purpose: checks how good a character can understand a related language
+'
+' history:  27.06.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Knowing_A_Related_Language(l_character As Long, ByVal l_language As Long, b_written As Boolean) As Double
+On Local Error GoTo Knowing_A_Related_Language_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+
+  ' set initial values
+  Knowing_A_Related_Language = 0
+  
+  '-- check if character knows a child language --
+  s_sql = "SELECT trel_character_x_language.*, trel_language_tree.* " & _
+          "FROM trel_character_x_language INNER JOIN trel_language_tree ON trel_character_x_language.fi_language = trel_language_tree.fi_language " & _
+          "WHERE (((trel_language_tree.fi_parent_language)=" & l_language & ") AND ((trel_character_x_language.fi_character)=" & l_character & ") AND ((trel_character_x_language.db_momentarily_forgotten)=False)"
+  If b_written Then
+    s_sql = s_sql & "AND ((trel_character_x_language.db_literate)<>False));"
+  Else
+    s_sql = s_sql & " );"
+  End If
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  While Not rs.EOF 'find the best language
+    If Knowing_A_Related_Language < IIf(rs!db_fluent Or b_written, 1, gcn_NONFLUENT_LANGUAGE_UNDERSTAND) * rs!dn_similarity_percentage Then
+      Knowing_A_Related_Language = IIf(rs!db_fluent Or b_written, 1, gcn_NONFLUENT_LANGUAGE_UNDERSTAND) * rs!dn_similarity_percentage
+    End If
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  '-- check if character knows a parent language --
+  s_sql = "SELECT trel_character_x_language.*, trel_language_tree.* " & _
+          "FROM trel_character_x_language INNER JOIN trel_language_tree ON trel_character_x_language.fi_language = trel_language_tree.fi_parent_language " & _
+          "WHERE (((trel_language_tree.fi_language)=" & l_language & ") AND ((trel_character_x_language.fi_character)=" & l_character & ") AND ((trel_character_x_language.db_momentarily_forgotten)=False)"
+  If b_written Then
+    s_sql = s_sql & "AND ((trel_character_x_language.db_literate)<>False));"
+  Else
+    s_sql = s_sql & " );"
+  End If
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  While Not rs.EOF 'find the best language
+    If Knowing_A_Related_Language < IIf(rs!db_fluent Or b_written, 1, gcn_NONFLUENT_LANGUAGE_UNDERSTAND) * rs!dn_similarity_percentage Then
+      Knowing_A_Related_Language = IIf(rs!db_fluent Or b_written, 1, gcn_NONFLUENT_LANGUAGE_UNDERSTAND) * rs!dn_similarity_percentage
+    End If
+    rs.MoveNext
+  Wend
+  rs.Close
+        
+  '-- check if character knows a related (a cousin) language --
+  s_sql = "SELECT trel_character_x_language.*, [trel_language_tree]![dn_similarity_percentage]*[trel_language_tree_1]![dn_similarity_percentage] AS net_similarity " & _
+          "FROM (trel_character_x_language INNER JOIN trel_language_tree ON trel_character_x_language.fi_language = trel_language_tree.fi_language) INNER JOIN trel_language_tree AS trel_language_tree_1 ON trel_language_tree.fi_parent_language = trel_language_tree_1.fi_parent_language " & _
+          "WHERE (((trel_language_tree_1.fi_language)=" & l_language & ") AND ((trel_character_x_language.fi_character)=" & l_character & ") AND ((trel_character_x_language.db_momentarily_forgotten)=False)"
+  If b_written Then
+    s_sql = s_sql & "AND ((trel_character_x_language.db_literate)<>False));"
+  Else
+    s_sql = s_sql & " );"
+  End If
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  While Not rs.EOF 'find the best language
+    If Knowing_A_Related_Language < IIf(rs!db_fluent Or b_written, 1, gcn_NONFLUENT_LANGUAGE_UNDERSTAND) * rs!net_similarity Then
+      Knowing_A_Related_Language = IIf(rs!db_fluent Or b_written, 1, gcn_NONFLUENT_LANGUAGE_UNDERSTAND) * rs!net_similarity
+    End If
+    rs.MoveNext
+  Wend
+
+Knowing_A_Related_Language_Exit:
+  Exit Function
+
+Knowing_A_Related_Language_Err:
+  Simulation_Warning Error, "mstd_language: Knowing_A_Related_Language", , , err.Number
+  Resume Knowing_A_Related_Language_Exit
+End Function
+
+'*****************************************************************************
+' name: <People_Genitive_Pronoun>
+'
+' in: <l_people>
+'     <s_append>
+'
+' out: a Boolean value, TRUE if people have/use a genitive pronoun
+'
+' purpose: give the word "of" for use in generation of names in game-world languages
+'
+' history:  12.05.1999 Channing - created
+'
+'*****************************************************************************
+Public Function People_Genitive_Pronoun(l_people As Long, ByRef s_append As String) As Boolean
+On Local Error GoTo People_Genitive_Pronoun_Err
+
+Dim rs As DAO.Recordset
+  
+  People_Genitive_Pronoun = False 'default value
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_language.ds_of_word FROM tkey_language INNER JOIN tkey_people ON tkey_language.id_language " & _
+    "= tkey_people.fi_language WHERE (((tkey_language.id_language)>0) AND ((tkey_people.id_people)=" & l_people & "));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    If Not IsNull(rs!ds_of_word) Then
+      s_append = rs!ds_of_word
+      People_Genitive_Pronoun = True
+    End If
+  End If
+
+People_Genitive_Pronoun_Exit:
+  Set rs = Nothing
+  Exit Function
+
+People_Genitive_Pronoun_Err:
+  Simulation_Warning Error, "mstd_language: People_Genitive_Pronoun", , , err.Number
+  Resume People_Genitive_Pronoun_Exit
+
+End Function
+
+

@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_building_rewarding_deed"
+Attribute VB_Base = "0{75EAD76E-449A-42D1-B2AF-E60A2E0C205A}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_fi_building.Requery
+End Sub
+

@@ -1,0 +1,1012 @@
+Attribute VB_Name = "msim_day_begin"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_day_begin
+'
+' PURPOSE:  the routines for the beginning of simulation day resets
+'
+' HISTORY: 19.08.2000 Channing - created
+'          15.09.2000 Alexis - continued Regain_Freshness
+'          21.09.2000 Alexis - rewrote a lot of code
+'          22.09.2000 Channing - various changes to increase performance
+'          29.09.2000 Channing - corrected some spelling errors
+'          16.10.2000 Alexis - smaller changes everywhere
+'          14.11.2000 Alexis - removed usage of ByRef in combination with rs!.. fields (which doesn't work)
+'          19.11.2000 Alexis - smaller changes everywhere
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' look for '* to get the lines where work is to be done
+
+' ** consts for regain health
+Const cd_HEALTH_REGAIN_DEFAULT = 1# / 40#
+Const cd_MINIMUM_TIME_ALWAYS_AVAILABLE_FOR_HEALING = 0.25
+Const cd_MINIMUM_FRESHNESS_ALWAYS_ASSUMED = 0.1
+Const cd_HEALTH_REGAIN_MODIFIER_NOT_HOSPITALIZED = 0.5
+Const cd_HEALTH_REGAIN_MODIFIER_PRISONER = 0.5
+Const cd_HEALTH_REGAIN_MODIFIER_FAST_REGENERATION = 5
+Const cd_HEALTH_REGAIN_MODIFIER_POOR_LIVING_OR_MOVING = 0.5
+  Const ci_HEALTH_REGAIN_SOCIAL_CLASS_IS_POOR = gci_SOCIAL_CLASS_BONDED
+Const cd_HEALTH_HOSTILE_TERRAIN_MODIFIER = 2      ' applied for each level differing from 0 in trel_race_x_terrain_type
+Const cd_HEALTH_MODIFIER_IF_TEMPERATURE_IS_OUTSIDE_RACE_VALUES = 0.25
+Const cd_HEALTH_MODIFIER_IF_TEMPERATURE_IS_OUTSIDE_PEOPLE_VALUES = 0.5
+
+' ** consts for regain freshness
+Const cd_FRESHNESS_REGAIN_WEIGHT_OF_CONSTITUTION = 0.5
+  ' the following value describes how much time may be worked more than a day without getting
+  ' the risk to lose freshness.
+Const cd_FRESHNESS_REGAIN_OVER_WORK_TIME_MODIFIER = 0.25
+' if the new freshness value is below zero then the value is carried over to the health value
+Const cd_MODIFIER_FRESHNESS_TO_HEALTH_CARRYOVER = 0.1
+
+' ** consts for increase of time
+Const cn_DAILY_TIME_AMOUNT_ADDED_FOR_SOLDIER_UNITS = 1#
+Const cn_DAILY_TIME_AMOUNT_ADDED_FOR_CHARACTERS = 1#
+
+' used to create threads for the parallel execution of the begin-of-day checks
+Const cl_THREAD_SIZE = 1000
+
+Private Type Area_Data_Cache_Type
+  gob_where As Game_Object
+  n_flux_level As Single
+  l_terrain_type As Long
+  l_temperature As Long
+End Type
+
+Dim area_data_cache() As Area_Data_Cache_Type
+Dim rs_race_x_terrain_type As DAO.Recordset
+Dim rs_people As DAO.Recordset
+
+Dim b_stop_executing_parallel_threads As Boolean
+
+'*****************************************************************************
+' name: <Beginning_of_Simulation_Day_Resets>
+'
+' purpose: go through all routines that precede player order execution,
+'          e.g. healing, freshness regain, times reset
+'
+' history: 12.07.1997 Channing - created (still to be finished)
+'          21.09.2000 Alexis - exchanged inner and outer loops. Now the outer loop is done for the
+'                              GOBs and the inner one for the checks
+'
+'*****************************************************************************
+Public Sub Beginning_of_Simulation_Day_Resets()
+On Local Error GoTo Beginning_of_Simulation_Day_Resets_Err
+
+    Simulation_Remark "Beginning_of_Simulation_Day_Resets", "msim_day_begin: Beginning_of_Simulation_Day_Resets"
+    
+    ' FIRST: do some checks that are quickly done, if they are only supposed for a lesser number of
+    ' characters/GOBs
+      Apply_Health_And_Fatigue_Loss_By_Ailments
+      Sim_DB.Execute "DELETE tdta_order_to_be_executed.fi_position " & _
+        "FROM tdta_order_to_be_executed WHERE (((tdta_order_to_be_executed.fi_position) NOT IN (SELECT id_position FROM tkey_Mystic_Realms_position)));", dbFailOnError + dbSeeChanges 'delete orders from unused positions
+      If Sim_DB.RecordsAffected > 0 Then
+        Simulation_Remark "Deleted " & Sim_DB.RecordsAffected & " order(s) because they belonged to positions that do not exist anymore.", "msim_day_begin: Beginning_of_Simulation_Day_Resets"
+      End If
+        
+    Prepare_Parallel_Execution_Threads gci_SIMULATION_STATUS_PARALLEL_DAY_BEGIN
+    
+    ' start execution
+    Set_Game_Simulation_Status Current_Game, gci_SIMULATION_STATUS_PARALLEL_DAY_BEGIN
+  
+    ' THEN: so the checks that are meant to be for most or all GOBs of one type
+    Execute_Parallel_Day_Begin_Threads True, Current_Game
+        
+    ' stop execution
+    Set_Game_Simulation_Status Current_Game, gci_SIMULATION_STATUS_SIMULATION_RUNNING
+    
+    ' FINALLY: do checks that are for a lesser number of GOBs but which are to
+    ' be executed after the other stuff
+      'subtract time needed for duties, etc.
+      Subtract_Time_For_Duties
+
+Beginning_of_Simulation_Day_Resets_Exit:
+  Exit Sub
+
+Beginning_of_Simulation_Day_Resets_Err:
+  Simulation_Warning Error, "msim_day_begin: Beginning_of_Simulation_Day_Resets", , , err.Number
+  Resume Beginning_of_Simulation_Day_Resets_Exit
+End Sub
+'*****************************************************************************
+' name: <Execute_Single_Parallel_Thread>
+'
+' in: <l_gob_type>        characters or soldier units
+'     <l_lower_bound>
+'     <l_upper_bound>
+'
+' purpose: used to execute one single thread for the given gob type
+'
+' history:  26.09.2000 Alexis - created
+'           08.07.2003 Channing - made debug statements into simulation-remarks
+'
+'*****************************************************************************
+Private Sub Execute_Single_Parallel_Thread(l_gob_type As Long, l_lower_bound As Long, l_upper_bound As Long)
+On Local Error GoTo Execute_Single_Parallel_Thread_Err
+
+  ' last security check
+  If l_upper_bound < l_lower_bound Then
+    Simulation_Warning "Wrong algorithm creating threads of day begin: upper bound is lower then lower bound", _
+                       "msim_day_begin: Execute_Single_Parallel_Thread", , , err.Number
+  Else
+    ' now do the thread
+    Select Case l_gob_type
+      Case gci_CHARACTER
+        Simulation_Remark "Do character check for range " & l_lower_bound & " to " & l_upper_bound, "msim_day_begin: Execute_Single_Parallel_Thread"
+        Do_Character_Checks l_lower_bound, l_upper_bound
+      Case gci_SOLDIER_UNIT
+        Simulation_Remark "Do soldier check for range " & l_lower_bound & " to " & l_upper_bound, "msim_day_begin: Execute_Single_Parallel_Thread"
+        Do_Soldier_Checks l_lower_bound, l_upper_bound
+      Case Else
+        Simulation_Warning "Checks for gob type " & Gobject_Type_Name(CInt(l_gob_type)) & " not implemented yet", _
+                           "msim_day_begin: Execute_Single_Parallel_Thread", , , err.Number
+    End Select
+  End If
+
+Execute_Single_Parallel_Thread_Exit:
+  Exit Sub
+
+Execute_Single_Parallel_Thread_Err:
+  Simulation_Warning Error, "msim_day_begin: Execute_Single_Parallel_Thread", , , err.Number
+  Resume Execute_Single_Parallel_Thread_Exit
+End Sub
+'*****************************************************************************
+' name: <Execute_Parallel_Day_Begin_Threads>
+'
+' in: <b_master_process>
+'     <i_game>
+'
+' purpose: used as a main loop to work on begin-of-day checks
+'
+' history:  25.09.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub Execute_Parallel_Day_Begin_Threads(ByVal b_master_process As Boolean, Optional i_game As Integer = 0)
+On Local Error GoTo Execute_Parallel_Day_Begin_Threads_Err
+
+  Dim rs_threads As DAO.Recordset
+  Dim s_sql As String
+  Dim b_quit As Boolean
+
+  Clear_Local_Tables
+  
+  'If Not b_master_process Then
+    ReDim area_data_cache(0 To 0)
+    Set rs_race_x_terrain_type = Sim_DB.OpenRecordset("SELECT * FROM trel_race_x_terrain_type", dbOpenSnapshot)
+    Set rs_people = Sim_DB.OpenRecordset("SELECT * FROM tkey_people", dbOpenSnapshot)
+  'End If
+
+  b_stop_executing_parallel_threads = False
+  If b_master_process And i_game <= 0 Then
+    i_game = Current_Game
+  ElseIf Not b_master_process And i_game <= 0 Then
+    Simulation_Warning "Must give a specific game for parallel order execution.", "morg_player_order_execution: Execute_Parallel_Orders_Main"
+    Exit Sub
+  End If
+
+  s_sql = "SELECT * FROM tdta_organizational_threads WHERE (fi_game=" & i_game & ")AND(NOT db_being_executed)AND(fi_Mystic_Realms_simulation_status=" & gci_SIMULATION_STATUS_PARALLEL_DAY_BEGIN & ")"
+    '* just for debugging purposes, can be removed afterwards, but doesn't matter, if kept
+    s_sql = s_sql & " ORDER BY dl_lower_bound"
+
+  Set rs_threads = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges, dbPessimistic)
+  Do
+    Do Until rs_threads.EOF
+      On Local Error GoTo Resume_Next_Record
+      rs_threads.Edit     ' lock record
+      On Local Error GoTo Execute_Parallel_Day_Begin_Threads_Err
+      If Not rs_threads!db_being_executed Then  ' check for execution flag
+        ' set execution flag
+        rs_threads!db_being_executed = True
+        rs_threads.Update
+        ' simulate thread
+          ' set global variables
+          If Not b_master_process Then
+            gi_Game = i_game
+            gl_Module_Date = Null_to_Zero(QDLookup("dl_current_module_date", "tkey_Mystic_Realms_game", "id_game=" & i_game))
+            gi_Module_Month = Get_Month(gl_Module_Date)
+            If gi_Scenario = 0 Then Get_Scenario
+          End If
+          ' execute thread
+          Execute_Single_Parallel_Thread rs_threads!fi_gobject_type, rs_threads!dl_lower_bound, rs_threads!dl_upper_bound
+        ' set finished flag
+        rs_threads.Edit
+        rs_threads!db_finished = True
+      End If
+      rs_threads.Update
+Resume_Next_Record:
+      On Local Error GoTo Execute_Parallel_Day_Begin_Threads_Err
+      rs_threads.MoveNext
+    Loop
+    If Not b_master_process Then
+      ' give other applications on this computer some time to work
+      Pause_Seconds 60 'cn_SLAVE_PROCESSES_WAITING_TIME_BETWEEN_CHECKS
+    End If
+    rs_threads.Requery
+    If b_master_process Then
+      b_quit = DCount("dl_lower_bound", "tdta_organizational_threads", "(fi_game=" & i_game & ")AND(NOT db_finished)") = 0
+    Else
+      b_quit = rs_threads.EOF
+    End If
+  Loop Until b_quit Or (b_stop_executing_parallel_threads And Not b_master_process) ' interrupt request only for secondary processes
+  
+  rs_threads.Close
+
+  Flush_Local_Tables_To_Main_Tables
+
+  'If Not b_master_process Then
+    rs_people.Close
+    rs_race_x_terrain_type.Close
+    Erase area_data_cache
+  'End If
+
+Execute_Parallel_Day_Begin_Threads_Exit:
+  Exit Sub
+
+Execute_Parallel_Day_Begin_Threads_Err:
+  Simulation_Warning Error, "msim_day_begin: Execute_Parallel_Day_Begin_Threads", , , err.Number
+  Resume Execute_Parallel_Day_Begin_Threads_Exit
+End Sub
+'*****************************************************************************
+' name: <Execute_Parallel_Day_Begin_Threads_Stop>
+'
+' purpose: if called stops the execution of further threads on slave processes after the
+'          complete execution of the current thread
+'
+' history:  26.09.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub Execute_Parallel_Day_Begin_Threads_Stop()
+On Local Error GoTo Execute_Parallel_Day_Begin_Threads_Stop_Err
+  
+  b_stop_executing_parallel_threads = True
+
+Execute_Parallel_Day_Begin_Threads_Stop_Exit:
+  Exit Sub
+
+Execute_Parallel_Day_Begin_Threads_Stop_Err:
+  Simulation_Warning Error, "msim_day_begin: Execute_Parallel_Day_Begin_Threads_Stop", , , err.Number
+  Resume Execute_Parallel_Day_Begin_Threads_Stop_Exit
+End Sub
+'*****************************************************************************
+' name: <Prepare_Parallel_Execution_Threads>
+'
+' purpose: used to create threads for parallel execution of the begin day checks
+'
+' history:  25.09.2000 Alexis - created
+'           16.10.2000 Alexis - made public and more generel for use from day-end, too
+'           19.11.2000 Alexis - debugged
+'
+'*****************************************************************************
+Public Sub Prepare_Parallel_Execution_Threads(l_thread_type As Long, Optional v_game, Optional b_characters As Boolean = True, _
+                          Optional b_soldier_units As Boolean = True, Optional b_habitations As Boolean = False, Optional l_thread_size As Long = cl_THREAD_SIZE)
+On Local Error GoTo Prepare_Parallel_Execution_Threads_Err
+  Dim rs As DAO.Recordset
+  Dim rs_threads As DAO.Recordset
+  Dim l_gob_type As Long
+  
+  ' set default values
+  If IsMissing(v_game) Then v_game = Current_Game
+  If Nz(v_game, 0) = 0 Then v_game = Current_Game
+  
+  ' clear table
+  ' (also delete end-of-day checks... if there are any records left, they are surely
+  '  NOT up-to-date)
+  Sim_DB.Execute "DELETE * FROM tdta_organizational_threads WHERE (fi_game=" & v_game & ")"
+  
+  Set rs_threads = Sim_DB.OpenRecordset("SELECT fi_game,fi_Mystic_Realms_simulation_status,fi_gobject_type,dl_lower_bound,dl_upper_bound FROM tdta_organizational_threads", dbOpenDynaset)
+  
+  ' do for characters
+  If b_characters Then
+    Set rs = Sim_DB.OpenRecordset("SELECT id_character as id FROM tkey_character WHERE (id_character>0)AND(cf_ordering_game=" & Current_Game() & ") ORDER BY id_character", dbOpenSnapshot)
+    l_gob_type = gci_CHARACTER
+    GoSub Create_Threads_In_Table
+    rs.Close
+  End If
+  ' do for soldiers
+  If b_soldier_units Then 'cf_ordering_game_position
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.id_soldier_unit AS id  " & _
+                                  "FROM tkey_group INNER JOIN tkey_soldier_unit ON tkey_group.id_group = tkey_soldier_unit.fi_group " & _
+                                  "WHERE (((tkey_soldier_unit.id_soldier_unit) > 0))AND(tkey_group.cf_ordering_game=" & Current_Game() & ") " & _
+                                  "ORDER BY tkey_soldier_unit.id_soldier_unit;", dbOpenSnapshot)
+    l_gob_type = gci_SOLDIER_UNIT
+    GoSub Create_Threads_In_Table
+    rs.Close
+  End If
+  ' do for habitations
+  If b_habitations Then
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_habitation.id_habitation AS id  " & _
+                                  "FROM tkey_habitation INNER JOIN tkey_map ON tkey_habitation.fi_map = tkey_map.id_map " & _
+                                  "WHERE (((tkey_habitation.id_habitation) > 0))AND(tkey_map.fi_game=" & Current_Game() & ") " & _
+                                  "ORDER BY tkey_habitation.id_habitation;", dbOpenSnapshot)
+    l_gob_type = gci_HABITATION
+    GoSub Create_Threads_In_Table
+    rs.Close
+  End If
+  
+  rs_threads.Close
+  
+Prepare_Parallel_Execution_Threads_Exit:
+  Exit Sub
+
+Prepare_Parallel_Execution_Threads_Err:
+  Simulation_Warning Error, "msim_day_begin: Prepare_Parallel_Execution_Threads", , , err.Number
+  Resume Prepare_Parallel_Execution_Threads_Exit
+
+Create_Threads_In_Table:
+    If rs.EOF Then Return
+    ' populate recordset
+    rs.MoveLast
+    rs.MoveFirst
+    ' create thread only, if at least one record
+    Do Until rs.EOF
+      ' create thread
+      rs_threads.AddNew
+      rs_threads!fi_game = Current_Game
+      rs_threads!fi_Mystic_Realms_simulation_status = l_thread_type
+      rs_threads!fi_gobject_type = l_gob_type
+      rs_threads!dl_lower_bound = rs!id
+        ' get next record
+        If Not rs.EOF Then rs.Move l_thread_size
+        ' if missed last, go back to last record
+        If rs.EOF Then rs.MovePrevious
+      rs_threads!dl_upper_bound = rs!id
+      rs_threads.Update
+      ' start next thread, if possible
+      If Not rs.EOF Then rs.MoveNext
+    Loop
+  Return
+
+End Sub
+Private Sub Clear_Local_Tables()
+  Sim_DB.Execute "DELETE * FROM ttmp_character_day_begin"
+  Sim_DB.Execute "DELETE * FROM ttmp_soldier_unit_day_begin"
+End Sub
+'*****************************************************************************
+' name: <Flush_Local_Tables_To_Main_Tables>
+'
+' purpose:
+'
+' history:  12.11.2000 Alexis - created
+'
+'*****************************************************************************
+Private Sub Flush_Local_Tables_To_Main_Tables()
+On Local Error GoTo Flush_Local_Tables_To_Main_Tables_Err
+  ' flush character tables
+  Sim_DB.Execute "UPDATE tkey_character INNER JOIN ttmp_character_day_begin " & _
+                  " ON tkey_character.id_character=ttmp_character_day_begin.id_character " & _
+                  " SET tkey_character.dd_current_freshness=ttmp_character_day_begin.dd_current_freshness," & _
+                  "     tkey_character.dd_current_soul_health=ttmp_character_day_begin.dd_current_soul_health," & _
+                  "     tkey_character.dd_current_health=ttmp_character_day_begin.dd_current_health," & _
+                  "     tkey_character.dn_time_left=ttmp_character_day_begin.dn_time_left," & _
+                  "     tkey_character.fi_current_equipment=ttmp_character_day_begin.fi_current_equipment " & _
+                  " WHERE ttmp_character_day_begin.id_character>0"
+  ' flush soldier unit table
+  Sim_DB.Execute "UPDATE tkey_soldier_unit INNER JOIN ttmp_soldier_unit_day_begin " & _
+                  " ON tkey_soldier_unit.id_soldier_unit=ttmp_soldier_unit_day_begin.id_soldier_unit " & _
+                  " SET tkey_soldier_unit.dn_time_left=ttmp_soldier_unit_day_begin.dn_time_left, " & _
+                  "     tkey_soldier_unit.dn_freshness=ttmp_soldier_unit_day_begin.dn_freshness, " & _
+                  "     tkey_soldier_unit.dn_unwounded=ttmp_soldier_unit_day_begin.dn_unwounded " & _
+                  " WHERE ttmp_soldier_unit_day_begin.id_soldier_unit>0"
+                  
+  Clear_Local_Tables
+
+Flush_Local_Tables_To_Main_Tables_Exit:
+  Exit Sub
+
+Flush_Local_Tables_To_Main_Tables_Err:
+  Simulation_Warning Error, "msim_day_begin: Flush_Local_Tables_To_Main_Tables", , , err.Number
+  Resume Flush_Local_Tables_To_Main_Tables_Exit
+End Sub
+'*****************************************************************************
+' name: <Get_Area_Data_Cache_Index>
+'
+' in: <gob_area> any area
+'
+' out: a Long value, containing an index of the area_data_cache array
+'
+' purpose: used to avoid database accesses for dublicate data
+'
+' history:  21.09.2000 Alexis - created
+'           25.09.2000 Alexis - modified
+'
+'*****************************************************************************
+Private Function Get_Area_Data_Cache_Index(gob_area As Game_Object) As Long
+On Local Error GoTo Get_Area_Data_Cache_Index_Err
+  Dim rs_area As DAO.Recordset
+  Dim b_found As Boolean
+  Dim l As Long
+  
+  b_found = False
+  l = 1
+  Do Until (b_found) Or (l > UBound(area_data_cache))
+    If Is_Same_GObject(area_data_cache(l).gob_where, gob_area, False) Then
+      b_found = True
+    Else
+      l = l + 1
+    End If
+  Loop
+  
+  If Not b_found Then
+    ReDim Preserve area_data_cache(0 To l)
+    With area_data_cache(l)
+      .gob_where = gob_area
+      gob_area = Location_Of_Until(gob_area, gci_AREA)
+      Set rs_area = Sim_DB.OpenRecordset("SELECT trel_climate_zone_x_season.fi_temperature, tkey_area.fi_terrain_type, tkey_area.dn_magic_flux " & _
+                                         "FROM (tfix_climate_zone INNER JOIN trel_climate_zone_x_season ON tfix_climate_zone.id_climate_zone = trel_climate_zone_x_season.fi_climate_zone) INNER JOIN tkey_area ON tfix_climate_zone.id_climate_zone = tkey_area.fi_climate_zone " & _
+                                         "WHERE (((tkey_area.fi_map)=" & gob_area.id & ") AND ((tkey_area.id_x_coord)=" & gob_area.id2 & ") AND ((tkey_area.id_y_coord)=" & gob_area.id3 & ") AND ((trel_climate_zone_x_season.fi_season)=" & Get_Season(Current_Date()) & "));", dbOpenSnapshot)
+      If Not rs_area.EOF Then
+        .l_temperature = rs_area!fi_temperature
+        .l_terrain_type = rs_area!fi_terrain_type
+      End If
+      .n_flux_level = Local_Flux_Of(.gob_where) 'rs_area!dn_magic_flux
+      rs_area.Close
+    End With
+  End If
+  
+Get_Area_Data_Cache_Index_Exit:
+  Exit Function
+
+Get_Area_Data_Cache_Index_Err:
+  Simulation_Warning Error, "msim_day_begin: Get_Area_Data_Cache_Index", , , err.Number
+  Resume Get_Area_Data_Cache_Index_Exit
+End Function
+'*****************************************************************************
+' name: <Do_Character_Checks>
+'
+' in: the following are optional:
+'     <l_lower_bound>         \ used to make the checks only for a reduced
+'     <l_upper_bound>         / number of characters, if given
+'
+' purpose: does the 'beginning-of-day' checks for characters
+'
+'          contains (in this order):
+'                 - regain freshness
+'                 - regain health
+'                 - reset equipment to travel equipment
+'                 - increase time
+'
+' history:  21.09.2000 Alexis - created
+'           22.09.2000 Channing - various changes to increase performance
+'           22.09.2000 Channing - move physical game check to field [cf_physical_game] in SQL
+'           26.09.2000 Alexis - improved
+'           ??.??.2000 Channing - rewrote to use temporary local table
+'           19.10.2000 Alexis - inserted and optimized
+'           03.10.2001 Alexis - aura regeneration
+'           06.02.2002 Alexis - debugged aura regeneration
+'
+'*****************************************************************************
+Private Sub Do_Character_Checks(Optional l_lower_bound As Long = 0, Optional l_upper_bound As Long = 0)
+On Local Error GoTo Do_Character_Checks_Err
+
+  Dim rs As DAO.Recordset                               ' data access
+  Dim rs_tmp As DAO.Recordset
+  Dim s_sql As String
+  
+  Dim gob As Game_Object
+  Dim gob_location As Game_Object
+  Dim n_character_trait_ambitious As Single         ' temporary values
+  Dim b_inside_spirit_space As Boolean
+  Dim l_area_id  As Long
+  
+  Dim b_modified_data As Boolean
+  
+  ' set default values
+  gob.type = gci_CHARACTER
+  If l_lower_bound <= 0 Then l_lower_bound = 1
+  If l_upper_bound <= 0 Then l_upper_bound = DMax("id_character", "tkey_character")
+  l_lower_bound = Maximum(1, l_lower_bound)
+  
+  ' create query over the tables (tkey_character,tkey_race)
+  ' select fields
+  s_sql = "SELECT id_character,db_separated_soul,db_soul_materializing,tkey_character.dn_constitution,tkey_character.dn_morality,db_hospitalized,db_enslaved,db_imprisoned,fi_people,fi_race,db_currently_moving,fi_social_class,fi_current_equipment,fi_travel_equipment,dd_current_freshness,dd_current_soul_health,dd_current_health,dn_time_left, " & _
+          "tkey_race.db_magical,tkey_race.fi_minimum_temperature,tkey_race.fi_maximum_temperature " & _
+          "FROM tkey_character INNER JOIN tkey_race ON tkey_character.fi_race = tkey_race.id_race"
+  ' do the where-clause
+  s_sql = s_sql & " WHERE (id_character>=" & l_lower_bound & ") AND (id_character<=" & l_upper_bound & ") AND " & _
+                  "       (cf_physical_game=" & Current_Game & ")"
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Set rs_tmp = Sim_DB.OpenRecordset("ttmp_character_day_begin", dbOpenDynaset)
+  
+  If Not rs.EOF Then
+    '--- first heal or increase duration of any ailments ---
+    Do
+      ' - don't do for dead
+      If (rs!dd_current_health > 0) Then
+        Self_Heal_Ailments rs!id_character, rs!dn_constitution
+      End If
+      rs.MoveNext
+    Loop Until rs.EOF 'While gob.id < l_upper_bound
+      
+    '-- then do everything else ---
+    rs.Requery
+    rs.MoveFirst
+    Do
+      gob.id = rs!id_character
+      gob_location = Physical_Location_Of(gob)
+      ' additional checks
+      ' - don't do for dead
+      If (rs!dd_current_health > 0) Then
+      
+        rs_tmp.AddNew
+        rs_tmp!id_character = rs!id_character
+        rs_tmp!dd_current_health = rs!dd_current_health
+        rs_tmp!dd_current_freshness = rs!dd_current_freshness
+        rs_tmp!dn_time_left = rs!dn_time_left
+      
+        ' set temporary values
+        n_character_trait_ambitious = Character_Trait_Value(gob.id, gci_TRAIT_AMBITIOUS)
+        b_inside_spirit_space = Inside_Spirit_Space(gob.id, CBool(rs!db_separated_soul), CBool(rs!db_soul_materializing), rs!dd_current_health)
+        l_area_id = Get_Area_Data_Cache_Index(gob_location)
+        b_modified_data = False
+        
+        ' **************************** do smaller jobs (each of about one line)
+        ' regain feshness
+        Regain_Freshness b_modified_data, rs_tmp, rs!dn_constitution, rs!dn_time_left, b_inside_spirit_space, gob, rs!dn_morality
+        ' regain health
+        Regain_Health b_modified_data, rs_tmp, rs!dn_constitution, rs!dn_time_left, rs!db_hospitalized, CBool(rs!db_enslaved) Or CBool(rs!db_imprisoned), _
+                      rs!db_magical, rs!fi_minimum_temperature, rs!fi_maximum_temperature, rs!fi_people, _
+                      gob, gob_location, l_area_id, rs!fi_race, rs!db_currently_moving, rs!fi_social_class
+        ' regain aura
+        If rs!dd_current_soul_health < 1 Then
+          rs_tmp!dd_current_soul_health = Minimum(1, Aura_Regeneration(rs!dd_current_soul_health))
+          b_modified_data = True
+        End If
+        ' reset equipment
+        b_modified_data = b_modified_data Or (rs!fi_current_equipment <> rs!fi_travel_equipment)
+        rs_tmp!fi_current_equipment = rs!fi_travel_equipment
+        ' increase time
+        If IsNull(rs_tmp!dn_time_left) Then rs_tmp!dn_time_left = 0: b_modified_data = True
+        Increase_Daily_Time b_modified_data, rs_tmp, cn_DAILY_TIME_AMOUNT_ADDED_FOR_CHARACTERS, n_character_trait_ambitious
+      
+        ' write changes and do next
+        If b_modified_data Then
+          rs_tmp.Update
+        End If
+        
+      End If
+      rs.MoveNext
+    Loop Until rs.EOF 'While gob.id < l_upper_bound
+  End If
+  rs.Close
+
+Do_Character_Checks_Exit:
+  Exit Sub
+
+Do_Character_Checks_Err:
+  Simulation_Warning Error, "msim_day_begin: Do_Character_Checks", , , err.Number
+  Resume Do_Character_Checks_Exit
+End Sub
+'*****************************************************************************
+' name: <Do_Soldier_Checks>
+'
+' in: the following are optional:
+'     <v_lower_bound>
+'     <v_upper_bound>
+'
+' purpose: does the 'beginning-of-day' checks for soldiers
+'
+'          contains (in this order):
+'                 - regain freshness
+'                 - regain health
+'                 - increase time
+'
+' history:  21.09.2000 Alexis - created
+'           26.09.2000 Alexis - improved
+'
+'*****************************************************************************
+Private Sub Do_Soldier_Checks(Optional v_lower_bound, Optional v_upper_bound)
+On Local Error GoTo Do_Soldier_Checks_Err
+
+  Dim rs As DAO.Recordset                               ' data access
+  Dim rs_tmp As DAO.Recordset
+  Dim s_sql As String
+  
+  Dim gob As Game_Object
+  Dim gob_location As Game_Object
+  Dim n_constitution As Single
+  Dim n_morality As Single
+  Dim l_area_id As Long
+  Dim l_people As Long
+  
+  Dim b_modified_data  As Boolean
+  
+  ' set default values
+  gob.type = gci_SOLDIER_UNIT
+  If IsMissing(v_lower_bound) Then v_lower_bound = 1
+  If IsMissing(v_upper_bound) Then v_upper_bound = DMax("id_soldier_unit", "tkey_soldier_unit")
+  v_lower_bound = Maximum(1, v_lower_bound)
+  
+  ' create query over the tables (tkey_soldier_unit,tkey_soldier_type,tkey_race)
+  ' select fields
+  s_sql = "SELECT id_soldier_unit,tkey_soldier_unit.db_prisoners,tkey_soldier_unit.db_illusion,tkey_soldier_unit.dl_amount,tkey_soldier_unit.dn_time_left,tkey_soldier_unit.dn_freshness as dd_current_freshness,tkey_soldier_unit.dn_unwounded as dd_current_health,tkey_soldier_type.fi_race," & _
+          "tkey_race.db_magical,tkey_race.fi_minimum_temperature,tkey_race.fi_maximum_temperature " & _
+          "FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race "
+  s_sql = "SELECT tkey_soldier_unit.id_soldier_unit, tkey_soldier_unit.db_prisoners, tkey_soldier_unit.db_illusion, tkey_soldier_unit.dl_amount, tkey_soldier_unit.dn_time_left, tkey_soldier_unit.dn_freshness AS dd_current_freshness, tkey_soldier_unit.dn_unwounded AS dd_current_health, tkey_soldier_type.fi_race, tkey_race.db_magical, tkey_race.fi_minimum_temperature, tkey_race.fi_maximum_temperature " & _
+          "FROM tkey_group RIGHT JOIN ((tkey_soldier_type LEFT JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race) RIGHT JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) ON tkey_group.id_group = tkey_soldier_unit.fi_group "
+  ' do the where-clause
+  s_sql = s_sql & " WHERE (id_soldier_unit>=" & v_lower_bound & ")AND(id_soldier_unit<=" & v_upper_bound & ")"
+  ' correct game
+  s_sql = s_sql & "  AND(tkey_group.cf_physical_game=" & Current_Game() & ")"
+  
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Set rs_tmp = Sim_DB.OpenRecordset("SELECT id_soldier_unit,dn_time_left,dn_freshness as dd_current_freshness,dn_unwounded as dd_current_health " & _
+                                    "FROM ttmp_soldier_unit_day_begin", dbOpenDynaset)
+  Do Until rs.EOF
+    gob.id = rs!id_soldier_unit
+    gob_location = Physical_Location_Of(gob)
+    ' check for correct game
+    If Game_Of(gob_location) = Current_Game Then
+      ' additional checks
+      ' -there must be at least one soldier
+      ' -unit may not be all dead
+      If (rs!dl_amount > 0) And (rs!dd_current_health > 0) Then
+        ' open data for writing
+        rs_tmp.AddNew
+        rs_tmp!id_soldier_unit = rs!id_soldier_unit
+        rs_tmp!dn_time_left = Nz(rs!dn_time_left, 0)
+        rs_tmp!dd_current_freshness = rs!dd_current_freshness
+        rs_tmp!dd_current_health = rs!dd_current_health
+        
+        ' set temporary values
+        n_constitution = Soldier_Unit_Attribute_Level(gob.id, gcs_ATTRIBUTE_CONSTITUTION)
+        n_morality = Soldier_Unit_Attribute_Level(gob.id, gcs_ATTRIBUTE_MORALITY)
+        l_area_id = Get_Area_Data_Cache_Index(gob_location)
+        l_people = Soldier_Unit_Belongs_To_People(gob.id)
+        b_modified_data = False
+        
+        ' **************************** do smaller jobs (each of about one line)
+          ' regain feshness
+          Regain_Freshness b_modified_data, rs_tmp, n_constitution, rs_tmp!dn_time_left, False, gob, n_morality
+          ' regain health
+          Regain_Health b_modified_data, rs_tmp, n_constitution, rs_tmp!dn_time_left, False, rs!db_prisoners, _
+                        CBool(rs!db_illusion) Or CBool(rs!db_magical), rs!fi_minimum_temperature, rs!fi_maximum_temperature, l_people, _
+                        gob, gob_location, l_area_id, rs!fi_race, , , rs!dl_amount
+          ' increase time
+          Increase_Daily_Time b_modified_data, rs_tmp, cn_DAILY_TIME_AMOUNT_ADDED_FOR_SOLDIER_UNITS, gci_MEDIUM_ATTRIBUTE
+      
+        ' write changes and do next
+        If b_modified_data Then rs_tmp.Update
+      End If
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+
+Do_Soldier_Checks_Exit:
+  Exit Sub
+
+Do_Soldier_Checks_Err:
+  Simulation_Warning Error, "msim_day_begin: Do_Soldier_Checks", , , err.Number
+  Resume Do_Soldier_Checks_Exit
+End Sub
+'**********************************************************************************************************
+'******************** outsourced functions used by several types of GOBs **********************************
+'**********************************************************************************************************
+'*****************************************************************************
+' name: <Increase_Daily_Time>
+'
+' purpose: increase time amount of characters and soldier units
+'          modify time amount by lazy-ambitious trait, if applicable
+'
+' history:  31.08.2000 Alexis - created
+'           21.09.2000 Alexis - modified
+'           22.09.2000 Channing - removed ByVal parameters to increase performance
+'
+'*****************************************************************************
+Private Sub Increase_Daily_Time(ByRef b_modified_data As Boolean, ByRef rs_new As DAO.Recordset, d_default_time_added As Double, n_ambitious_trait As Single)
+On Local Error GoTo Increase_Daily_Time_Err
+
+  Dim d_gain As Double
+  Dim d_new_value As Double
+        
+  d_gain = d_default_time_added * Attribute_Effect_Factor(n_ambitious_trait)
+  d_new_value = Minimum(rs_new!dn_time_left + d_gain, d_gain)
+  If d_new_value <> rs_new!dn_time_left Then rs_new!dn_time_left = d_new_value: b_modified_data = True
+    
+Increase_Daily_Time_Exit:
+  Exit Sub
+
+Increase_Daily_Time_Err:
+  Simulation_Warning Error, "msim_day_begin: Increase_Daily_Time", , , err.Number
+  Resume Increase_Daily_Time_Exit
+End Sub
+'*****************************************************************************
+' name: <Regain_Freshness>
+'
+' purpose: daily freshness regain, regards situation of souls/spirit space
+'
+' history:  31.08.2000 Alexis - created
+'           15.09.2000 Alexis - implemented parts of the spirit space part
+'           18.09.2000 Alexis - improved
+'           22.09.2000 Channing - removed ByVal parameters to increase performance
+'
+'*****************************************************************************
+Private Sub Regain_Freshness(ByRef b_modified_data As Boolean, ByRef rs_new As DAO.Recordset, n_constitution As Single, d_time_left As Double, _
+                            b_in_spirit_space As Boolean, gob As Game_Object, n_morality As Single)
+On Local Error GoTo Regain_Freshness_Err
+
+  Dim d_planes_alignment As Double
+  Dim d_new_value As Double
+  Dim d_alignment As Double
+  
+  ' "normal" case: outside spirit space
+  If Not b_in_spirit_space Then
+    If d_time_left >= 0 Then
+      d_new_value = rs_new!dd_current_freshness + (1 - cd_FRESHNESS_REGAIN_WEIGHT_OF_CONSTITUTION) * d_time_left + _
+                                cd_FRESHNESS_REGAIN_WEIGHT_OF_CONSTITUTION * Attribute_Effect_Factor(n_constitution)
+    Else                              ' over worked
+      d_new_value = rs_new!dd_current_freshness + (1 - cd_FRESHNESS_REGAIN_WEIGHT_OF_CONSTITUTION) / cd_FRESHNESS_REGAIN_OVER_WORK_TIME_MODIFIER * d_time_left + _
+                                cd_FRESHNESS_REGAIN_WEIGHT_OF_CONSTITUTION * Attribute_Effect_Factor(n_constitution)
+    End If
+  Else
+  ' separated soul: check about spirit space (ONLY characters)
+      ' check for NOT 'hold against floating'
+    If Not Is_Holding_Against_Floating(gob.id) Then
+      d_new_value = rs_new!dd_current_freshness + 1
+    Else
+      ' IS 'hold against floating'
+      d_alignment = Current_Alignment(n_morality)
+      d_planes_alignment = QDLookup("dn_alignment", "tkey_plane", "id_plane=" & Location_Of_Until(gob, gci_PLANE).id)
+      d_new_value = rs_new!dd_current_freshness - (1 - Minimum(1, d_time_left) / Sqr(2) * 2 ^ (1 + Abs(d_alignment - d_planes_alignment))) + 0.5
+    End If
+  End If
+  ' apply value
+  If d_new_value < 0 Then
+    rs_new!dd_current_health = Value_In_Bounds(rs_new!dd_current_health + d_new_value * cd_MODIFIER_FRESHNESS_TO_HEALTH_CARRYOVER, -1, 1)
+    d_new_value = 0
+  ElseIf d_new_value > 1 Then
+    d_new_value = 1
+  End If
+  If d_new_value <> rs_new!dd_current_freshness Then rs_new!dd_current_freshness = d_new_value: b_modified_data = True
+
+Regain_Freshness_Exit:
+  Exit Sub
+
+Regain_Freshness_Err:
+  Simulation_Warning Error, "msim_day_begin: Regain_Freshness", , , err.Number
+  Resume Regain_Freshness_Exit
+End Sub
+'*****************************************************************************
+' name: <Regain_Health>
+'
+' purpose: used to increase the health level, natural healing
+'
+' history:  31.08.2000 Alexis - created
+'           18.09.2000 Alexis - improved
+'           22.09.2000 Channing - removed ByVal parameters to increase performance and renamed l_men to l_day_rations
+'           26.09.2000 Alexis - improved
+'
+'*****************************************************************************
+Private Sub Regain_Health(ByRef b_modified_data As Boolean, ByRef rs_new As DAO.Recordset, n_constitution As Single, d_time_left As Double, _
+                         ByVal b_hospitalized As Boolean, b_prisoner As Boolean, b_magical As Boolean, _
+                         l_race_min_temp As Long, l_race_max_temp As Long, l_people As Long, _
+                         gob As Game_Object, gob_location As Game_Object, l_area_id As Long, l_race As Long, _
+                         Optional b_moving As Boolean = False, Optional l_social_class As Long = ci_HEALTH_REGAIN_SOCIAL_CLASS_IS_POOR + 1, _
+                         Optional l_day_rations As Long = 1)
+On Local Error GoTo Regain_Health_Err
+
+  Dim rs_items As DAO.Recordset
+  
+  Dim d_healing_rate As Double
+  Dim d_resources As Double
+  Dim b_poor_living As Boolean
+  Dim d_new_value As Double
+  
+  ' check for need of health rise
+  If (rs_new!dd_current_health > 0) And (l_day_rations > 0) Then
+    ' check special abilities: fast regeneration / full regeneration
+    If Has_Special_Ability(gob, gcl_SPECIAL_ABILITY_FULL_REGENERATION, , , area_data_cache(l_area_id).n_flux_level) Then
+      d_healing_rate = 1
+    Else
+      ' calculate healing rate
+      d_healing_rate = cd_HEALTH_REGAIN_DEFAULT * Attribute_Effect_Factor(n_constitution) * _
+                       Maximum(d_time_left, cd_MINIMUM_TIME_ALWAYS_AVAILABLE_FOR_HEALING) * _
+                       Maximum(rs_new!dd_current_freshness, cd_MINIMUM_FRESHNESS_ALWAYS_ASSUMED)
+      If Not b_hospitalized Then d_healing_rate = d_healing_rate * cd_HEALTH_REGAIN_MODIFIER_NOT_HOSPITALIZED
+      If b_prisoner Then d_healing_rate = d_healing_rate * cd_HEALTH_REGAIN_MODIFIER_PRISONER
+      ' check for poor living or moving
+      b_poor_living = b_moving Or (l_social_class <= ci_HEALTH_REGAIN_SOCIAL_CLASS_IS_POOR)
+        ' look for social class or food & money possessed in habitation
+        If Not b_poor_living Then
+          b_poor_living = True
+          ' check for food
+          If gob.type = gci_CHARACTER Then
+            Set rs_items = Sim_DB.OpenRecordset("SELECT Sum(trel_character_x_item.dl_amount*trel_character_x_item.dn_item_condition) AS dn_amount " & _
+                                                "FROM trel_character_x_item INNER JOIN tkey_item ON trel_character_x_item.fi_item = tkey_item.id_item " & _
+                                                "WHERE (((tkey_item.db_edible)<>False) AND ((trel_character_x_item.fi_character)=" & gob.id & "));", dbOpenSnapshot)
+          Else
+            Set rs_items = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.id_soldier_unit, (trel_group_x_item.dl_amount + trel_group_x_item.dn_fraction)* trel_group_x_item.dn_item_condition as dn_amount, tkey_item.db_edible " & _
+                                                "FROM (tkey_soldier_unit INNER JOIN trel_group_x_item ON tkey_soldier_unit.fi_group = trel_group_x_item.fi_group) INNER JOIN tkey_item ON trel_group_x_item.fi_item = tkey_item.id_item " & _
+                                                "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob.id & ") AND ((tkey_item.db_edible)<>False));", dbOpenSnapshot)
+          End If
+          If Not rs_items.EOF Then d_resources = Nz(rs_items!dn_amount, 0) Else d_resources = 0
+            ' enough food?
+            b_poor_living = (d_resources <= l_day_rations)
+            If b_poor_living Then
+              ' not enough food, check for habitation and money
+              If Location_Of_Until(gob_location, gci_HABITATION).type = gci_HABITATION Then
+                rs_items.Close
+                ' check for money
+                If gob.type = gci_CHARACTER Then
+                  Set rs_items = Sim_DB.OpenRecordset("SELECT Sum((trel_character_x_item.dl_amount+trel_character_x_item.dn_fraction)*tkey_item.dn_money_value) AS dn_amount " & _
+                                                      "FROM trel_character_x_item INNER JOIN tkey_item ON trel_character_x_item.fi_item = tkey_item.id_item " & _
+                                                      "WHERE (((tkey_item.db_money)<>False) AND ((trel_character_x_item.fi_character)=" & gob.id & "));", dbOpenSnapshot)
+                Else
+                  Set rs_items = Sim_DB.OpenRecordset("SELECT (trel_group_x_item.dl_amount+trel_group_x_item.dn_fraction)*tkey_item.dn_money_value AS dn_amount " & _
+                                                      "FROM (tkey_soldier_unit INNER JOIN trel_group_x_item ON tkey_soldier_unit.fi_group = trel_group_x_item.fi_group) INNER JOIN tkey_item ON trel_group_x_item.fi_item = tkey_item.id_item " & _
+                                                      "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob.id & ") AND ((tkey_item.db_money)<>False));", dbOpenSnapshot)
+                End If
+                If Not rs_items.EOF Then d_resources = d_resources + Nz(rs_items!dn_amount, 0)
+                ' recheck
+                b_poor_living = (d_resources <= l_day_rations)
+              End If
+            End If
+          rs_items.Close
+        End If
+      If b_poor_living Then d_healing_rate = d_healing_rate * cd_HEALTH_REGAIN_MODIFIER_POOR_LIVING_OR_MOVING
+      ' next special ability
+      If Has_Special_Ability(gob, gcl_SPECIAL_ABILITY_FAST_REGENERATION, , , area_data_cache(l_area_id).n_flux_level) Then
+        d_healing_rate = d_healing_rate * cd_HEALTH_REGAIN_MODIFIER_FAST_REGENERATION
+      End If
+    End If
+    ' check for secondary values and modifiers
+      ' magical beings
+      If (b_magical) Then d_healing_rate = d_healing_rate * area_data_cache(l_area_id).n_flux_level
+      ' temperature
+      If rs_people!id_people <> l_people Then rs_people.FindFirst "id_people=" & l_people
+      If (area_data_cache(l_area_id).l_temperature >= rs_people!fi_minimum_temperature) Or _
+         (area_data_cache(l_area_id).l_temperature <= rs_people!fi_maximum_temperature) Then
+        ' do nothing :-)
+      ElseIf (area_data_cache(l_area_id).l_temperature >= l_race_min_temp) Or _
+         (area_data_cache(l_area_id).l_temperature <= l_race_max_temp) Then
+        d_healing_rate = d_healing_rate * cd_HEALTH_MODIFIER_IF_TEMPERATURE_IS_OUTSIDE_PEOPLE_VALUES
+      Else
+        d_healing_rate = d_healing_rate * cd_HEALTH_MODIFIER_IF_TEMPERATURE_IS_OUTSIDE_RACE_VALUES
+      End If
+      '* armor material vulnerabilities
+      ' hostile/friendly terrain
+      rs_race_x_terrain_type.FindFirst "(fi_race=" & l_race & ")AND(fi_terrain_type=" & area_data_cache(l_area_id).l_terrain_type & ")"
+      If Not rs_race_x_terrain_type.NoMatch Then
+        d_healing_rate = d_healing_rate * (cd_HEALTH_HOSTILE_TERRAIN_MODIFIER ^ rs_race_x_terrain_type!dn_hostility)
+      End If
+    ' apply healing rate
+    d_new_value = Value_In_Bounds(rs_new!dd_current_health + d_healing_rate, -1, 1)
+    If d_new_value <> rs_new!dd_current_health Then rs_new!dd_current_health = d_new_value: b_modified_data = True
+  End If
+
+Regain_Health_Exit:
+  Exit Sub
+
+Regain_Health_Err:
+  Simulation_Warning Error, "msim_day_begin: Regain_Health", , , err.Number
+  Resume Next 'Regain_Health_Exit
+End Sub
+'**********************************************************************************************************
+'*************************** functions that are meant for a lesser number of GOBs *************************
+'**********************************************************************************************************
+' 30.11.2000 Alexis - improved
+
+Public Sub Apply_Health_And_Fatigue_Loss_By_Ailments()
+  Dim s_sql As String
+  Dim i As Integer
+  Dim rs As DAO.Recordset
+  Dim d_new_freshness As Double
+  Dim d_new_health As Double
+
+  ' do for two groups:
+  ' 1) single characters
+  ' 2) soldier units
+  For i = 1 To 2
+    Select Case i
+      Case 1: s_sql = "SELECT trel_character_x_ailment.dl_ailment_duration,tkey_character.id_character AS id, tkey_character.dd_current_freshness AS dn_freshness, tkey_character.dd_current_health AS dn_health, tfix_ailment.dn_fatigue_reduction, tfix_ailment.dn_health_loss*trel_character_x_ailment.di_multiple_application AS dn_health_loss " & _
+                      "FROM tfix_ailment INNER JOIN (tkey_character INNER JOIN trel_character_x_ailment ON tkey_character.id_character = trel_character_x_ailment.fi_character) ON tfix_ailment.id_ailment = trel_character_x_ailment.fi_ailment " & _
+                      "WHERE (tkey_character.cf_physical_game=" & Current_Game() & ") AND (((tfix_ailment.dn_fatigue_reduction) > 0) And ((trel_character_x_ailment.db_momentarily_ineffective) = False)) Or (((tfix_ailment.dn_health_loss * trel_character_x_ailment.di_multiple_application) > 0) And ((trel_character_x_ailment.db_momentarily_ineffective) = False)) " & _
+                      "ORDER BY tkey_character.id_character;"
+      Case 2: s_sql = "SELECT trel_soldier_unit_x_ailment.dl_ailment_duration,tkey_soldier_unit.id_soldier_unit AS id, tkey_soldier_unit.dn_freshness, tkey_soldier_unit.dn_unwounded AS dn_health, tfix_ailment.dn_fatigue_reduction, tfix_ailment.dn_health_loss " & _
+                      "FROM tkey_group INNER JOIN (tkey_soldier_unit INNER JOIN (tfix_ailment INNER JOIN trel_soldier_unit_x_ailment ON tfix_ailment.id_ailment = trel_soldier_unit_x_ailment.fi_ailment) ON tkey_soldier_unit.id_soldier_unit = trel_soldier_unit_x_ailment.fi_soldier_unit) ON tkey_group.id_group = tkey_soldier_unit.fi_group " & _
+                      "WHERE (((tfix_ailment.dn_fatigue_reduction) > 0)Or ((tfix_ailment.dn_health_loss) > 0)) And (trel_soldier_unit_x_ailment.db_momentarily_ineffective = False) And (tkey_group.cf_physical_game = " & Current_Game() & ") " & _
+                      "ORDER BY tkey_soldier_unit.id_soldier_unit;"
+    End Select
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+    Do Until rs.EOF
+      ' calc new values
+      d_new_freshness = rs!dn_freshness - rs!dn_fatigue_reduction
+      d_new_health = rs!dn_health - rs!dn_health_loss
+      ' do overflow?
+      If d_new_freshness < 0 Then
+        d_new_health = d_new_health + d_new_freshness * cd_MODIFIER_FRESHNESS_TO_HEALTH_CARRYOVER
+        d_new_freshness = 0
+      End If
+      'If d_new_health < -1 Then d_new_health = -1
+      If d_new_health < 0 Then d_new_health = 0
+      ' save new values
+      rs.Edit
+        'rs!dn_freshness = d_new_freshness
+        'rs!dn_health = d_new_health
+        ' increase days of duration
+        rs!dl_ailment_duration = rs!dl_ailment_duration '+ 1
+      rs.Update
+      rs.MoveNext
+    Loop
+    rs.Close
+  Next
+End Sub
+'*****************************************************************************
+' name: <Subtract_Time_For_Duties>
+'
+' purpose: If a character/group has to fulfill a duty, subtract the sepcified amount time from their
+'          day-limit.
+'          If the remaining time amount is negative, don't subtract time to avoid cumulation of
+'          work (resulting in no more possible use of this character).
+'
+' history:  31.08.2000 Alexis - created
+'           14.10.2000 Alexis - added fouth case
+'
+'*****************************************************************************
+Private Sub Subtract_Time_For_Duties()
+On Local Error GoTo Subtract_Time_For_Duties_Err
+
+  Dim i As Integer
+  Dim s_sql As String
+  Dim rs As DAO.Recordset
+  Dim gob As Game_Object
+
+  ' do for three groups:
+  ' 1) single characters
+  ' 2) characters in groups
+  ' 3) soldier units in groups
+  ' 4) characters in subgroups
+  For i = 1 To 4
+    Select Case i
+      Case 1: s_sql = "SELECT tkey_character.dn_time_left, tfix_duty_type.dn_daily_time_cost,tkey_character.id_character as id " & _
+                      "FROM tfix_duty_type RIGHT JOIN (tkey_character LEFT JOIN tdta_character_duty ON tkey_character.id_character = tdta_character_duty.fi_character) ON tfix_duty_type.id_duty_type = tdta_character_duty.fi_duty_type " & _
+                      "WHERE (tkey_character.cf_physical_game=" & Current_Game() & ") AND (((tkey_character.id_character)>0) AND ((tfix_duty_type.id_duty_type)>0) AND ((tfix_duty_type.dn_daily_time_cost)>0));"
+              gob.type = gci_CHARACTER
+      Case 2: s_sql = "SELECT tkey_character.dn_time_left, tfix_duty_type.dn_daily_time_cost,tkey_character.id_character as id " & _
+                      "FROM (tfix_duty_type RIGHT JOIN tdta_group_duty ON tfix_duty_type.id_duty_type = tdta_group_duty.fi_duty_type) RIGHT JOIN tkey_character ON tdta_group_duty.fi_group = tkey_character.fi_soul_in_group " & _
+                      "WHERE (tkey_character.cf_physical_game=" & Current_Game() & ") AND(((tkey_character.id_character)>0) AND ((tdta_group_duty.fi_group)>0) AND ((tfix_duty_type.dn_daily_time_cost)>0) AND ((tfix_duty_type.id_duty_type)>0));"
+              gob.type = gci_CHARACTER
+      Case 3: s_sql = "SELECT tkey_soldier_unit.dn_time_left, tfix_duty_type.dn_daily_time_cost, tkey_soldier_unit.id_soldier_unit AS id " & _
+                      "FROM (tkey_group INNER JOIN (tfix_duty_type RIGHT JOIN tdta_group_duty ON tfix_duty_type.id_duty_type = tdta_group_duty.fi_duty_type) ON tkey_group.id_group = tdta_group_duty.fi_group) INNER JOIN tkey_soldier_unit ON tkey_group.id_group = tkey_soldier_unit.fi_group " & _
+                      "WHERE (((tfix_duty_type.dn_daily_time_cost)>0) AND ((tkey_soldier_unit.id_soldier_unit)>0) AND ((tdta_group_duty.fi_group)>0) AND ((tfix_duty_type.id_duty_type)>0) AND ((tkey_group.cf_physical_game)=" & Current_Game() & "));"
+              gob.type = gci_SOLDIER_UNIT
+      Case 4: s_sql = "SELECT tkey_character.dn_time_left, tfix_duty_type.dn_daily_time_cost, tkey_character.id_character AS id " & _
+                      "FROM (tkey_character LEFT JOIN tkey_group ON tkey_character.fi_soul_in_group = tkey_group.id_group) LEFT JOIN (tfix_duty_type RIGHT JOIN tdta_group_duty ON tfix_duty_type.id_duty_type = tdta_group_duty.fi_duty_type) ON tkey_group.fi_parent_group = tdta_group_duty.fi_group " & _
+                      "WHERE (tkey_character.cf_physical_game=" & Current_Game() & ") AND(((tfix_duty_type.dn_daily_time_cost)>0) AND ((tkey_character.id_character)>0) AND ((tkey_character.fi_soul_in_group)>0) AND ((tfix_duty_type.id_duty_type)>0) AND ((tkey_group.fi_parent_group)>0));"
+              gob.type = gci_CHARACTER
+    End Select
+    ' go on and reduce time
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+    Do Until rs.EOF
+      gob.id = rs!id
+      If Game_Of(gob) = Current_Game Then
+        ' reduce, if there is time left to reduce
+        If rs!dn_time_left >= 0 Then
+          rs.Edit
+          rs!dn_time_left = Nz(rs!dn_time_left, 0) - rs!dn_daily_time_cost
+          rs.Update
+        End If
+      End If
+      rs.MoveNext
+    Loop
+    rs.Close
+  Next
+
+Subtract_Time_For_Duties_Exit:
+  Exit Sub
+
+Subtract_Time_For_Duties_Err:
+  Simulation_Warning Error, "msim_day_begin: Subtract_Time_For_Duties", , , err.Number
+  Resume Subtract_Time_For_Duties_Exit
+End Sub
+
+'Public Sub day_begin_test_soldier_units()
+'  Prep_Debug
+'    ReDim area_data_cache(0 To 0)
+'    Set rs_race_x_terrain_type = Sim_DB.OpenRecordset("SELECT * FROM trel_race_x_terrain_type", dbOpenSnapshot)
+'    Set rs_people = Sim_DB.OpenRecordset("SELECT * FROM tkey_people", dbOpenSnapshot)
+'
+'  Do_Soldier_Checks
+'End Sub

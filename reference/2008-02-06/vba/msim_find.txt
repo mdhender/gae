@@ -1,0 +1,1843 @@
+Attribute VB_Name = "msim_find"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_find
+'
+' PURPOSE: contains the routines by which game objects (usu. characters) can find things in the game world
+'          also holds the public function by which one can find out how well hidden a game world object is
+'
+' HISTORY: 29.08.1998 Channing - created
+'          04.01.1999 Alexis - Hiddeness_Of
+'          08.01.1999 Alexis - Get_*_Hiding_Bonus,Hiddeness_Of_GOL
+'          10.01.1999 Channing - added 3 new parameters to Find_Main()
+'          14.01.1999 Alexis - Detect_Ability,Calculate_Searching_Skill,Check_Trivial_Cases,Time_Used_For_Searching,Get_Challenge_level
+'          16.01.1999 Alexis - calculations about the time used
+'          21.01.1999 Alexis - modified calculations of time by workdays, entries, texts
+'          25.01.1999 Alexis - changed way of exp. points given
+'          10.02.1999 Alexis - debugged
+'          11.02.1999 Alexis - debugged
+'          19.02.1999 Alexis - replaced Location_of_Until with Physical_Location_of where needed
+'          18.06.1999 Alexis - debugged Hiddeness_Of, Get_Possessions_Hiding_Bonus, Get_Special_Ability_Hiding_Bonus
+'          30.11.1999 Alexis - made Calculate_Searching_Skill public
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          26.07.2000 Alexis - debugged Find_Main, Hiddeness_Of
+'          04.08.2000 Alexis - debugged Find_Main
+'          29.08.2000 Alexis - makes use of QDLookup
+'          01.08.2001 Alexis - changed "debug=true" to "debug=false"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+#Const cb_DEBUG_FIND = False
+Const cs_FIND_FILE = "U:\find.txt"
+
+'---------------------------- global consts for more functions ----------------------------------
+Const cd_FACTOR_FROM_SIZE_TO_METER = 0.6
+Const cd_FACTOR_BULK_TO_CUBIC_METER = 0.001
+'---------------------------- global consts for more functions - end ----------------------------
+'---------------------------- consts for Get_Available_Persons ----------------------------------
+Const cd_MINIMUM_CURRENT_ABLENESS = 0.09                            ' characters/soldiers must be at least this able
+'---------------------------- consts for Get_Available_Persons - end ----------------------------
+'---------------------------- consts for Check_Trivial_Cases ------------------------------------
+' values returnes from that sub
+Const ci_SIMPLE_CASE_NOT_GIVEN = 0               ' no simple case found, normal search
+Const ci_SIMPLE_CASE_FOUND = 1                   ' the search is trivial
+Const ci_SIMPLE_CASE_IMPOSSIBLE = 2              ' the search is impossible, but characters don't know
+Const ci_SIMPLE_CASE_KNOWN_IMPOSSIBLE = 3        ' the search is impossible, and characters know it
+Const ci_SIMPLE_CASE_PARENT_PLACE_IS_KNOWN = 4   ' someone knows the parent place
+'---------------------------- consts for Check_Trivial_Cases - end ------------------------------
+'---------------------------- consts for Get_Possessions_Hiding_Bonus ---------------------------
+Const cd_MINIMUM_BORDER_FOR_ITEMS_BONUS = 0.5                       ' consts for the (negative) bonus of large items...
+Const cd_VARIATION_OF_MINIMUM_BORDER_FOR_ITEMS_BONUS = 0.1
+Const cd_MINIMUM_BORDER_FOR_ANIMALS_BONUS = 1                       ' .. or animals to the hiddeness
+Const cd_VARIATION_OF_MINIMUM_BORDER_FOR_ANIMALS_BONUS = 0.3
+Const cd_MODIFIER_FOR_ITEMS_LENGTH = 0.5                            ' the items length is regarded only by half
+'---------------------------- consts for Get_Possessions_Hiding_Bonus - end ---------------------
+'---------------------------- consts for Get_Challenge_level ------------------------------------
+Const cd_MODIFIER_HIDDENESS_IF_PARENT_PLACE_IS_KNOWN = 0.333
+
+Const cd_EXPONENT_REDUCE_TIME_MODIFIER_IF_TOO_MUCH_TIME_GIVEN = 0.5     ' is too much time is given, the chances are not reduced linear, but: level*(time^this)
+Const cd_TIME_FOR_TRIVIAL_CASES = 0
+Const cd_TIME_FOR_NEARLY_TRIVIAL_CASES = 5 / gcn_MINUTES_PER_DAY        ' for some nearly trivial searches
+Const cd_MODIFIER_TIME_IF_PARENT_PLACE_IS_KNOWN = 0.333
+
+Const cd_FACTOR_METERS_PER_SECOND_TO_KILOMETERS_PER_DAY = (gcn_SECONDS_PER_WORK_DAY / 1000) / 3
+Const cd_TIME_CONST_FOR_AREA = 1                                        ' modifier for searching days in area
+Const cd_TIME_CONST_PER_INHABITANT = 1 / gcn_SECONDS_PER_DAY           ' time const for habitations
+Const cd_TIME_CONST_FOR_PUBLIC_BUILDINGS = 1 / gcn_SECONDS_PER_DAY                        ' \_ consts for buildings
+Const cd_TIME_CONST_FOR_NONE_PUBLIC_BUILDINGS = 5 * cd_TIME_CONST_FOR_PUBLIC_BUILDINGS    ' /
+Const cd_MODIFIER_TIME_DUNGEON = 0.004           ' \_ time needed to search inside a dungeon:
+Const cd_EXPONENT_TIME_PER_DUNGEON_ROOM = 1.4    ' /      (#rooms)^exp / #entries * modifier
+'---------------------------- consts for Get_Challenge_level - end ------------------------------
+'---------------------------- consts for Find_Main ----------------------------------------------
+  ' applied to test level
+Const cd_MODIFIER_FOR_SEARCHING_FROM_SPIRIT_SPACE = 5               ' if searching from spirit space, modify hiddeness level by this
+Const cd_AMOUNT_OF_HIDDENESS_ADDED_BY_IMPRISONMENT = 1              ' if searching imprisoned characters:
+Const cd_MODIFIER_SEARCHING_TIME_FLYING = 10                        ' searching time is divided by this number for flyers
+
+  ' applied to skill level
+Const cd_MODIFIER_IF_SEARCHING_IN_HOME_REGION = 2                   ' if searching people are in home region
+Const cd_SKILL_MODIFIERS_FOR_ANARCHY = 0.7                          ' if urban situation in anarchy
+
+'---------------------------- consts for Find_Main - end ----------------------------------------
+'---------------------------- consts for Detect_Ability -----------------------------------------
+Const cd_EXPONENT_INCREASING_GROUP_SIZE = 1.25                      ' if skill level shall be smaller, if
+                            ' more characters are in this gol, divide the sum of skill by (number)^this
+
+Const cd_MODIFIER_PERCEPTION_ATTRIBUTE = 1
+Const cd_MODIFIER_SEARCHING_SKILL_NAVIGATION = 0.6                  ' secondary skills
+Const cd_MODIFIER_SEARCHING_SKILL_CHARTING = 0.7
+Const cd_MODIFIER_SEARCHING_SKILL_ADVENTURING = 0.5
+Const cd_MODIFIER_SEARCHING_SKILL_PERSUASION = 0.4
+Const cd_MODIFIER_SEARCHING_SKILL_SCOUTING_INSIDE_BUILDING = 0.7
+Const cd_MODIFIER_SEARCHING_SKILL_SCOUTING_INSIDE_HABITATION = 0.8
+Const cd_MODIFIER_SEARCHING_SKILL_DISCOVERING_DISARMING_TRAPS = 0.4
+'---------------------------- consts for Detect_Ability - end -----------------------------------
+'---------------------------- consts for Hiddeness_Of(GOL) --------------------------------------
+  '------ groups
+  Const cd_GENERAL_HIDDENESS_MODIFIER_FOR_GROUPS = 0.5              ' groups in general hide half as effective
+  Const cd_EXPONENT_REDUCING_GROUP_SIZE_ABSOLUTE = 4                ' \_ the hiddeness is not reduced reciprocal to the size of the group, but to the group_size^value:
+  Const cd_EXPONENT_REDUCING_GROUP_SIZE_RELATIVE = 2                ' /  with value being: absolute+tactics*relative
+  Const cd_MINORITY_IN_CITY = 0.01                                  ' if a group is less than this*inhabitants they are too small to be noticed at once
+  Const cd_VARIATION_OF_MINORITY_IN_CITY = 0.2                      ' randomly varies the above percentage (inserted by Channing)
+  Const cd_EXPONENT_REDUCE_HIDDENESS_IN_HABITATIONS = 0.5           ' but if they are, the level is divided by (size/inhabitants)^this
+  
+  Const cd_HIDDENESS_MODIFIER_IF_SPECIAL_ABILITY_HIDE_IN_WOODS = 1.5  ' to apply this modifier, a character must have the special ability to hide in forest
+  Const cd_TIMBER_AMOUNT_TO_BE_FOREST = 0.75                          ' and it must be at least this amount of timber in the area
+  Const cd_RANDOM_VARIATION_OF_TIMBER_AMOUNT = 0.1
+
+  '------ characters
+  Const cd_MODIFIER_STEALTH_IF_INSIDE_DUNGEON = 0.9                   ' the stealth level is modified by this in general
+  Const cd_MODIFIER_STEALTH_IF_INSIDE_HABITATION = 0.5
+  Const cd_MODIFIER_STEALTH_IF_NOT_INSIDE_HABITATION = 0.75
+  
+  Const cd_MODIFIER_HIDING_SKILL_LEVEL_FOR_PERSUASION = 0.7           ' some secondary skills (in habitations)
+  Const cd_MODIFIER_HIDING_SKILL_LEVEL_FOR_NEGOTIATION = 0.3
+  Const cd_MODIFIER_HIDING_SKILL_LEVEL_FOR_ADVENTURING = 0.4
+  
+  Const cd_MINIMUM_MONSTER_SIZE = 1.5                                 ' monsters smaller than this do not count as monsters
+  Const cd_MAXIMUM_FACTOR_DECREASING_HIDDENESS_LEVEL_FOR_MONSTERS = 0.5
+  Const cd_MODIFIER_FOR_RACE_AS_A_MONSTER = 0.5                       ' a race not being usual in that city, counts as a 50% monster
+'---------------------------- consts for Hiddeness_Of(GOL) - end --------------------------------
+
+'---------------------------- text ids ----------------------------------------------------------
+' 9000-9199
+Const cl_TEXT_NOONE_WAS_ABLE_TO_SEARCH1 = 9000
+Const cl_TEXT_NOONE_WAS_ABLE_TO_SEARCH2 = 9001
+Const cl_TEXT_CHARACTER_HAS_BEEN_THERE1 = 9002                        ' name of character
+Const cl_TEXT_CHARACTER_HAS_BEEN_THERE2 = 9003
+Const cl_TEXT_CHARACTER_KNOWS_THAT_TARGET_IS_SOMEWHERE_ELSE1 = 9004   ' name of character
+Const cl_TEXT_CHARACTER_KNOWS_THAT_TARGET_IS_SOMEWHERE_ELSE2 = 9005
+Const cl_TEXT_DIDNT_FOUND_THOUGH_SEARCH_PARTS_OF_IT1 = 9006           ' a description of how much they searched
+Const cl_TEXT_DIDNT_FOUND_THOUGH_SEARCH_PARTS_OF_IT2 = 9007
+Const cl_TEXT_DIDNT_FOUND_THOUGH_SEARCH_X_TIMES1 = 9008               ' a description of how often they searched
+Const cl_TEXT_DIDNT_FOUND_THOUGH_SEARCH_X_TIMES2 = 9009
+Const cl_TEXT_TARGET_FOUND1 = 9010                                    ' a description of how difficult it was
+Const cl_TEXT_TARGET_FOUND2 = 9011
+Const cl_TEXT_FOUND_ENTRY1 = 9012                                     ' name of target
+Const cl_TEXT_FOUND_ENTRY2 = 9013
+Const cl_TEXT_DIDNT_FOUND_ENTRY1 = 9014                               ' name of target
+Const cl_TEXT_DIDNT_FOUND_ENTRY2 = 9015
+Const cl_TEXT_STARTING_TO_SEARCH1 = 9016                              ' name of searching gob, name of target
+Const cl_TEXT_STARTING_TO_SEARCH2 = 9017
+
+'---------------------------- text ids - end ----------------------------------------------------
+'*****************************************************************************
+' name: <Calculate_Searching_Skill>
+'
+' in: <gol_searching>           the characters searching
+'     <gob_target>              the thing being sought
+'     <sit_target>              the current situation of the target
+'
+' out: a Double value, from 0 to 6
+'
+' purpose: calculating the skill of many people to search something
+'
+' history:  14.01.1999 Alexis - created
+'           30.11.1999 Alexis - made public
+'           26.11.2001 Alexis - removed unneeded parameter
+'
+'*****************************************************************************
+Public Function Calculate_Searching_Skill(gol_searching As Game_Object_List, gob_target As Game_Object, sit_target As Situation) As Double
+On Local Error GoTo Calculate_Searching_Skill_Err
+  
+Dim d_modifiers As Double
+Dim d_skill_level As Double
+Dim gob As Game_Object
+Dim gob_origin As Game_Object
+Dim i_ok As Integer
+Dim i As Integer
+  
+  ' get base skill level
+  d_modifiers = 1
+  d_skill_level = Detect_Ability(gol_searching, sit_target)
+     
+  ' apply special modifiers
+  ' if searching characters are at home, they receive a bonus
+  i_ok = 0
+  For i = LBound(gol_searching.member) To UBound(gol_searching.member)
+    gob_origin = Origin_Of(gol_searching.member(i))
+    If Not Value_In_Set(gob_origin.type, gci_PEOPLE, gci_NO_GAME_OBJECT) Then
+      If Is_Same_GObject(Region_Of(gob_origin), Region_Of(Coords_Of(gol_searching.member(i)))) Then i_ok = i_ok + 1
+    End If
+  Next
+  d_modifiers = d_modifiers * (1 + (i_ok / GObject_List_Person_Count(gol_searching)) * (cd_MODIFIER_IF_SEARCHING_IN_HOME_REGION - 1))
+  ' if city has anarchy, it's more difficult
+  If sit_target.inside_town Then
+    gob = Location_Of_Until(gob_target, gci_HABITATION)
+    ' urban situation with anarchy ?
+    If (Null_to_Zero(QDLookup("fi_government_type", "tkey_habitation", "id_habitation=" & gob.id)) = gci_GOVERNMENT_TYPE_ANARCHY) Then
+      d_modifiers = d_modifiers * cd_SKILL_MODIFIERS_FOR_ANARCHY
+    End If
+  End If
+  d_skill_level = d_skill_level * d_modifiers
+  
+  Calculate_Searching_Skill = d_skill_level
+
+Calculate_Searching_Skill_Exit:
+  Exit Function
+
+Calculate_Searching_Skill_Err:
+  Simulation_Warning Error, "msim_find: Calculate_Searching_Skill", , , err.Number
+  Resume Calculate_Searching_Skill_Exit
+End Function
+
+'*****************************************************************************
+' name: <Check_Trivial_Cases>
+'
+' in: <l_report_id>           the id of the report to which to add text describing
+'                             the result of search attempt,
+'                             if =0 then no report text will be generated
+'     <gob_searching>         the character(s) searching
+'     <gob_being_sought>      the target being sought
+'     <sit_searching>         \_ the current situations of them
+'     <sit_target>            /
+'     <b_add_text_if_not_hidden>    (look to main function for explanation)
+'     <b_search_inside_habitations> if TRUE then the contents of any habitations that are in the same location as the searching gob will also be searched
+'     <b_search_inside_dungeons>    if TRUE then the contents of any dungeons that are in the same location as the searching gob will also be searched
+'     <b_search_inside_buildings>   if TRUE then the contents of any buildings that are in the same location as the searching gob will also be searched
+'
+' out: a Integer value, of ci_SIMPLE_CASE_*
+'
+' purpose: there are too many cases simple. To check them all and don't make the main
+'          function too large they are all checked here
+'
+' history:  14.01.1999 Alexis - created
+'           11.02.1999 Alexis - corrected use of b_search_inside_*
+'           03.04.2001 Alexis - debugged and inserted possibility to find location through knowledge of stories about it
+'
+'*****************************************************************************
+Private Function Check_Trivial_Cases(l_report_id As Long, gob_searching As Game_Object, gob_being_sought As Game_Object, sit_searching As Situation, sit_target As Situation, b_add_text_if_not_hidden As Boolean, _
+                                     ByVal b_search_inside_habitations, ByVal b_search_inside_dungeons, ByVal b_search_inside_buildings) As Integer
+On Local Error GoTo Check_Trivial_Cases_Err
+
+  Dim rs As DAO.Recordset
+  Dim rs_stories As DAO.Recordset
+  Dim s_sql_characters As String
+  Dim txt As Text_List
+  
+  Dim gol_searching As Game_Object_List
+  Dim gob As Game_Object
+  Dim gob_location As Game_Object
+  
+  Dim b_a_little_bit_easier As Boolean
+  
+  ' set initial values
+
+  gol_searching = Check_For_Ableness(Cvt_GObject_to_Person_List(gob_searching))
+  Check_Trivial_Cases = ci_SIMPLE_CASE_NOT_GIVEN
+  
+  ' target is in spirit space and main character(s) not
+  If sit_target.in_spirit_space And (Not sit_searching.in_spirit_space) Then
+    Check_Trivial_Cases = ci_SIMPLE_CASE_KNOWN_IMPOSSIBLE
+    Exit Function
+  End If
+  
+  ' check whether searching characters are inside target
+  If Is_Same_GObject(Location_Of(gob_searching), gob_being_sought) Then
+    Check_Trivial_Cases = ci_SIMPLE_CASE_FOUND
+    Exit Function
+  End If
+  
+  ' if target is of same game_position
+  If Belongs_to_Same_Game_Position(gob_searching, gob_being_sought) Then
+    Check_Trivial_Cases = ci_SIMPLE_CASE_FOUND
+    Exit Function
+  End If
+  
+  ' now look for data in trel_character_knows_hidden_place
+  If Value_In_Set(gob_being_sought.type, gci_HABITATION, gci_BUILDING, gci_DUNGEON) And Value_In_Set(gob_searching.type, gci_CHARACTER, gci_GROUP) Then
+    ' make sql-subquery for the characters
+    If gob_searching.type = gci_CHARACTER Then
+      s_sql_characters = "fi_character=" & gob_searching.id
+    Else    ' souls in group
+      s_sql_characters = "fi_character In (SELECT tkey_character.id_character " & _
+                         "FROM tkey_group INNER JOIN tkey_character ON tkey_group.id_group = tkey_character.fi_soul_in_group " & _
+                         "WHERE (((tkey_group.id_group)=" & gob_searching.id & ")) OR (((tkey_group.fi_parent_group)=" & gob_searching.id & ")))"
+    End If
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_knows_hidden_place WHERE (fi_" & Gobject_Type_Name(gob_being_sought.type, , , True) & "=" & gob_being_sought.id & ") AND " & s_sql_characters, dbOpenSnapshot)
+    If Not rs.EOF Then
+      ' check for a character already been there
+      rs.FindFirst "db_has_actually_been_there<>False"
+      If Not rs.NoMatch Then
+        ' now check whether they are near the object
+        If Is_Same_GObject(Location_Of_Until(gob_searching, gci_AREA), Location_Of_Until(gob_being_sought, gci_AREA)) Then
+          Check_Trivial_Cases = ci_SIMPLE_CASE_FOUND
+          '*** add text to report
+          If (l_report_id > 0) And (Not b_add_text_if_not_hidden) Then
+            txt = Name_Of(Cvt_Gobject(gci_CHARACTER, rs!fi_character))
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CHARACTER_HAS_BEEN_THERE1, cl_TEXT_CHARACTER_HAS_BEEN_THERE2)), txt.text, txt.text_german)
+          End If
+          Exit Function
+        Else
+          Check_Trivial_Cases = ci_SIMPLE_CASE_KNOWN_IMPOSSIBLE
+          '*** add text to report
+          If l_report_id > 0 Then
+            txt = Name_Of(Cvt_Gobject(gci_CHARACTER, rs!fi_character))
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CHARACTER_KNOWS_THAT_TARGET_IS_SOMEWHERE_ELSE1, cl_TEXT_CHARACTER_KNOWS_THAT_TARGET_IS_SOMEWHERE_ELSE2)), txt.text, txt.text_german)
+          End If
+          Exit Function
+        End If
+      End If
+      ' if that's not the case, maybe someone may know the coordinates
+      rs.FindFirst "db_also_knows_coordinates<>False"
+      If Not rs.NoMatch Then
+        ' in this case the search is only trivial, if the type of parent objects are identical
+        ' but the id's are not (so: negative result)
+        gob = Location_Of(gob_searching)
+        gob_location = gob_being_sought
+        Do
+          gob_location = Location_Of(gob_location)
+        Loop Until Is_Same_GObject(gob_location, gob) Or (gob_location.type = gci_MAP)
+        If Not Is_Same_GObject(gob_location, gob) Then
+          Check_Trivial_Cases = ci_SIMPLE_CASE_KNOWN_IMPOSSIBLE
+          '*** add text to report (definitely negative)
+          If l_report_id > 0 Then
+            txt = Name_Of(Cvt_Gobject(gci_CHARACTER, rs!fi_character))
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_CHARACTER_KNOWS_THAT_TARGET_IS_SOMEWHERE_ELSE1, cl_TEXT_CHARACTER_KNOWS_THAT_TARGET_IS_SOMEWHERE_ELSE2)), txt.text, txt.text_german)
+          End If
+          Exit Function
+        End If
+      End If
+      
+        ' additional check: known stories
+        b_a_little_bit_easier = False
+        If Value_In_Set(gob_being_sought.type, gci_BUILDING, gci_DUNGEON, gci_HABITATION) Then
+          Set rs_stories = Sim_DB.OpenRecordset("SELECT tkey_story.id_story " & _
+                                                "FROM tkey_story RIGHT JOIN trel_character_x_story ON tkey_story.id_story = trel_character_x_story.fi_story " & _
+                                                "WHERE ((trel_character_x_story.db_momentarily_forgotten)=False)AND((tkey_story.fi_find_hidden_" & Gobject_Type_Name(gob_being_sought.type) & ")=" & gob_being_sought.id & ")AND(" & s_sql_characters & ")", dbOpenSnapshot)
+          b_a_little_bit_easier = (Not rs_stories.EOF)
+          rs_stories.Close
+        End If
+      
+      ' or maybe is only the parent place known?
+      rs.FindFirst "db_also_knows_parent_place<>False"
+      If (Not rs.NoMatch) Or (b_a_little_bit_easier) Then
+        Check_Trivial_Cases = ci_SIMPLE_CASE_PARENT_PLACE_IS_KNOWN
+        Exit Function
+      End If
+    End If
+    rs.Close
+  End If
+  
+  ' check whether target can be found at all (so no more calculations will be needed)
+  Dim b_impossible As Boolean
+  Dim b_target_can_be_found As Boolean
+  
+  b_impossible = False
+  b_target_can_be_found = False
+  ' from this gob the characters will start to search
+  gob = Physical_Location_Of(gob_searching)
+  gob_location = gob_being_sought     ' this gob has to be searched
+  Do
+    gob_location = Location_Of(gob_location)
+    ' loop until:
+    ' - the gob has been reached, from which the characters will search -> searching can be successfull
+    b_target_can_be_found = Is_Same_GObject(gob_location, gob)
+    ' - a map object has been reached -> searching is impossible, since characters seem to be
+    '   on a wrong starting position
+    If Not b_target_can_be_found Then b_impossible = (gob_location.type = gci_MAP)
+    ' - a habitation/dungeon/building object has been reached, the characters are outside, and don't look
+    '   for the target INSIDE this certain GOB-type
+    If Not (b_impossible Or b_target_can_be_found) Then
+      Select Case gob_location.type
+        Case gci_HABITATION
+          b_impossible = (gob_location.type = gci_HABITATION) And (Not b_search_inside_habitations)
+        Case gci_DUNGEON
+          b_impossible = (gob_location.type = gci_DUNGEON) And (Not b_search_inside_dungeons)
+        Case gci_BUILDING
+          b_impossible = (gob_location.type = gci_BUILDING) And (Not b_search_inside_buildings)
+      End Select
+    End If
+  Loop Until b_impossible Or b_target_can_be_found
+  ' if searching will result in automatical failure:
+  If b_impossible Then
+    Check_Trivial_Cases = ci_SIMPLE_CASE_IMPOSSIBLE
+    Exit Function
+  End If
+  
+Check_Trivial_Cases_Exit:
+  Exit Function
+
+Check_Trivial_Cases_Err:
+  Simulation_Warning Error, "msim_find: Check_Trivial_Cases", , , err.Number
+  Resume Check_Trivial_Cases_Exit
+End Function
+
+'*****************************************************************************
+' name: <Time_Used_For_Searching>
+'
+' in: <gob_searching>           \_ the one(s) searching and the location something is being sought
+'     <gob_being_sought>        /
+'     <sit_searching>           \_ the situation of those two gobs
+'     <sit_target>              /
+'     <d_time_used_open>        \_ RETURN the amount of time needed for open and for closed areas
+'     <d_time_used_closed>      /
+'     <b_search_inside_habitations> if TRUE then the contents of any habitations that are in the same location as the searching gob will also be searched
+'     <b_search_inside_dungeons>    if TRUE then the contents of any dungeons that are in the same location as the searching gob will also be searched
+'     <b_search_inside_buildings>   if TRUE then the contents of any buildings that are in the same location as the searching gob will also be searched
+'
+' out: (see above)
+'
+' purpose: calculates how much time is used to find something in the GOB
+'
+' history:  14.01.1999 Alexis - created
+'           16.01.1999 Alexis - changed meaning of some parameters
+'           11.02.1999 Alexis - (dungeon) time corrected
+'
+'*****************************************************************************
+Private Sub Time_Used_For_Searching(gob_searching As Game_Object, gob_being_sought As Game_Object, sit_searching As Situation, sit_target As Situation, _
+                                    ByRef d_time_used_open As Double, ByRef d_time_used_closed As Double, _
+                                    ByVal b_search_inside_habitations, ByVal b_search_inside_dungeons, ByVal b_search_inside_buildings)
+On Local Error GoTo Time_Used_For_Searching_Err
+  
+  Dim d_max_speed As Double
+  Dim gol As Game_Object_List
+  Dim i As Integer
+  Dim rs As DAO.Recordset
+  
+  ' calculate the time used for this: (for formulas look in FINDING.DOC)
+  d_time_used_open = 0
+  d_time_used_closed = 0
+  Select Case gob_being_sought.type
+    Case gci_AREA ' searching in area
+      ' calculate max speed of searching characters
+      d_max_speed = 0
+      gol = Check_For_Ableness(Cvt_GObject_to_Person_List(gob_searching))
+      For i = LBound(gol.member) To UBound(gol.member)
+        If gol.member(i).type = gci_CHARACTER Then
+          Set rs = Sim_DB.OpenRecordset("SELECT dn_quickness FROM tkey_character WHERE id_character=" & gol.member(i).id, dbOpenSnapshot)
+          If Not rs.EOF Then
+            d_max_speed = Maximum(d_max_speed, Calc_Walking_Speed(rs!dn_quickness, Current_Ableness(gol.member(i).id, False), Current_Hindrance_Factor(gol.member(i).id), Current_Encumbrance_Factor(gol.member(i).id, sit_searching)))
+          End If
+          rs.Close
+        ElseIf gol.member(i).type = gci_SOLDIER_UNIT Then
+          Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.id_soldier_unit, tkey_race.dn_quickness " & _
+                                    "FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race " & _
+                                    "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gol.member(i).id & "));", dbOpenSnapshot)
+          If Not rs.EOF Then
+            d_max_speed = Maximum(d_max_speed, Calc_Walking_Speed(rs!dn_quickness, Soldier_Unit_Ableness(gol.member(i).id)))
+          End If
+          rs.Close
+        End If
+      Next
+      d_max_speed = d_max_speed * cd_FACTOR_METERS_PER_SECOND_TO_KILOMETERS_PER_DAY
+      ' calculate time in days
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_map.dn_area_size, tfix_terrain_type.dn_sight_range, tkey_area.dn_current_weather " & _
+                                "FROM tkey_map INNER JOIN (tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type) ON tkey_map.id_map = tkey_area.fi_map " & _
+                                "WHERE (((tkey_area.id_x_coord)=" & gob_being_sought.id2 & ") AND ((tkey_area.id_y_coord)=" & gob_being_sought.id3 & ") AND ((tkey_area.fi_map)=" & gob_being_sought.id & "));", dbOpenSnapshot)
+      If Not rs.EOF Then
+        d_time_used_open = Null_to_Zero(rs!dn_area_size) ^ 2
+        d_time_used_open = d_time_used_open / (Sqr(gcd_PI * (rs!dn_sight_range ^ 2) * Maximum(rs!dn_current_weather, 0.0001)) * d_max_speed)
+        d_time_used_open = d_time_used_open * cd_TIME_CONST_FOR_AREA
+      End If
+      d_time_used_closed = 0
+      rs.Close
+    Case gci_BUILDING
+      ' time used for buildings
+      d_time_used_open = 0
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_building.id_building, tfix_building_type.db_public, tfix_building_type.dn_area_of_site " & _
+                                "FROM tfix_building_type INNER JOIN tkey_building ON tfix_building_type.id_building_type = tkey_building.fi_building_type " & _
+                                "WHERE (((tkey_building.id_building)=" & gob_being_sought.id & "));", dbOpenSnapshot)
+      If Not rs.EOF Then
+        d_time_used_closed = Null_to_Zero(rs!dn_area_of_site) * IIf(Null_to_Zero(rs!db_public), cd_TIME_CONST_FOR_PUBLIC_BUILDINGS, cd_TIME_CONST_FOR_NONE_PUBLIC_BUILDINGS)
+      End If
+      rs.Close
+    Case gci_DUNGEON
+      d_time_used_open = 0
+      Set rs = Sim_DB.OpenRecordset("SELECT Sum(tfix_dungeon_level_type.dl_nodes) AS dl_nodes, Count(trel_dungeon_level_x_area.db_entry) + Count(trel_dungeon_level_x_building.db_entry) + Count(trel_dungeon_level_x_habitation.db_entry) AS db_sum_of_entries  " & _
+                                "FROM (((tkey_dungeon_level LEFT JOIN trel_dungeon_level_x_area ON tkey_dungeon_level.fi_dungeon = trel_dungeon_level_x_area.fi_dungeon) LEFT JOIN trel_dungeon_level_x_building ON tkey_dungeon_level.fi_dungeon = trel_dungeon_level_x_building.fi_dungeon) LEFT JOIN trel_dungeon_level_x_habitation ON tkey_dungeon_level.fi_dungeon = trel_dungeon_level_x_habitation.fi_dungeon) LEFT JOIN tfix_dungeon_level_type ON tkey_dungeon_level.fi_level_type = tfix_dungeon_level_type.id_dungeon_level_type " & _
+                                "WHERE (((tkey_dungeon_level.fi_dungeon)=" & gob_being_sought.id & "));", dbOpenSnapshot)
+      If Not rs.EOF Then
+        d_time_used_closed = Null_to_Zero(rs!dl_nodes) ^ cd_EXPONENT_TIME_PER_DUNGEON_ROOM / Maximum(Null_to_Zero(rs!db_sum_of_entries), 0.001) * cd_MODIFIER_TIME_DUNGEON
+      Else
+        d_time_used_closed = 0
+      End If
+      rs.Close
+    Case gci_HABITATION
+      ' time used for searching in habitations
+      d_time_used_open = 0
+      d_time_used_closed = cd_TIME_CONST_PER_INHABITANT * Null_to_Zero(QDLookup("cf_inhabitants", "tkey_habitation", "id_habitation=" & gob_being_sought.id))
+    Case gci_GROUP, gci_CHARACTER, gci_SOLDIER_UNIT
+      d_time_used_open = 0
+      d_time_used_closed = cd_TIME_CONST_PER_INHABITANT * GObject_List_Person_Count(Cvt_GObject_to_Person_List(gob_being_sought), True)
+    Case gci_ESTATE
+      ' only included for the possibility of a recursive call of Total_Time_Used_For_Searching
+      d_time_used_open = cd_TIME_FOR_NEARLY_TRIVIAL_CASES
+      d_time_used_closed = 0
+    Case Else
+      Simulation_Warning "Wrong type of GOB being sought", "msim_find: Time_Used_For_Searching"
+  End Select
+
+  ' set a minimum amount of time used (for cases in which the data is set to some strange values)
+  If d_time_used_open = 0 Then d_time_used_closed = Maximum(d_time_used_closed, cd_TIME_FOR_NEARLY_TRIVIAL_CASES)
+
+Time_Used_For_Searching_Exit:
+  Exit Sub
+
+Time_Used_For_Searching_Err:
+  Simulation_Warning Error, "msim_find: Time_Used_For_Searching", , , err.Number
+  Resume Time_Used_For_Searching_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Total_Time_Used_For_Searching>
+'
+' in: <gob_searching>           \_ the one(s) searching and the location something is being sought
+'     <gob_being_sought>        /
+'     <gob_current_location>    the location in which is being searched for the second gob
+'     <sit_searching>           \_ the situation of those two gobs
+'     <sit_target>              /
+'     <d_time_used_open>        \_ RETURN the amount of time needed for open and for closed areas
+'     <d_time_used_closed>      /
+'     <b_add_text_if_not_hidden>    (see for explanation in main function)
+'     <b_search_inside_habitations> if TRUE then the contents of any habitations that are in the same location as the searching gob will also be searched
+'     <b_search_inside_dungeons>    if TRUE then the contents of any dungeons that are in the same location as the searching gob will also be searched
+'     <b_search_inside_buildings>   if TRUE then the contents of any buildings that are in the same location as the searching gob will also be searched
+'
+' out: (see above)
+'
+' purpose: calculates how much time is used to find something in this AND ALL SUB gobs
+'
+' history:  16.01.1999 Alexis - created
+'
+'*****************************************************************************
+Private Sub Total_Time_Used_For_Searching(gob_searching As Game_Object, gob_being_sought As Game_Object, gob_current_location As Game_Object, sit_searching As Situation, sit_target As Situation, _
+                                          ByRef d_time_used_open As Double, ByRef d_time_used_closed As Double, ByVal b_add_text_if_not_hidden As Boolean, ByVal b_search_inside_habitations, _
+                                          ByVal b_search_inside_dungeons, ByVal b_search_inside_buildings)
+On Local Error GoTo Total_Time_Used_For_Searching_Err
+                                    
+  Dim rs As DAO.Recordset
+                                    
+  Dim v_sub_types As Variant
+  Dim i_type As Integer
+  Dim s_sql As String
+  Dim s_sql_define As String
+  
+  Dim d_sub_time_open As Double
+  Dim d_sub_time_closed As Double
+  
+  Dim b_can_be_inside As Boolean
+  Dim i_simple_case As Integer
+  
+  ' set initial values
+  d_time_used_open = 0
+  d_time_used_closed = 0
+  
+  ' check for correct values
+  If Not Value_In_Set(gob_current_location.type, gci_AREA, gci_HABITATION, gci_ESTATE, gci_BUILDING, gci_DUNGEON, gci_GROUP) Then
+    Simulation_Warning "Wrong type of GOB given", "msim_find: Total_Time_Used_For_Searching"
+    Exit Sub
+  End If
+  
+  ' check whether this object has been found: exit, no more calculations needed
+  If Is_Same_GObject(gob_current_location, gob_being_sought) Then
+    d_time_used_closed = cd_TIME_FOR_NEARLY_TRIVIAL_CASES
+    d_time_used_open = 0
+    Exit Sub
+  End If
+  
+  ' get time for searching in this object
+  Time_Used_For_Searching gob_searching, gob_current_location, sit_searching, Situation_Of(gob_current_location), d_time_used_open, d_time_used_closed, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings
+                                    
+  ' for all types of objects: types of sub objects and how to get only those which are subs of the current location
+  Select Case gob_current_location.type
+    Case gci_AREA:        v_sub_types = Array(gci_ESTATE, gci_BUILDING, gci_HABITATION, gci_DUNGEON, gci_GROUP)
+                          s_sql_define = "( fi_map=" & gob_current_location.id & " AND fi_x_coord=" & gob_current_location.id2 & " AND fi_y_coord=" & gob_current_location.id3 & ")"
+    Case gci_HABITATION:  v_sub_types = Array(gci_DUNGEON, gci_GROUP, gci_BUILDING)
+                          s_sql_define = "( fi_" & Gobject_Type_Name(gob_current_location.type) & "= " & gob_current_location.id & ")"
+    Case gci_ESTATE:      v_sub_types = Array(gci_BUILDING)
+                          s_sql_define = "( fi_" & Gobject_Type_Name(gob_current_location.type) & "= " & gob_current_location.id & ")"
+    Case gci_BUILDING:    v_sub_types = Array(gci_GROUP, gci_DUNGEON)
+                          s_sql_define = "( fi_" & Gobject_Type_Name(gob_current_location.type) & "= " & gob_current_location.id & ")"
+    Case gci_DUNGEON:     v_sub_types = Array(gci_GROUP)
+                          s_sql_define = "( fi_" & Gobject_Type_Name(gob_current_location.type) & "= " & gob_current_location.id & ")"
+    Case gci_GROUP:       v_sub_types = Array(gci_GROUP)
+                          s_sql_define = "( fi_parent_group= " & gob_current_location.id & ")"
+  End Select
+  
+  ' for all types of sub objects
+  For i_type = LBound(v_sub_types) To UBound(v_sub_types)
+    ' check whether in this type of object shall be searched
+    If ((v_sub_types(i_type) <> gci_HABITATION) Or (b_search_inside_habitations)) And _
+       ((v_sub_types(i_type) <> gci_DUNGEON) Or (b_search_inside_dungeons)) And _
+       ((v_sub_types(i_type) <> gci_BUILDING) Or (b_search_inside_buildings)) Then
+      ' get all sub objects (s_sql)
+      ' check whether it is possible for the object being searched to be inside them (b_can_be_inside)
+      Select Case v_sub_types(i_type)
+        Case gci_HABITATION: s_sql = "SELECT id_habitation as id_field FROM tkey_habitation WHERE " & s_sql_define
+                             b_can_be_inside = (gob_being_sought.type <> gci_ESTATE)
+        Case gci_ESTATE: s_sql = "SELECT id_estate as id_field FROM tkey_estate WHERE " & s_sql_define
+                         b_can_be_inside = (gob_being_sought.type <> gci_HABITATION)
+        Case gci_BUILDING: s_sql = "SELECT id_building as id_field FROM tkey_building WHERE " & s_sql_define
+                           b_can_be_inside = Value_In_Set(gob_being_sought.type, gci_DUNGEON, gci_GROUP, gci_CHARACTER, gci_SOLDIER_UNIT)
+        Case gci_DUNGEON: s_sql = "SELECT id_dungeon as id_field FROM tkey_dungeon WHERE " & s_sql_define
+                          b_can_be_inside = Value_In_Set(gob_being_sought.type, gci_GROUP, gci_CHARACTER, gci_SOLDIER_UNIT)
+        Case gci_GROUP: s_sql = "SELECT id_group as id_field FROM tkey_group WHERE " & s_sql_define
+                        b_can_be_inside = Value_In_Set(gob_being_sought.type, gci_GROUP, gci_CHARACTER, gci_SOLDIER_UNIT)
+      End Select
+      ' do the following only, if it makes sense
+      If b_can_be_inside Then
+        ' for each sub object calc the time
+        Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+        Do Until rs.EOF
+          ' check whether the way to it was simple:
+          i_simple_case = Check_Trivial_Cases(0, gob_searching, Cvt_Gobject(CInt(v_sub_types(i_type)), rs!id_field), sit_searching, Situation_Of(Cvt_Gobject(CInt(v_sub_types(i_type)), rs!id_field)), b_add_text_if_not_hidden, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings)
+          Select Case i_simple_case
+            Case ci_SIMPLE_CASE_NOT_GIVEN                 ' get time of sub object
+              Total_Time_Used_For_Searching gob_searching, gob_being_sought, Cvt_Gobject(CInt(v_sub_types(i_type)), rs!id_field), sit_searching, sit_target, d_sub_time_open, d_sub_time_closed, b_add_text_if_not_hidden, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings
+            Case ci_SIMPLE_CASE_PARENT_PLACE_IS_KNOWN     ' get time of sub object and modify it
+              Total_Time_Used_For_Searching gob_searching, gob_being_sought, Cvt_Gobject(CInt(v_sub_types(i_type)), rs!id_field), sit_searching, sit_target, d_sub_time_open, d_sub_time_closed, b_add_text_if_not_hidden, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings
+              d_sub_time_open = d_sub_time_open * cd_MODIFIER_TIME_IF_PARENT_PLACE_IS_KNOWN
+              d_sub_time_closed = d_sub_time_closed * cd_MODIFIER_TIME_IF_PARENT_PLACE_IS_KNOWN
+            Case ci_SIMPLE_CASE_FOUND                     ' get only a short time
+              d_sub_time_closed = cd_TIME_FOR_NEARLY_TRIVIAL_CASES
+              d_sub_time_open = 0
+            Case Else                                     ' may not be returned: Impossible in any case
+              d_sub_time_closed = 0
+              d_sub_time_open = 0
+              Simulation_Warning "Wrong value returned from Check_Trivial_Cases", "msim_find: Total_Time_Used_For_Searching"
+          End Select
+          ' add sub time to my current time
+          d_time_used_open = d_time_used_open + d_sub_time_open
+          d_time_used_closed = d_time_used_closed + d_sub_time_closed
+          rs.MoveNext
+        Loop
+        rs.Close
+      End If
+    End If
+  Next
+                                    
+Total_Time_Used_For_Searching_Exit:
+  Exit Sub
+
+Total_Time_Used_For_Searching_Err:
+  Simulation_Warning Error, "msim_find: Total_Time_Used_For_Searching", , , err.Number
+  Resume Total_Time_Used_For_Searching_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Get_Challenge_level>
+'
+' in: <gob_searching>             the characters searching
+'     <gob_being_sought>          the target being sought
+'     <gob_location>              the starting location, MUST be a parent location of the target!
+'     <sit_searching>             \_ situations of the two involved GOBs
+'     <sit_target>                /
+'     <b_add_text_if_not_hidden>    (see main function for explanation)
+'     <b_search_inside_habitations> if TRUE then the contents of any habitations that are in the same location as the searching gob will also be searched
+'     <b_search_inside_dungeons>    if TRUE then the contents of any dungeons that are in the same location as the searching gob will also be searched
+'     <b_search_inside_buildings>   if TRUE then the contents of any buildings that are in the same location as the searching gob will also be searched
+'
+' out: a Double value, from about 0 to 6: the challenge level
+'
+' purpose: calculates recursive the hiddeness of the object up to the starting point where
+'          the search was started
+'
+' history:  14.01.1999 Alexis - created
+'           10.02.1999 Alexis - debugged case-decitions of trivial cases
+'
+'*****************************************************************************
+Private Function Get_Challenge_level(gob_searching As Game_Object, gob_being_sought As Game_Object, gob_location As Game_Object, sit_searching As Situation, sit_target As Situation, _
+                                     b_add_text_if_not_hidden As Boolean, ByVal b_search_inside_habitations, ByVal b_search_inside_dungeons, ByVal b_search_inside_buildings) As Double
+On Local Error GoTo Get_Challenge_level_Err
+  
+  Dim d_level As Double
+  Dim i_found As Integer
+  Dim gob_sub_location As Game_Object
+  
+  ' calculate the challenge level of a single object
+  If Not (Is_Same_GObject(gob_being_sought, gob_location) Or (gob_being_sought.type = gci_MAP)) Then
+    ' look in which gob the currently searched gob is
+    gob_sub_location = Location_Of(gob_being_sought)
+    ' look whether someone knows the way to this location
+    i_found = Check_Trivial_Cases(0, gob_searching, gob_being_sought, sit_searching, sit_target, b_add_text_if_not_hidden, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings)
+    Select Case i_found
+      Case ci_SIMPLE_CASE_NOT_GIVEN   ' normal result: don't take any modifiers
+        d_level = Hiddeness_Of(gob_being_sought)
+      Case ci_SIMPLE_CASE_FOUND       ' the target is automaticaly found
+        d_level = 0
+      Case ci_SIMPLE_CASE_PARENT_PLACE_IS_KNOWN    ' at least the parent place is known: take only a part of time and hiddeness
+        d_level = Hiddeness_Of(gob_being_sought) * cd_MODIFIER_HIDDENESS_IF_PARENT_PLACE_IS_KNOWN
+      Case ci_SIMPLE_CASE_IMPOSSIBLE, ci_SIMPLE_CASE_KNOWN_IMPOSSIBLE
+        d_level = 0
+      Case Else
+        Simulation_Warning "Wrong value returned from Check_Trivial_Cases for " & Gobject_Type_Name(gob_being_sought.type) & " #" & gob_being_sought.id & "", "msim_find: Get_Challenge_level"
+    End Select
+    ' add hiddeness of sub location
+    If Value_In_Set(gob_sub_location.type, gci_GROUP) Then
+      ' for characters or subgroups get the maximum of those two values
+      d_level = Maximum(d_level, Get_Challenge_level(gob_searching, gob_sub_location, gob_location, sit_searching, sit_target, b_add_text_if_not_hidden, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings))
+    Else
+      ' otherwise add the values
+      d_level = d_level + Get_Challenge_level(gob_searching, gob_sub_location, gob_location, sit_searching, sit_target, b_add_text_if_not_hidden, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings)
+    End If
+  ElseIf gob_being_sought.type = gci_MAP Then
+    ' end of recursive calling
+    d_level = 0
+  Else
+    ' reached gob_location
+    d_level = 0
+  End If
+  
+  Get_Challenge_level = d_level
+  
+Get_Challenge_level_Exit:
+  Exit Function
+
+Get_Challenge_level_Err:
+  Simulation_Warning Error, "msim_find: Get_Challenge_level", , , err.Number
+  Resume Get_Challenge_level_Exit
+End Function
+
+'*****************************************************************************
+' name: <Time_Searching_Modifier>
+'
+' in: <gol_searching>                     a list of characters, groups and soldiers searching
+'
+'     the following are optional:
+'     <b_apply_flying_bonus>              if set to TRUE, a bonus is given for gob's that can fly
+'
+' out: a Double value, which can be used as a modifier for the time given to search
+'
+' purpose: this sub can be used to reduce given time for low-intelligence races and otherwise
+'          increase time, if characters are of high intelligence or can fly
+'
+' history:  16.01.1999 Alexis - created
+'
+'*****************************************************************************
+Private Function Time_Searching_Modifier(gol_searching As Game_Object_List, Optional b_apply_flying_bonus As Boolean = True) As Double
+On Local Error GoTo Time_Searching_Modifier_Err
+
+Dim rs As DAO.Recordset
+Dim i As Integer
+Dim d As Double
+
+  ' set default values
+  Time_Searching_Modifier = 0
+  
+  For i = LBound(gol_searching.member) To UBound(gol_searching.member)
+    If gol_searching.member(i).type = gci_CHARACTER Then
+      ' get mental handicap value
+      d = Mental_Handicap_Factor(Null_to_Medium_Attribute(QDLookup("dn_intelligence", "tkey_character", "id_character=" & gol_searching.member(i).id)), gci_MEDIUM_ATTRIBUTE)
+    ElseIf gol_searching.member(i).type = gci_SOLDIER_UNIT Then
+      ' get soldiers intelligence
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.id_soldier_unit, tkey_race.dn_intelligence " & _
+                                "FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race " & _
+                                "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gol_searching.member(i).id & "));", dbOpenSnapshot)
+      If Not rs.EOF Then
+        ' get mental handicap value
+        d = Mental_Handicap_Factor(Null_to_Medium_Attribute(rs!dn_intelligence), gci_MEDIUM_ATTRIBUTE)
+      End If
+      rs.Close
+    ElseIf gol_searching.member(i).type = gci_GROUP Then
+      ' (only included for security reasons)
+      d = Time_Searching_Modifier(Check_For_Ableness(Cvt_GObject_to_Person_List(gol_searching.member(i)), False))
+    Else
+      ' no gob able to search
+      d = 0
+    End If
+    ' add value to sum
+    If b_apply_flying_bonus Then
+      Time_Searching_Modifier = Time_Searching_Modifier + d * IIf(Can_Fly(gol_searching.member(i)), cd_MODIFIER_SEARCHING_TIME_FLYING, 1)
+    Else
+      Time_Searching_Modifier = Time_Searching_Modifier + d
+    End If
+  Next
+
+Time_Searching_Modifier_Exit:
+  Exit Function
+
+Time_Searching_Modifier_Err:
+  Simulation_Warning Error, "msim_find: Time_Searching_Modifier", , , err.Number
+  Resume Time_Searching_Modifier_Exit
+End Function
+
+'*****************************************************************************
+' name: <Save_Knowledge_Of_Location>
+'
+' in: <gob_searching>           the characters searching
+'     <gob_being_sought>        the gob being searched
+'     <sit_target>              situation of the second gob
+'     <b_entry_searched>        \_ whether an entry was searched and found
+'     <b_entry_found>           /
+'
+' out: --
+'
+' purpose: updates the table trel_character_knows_hidden_place with the data
+'
+' history:  16.01.1999 Alexis - created
+'
+'*****************************************************************************
+Private Sub Save_Knowledge_Of_Location(gob_searching As Game_Object, gob_being_sought As Game_Object, sit_target As Situation, b_entry_searched As Boolean, b_entry_found As Boolean)
+On Local Error GoTo Save_Knowledge_Of_Location_Err
+  
+  Dim rs As DAO.Recordset
+  Dim gob As Game_Object
+  Dim gol_main As Game_Object_List
+  Dim b_finished As Boolean
+  Dim i As Integer
+  
+  ' set initial values
+  gob = gob_being_sought
+  b_finished = False
+  gol_main = Cvt_GObject_to_Person_List(gob_searching)
+  
+  ' do it recursively from the location where the searching began (regard v_found_entry!)
+  Do
+    ' check whether another record has to be added after this one has been added
+    b_finished = Is_Same_GObject(gob, Location_Of(gob_searching))
+    ' check whetehr result can be saved
+    If Value_In_Set(gob.type, gci_HABITATION, gci_DUNGEON, gci_BUILDING) Then
+      ' add a record for each character
+      For i = LBound(gol_main.member) To UBound(gol_main.member)
+        If gol_main.member(i).type = gci_CHARACTER Then
+          Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_knows_hidden_place WHERE fi_character=" & gol_main.member(i).id & " AND fi_" & Gobject_Type_Name(gob.type) & "=" & gob.id, dbOpenDynaset, dbSeeChanges)
+          If rs.EOF Then rs.AddNew Else rs.Edit
+          ' save data to table
+          rs!db_has_actually_been_there = True
+          rs!db_also_knows_coordinates = True
+          If Is_Same_GObject(gob, gob_being_sought) And b_entry_searched Then
+            ' save entry flag only, if a entry was searched and found
+            rs!db_also_knows_an_entry = rs!db_also_knows_an_entry Or b_entry_found
+          End If
+          If Not b_finished Then rs!db_also_knows_parent_place = True
+          ' set other data
+          rs!fi_character = gol_main.member(i).id
+          rs("fi_" & Gobject_Type_Name(gob.type)) = gob.id
+          ' write data to table
+          rs.Update
+          rs.Close
+        End If
+      Next
+    End If
+    ' if another gob will be added to list, get the new gob
+    If Not b_finished Then gob = Location_Of(gob)
+  Loop Until b_finished Or (gob.type = gci_MAP)
+
+Save_Knowledge_Of_Location_Exit:
+  Exit Sub
+
+Save_Knowledge_Of_Location_Err:
+  Simulation_Warning Error, "msim_find: Save_Knowledge_Of_Location", , , err.Number
+  Resume Save_Knowledge_Of_Location_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Find_Main>
+'
+' in: <l_report_id>           the id of the report to which to add text describing
+'                             the result of search attempt,
+'                             if =0 then no report text will be generated
+'     <gob_searching>         the game object trying to find the below game object
+'     <gob_being_sought>      the game object being sought for
+'     <d_days>                the number of days which are at most available to execute the movement
+'                             this variable will be reduced according to the time spent
+'                             trying to find the above target
+'
+'     the following are optional:
+'     <b_add_text_if_not_hidden> if FALSE and the game object being sought is not hidden (it will then automatically be found),
+'                                then no text will added to the report;
+'                                if TRUE then a text will be added even then;
+'                                the default value is FALSE
+'     <n_hiddeness>              the effective hiddeness the game object being sought is stored here
+'                                in case it is needed again
+'     <v_found_entry>            if a var is given by reference, then they look for an entry, too. The result
+'                                of this is returned in this var (as a boolean)
+'     <b_search_inside_habitations> if TRUE then the contents of any habitations that are in the same location as the searching gob will also be searched
+'                                   if FALSE then it will be disregarded; note: this parameter can be disregarded if the searching gob is already inside a habitation
+'                                   the default value is TRUE
+'     <b_search_inside_dungeons>    if TRUE then the contents of any dungeons that are in the same location as the searching gob will also be searched
+'                                   if FALSE then it will be disregarded; note: this parameter can be disregarded if the searching gob is already inside a dungeon
+'                                   the default value is TRUE
+'     <b_search_inside_buildings>   if TRUE then the contents of any buildings that are in the same location as the searching gob will also be searched
+'                                   if FALSE then it will be disregarded; note: this parameter can be disregarded if the searching gob is already inside a building
+'                                   the default value is TRUE
+'
+' out: a number > 0 describing the result of this action (see EXE constants","msim_global_constants)
+'
+' purpose: the main routine for the find command to be called externally or internally
+'
+' history: 22.11.1997 Channing - created
+'          04.01.1999 Alexis - began implementing
+'          10.01.1999 Channing - added 3 new optional b_search_inside_?? parameters
+'          14.01.1999 Alexis - removed calculation of some levels to other function
+'          16.01.1999 Alexis - calculations for time
+'          21.01.1999 Alexis - modified time by working hours per day, finding entries
+'          25.01.1999 Alexis - changed way of exp. points given
+'          26.07.2000 Alexis - debugged use of b_add_text_if_not_hidden
+'          04.08.2000 Alexis - debugged finding dungeon entries to areas
+'          01.04.2001 Alexis - insert new Ensure_*
+'          22.04.2001 Alexis - debugged
+'          08.05.2001 Alexis - removed some redundant texts
+'
+'*****************************************************************************
+Public Function Find_Main(l_report_id As Long, gob_searching As Game_Object, gob_being_sought As Game_Object, ByRef d_days As Double, _
+                          Optional b_add_text_if_not_hidden As Boolean = False, Optional ByRef n_hiddeness As Single, _
+                          Optional v_found_entry, Optional b_search_inside_habitations As Boolean = True, Optional b_search_inside_dungeons As Boolean = True, Optional b_search_inside_buildings As Boolean = True) As Integer
+On Local Error GoTo Find_Main_Err
+  
+  Dim gol_main As Game_Object_List
+  Dim i As Integer
+  
+  Dim txt As Text_List
+  Dim txt_name As Text_List
+  
+  Dim i_simple_case As Integer
+  
+  Dim d_skill_level As Double
+  Dim d_test_level As Double
+  Dim d_test_level_entry As Double
+  Dim d_general_modifiers As Double
+  Dim d_success_probability As Double
+  
+  Dim rs As DAO.Recordset
+  Dim s_sql As String
+  
+  Dim sit_target As Situation
+  Dim sit_main As Situation
+  Dim gob As Game_Object
+  
+  Dim d_time_used_open As Double
+  Dim d_time_used_closed As Double
+  Dim d_searching_power_open As Double
+  Dim d_searching_power_closed As Double
+  Dim d_time_modifier As Double
+  
+  Dim d_total_time As Double
+  Dim d_total_time_new As Double
+  
+  ' set default values
+  Find_Main = gci_EXE_USER_ERROR
+  d_general_modifiers = 1
+  d_time_modifier = 1
+  d_success_probability = 1
+  
+  ' check on correct gob types
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_searching, gob_being_sought, Empty_Game_Object, d_days, Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), Array(gci_GROUP, gci_CHARACTER, gci_SOLDIER_UNIT), Array(gci_HABITATION, gci_BUILDING, gci_DUNGEON, gci_GROUP, gci_CHARACTER, gci_SOLDIER_UNIT), , False) Then
+    Exit Function
+  End If
+  If Not Value_In_Set(gob_being_sought.type, gci_HABITATION, gci_BUILDING, gci_DUNGEON, gci_GROUP, gci_CHARACTER, gci_SOLDIER_UNIT) Then
+    Simulation_Warning "Wrong GOB type " & Print_GOB(gob_being_sought) & "  being sought for", "msim_find: Find_Main"
+    Exit Function
+  End If
+  If Not Value_In_Set(gob_searching.type, gci_GROUP, gci_CHARACTER, gci_SOLDIER_UNIT) Then
+    Simulation_Warning "Wrong GOB type " & Print_GOB(gob_searching) & " searching", "msim_find: Find_Main"
+    Exit Function
+  End If
+  
+  ' new default value (if somewhere's an error and calculation is stopped)
+  Find_Main = gci_EXE_FINISHED_UNSUCCESSFUL
+  
+  ' create gol_main
+  gol_main = Check_For_Ableness(Cvt_GObject_List(gob_searching))
+  ' are there any members able to search?
+  If Not gol_main.non_empty Then  ' add text to report
+    If l_report_id > 0 Then Add_Text_to_Report l_report_id, Get_Text(Random_Select(Rnd, cl_TEXT_NOONE_WAS_ABLE_TO_SEARCH1, cl_TEXT_NOONE_WAS_ABLE_TO_SEARCH2))
+    Exit Function
+  Else
+    txt = Name_Of(gob_searching)
+    txt_name = Name_Of(gob_being_sought)
+  End If
+  
+  ' set vars of situation
+  sit_main = Situation_Of(gob_searching)
+  sit_target = Situation_Of(gob_being_sought)
+  
+  ' get skill level
+  d_skill_level = Calculate_Searching_Skill(gol_main, gob_being_sought, sit_target)
+  
+  ' get base -> challenge level
+  gob = Physical_Location_Of(gob_searching)
+  d_test_level = Get_Challenge_level(gob_searching, gob_being_sought, gob, sit_main, sit_target, b_add_text_if_not_hidden, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings)
+  ' apply special modifiers
+    ' if target is imprisoned, add an amount of hiddeness
+    If gob_being_sought.type = gci_CHARACTER Then
+      If QDLookup("db_imprisoned", "tkey_character", "id_character=" & gob_being_sought.id) Then _
+        d_test_level = d_test_level + cd_AMOUNT_OF_HIDDENESS_ADDED_BY_IMPRISONMENT
+    End If
+    ' regard spirit space situations
+    If sit_main.in_spirit_space And (Not sit_target.in_spirit_space) Then d_general_modifiers = d_general_modifiers * cd_MODIFIER_FOR_SEARCHING_FROM_SPIRIT_SPACE
+  d_test_level = d_test_level * d_general_modifiers
+  ' return value of n_hiddeness
+  n_hiddeness = d_test_level
+  
+  ' check whether a very simple case is given
+  ' it is important that the handling is done more lately in this function. but otherwise the output
+  '  wouldn't contain information about: - how much of the area they searched (see at the time calcs)
+  '                                      - how difficult it would have been (skill/test-level calcs)
+  i_simple_case = Check_Trivial_Cases(l_report_id, gob_searching, gob_being_sought, sit_main, sit_target, b_add_text_if_not_hidden, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings)
+  
+  ' if object is hidden, calculate time needed to search for it
+  If (d_test_level > 0) And Value_In_Set(i_simple_case, ci_SIMPLE_CASE_IMPOSSIBLE, ci_SIMPLE_CASE_NOT_GIVEN, ci_SIMPLE_CASE_PARENT_PLACE_IS_KNOWN) Then
+    ' calculate needed time
+    Total_Time_Used_For_Searching gob_searching, gob_being_sought, Physical_Location_Of(gob_searching), sit_main, sit_target, d_time_used_open, d_time_used_closed, b_add_text_if_not_hidden, b_search_inside_habitations, b_search_inside_dungeons, b_search_inside_buildings
+    ' modify time by hours of work days
+    d_total_time = d_time_used_open + d_time_used_closed
+    If d_total_time * gcn_HOURS_PER_DAY > gcn_WORKING_HOURS Then
+      d_total_time_new = d_total_time * gcn_HOURS_PER_DAY / gcn_WORKING_HOURS
+      ' modify the former values with the new factor
+      d_time_used_open = d_time_used_open * (d_total_time_new / d_total_time)
+      d_time_used_closed = d_time_used_closed * (d_total_time_new / d_total_time)
+    End If
+    ' make more calculations about time
+    d_searching_power_open = Time_Searching_Modifier(gol_main, True)
+    d_searching_power_closed = Time_Searching_Modifier(gol_main, False)
+    Dim d_a As Double   ' for explanations to formula look in FINDING.DOC
+    Dim d_b As Double
+    d_a = d_time_used_open / (d_time_used_closed + d_time_used_open)
+    d_b = d_time_used_closed / (d_time_used_closed + d_time_used_open)
+    d_time_modifier = d_days * (d_a * d_searching_power_open + d_b * d_searching_power_closed) / _
+                                       (d_time_used_closed + d_time_used_open)
+    ' modify time modifier
+    If d_time_modifier > 1 Then d_time_modifier = d_time_modifier ^ cd_EXPONENT_REDUCE_TIME_MODIFIER_IF_TOO_MUCH_TIME_GIVEN
+  Else
+    d_time_used_open = cd_TIME_FOR_NEARLY_TRIVIAL_CASES
+    d_time_used_closed = cd_TIME_FOR_NEARLY_TRIVIAL_CASES
+  End If
+  
+  ' this search was simple, don't do anything more
+  If Value_In_Set(i_simple_case, ci_SIMPLE_CASE_FOUND, ci_SIMPLE_CASE_IMPOSSIBLE, ci_SIMPLE_CASE_KNOWN_IMPOSSIBLE) Then
+    Select Case i_simple_case
+      Case ci_SIMPLE_CASE_FOUND                     ' reduce time a bit, and set return value
+        d_days = d_days - cd_TIME_FOR_NEARLY_TRIVIAL_CASES
+        Find_Main = gci_EXE_FINISHED_SUCCESSFUL
+        GoTo Jump_Over_Report_Printing
+      Case ci_SIMPLE_CASE_KNOWN_IMPOSSIBLE          ' reduce time a bit, and set return value
+        d_days = d_days - cd_TIME_FOR_NEARLY_TRIVIAL_CASES
+        Find_Main = gci_EXE_FINISHED_UNSUCCESSFUL
+        GoTo Jump_Over_Report_Printing
+      Case ci_SIMPLE_CASE_IMPOSSIBLE                ' set remaining time to zero, and set return value
+        d_days = 0
+        Find_Main = gci_EXE_FINISHED_UNSUCCESSFUL
+        GoTo Jump_Over_Checks
+    End Select
+  End If
+    
+  ' a check is needed, so do more calculations
+  If (d_test_level > 0) And ((d_time_used_closed + d_time_used_open) > 0) Then
+    ' calculate chance of success
+    If Value_In_Set(gob_being_sought.type, gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT) Then
+      d_success_probability = Opposed_Skill_Test_Prob(d_skill_level, d_test_level)
+    Else
+      d_success_probability = Unopposed_Skill_Test_Prob(d_skill_level, d_test_level)
+    End If
+    ' apply time modifier
+    d_success_probability = d_success_probability * d_time_modifier * (d_skill_level / d_test_level)
+Debug.Print "find time modifier: " & d_time_modifier, "; target to find: " & Print_GOB(gob_being_sought)
+    ' ****** MAKE THE MAIN CHECK
+    Find_Main = IIf(Personal_Luck() <= d_success_probability, gci_EXE_FINISHED_SUCCESSFUL, gci_EXE_FINISHED_UNSUCCESSFUL)
+    ' take away time used
+    If Find_Main = gci_EXE_FINISHED_SUCCESSFUL Then
+      If d_time_modifier <= 1 Then
+        d_days = 0                            ' if the time was just enough, take all time
+      Else
+        d_days = d_days / d_time_modifier     ' if time was more then enough, reduce only needed time
+      End If
+    Else
+      ' noting found: take away all time
+      d_days = 0
+    End If
+  Else
+    d_days = d_days - cd_TIME_FOR_NEARLY_TRIVIAL_CASES
+    Find_Main = gci_EXE_FINISHED_SUCCESSFUL
+  End If
+  
+Jump_Over_Checks:
+
+  ' add texts to report
+  If l_report_id > 0 Then
+    ' print starting sentence(s). in the case not much text is wanted, leave away even the entry sentence
+    If b_add_text_if_not_hidden Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_STARTING_TO_SEARCH1, cl_TEXT_STARTING_TO_SEARCH2)), Array(txt.text, txt_name.text), Array(txt.text_german, txt_name.text_german))
+    End If
+    ' regard flags!
+    If Find_Main = gci_EXE_FINISHED_SUCCESSFUL Then     ' target found!
+      If (d_test_level > 0) Or (b_add_text_if_not_hidden) Then
+        ' get text about how difficult is was:
+        If d_test_level = 0 Then
+          txt = Cvt_Text_List("no problem", "kein Problem")
+        Else
+          txt = Levels_as_Text(d_success_probability, Cvt_Text_List("difficult", "easy"), Cvt_Text_List("no too difficult", "nicht sehr schwer"), Cvt_Text_List("easy", "einfach"), Cvt_Text_List("very", "sehr"), Cvt_Text_List("very", "sehr"), 0, 1)
+        End If
+        ' add text here only, if case wasn't easy, or in any case a text shall be displayed
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_TARGET_FOUND1, cl_TEXT_TARGET_FOUND2)), txt.text, txt.text_german)
+      End If
+    ElseIf d_time_modifier > 1 Then                     ' target not found, though searched X times
+      txt = Cvt_Text_List(Number_Description(Int(d_time_modifier), gcs_ENGLISH), Number_Description(Int(d_time_modifier), gcs_GERMAN, , "ein"))
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIDNT_FOUND_THOUGH_SEARCH_X_TIMES1, cl_TEXT_DIDNT_FOUND_THOUGH_SEARCH_X_TIMES2)), txt.text, txt.text_german)
+    Else                                                ' target not found, searched only X%
+      Select Case d_time_modifier
+        Case Is < 0.25: txt = Cvt_Text_List("a fourth of the region", "ein Viertel des Geländes")
+        Case Is < 0.5:  txt = Cvt_Text_List("half of the region", "die Hälfte des Geländes")
+        Case Is < 0.75: txt = Cvt_Text_List("three fourth of the region", "drei Viertel des Geländes")
+        Case Else:      txt = Cvt_Text_List("the whole region", "die ganze Gegend")
+      End Select
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIDNT_FOUND_THOUGH_SEARCH_PARTS_OF_IT1, cl_TEXT_DIDNT_FOUND_THOUGH_SEARCH_PARTS_OF_IT2)), txt.text, txt.text_german)
+    End If
+  End If
+  
+Jump_Over_Report_Printing:
+  
+  ' look for entries to the target?
+  If (Not IsMissing(v_found_entry)) And (Find_Main = gci_EXE_FINISHED_SUCCESSFUL) Then
+    ' if target is dungeon: look for entry, othewise automatical found
+    If Not gob_being_sought.type = gci_DUNGEON Then
+      v_found_entry = True
+    Else
+      gob = Location_Of_Until(gob_being_sought, gci_AREA, gci_HABITATION, gci_BUILDING)
+      If Value_In_Set(gob.type, gci_AREA, gci_HABITATION, gci_BUILDING) Then
+        ' look for entry of dungeon
+        If gob.type = gci_AREA Then      ' get entries in this section
+          s_sql = "fi_map=" & gob.id & " AND fi_x_coord=" & gob.id2 & " AND fi_y_coord=" & gob.id3
+        Else
+          s_sql = "fi_" & Gobject_Type_Name(gob.type) & "=" & gob.id
+        End If
+        Set rs = Sim_DB.OpenRecordset("SELECT dn_hiddeness FROM trel_dungeon_level_x_" & Gobject_Type_Name(gob.type) & " WHERE (fi_dungeon=" & gob_being_sought.id & ") AND db_entry AND (" & s_sql & ")", dbOpenSnapshot)
+        If Not rs.EOF Then
+          ' calculate the possibility
+          d_test_level_entry = 1
+          Do
+            d_test_level_entry = d_test_level_entry * (1 - Unopposed_Skill_Test_Prob(d_skill_level, Null_to_Zero(rs!dn_hiddeness)))
+            rs.MoveNext
+          Loop Until rs.EOF
+          ' check whether they find an entry
+          d_test_level_entry = 1 - d_test_level_entry
+          v_found_entry = (Personal_Luck() <= d_test_level_entry)
+        Else
+          v_found_entry = False   ' there's no entry here
+        End If
+        rs.Close
+      Else
+        ' impossible to find entry
+        v_found_entry = False
+      End If
+    End If
+    ' add text to report:
+    If (d_test_level_entry > 0) Or (d_test_level > 0) Or (Not b_add_text_if_not_hidden) Then
+      If (l_report_id > 0) And (Value_In_Set(gob_being_sought.type, gci_HABITATION, gci_BUILDING, gci_DUNGEON)) Then
+        If b_add_text_if_not_hidden Then
+          If v_found_entry Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_FOUND_ENTRY1, cl_TEXT_FOUND_ENTRY2)), txt_name.text, txt_name.text_german)
+          Else
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DIDNT_FOUND_ENTRY1, cl_TEXT_DIDNT_FOUND_ENTRY2)), txt_name.text, txt_name.text_german)
+          End If
+        End If
+      End If
+    End If
+  End If
+  
+  ' is it ok to save the result? if yes, do it
+  If (Find_Main = gci_EXE_FINISHED_SUCCESSFUL) Then
+    Save_Knowledge_Of_Location gob_searching, gob_being_sought, sit_target, Not IsMissing(v_found_entry), CBool(v_found_entry)
+  End If
+  
+  ' if searching wasn't trivial give experience points
+  If (Not Value_In_Set(i_simple_case, ci_SIMPLE_CASE_FOUND, ci_SIMPLE_CASE_KNOWN_IMPOSSIBLE)) And _
+     Value_In_Set(gob_searching.type, gci_CHARACTER, gci_GROUP) And (d_test_level > 0) Then
+    ' calc the skill to be given exp. points to (look in Detect_Ability as a reference)
+    Dim i_skill As Integer
+    If sit_target.inside_building Or sit_target.inside_town Then i_skill = gci_SKILL_SPYING Else i_skill = gci_SKILL_SCOUTING
+    ' give experience points
+    For i = LBound(gol_main.member) To UBound(gol_main.member)
+      If gol_main.member(i).type = gci_CHARACTER Then
+        ' call shell funktion. Use as modifiers the same consts as the modifiers for the skills are used
+        If sit_target.in_spirit_space Then
+          Multiple_Try_Get_Skill_Experience_by_Doing gol_main.member(i).id, d_test_level, Value_In_Set(gob_being_sought.type, gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), True, _
+                                                     gci_SKILL_SCOUTING
+        ElseIf sit_target.in_water And (Not sit_target.underwater) Then
+          Multiple_Try_Get_Skill_Experience_by_Doing gol_main.member(i).id, d_test_level, Value_In_Set(gob_being_sought.type, gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), True, _
+                                                     gci_SKILL_SCOUTING, 1, _
+                                                     gci_SKILL_CHARTING, cd_MODIFIER_SEARCHING_SKILL_CHARTING, _
+                                                     gci_SKILL_ADVENTURING, cd_MODIFIER_SEARCHING_SKILL_ADVENTURING, _
+                                                     gci_SKILL_NAVIGATION, cd_MODIFIER_SEARCHING_SKILL_NAVIGATION
+        ElseIf sit_target.inside_building Or sit_target.inside_building Then
+          Multiple_Try_Get_Skill_Experience_by_Doing gol_main.member(i).id, d_test_level, Value_In_Set(gob_being_sought.type, gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), True, _
+                                                     gci_SKILL_SPYING, 1, _
+                                                     gci_SKILL_SCOUTING, cd_MODIFIER_SEARCHING_SKILL_SCOUTING_INSIDE_BUILDING, _
+                                                     gci_SKILL_ADVENTURING, cd_MODIFIER_SEARCHING_SKILL_ADVENTURING, _
+                                                     gci_SKILL_DISCOVERING_DISARMING_TRAPS, cd_MODIFIER_SEARCHING_SKILL_DISCOVERING_DISARMING_TRAPS
+        ElseIf sit_target.inside_town Then
+          Multiple_Try_Get_Skill_Experience_by_Doing gol_main.member(i).id, d_test_level, Value_In_Set(gob_being_sought.type, gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), True, _
+                                                     gci_SKILL_SPYING, 1, _
+                                                     gci_SKILL_SCOUTING, cd_MODIFIER_SEARCHING_SKILL_SCOUTING_INSIDE_HABITATION, _
+                                                     gci_SKILL_ADVENTURING, cd_MODIFIER_SEARCHING_SKILL_ADVENTURING, _
+                                                     gci_SKILL_PERSUASION, cd_MODIFIER_SEARCHING_SKILL_PERSUASION
+        Else
+          Multiple_Try_Get_Skill_Experience_by_Doing gol_main.member(i).id, d_test_level, Value_In_Set(gob_being_sought.type, gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT), True, _
+                                                     gci_SKILL_SCOUTING, 1, _
+                                                     gci_SKILL_CHARTING, cd_MODIFIER_SEARCHING_SKILL_CHARTING, _
+                                                     gci_SKILL_ADVENTURING, cd_MODIFIER_SEARCHING_SKILL_ADVENTURING
+        End If
+      End If
+    Next
+  End If
+  
+Find_Main_Exit:
+  Exit Function
+Find_Main_Err:
+  Simulation_Warning Error, "msim_find: Find_Main", , , err.Number
+  Resume Find_Main_Exit
+End Function
+
+'*****************************************************************************
+' name: <Hiddeness_Of>
+'
+' in: <gob_hiding>               the gob of which the hiddeness level shall be determined
+'
+'     the following are optional:
+'     <v_applying_stealth>       for living gob's determnines how intensive they try to not getting noticed
+'                                if missing, entry is read from database
+'
+' out: a Single value, ranging from 0 (not hidden) to 6 (excellent hidde)
+'
+' purpose: to avoid a lot of calculations or database access from other routines, the work is done here
+'
+' history:  04.01.1999 Alexis - created
+'           14.01.1999 Alexis - hiddeness of empty groups
+'           16.01.1999 Channing - inserted v_applying stealth modification for subgroups (take max of own and parent group setting)
+'           18.06.1999 Alexis - debugged
+'           26.07.2000 Alexis - inserted shortcut, if applying stealth is zero
+'
+'*****************************************************************************
+Public Function Hiddeness_Of(gob_hiding As Game_Object, Optional v_applying_stealth) As Single
+On Local Error GoTo Hiddeness_Of_Err
+
+  Dim rs As DAO.Recordset
+  Dim gob As Game_Object
+  Dim l_parent As Long
+  
+  Hiddeness_Of = 0 ' default value
+  If Not Is_Proper_Game_Object(gob_hiding) Then
+    Simulation_Warning "Improper GOB trying to hide", "msim_find: Hiddeness_Of"
+    Exit Function
+  End If
+  
+  If Not IsMissing(v_applying_stealth) Then
+    If v_applying_stealth <= 0 Then Exit Function
+  End If
+  
+  Select Case gob_hiding.type
+    Case gci_CHARACTER
+      ' set value of applying stealth (max (char/group))
+      If IsMissing(v_applying_stealth) Then v_applying_stealth = Null_to_Zero(QDLookup("dn_applying_stealth", "tkey_character", "id_character=" & gob_hiding.id))
+        gob = Location_Of(gob_hiding)
+        If gob.type = gci_GROUP Then
+          v_applying_stealth = Maximum(v_applying_stealth, Null_to_Zero(QDLookup("dn_applying_stealth", "tkey_group", "id_group=" & gob.id)))
+          gob = Location_Of(gob)
+          If gob.type = gci_GROUP Then
+            v_applying_stealth = Maximum(v_applying_stealth, Null_to_Zero(QDLookup("dn_applying_stealth", "tkey_group", "id_group=" & gob.id)))
+          End If
+        End If
+      Hiddeness_Of = Hiddeness_Of_GOL(Cvt_GObject_List(gob_hiding), v_applying_stealth)
+    Case gci_GROUP
+      ' check if group is empty
+      If Group_Size(gob_hiding.id) > 0 Then
+        ' set default values
+        If IsMissing(v_applying_stealth) Then
+          v_applying_stealth = QDLookup("dn_applying_stealth", "tkey_group", "id_group=" & gob_hiding.id)
+          'inserted by Channing 16.01.1999 - begin
+          'check applying stealth of any parent group
+          gob = Location_Of(gob_hiding)
+          If gob.type = gci_GROUP Then
+            v_applying_stealth = Maximum(v_applying_stealth, Null_to_Zero(QDLookup("dn_applying_stealth", "tkey_group", "id_group=" & gob.id)))
+          End If
+          'inserted by Channing 16.01.1999 - end
+        End If
+        Hiddeness_Of = Hiddeness_Of_GOL(Cvt_GObject_to_Person_List(gob_hiding), v_applying_stealth)
+      Else  ' group is only a cache
+        Hiddeness_Of = Null_to_Zero(QDLookup("dn_hiddeness_as_cache", "tkey_group", "id_group=" & gob_hiding.id))
+      End If
+      ' if parent groups exists, take the maximum of their hiddeness and the current hiddeness
+      l_parent = Null_to_Zero(QDLookup("fi_parent_group", "tkey_group", "id_group=" & gob_hiding.id))
+      If l_parent <> 0 Then
+        Hiddeness_Of = Maximum(Hiddeness_Of, Hiddeness_Of(Cvt_Gobject(gci_GROUP, l_parent)))
+      End If
+    Case gci_BUILDING
+      ' look up value in table
+      Hiddeness_Of = Null_to_Zero(QDLookup("dn_hiddeness", "tkey_building", "id_building=" & gob_hiding.id))
+    Case gci_DUNGEON
+      ' look up value in table
+      Hiddeness_Of = Null_to_Zero(QDLookup("dn_hiddeness", "tkey_dungeon", "id_dungeon=" & gob_hiding.id))
+    Case gci_HABITATION
+      ' look up value in table
+      Hiddeness_Of = Null_to_Zero(QDLookup("dn_hiddeness", "tkey_habitation", "id_habitation=" & gob_hiding.id))
+    Case gci_ESTATE
+      ' can not hide but shan't return an error message
+    Case gci_SOLDIER_UNIT
+      ' set default values
+      If IsMissing(v_applying_stealth) Then v_applying_stealth = QDLookup("dn_applying_stealth", "tkey_group", "id_group=" & _
+                                                                 QDLookup("fi_group", "tkey_soldier_unit", "id_soldier_unit=" & gob_hiding.id))
+      Hiddeness_Of = Hiddeness_Of_GOL(Cvt_GObject_List(gob_hiding), v_applying_stealth)
+    Case gci_URBAN_POP_GROUP, gci_RURAL_POP_GROUP
+      Hiddeness_Of = Hiddeness_Of(Location_Of(gob_hiding))
+    Case Else
+      Simulation_Warning "Wrong type of GOB trying to hide", "msim_find: Hiddeness_Of"
+  End Select
+
+Hiddeness_Of_Exit:
+  Exit Function
+
+Hiddeness_Of_Err:
+  Simulation_Warning Error, "msim_find: Hiddeness_Of", , , err.Number
+  Resume Hiddeness_Of_Exit
+End Function
+
+'*****************************************************************************
+' name: <Get_Special_Ability_Hiding_Bonus>
+'
+' in: <gob>               a character or a soldier unit
+'
+' out: a Double value, to be used as a modifier for the hiddeness of the object
+'
+' purpose: checks for special abilities and calculates theis usage for the hiddeness level
+'
+' history:  08.01.1999 Alexis - created
+'           18.06.1999 Alexis - debugged
+'
+'*****************************************************************************
+Private Function Get_Special_Ability_Hiding_Bonus(gob_hiding As Game_Object) As Double
+On Local Error GoTo Get_Special_Ability_Hiding_Bonus_Err
+
+  Dim rs As DAO.Recordset
+  Dim s_sql As String
+  Dim gob As Game_Object
+  
+  ' default values
+  Get_Special_Ability_Hiding_Bonus = 1
+  If Not Value_In_Set(gob_hiding.type, gci_CHARACTER, gci_SOLDIER_UNIT) Then Exit Function
+
+  ' check special ability : "Hide in woods"
+  If Has_Special_Ability(gob_hiding, gcl_SPECIAL_ABILITY_HIDE_IN_FOREST) Then
+    'check if in forest
+    gob = Physical_Location_Of(gob_hiding)
+    If gob.type = gci_AREA Then
+      If Null_to_Zero(QDLookup("dd_timber", "tkey_area", "id_x_coord=" & gob.id2 & " AND id_y_coord=" & gob.id3 & " AND fi_map=" & gob.id)) >= cd_TIMBER_AMOUNT_TO_BE_FOREST * Random_Variation(cd_RANDOM_VARIATION_OF_TIMBER_AMOUNT, Rnd) Then
+        ' apply modifier
+        Get_Special_Ability_Hiding_Bonus = Get_Special_Ability_Hiding_Bonus * cd_HIDDENESS_MODIFIER_IF_SPECIAL_ABILITY_HIDE_IN_WOODS
+      End If
+    End If
+  End If
+  
+  ' check other special abilities
+  If gob_hiding.type = gci_CHARACTER Then
+    s_sql = "SELECT trel_character_x_special_ability.fi_special_ability, tfix_special_ability.dn_hide_factor " & _
+                              "FROM tfix_special_ability INNER JOIN trel_character_x_special_ability ON tfix_special_ability.id_special_ability = trel_character_x_special_ability.fi_special_ability " & _
+                              "WHERE (((trel_character_x_special_ability.fi_special_ability)<>" & gcl_SPECIAL_ABILITY_HIDE_IN_FOREST & ") AND ((tfix_special_ability.dn_hide_factor)<>1) AND ((trel_character_x_special_ability.fi_character)=" & gob_hiding.id & "));"
+  Else
+    s_sql = "SELECT tfix_special_ability.dn_hide_factor, tfix_special_ability.id_special_ability as fi_special_ability " & _
+            "FROM tfix_special_ability " & _
+            "WHERE (((tfix_special_ability.dn_hide_factor)<>1) AND ((tfix_special_ability.id_special_ability)<>" & gcl_SPECIAL_ABILITY_HIDE_IN_FOREST & "));"
+  End If
+  ' check for other abilities, which are not 'Hide in woods' and can be applied to hiding
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Do Until rs.EOF
+    ' do a final check whether the special ability can be applied right now:
+    If Has_Special_Ability(gob_hiding, rs!fi_special_ability) Then
+      Get_Special_Ability_Hiding_Bonus = Get_Special_Ability_Hiding_Bonus * rs!dn_hide_factor
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+
+Get_Special_Ability_Hiding_Bonus_Exit:
+  Exit Function
+
+Get_Special_Ability_Hiding_Bonus_Err:
+  Simulation_Warning Error, "msim_find: Get_Special_Ability_Hiding_Bonus", , , err.Number
+  Resume Get_Special_Ability_Hiding_Bonus_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Possessions_Hiding_Bonus>
+'
+' in: <pol>                 a list of possessions
+'
+'     the following are optional:
+'     <d_size>              the size of a character or the average size of all people whome items are in the
+'                           above list
+'
+' out: a Double value, which shall be added to the hiding value of a character or soldier group
+'
+' purpose: the regard the bad influence large items have on a characters hiding level, this function can be called
+'
+' history:  08.01.1999 Alexis - created
+'           18.06.1999 Alexis - debugged
+'
+'*****************************************************************************
+Function Get_Possessions_Hiding_Bonus(pol As Possession_List, Optional d_size As Double = gci_MEDIUM_ATTRIBUTE) As Double
+On Local Error GoTo Get_Possessions_Hiding_Bonus_Err
+    
+  Dim rs As DAO.Recordset
+  Dim d_item As Double
+  Dim d_animal As Double
+  Dim l As Long
+
+  Get_Possessions_Hiding_Bonus = 0
+    
+  If Not pol.non_empty Then Exit Function
+    
+  d_item = 0
+  d_animal = 0
+  For l = LBound(pol.slot) To UBound(pol.slot)
+    Set rs = Sim_DB.OpenRecordset("SELECT dn_length,dn_bulk,db_animal,fi_enslaved_being_race FROM tkey_item WHERE id_item=" & pol.slot(l).item, dbOpenSnapshot)
+    If Not rs.EOF Then
+      If Not (rs!db_animal Or (rs!fi_enslaved_being_race > 0)) Then
+        d_item = d_item + Maximum(rs!dn_bulk * cd_FACTOR_BULK_TO_CUBIC_METER, (cd_MODIFIER_FOR_ITEMS_LENGTH * rs!dn_length) ^ 3) * pol.slot(l).amount
+      Else
+        d_animal = d_animal + Maximum((rs!dn_bulk * cd_FACTOR_BULK_TO_CUBIC_METER) ^ (1 / 3), cd_MODIFIER_FOR_ITEMS_LENGTH * rs!dn_length) * pol.slot(l).amount
+      End If
+    End If
+    rs.Close
+  Next
+  ' check whether one of the numbers is too low to be regarded
+  If d_item <= cd_MINIMUM_BORDER_FOR_ITEMS_BONUS * Random_Variation(cd_VARIATION_OF_MINIMUM_BORDER_FOR_ITEMS_BONUS, Rnd) Then d_item = 0
+  If d_animal <= cd_MINIMUM_BORDER_FOR_ANIMALS_BONUS * Random_Variation(cd_VARIATION_OF_MINIMUM_BORDER_FOR_ANIMALS_BONUS, Rnd) Then d_animal = 0
+  
+  Get_Possessions_Hiding_Bonus = Get_Possessions_Hiding_Bonus - d_item / ((d_size * cd_FACTOR_FROM_SIZE_TO_METER) ^ 3)
+  Get_Possessions_Hiding_Bonus = Get_Possessions_Hiding_Bonus - d_animal / (d_size * cd_FACTOR_FROM_SIZE_TO_METER)
+
+Get_Possessions_Hiding_Bonus_Exit:
+  Exit Function
+
+Get_Possessions_Hiding_Bonus_Err:
+  Simulation_Warning Error, "msim_find: Get_Possessions_Hiding_Bonus", , , err.Number
+  Resume Get_Possessions_Hiding_Bonus_Exit
+End Function
+
+'*****************************************************************************
+' name: <Get_Armor_Hiddeness_Bonus>
+'
+' in: <pol>                 a possession list, the current equipment
+'
+' out: a Double value, to be used as a modifier for hiddeness value
+'
+' purpose: regards large or obvious armor types as a hiddeness factor
+'
+' history:  08.01.1999 Alexis - created
+'
+'*****************************************************************************
+Private Function Get_Armor_Hiddeness_Bonus(pol As Possession_List) As Double
+On Local Error GoTo Get_Armor_Hiddeness_Bonus_Err
+  
+  Dim rs As DAO.Recordset
+  Dim l As Long
+
+  ' default values
+  Get_Armor_Hiddeness_Bonus = 1
+  If Not pol.non_empty Then Exit Function
+  
+  ' calculate for all armor
+  For l = LBound(pol.slot) To UBound(pol.slot)
+    Set rs = Sim_DB.OpenRecordset("SELECT tfix_armor_type.dn_hide_factor, tfix_body_zone.dn_area  " & _
+                              "FROM (tkey_item LEFT JOIN tfix_armor_type ON tkey_item.fi_armor_hindrance_type = tfix_armor_type.id_armor_type) LEFT JOIN tfix_body_zone ON tkey_item.fi_body_zone = tfix_body_zone.id_body_zone " & _
+                              "WHERE (((tkey_item.id_item)=" & pol.slot(l).item & "));", dbOpenSnapshot)
+    If Not rs.EOF Then
+      Get_Armor_Hiddeness_Bonus = Get_Armor_Hiddeness_Bonus * (rs!dn_hide_factor ^ rs!dn_area)
+    End If
+    rs.Close
+  Next
+
+Get_Armor_Hiddeness_Bonus_Exit:
+  Exit Function
+
+Get_Armor_Hiddeness_Bonus_Err:
+  Simulation_Warning Error, "msim_find: Get_Armor_Hiddeness_Bonus", , , err.Number
+  Resume Get_Armor_Hiddeness_Bonus_Exit
+End Function
+
+'*****************************************************************************
+' name: <Hiddeness_Of_GOL>
+'
+' in: <gol_hiding>                the gob of which the hiddeness level shall be determined
+'
+'     the following are optional:
+'     <v_applying_stealth>       for living gob's determnines how intensive they try to not getting noticed
+'                                if missing, entry is read from database
+'
+' out: a Single value, ranging from 0 (not hidden) to 6 (excellent hidden)
+'
+' purpose: to avoid a lot of calculations or database access from other routines, the work is done here
+'
+' history:  08.01.1999 Alexis - created
+'           14.01.1999 Alexis - amount of slaves added to the groups size
+'
+'*****************************************************************************
+Public Function Hiddeness_Of_GOL(gol_hiding As Game_Object_List, Optional v_applying_stealth) As Double
+On Local Error GoTo Hiddeness_Of_GOL_Err
+
+  Dim rs As DAO.Recordset
+  Dim l As Long
+  Dim i As Integer
+  Dim l_GOL_Size As Long
+  Dim gob_hiding As Game_Object
+  
+  Dim d_hiding As Double                                ' used for the total calculations
+  Dim d_single_hiddeness As Double
+  Dim d_max_hiddeness As Double
+  
+  Dim gob As Game_Object
+  Dim d_sum As Double, d_max As Double                  ' used for single calculations
+  Dim d As Double
+  Dim d_size As Double
+  Dim pol As Possession_List, pol_armor As Possession_List
+  
+  ' set default values
+  d_hiding = 0
+  d_max_hiddeness = 0
+  l_GOL_Size = 0
+
+  For l = LBound(gol_hiding.member) To UBound(gol_hiding.member)
+    ' set some standard vars
+    gob_hiding = gol_hiding.member(l)
+    d_single_hiddeness = 0
+    ' calculate single hiddeness
+    Select Case gob_hiding.type
+      Case gci_CHARACTER
+        l_GOL_Size = l_GOL_Size + 1
+        ' do nothing if character is imprisoned
+        If QDLookup("db_imprisoned", "tkey_character", "id_character=" & gob_hiding.id) = False Then
+          ' set value of applying stealth (max (char/group))
+          If IsMissing(v_applying_stealth) Then v_applying_stealth = Null_to_Zero(QDLookup("dn_applying_stealth", "tkey_character", "id_character=" & gob_hiding.id))
+            gob = Location_Of(gob_hiding)
+            If gob.type = gci_GROUP Then
+              v_applying_stealth = Maximum(v_applying_stealth, Null_to_Zero(QDLookup("dn_applying_stealth", "tkey_group", "id_group=" & gob.id)))
+              gob = Location_Of(gob)
+              If gob.type = gci_GROUP Then v_applying_stealth = Maximum(v_applying_stealth, Null_to_Zero(QDLookup("dn_applying_stealth", "tkey_group", "id_group=" & gob.id)))
+            End If
+          ' for exact formula look in document FINDING.DOC
+            d_max = Eff_Skill_Level(gob_hiding.id, gci_SKILL_STEALTH)
+            d_sum = Maximum(d_max, Eff_Skill_Level(gob_hiding.id, gci_SKILL_PERSUASION) * cd_MODIFIER_HIDING_SKILL_LEVEL_FOR_PERSUASION, _
+                                   Eff_Skill_Level(gob_hiding.id, gci_SKILL_NEGOTIATON) * cd_MODIFIER_HIDING_SKILL_LEVEL_FOR_NEGOTIATION, _
+                                   Eff_Skill_Level(gob_hiding.id, gci_SKILL_ADVENTURING) * cd_MODIFIER_HIDING_SKILL_LEVEL_FOR_ADVENTURING)
+            ' set a and b
+            Dim d_a As Double, d_b As Double
+            gob = Location_Of_Until(gob_hiding, gci_DUNGEON, gci_HABITATION, gci_AREA)
+            Select Case gob.type
+              Case gci_DUNGEON: d_a = cd_MODIFIER_STEALTH_IF_INSIDE_DUNGEON
+              Case gci_HABITATION: d_a = cd_MODIFIER_STEALTH_IF_INSIDE_HABITATION
+              Case gci_AREA: d_a = cd_MODIFIER_STEALTH_IF_NOT_INSIDE_HABITATION
+            End Select
+            If QDLookup("db_traveling_incognito", "tkey_character", "id_character=" & gob_hiding.id) Then d_b = 1 - d_a Else d_b = 0
+          d_single_hiddeness = d_a * v_applying_stealth * d_max + d_b * d_sum
+          ' check special abilities
+          d_single_hiddeness = d_single_hiddeness * Get_Special_Ability_Hiding_Bonus(gob_hiding)
+          ' check for large armor
+          Set rs = Sim_DB.OpenRecordset("SELECT *, 1 AS dn_item_condition, 0 AS dn_fraction FROM trel_equipment_x_item_worn WHERE fi_equipment=" & Equipment_for_Travel(gob_hiding.id), dbOpenSnapshot)
+          pol_armor = Cvt_Recordset_to_Possession_List(rs)
+          rs.Close
+          d_single_hiddeness = d_single_hiddeness * Get_Armor_Hiddeness_Bonus(pol_armor)
+          ' terrain modifier
+            ' check whether object is direct on a map, and which map it is:
+            gob = Physical_Location_Of(gob_hiding)
+            If (gob.type = gci_AREA) Then
+              Set rs = Sim_DB.OpenRecordset("SELECT tfix_terrain_type.dn_hide_factor " & _
+                                        "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+                                        "WHERE (((tkey_area.id_x_coord)=" & gob.id2 & ") AND ((tkey_area.id_y_coord)=" & gob.id3 & ") AND ((tkey_area.fi_map)=" & gob.id & ")); ", dbOpenSnapshot)
+              If Not rs.EOF Then
+                d_single_hiddeness = d_single_hiddeness * rs!dn_hide_factor
+              End If
+              rs.Close
+            End If
+          ' add bonus for items/slaves/mounts (own and some of the groups')
+            ' items of the group to be added?
+            gob = Location_Of(gob_hiding)
+            If gob.type = gci_GROUP Then
+              ' get items of the group
+              Set rs = Sim_DB.OpenRecordset("SELECT TOP " & Int(100 / Group_Size(gob.id, , False)) & " PERCENT * FROM trel_group_x_item WHERE fi_group=" & gob.id & " ORDER BY Sin(" & Random_Integer(Rnd, 1, 100) & "*fi_item)", dbOpenSnapshot)
+              pol = Cvt_Recordset_to_Possession_List(rs)
+              rs.Close
+            Else
+              pol.non_empty = False
+            End If
+            pol = Combine_Possession_Lists(Get_Possession_List(gob_hiding), pol)
+            ' count slaves in possession
+            If pol.non_empty Then
+              For i = LBound(pol.slot) To UBound(pol.slot)
+                If Null_to_Zero(QDLookup("fi_enslaved_being_race", "tkey_item", "id_item=" & pol.slot(i).item)) > 0 Then l_GOL_Size = l_GOL_Size + pol.slot(i).amount
+              Next
+            End If
+            ' get the characters size
+            d_size = Null_to_Medium_Attribute(QDLookup("dn_size", "tkey_character", "id_character=" & gob_hiding.id))
+          d_single_hiddeness = d_single_hiddeness + Get_Possessions_Hiding_Bonus(pol, d_size)
+        End If
+      Case gci_SOLDIER_UNIT
+        Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.*,tkey_soldier_type.*,tkey_race.dn_size " & _
+                                  "FROM (tkey_soldier_type RIGHT JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) LEFT JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race " & _
+                                  "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob_hiding.id & "));", dbOpenSnapshot)
+        If Not rs.EOF Then
+          ' save soldier's size
+          l_GOL_Size = l_GOL_Size + Null_to_Zero(rs!dl_amount)
+          d_size = Null_to_Medium_Attribute(rs!dn_size)
+          ' check if soldiers are imprisoned
+          If Not CBool(rs!db_prisoners) Then
+            ' set default values
+            If IsMissing(v_applying_stealth) Then v_applying_stealth = QDLookup("dn_applying_stealth", "tkey_group", "id_group=" & rs!fi_group)
+            ' get the hiding level
+            d_single_hiddeness = v_applying_stealth * Soldier_Unit_Eff_Skill_Level(gob_hiding.id, gci_SKILL_STEALTH)
+            ' check special abilities
+            d_single_hiddeness = d_single_hiddeness * Get_Special_Ability_Hiding_Bonus(gob_hiding)
+            ' check for large armor
+            If rs!db_equipped Then
+              rs.Close
+              Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.id_soldier_unit, trel_soldier_type_x_item_worn.fi_item, trel_soldier_type_x_item_worn.dl_amount, 1 AS dn_item_condition, 0 AS dn_fraction " & _
+                                        "FROM tkey_soldier_unit LEFT JOIN trel_soldier_type_x_item_worn ON tkey_soldier_unit.fi_soldier_type = trel_soldier_type_x_item_worn.fi_soldier_type " & _
+                                        "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob_hiding.id & "));", dbOpenSnapshot)
+              pol = Cvt_Recordset_to_Possession_List(rs)
+              rs.Close
+              ' add modifier is soldier unit is equipped
+              d_single_hiddeness = d_single_hiddeness * Get_Armor_Hiddeness_Bonus(pol)
+            Else
+              rs.Close
+            End If
+          ' terrain modifier
+            ' check whether object is direct on a map, and which map it is:
+            gob = Physical_Location_Of(gob_hiding)
+            If (gob.type = gci_AREA) Then
+              Set rs = Sim_DB.OpenRecordset("SELECT tfix_terrain_type.dn_hide_factor " & _
+                                      "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+                                      "WHERE (((tkey_area.id_x_coord)=" & gob.id2 & ") AND ((tkey_area.id_y_coord)=" & gob.id3 & ") AND ((tkey_area.fi_map)=" & gob.id & ")); ", dbOpenSnapshot)
+              If Not rs.EOF Then
+                d_single_hiddeness = d_single_hiddeness * rs!dn_hide_factor
+              End If
+              rs.Close
+            End If
+            ' add value for items
+            d_single_hiddeness = d_single_hiddeness + Get_Possessions_Hiding_Bonus(pol, d_size)
+          End If
+        Else
+          rs.Close
+        End If
+      Case Else
+        Simulation_Warning "Only GOLs with characters and soldier units may be given to", "msim_find: Hiddeness_Of_GOL"
+    End Select
+    ' sum up all of the values
+    d_hiding = d_hiding + d_single_hiddeness
+    If d_single_hiddeness > d_max_hiddeness Then d_max_hiddeness = d_single_hiddeness
+  Next
+
+ 
+  ' calculating final value:
+  ' for exact formula look in document FINDING.DOC
+  Dim d_tactic As Double
+  Dim d_monsters As Double
+  
+  If (gol_hiding.first_gob_is_leader) And (gol_hiding.member(LBound(gol_hiding.member)).type = gci_CHARACTER) Then
+    d_tactic = Eff_Skill_Level(gol_hiding.member(LBound(gol_hiding.member)).id, gci_SKILL_TACTICS)
+  Else
+    d_tactic = 0
+  End If
+  
+  Hiddeness_Of_GOL = (d_hiding / Maximum(1, GObject_List_Person_Count(gol_hiding, True)) + d_max_hiddeness) * cd_GENERAL_HIDDENESS_MODIFIER_FOR_GROUPS
+  Hiddeness_Of_GOL = Hiddeness_Of_GOL / (Maximum(1, GObject_List_Person_Count(gol_hiding, True)) ^ (1 / (cd_EXPONENT_REDUCING_GROUP_SIZE_ABSOLUTE + d_tactic * cd_EXPONENT_REDUCING_GROUP_SIZE_RELATIVE)))
+        
+  ' check if inside habitation or not, for some further modifiers
+  gob = Location_Of_Until(gob_hiding, gci_HABITATION, gci_AREA)
+  ' if in habitation, and size > 1% of inhabitants: * (sqrt(size/1% of inhabitants))
+  If gob.type = gci_HABITATION Then
+    'Formula changed by Channing 07.01.1999, see documentation
+    l = GObject_List_Person_Count(gol_hiding, True) 'store in variable for performance reasons (Channing)
+    d = Maximum(1, Null_to_Zero(QDLookup("cf_inhabitants", "tkey_habitation", "id_habitation=" & gob.id)) * Random_Variation(cd_VARIATION_OF_MINORITY_IN_CITY, Random_Roll) * cd_MINORITY_IN_CITY) 'uses minimum of 1 inhabitant to avoid division by 0 (Channing)
+    If l > d Then
+      Hiddeness_Of_GOL = Hiddeness_Of_GOL * (l / d) ^ cd_EXPONENT_REDUCE_HIDDENESS_IN_HABITATIONS
+    End If
+    ' in the case of habitation being not in anarchy, look also for races, not living usually in this habitation
+    ' and monsters:
+    If Null_to_Zero(QDLookup("fi_government_type", "tkey_habitation", "id_habitation=" & gob.id)) <> gci_GOVERNMENT_TYPE_ANARCHY Then
+      d_monsters = 0  ' amount of monsters
+      For l = LBound(gol_hiding.member) To UBound(gol_hiding.member)
+        If gol_hiding.member(l).type = gci_CHARACTER Then
+          Set rs = Sim_DB.OpenRecordset("SELECT tkey_character.dn_size, tkey_race.id_race, tkey_race.db_monster_type FROM tkey_character INNER JOIN tkey_race ON tkey_character.fi_race = tkey_race.id_race WHERE tkey_character.id_character=" & gol_hiding.member(l).id, dbOpenSnapshot)
+          If Not rs.EOF Then  ' check for single monster
+            If CBool(rs!db_monster_type) And (rs!dn_size >= cd_MINIMUM_MONSTER_SIZE) Then
+              d_monsters = d_monsters + 1                                   ' count as a monster
+            ElseIf DCount("id_urban_pop_group", "tkey_urban_pop_group", "fi_habitation=" & gob.id & " AND fi_race=" & rs!id_race) = 0 Then
+              d_monsters = d_monsters + cd_MODIFIER_FOR_RACE_AS_A_MONSTER   ' count as a half monster
+            End If
+          End If
+          rs.Close
+        ElseIf gol_hiding.member(l).type = gci_SOLDIER_UNIT Then
+          Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.dl_amount,tkey_race.id_race, tkey_race.db_monster_type, tkey_race.dn_size FROM (tkey_soldier_type INNER JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race) INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type WHERE tkey_soldier_unit.id_soldier_unit=" & gol_hiding.member(l).id, dbOpenSnapshot)
+          If Not rs.EOF Then  ' check for group of monsters
+            If CBool(rs!db_monster_type) And (rs!dn_size >= cd_MINIMUM_MONSTER_SIZE) Then
+              d_monsters = d_monsters + rs!dl_amount            ' count monsters
+            ElseIf DCount("id_urban_pop_group", "tkey_urban_pop_group", "fi_habitation=" & gob.id & " AND fi_race=" & rs!id_race) = 0 Then
+                                                                ' unusual races count as half monsters
+              d_monsters = d_monsters + rs!dl_amount * cd_MODIFIER_FOR_RACE_AS_A_MONSTER
+            End If
+          End If
+          rs.Close
+        End If
+      Next
+      Hiddeness_Of_GOL = Hiddeness_Of_GOL * (1 - (1 - cd_MAXIMUM_FACTOR_DECREASING_HIDDENESS_LEVEL_FOR_MONSTERS) * (d_monsters / GObject_List_Person_Count(gol_hiding)))
+    End If
+  End If
+
+Hiddeness_Of_GOL_Exit:
+  Exit Function
+
+Hiddeness_Of_GOL_Err:
+  Simulation_Warning Error, "msim_find: Hiddeness_Of_GOL", , , err.Number
+  Resume Hiddeness_Of_GOL_Exit
+End Function
+
+'*****************************************************************************
+' name: <Detect_Ability>
+'
+' in: <gol>           a list of persons and soldier units whom ability to detect is to be calculated
+'     <sit>           the situation in which the ability is to be applied
+'
+'     the following are optional:
+'     <b_apply_group_modifier>    if set to FALSE only the average value is returned. Otherwise an additional
+'                                 modifier is also applied if more than one characters are searching
+'
+' out: a Double value, ranging from 0 to 6.
+'
+' purpose: describing the average ability to detect something.
+'
+' history:  08.01.1999 Alexis   - created
+'           14.01.1999 Alexis   - implemented
+'           16.01.1999 Alexis   - added a modifier to the perception attribute
+'           25.10.2001 Channing - made i and i_number into Long variables
+'           09.04.2003 Channing - added character trait 'prudent' as factor
+'
+'*****************************************************************************
+Public Function Detect_Ability(gol As Game_Object_List, sit As Situation, Optional b_apply_group_modifier As Boolean = True) As Double
+On Local Error GoTo Detect_Ability_Err
+  
+Dim rs As DAO.Recordset
+Dim d_skill_level As Double
+Dim d_sum_of_skills As Double
+Dim d_perception As Double
+Dim l As Long
+Dim l_number As Long
+
+  d_sum_of_skills = 0
+  l_number = 0
+  
+  ' look for each character/soldier_unit
+  For l = LBound(gol.member) To UBound(gol.member)
+    If gol.member(l).type = gci_CHARACTER Then
+      ' CHARACTER
+      l_number = l_number + 1
+      If sit.in_spirit_space Then                                     ' target is in spirit space
+        d_skill_level = Eff_Skill_Level(gol.member(l).id, gci_SKILL_SCOUTING)
+      ElseIf sit.in_water And (Not sit.underwater) Then               ' if target is SEA BORN
+        d_skill_level = Multiple_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SCOUTING, _
+                                                              gci_SKILL_CHARTING, cd_MODIFIER_SEARCHING_SKILL_CHARTING, _
+                                                              gci_SKILL_ADVENTURING, cd_MODIFIER_SEARCHING_SKILL_ADVENTURING, _
+                                                              gci_SKILL_NAVIGATION, cd_MODIFIER_SEARCHING_SKILL_NAVIGATION)
+      ElseIf sit.inside_building Or sit.inside_building Then          ' target is INSIDE
+        d_skill_level = Multiple_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SPYING, _
+                                                              gci_SKILL_SCOUTING, cd_MODIFIER_SEARCHING_SKILL_SCOUTING_INSIDE_BUILDING, _
+                                                              gci_SKILL_ADVENTURING, cd_MODIFIER_SEARCHING_SKILL_ADVENTURING, _
+                                                              gci_SKILL_DISCOVERING_DISARMING_TRAPS, cd_MODIFIER_SEARCHING_SKILL_DISCOVERING_DISARMING_TRAPS)
+      ElseIf sit.inside_town Then                                     ' URBAN target
+        d_skill_level = Multiple_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SPYING, _
+                                                              gci_SKILL_SCOUTING, cd_MODIFIER_SEARCHING_SKILL_SCOUTING_INSIDE_HABITATION, _
+                                                              gci_SKILL_ADVENTURING, cd_MODIFIER_SEARCHING_SKILL_ADVENTURING, _
+                                                              gci_SKILL_PERSUASION, cd_MODIFIER_SEARCHING_SKILL_PERSUASION)
+      Else                                                            ' target is somewhere in the AREA
+        d_skill_level = Multiple_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SCOUTING, _
+                                                              gci_SKILL_CHARTING, cd_MODIFIER_SEARCHING_SKILL_CHARTING, _
+                                                              gci_SKILL_ADVENTURING, cd_MODIFIER_SEARCHING_SKILL_ADVENTURING)
+      End If
+      ' look for perception
+      d_perception = Null_to_Medium_Attribute(QDLookup("dn_perception", "tkey_character", "id_character=" & gol.member(l).id))
+      d_skill_level = Maximum(d_skill_level, d_perception * cd_MODIFIER_PERCEPTION_ATTRIBUTE) * Attribute_Effect_Factor(Character_Trait_Value(gol.member(l).id, gci_TRAIT_PRUDENT))
+    ElseIf gol.member(l).type = gci_SOLDIER_UNIT Then
+      'SOLDIER UNIT
+      l_number = l_number + Soldier_Unit_Size(gol.member(l).id)
+      If sit.in_spirit_space Then                                     ' target is in spirit space
+        d_skill_level = Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SCOUTING)
+      ElseIf sit.in_water And (Not sit.underwater) Then               ' if target is SEA BORN
+        d_skill_level = Maximum(Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SCOUTING), _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_CHARTING) * cd_MODIFIER_SEARCHING_SKILL_CHARTING, _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_ADVENTURING) * cd_MODIFIER_SEARCHING_SKILL_ADVENTURING, _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_NAVIGATION) * cd_MODIFIER_SEARCHING_SKILL_NAVIGATION)
+      ElseIf sit.inside_building Or sit.inside_building Then          ' target is INSIDE
+        d_skill_level = Maximum(Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SPYING), _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SCOUTING) * cd_MODIFIER_SEARCHING_SKILL_SCOUTING_INSIDE_BUILDING, _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_ADVENTURING) * cd_MODIFIER_SEARCHING_SKILL_ADVENTURING, _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_DISCOVERING_DISARMING_TRAPS) * cd_MODIFIER_SEARCHING_SKILL_DISCOVERING_DISARMING_TRAPS)
+      ElseIf sit.inside_town Then                                     ' URBAN target
+        d_skill_level = Maximum(Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SPYING), _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SCOUTING) * cd_MODIFIER_SEARCHING_SKILL_SCOUTING_INSIDE_HABITATION, _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_ADVENTURING) * cd_MODIFIER_SEARCHING_SKILL_ADVENTURING, _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_PERSUASION) * cd_MODIFIER_SEARCHING_SKILL_PERSUASION)
+      Else                                                            ' target is somewhere in the AREA
+        d_skill_level = Maximum(Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_SCOUTING), _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_CHARTING) * cd_MODIFIER_SEARCHING_SKILL_CHARTING, _
+                        Soldier_Unit_Eff_Skill_Level(gol.member(l).id, gci_SKILL_ADVENTURING) * cd_MODIFIER_SEARCHING_SKILL_ADVENTURING)
+      End If
+      ' look for perception
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_race.dn_perception, tkey_soldier_unit.id_soldier_unit " & _
+                                "FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race " & _
+                                "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gol.member(l).id & "));", dbOpenSnapshot)
+      If Not rs.EOF Then
+        d_perception = Null_to_Medium_Attribute(rs!dn_perception)
+      Else
+        d_perception = 0
+      End If
+      rs.Close
+      d_skill_level = Maximum(d_skill_level, d_perception * cd_MODIFIER_PERCEPTION_ATTRIBUTE)
+    End If
+    ' add skill to sum
+    d_sum_of_skills = d_sum_of_skills + d_skill_level
+  Next
+  
+  ' calculate final value
+  If l_number > 0 Then
+    If Not b_apply_group_modifier Then
+      Detect_Ability = d_sum_of_skills / l_number
+    Else
+      Detect_Ability = d_sum_of_skills / (l_number ^ cd_EXPONENT_INCREASING_GROUP_SIZE)
+    End If
+  End If
+
+Detect_Ability_Exit:
+  Exit Function
+
+Detect_Ability_Err:
+  Simulation_Warning Error, "msim_find: Detect_Ability", , , err.Number
+  Resume Detect_Ability_Exit
+End Function
+
+'********************************************************************************************************
+'********************************************************************************************************
+'********************************************************************************************************
+#If cb_DEBUG_FIND Then
+' in case of debugging overwrite standard function to prevent database getting boostet with report data
+' and watch output in debug window (14.12.1998)
+'Private Sub Add_Text_to_Report(l As Long, txt As Text_List)
+'  debug.print Left$(Trim$(l) & "    ", 4) & txt.text_german, cs_FIND_FILE
+'End Sub
+#End If
+Public Sub testfind()
+  Dim n As Single
+  Dim entry As Boolean
+  Debug.Print Exe_Result(Find_Main(10, Cvt_Gobject(gci_GROUP, 1), Cvt_Gobject(gci_BUILDING, 6500), 100, , n, entry, False))
+  Debug.Print "Hiddeness:" & n
+  Debug.Print "Entry:" & entry
+End Sub

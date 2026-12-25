@@ -1,0 +1,64 @@
+Attribute VB_Name = "Form_fsub_character_bodily_game_statuses_ailments"
+Attribute VB_Base = "0{7F3633CE-9C2A-4683-9D7C-B67F6CEA16BE}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_apply_Click()
+
+Dim ctl As Control
+
+  RunCommand acCmdSaveRecord
+  Set ctl = Me.Parent!lst_bodily
+  ctl.Requery
+  ctl = Me!fi_ailment
+  Me.Requery
+  Apply_Ailment Me!fi_character, Me!fi_ailment
+  Me.Requery
+  
+End Sub
+
+Private Sub cmd_unapply_Click()
+
+Dim ctl As Control
+
+  RunCommand acCmdSaveRecord
+  Set ctl = Me.Parent!lst_bodily
+  ctl.Requery
+  ctl = Me!fi_ailment
+  Me.Requery
+  Unapply_Ailment Me!fi_character, Me!fi_ailment, True
+  Me.Requery
+
+End Sub
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+  Me.Parent!lst_bodily.Requery
+    
+Exit_Form_AfterUpdate:
+  Exit Sub
+Err_Form_AfterUpdate:
+  Warning Error, "Form.fsub_character_skills_skill: Form_AfterUpdate"
+  Resume Exit_Form_AfterUpdate
+End Sub
+
+Private Sub Command17_Click()
+On Local Error GoTo Err_Command17_Click
+
+  Screen.PreviousControl.SetFocus
+  DoCmd.FindNext
+
+Exit_Command17_Click:
+    Exit Sub
+
+Err_Command17_Click:
+    MsgBox err.description
+    Resume Exit_Command17_Click
+    
+End Sub

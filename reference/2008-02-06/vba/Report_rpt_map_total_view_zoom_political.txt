@@ -1,0 +1,104 @@
+Attribute VB_Name = "Report_rpt_map_total_view_zoom_political"
+Attribute VB_Base = "0{A2FF56E9-7C0F-489D-9FCB-E7C29C841841}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cl_MIN_HAB_SIZE_FOR_NAME_DISPLAY = 7000
+Const ci_FONT_SIZE = 2 '2 is good for screen viewing with zooming, 6 is needed for printout
+Const ci_SIN_STRETCH_FACTOR = 100 'to stretch out the differences id-numbers when using sinus over them
+Const cn_GREEN_EXPONENT = 0.125 'when calculating the RGB-value (to make land areas appear more greenish)
+Const cn_NON_GREEN_EXPONENT = 4
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rpt As Report
+Dim rs As DAO.Recordset
+Dim l_color As Long
+Dim s_name As String
+Dim n_current_x As Single
+Dim n_current_y As Single
+  
+Static b_zoom_data_loaded As Boolean
+Static i_top_left_x As Integer
+Static i_top_left_y As Integer
+Static i_bottom_right_x As Integer
+Static i_bottom_right_y As Integer
+Static n_zoom_factor As Single
+Static d_rnd1 As Double
+Static d_rnd2 As Double
+Static d_rnd3 As Double
+
+  If Not b_zoom_data_loaded Then
+    i_top_left_x = InputBox("Enter top left corner x-coordinate:")
+    i_top_left_y = InputBox("Enter top left corner y-coordinate:")
+    i_bottom_right_x = InputBox("Enter bottom right corner x-coordinate:")
+    i_bottom_right_y = InputBox("Enter bottom right corner y-coordinate:")
+    n_zoom_factor = Round(DLookup("[dl_max_y] - [dl_min_y]", "tkey_map", "id_map=" & Current_Map()) / Abs(i_top_left_y - i_bottom_right_y), 1)
+    Randomize
+    d_rnd1 = Rnd
+    d_rnd2 = Rnd
+    d_rnd3 = Rnd
+    b_zoom_data_loaded = True
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.id_x_coord, tkey_area.id_y_coord, tfix_terrain_type.fi_terrain_type_category, tkey_area.fi_region " & _
+           "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+           "WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND (id_x_coord>=" & i_top_left_x & " AND id_x_coord<=" & i_bottom_right_x & ") AND (id_y_coord>=" & i_top_left_y & " AND id_y_coord<=" & i_bottom_right_y & "));", dbOpenSnapshot)
+  Set rpt = Me
+  
+  'set scale to pixels and set font
+  rpt.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  rpt.FontName = "Arial"
+  rpt.FontSize = Round(ci_FONT_SIZE * n_zoom_factor)
+    
+  'set a random value
+  
+  'draw map area by area
+  While Not rs.EOF
+    Select Case rs!fi_terrain_type_category
+    Case gci_LAND_TERRAIN
+      Select Case rs!fi_region
+      Case 0
+        l_color = 0
+      Case Else
+        l_color = CLng(RGB(255 * (SinToRnd(CDbl(rs!fi_region) * ci_SIN_STRETCH_FACTOR * d_rnd1)) ^ cn_NON_GREEN_EXPONENT, 255 * (SinToRnd(CDbl(rs!fi_region) * ci_SIN_STRETCH_FACTOR * d_rnd2)) ^ cn_GREEN_EXPONENT, 255 * (SinToRnd(CDbl(rs!fi_region) * ci_SIN_STRETCH_FACTOR * d_rnd3)) ^ cn_NON_GREEN_EXPONENT))
+      End Select
+    Case gci_LAKE_TERRAIN
+      l_color = RGB(0, 0, 255)
+    Case gci_OCEAN_TERRAIN
+      l_color = RGB(0, 255, 255)
+    Case gci_CELESTIAL_TERRAIN
+      l_color = RGB(255, 255, 128)
+    Case gci_UNDERWORLD_TERRAIN
+      l_color = RGB(0, 0, 0)
+    End Select
+    
+    rpt.Line (CSng((rs!id_x_coord - i_top_left_x) * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW * n_zoom_factor), CSng((rs!id_y_coord - i_top_left_y) * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW * n_zoom_factor))-Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW * n_zoom_factor, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW * n_zoom_factor), l_color, BF
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_habitation.fi_map, tkey_habitation.fi_x_coord, tkey_habitation.fi_y_coord, tkey_habitation.ds_habitation_name " & _
+           "FROM tkey_habitation WHERE ((fi_map=" & Current_Map() & ") AND (fi_x_coord>=" & i_top_left_x & " AND fi_x_coord<=" & i_bottom_right_x & ") AND (fi_y_coord>=" & i_top_left_y & " AND fi_y_coord<=" & i_bottom_right_y & ") " & _
+           "AND ((tkey_habitation.cf_inhabitants)>" & cl_MIN_HAB_SIZE_FOR_NAME_DISPLAY & "));", dbOpenSnapshot)
+  'draw a red dot and print name for each habitation
+  While Not rs.EOF
+    rpt.CurrentX = CSng((rs!fi_x_coord - i_top_left_x) * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW * n_zoom_factor)
+    rpt.CurrentY = CSng((rs!fi_y_coord - i_top_left_y) * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW * n_zoom_factor)
+    
+    rpt.Line -Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW * n_zoom_factor, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW * n_zoom_factor), RGB(255, 0, 0), BF
+    
+    rpt.ForeColor = vbBlack
+    rpt.CurrentY = rpt.CurrentY - gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW * n_zoom_factor
+    rpt.Print rs!ds_habitation_name
+    
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+End Sub

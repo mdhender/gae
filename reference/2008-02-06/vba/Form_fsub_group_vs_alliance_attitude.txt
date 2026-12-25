@@ -1,0 +1,14 @@
+Attribute VB_Name = "Form_fsub_group_vs_alliance_attitude"
+Attribute VB_Base = "0{1ACF241C-C8C3-455B-9D04-65E42EBF5D8D}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+Me.Parent!lst_vs_alliance_attitude.Requery
+
+End Sub

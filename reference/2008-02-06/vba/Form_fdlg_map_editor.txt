@@ -1,0 +1,2148 @@
+Attribute VB_Name = "Form_fdlg_map_editor"
+Attribute VB_Base = "0{C35EDF4E-8353-4E75-A023-6BD159B46621}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+
+'---- variables and constants for the form ----
+
+'-- magic flux --
+Const gcn_SET_FLUX_VARIATION = 0.15 'random variation used
+Const gcn_LEY_LINE_SEARCH_DISTANCE = 10 'the distance up to which ley lines will be searched
+Const gcn_LEY_LINE_MAGIC_FLUX_THRESHOLD = 1.275 'the minimum magic flux level by which a ley line is determined
+
+'-- current view of map is 5x5 --
+Const ci_MAP_VIEW_SIZE = 5
+
+'-- the maximum terrain type id stored as image control in form --
+Const ci_MAX_TERRAIN_TYPE_IMAGE_CONTROL = 28
+
+'-- default section jump --
+Const ci_DEFAULT_SECTOR_JUMP = 10
+
+'-- the default current terrain type for new areas --
+Const ci_DEFAULT_CURRENT_TERRAIN_TYPE = 1 '=sea
+
+'-- file names of bitmap files to be shown on form --
+Const cs_SEA_BTN_FNAME = "SEA_BTN.BMP"
+Const cs_LAND_BTN_FNAME = "LAND_BTN.BMP"
+Const cs_NOTAREA_FNAME = "NOTAREA.BMP"
+
+Const ci_NOT_AREA = -1 'used to fill terrain matrix
+
+'-- store this extra data in the toggle buttons to avoid changing picture --
+Const cs_SHOWING_WATER = "water"
+Const cs_SHOWING_LAND = "land"
+
+'-- the standard prefix of the names of controls --
+Const cs_IMG_TERRAIN_TYPE_PREFIX = "img_terrain_type_"
+Const cs_IMG_TERRAIN_BTN_PREFIX = "cmd_area_"
+Const cs_TGL_COASTAL_PREFIX = "tgl_coastal_"
+Const cs_IMG_TOWN_PREFIX = "img_town_"
+Const cs_TGL_ROAD_PREFIX = "tgl_road_"
+Const cs_LIN_ROAD_PREFIX = "lin_road_"
+Const cs_GRP_RIVER_PREFIX = "grp_river_"
+Const cs_TGL_RIVER_SIDE_PREFIX = "tgl_river_side_"
+Const cs_LIN_RIVER_IN_OUT_PREFIX = "lin_river_in_out_"
+Const cs_LIN_RIVER_SIDE_PREFIX = "lin_river_side_"
+Const cs_IMG_FORD_PREFIX = "img_ford_"
+Const cs_TGL_FORD_PREFIX = "tgl_ford_"
+Const cs_LIN_RIVER_PREFIX = "lin_river_"
+Const cs_LBL_X_PREFIX = "lbl_x_"
+
+'-- the index number of the contents page --
+Const ci_MAGIC_FLUX_PAGE_INDEX = 2
+Const ci_CONTENTS_PAGE_INDEX = 3
+
+'-- do not change to a text id if it is below this number because it most probably is a terrain standard text --
+Const cl_TEXT_CHANGE_TO_MIN = 100
+
+Const ci_AREA_DATA_HABITATION_NAME_LENGTH = 20
+
+'-- global map data --
+Private Type Area_Data
+  i_terrain As Integer
+  b_habitation_present As Boolean
+  s_habitation_name As String * ci_AREA_DATA_HABITATION_NAME_LENGTH
+  river_north As Boolean
+  river_east As Boolean
+  river_south As Boolean
+  river_west As Boolean
+  n_flux As Single
+End Type
+
+Dim b_map_initialized As Boolean
+Dim i_map As Integer
+Dim fast_show_map() As Area_Data
+Dim l_xmax As Long, l_ymax As Long, l_xmin As Long, l_ymin As Long 'map dimensions
+
+'-- to avoid repeated settings initialization --
+Dim b_settings_initialized As Boolean
+
+'-- data previously selected record, used for repeated setting of same data --
+Dim i_standard_terrain_change_to As Integer
+Dim i_standard_climate_zone_change_to As Integer
+Dim l_standard_region_change_to As Long
+Dim l_standard_text_change_to As Long
+Dim b_standard_landing_possible As Boolean
+
+'-- set to TRUE if area was just created or terrain has been changed --
+Dim b_changed_terrain As Boolean
+
+'-- set to TRUE once the contents of the area has been retrieved --
+Dim b_area_contents_updated As Boolean
+
+'-- if the randomization routine has been called yet --
+Dim b_randomized As Boolean
+
+Dim b_terrain_just_updated As Boolean
+
+Private Sub cmd_add_lair_Click()
+
+  gob_Generate_Lair_Area = Cvt_Gobject(gci_AREA, Me!fi_map, Me!txt_x_coord, Me!txt_y_coord)
+  DoCmd.OpenForm "fmnu_generate_lair"
+
+End Sub
+
+Private Sub cmd_area_with_distance_Click()
+
+  Me!txt_magic_flux = Set_Flux_By_Distance(Me!txt_area_distance_to_edge)
+
+End Sub
+
+Private Sub cmd_check_terrain_Click()
+
+  Terrain_Type_Changed True, gb_Using_Terrain_Select_Box 'if using terrain select box then set standard values, otherwise just check
+
+  If Not gb_Using_Terrain_Select_Box Then 'also requery the region and text combo boxes
+    Me!cbo_fi_region.Requery
+    Me!cbo_fi_appearance_text.Requery
+  End If
+  
+End Sub
+
+Private Sub cmd_clear_rivers_Click()
+
+  Me!dy_river_entries = 0
+  Me!dy_river_exits = 0
+  Me!dy_river_sides = 0
+  Me!dy_fords = 0
+
+  Update_River_Btns
+  Update_River_Lines
+  Update_Ford_Btns
+  Update_Ford_Images
+  
+End Sub
+
+Private Sub cmd_clear_roads_Click()
+
+  Me!dy_roads = 0
+  Update_Road_Btns
+  
+End Sub
+
+Private Sub cmd_edit_region_Click()
+
+  DoCmd.OpenForm "fdlg_region", , , "id_region=" & Me!cbo_fi_region
+  
+End Sub
+
+Private Sub cmd_flux_crossing_Click()
+
+  Me!txt_magic_flux = Random_Variation(gcn_SET_FLUX_VARIATION, Rnd) * 2
+
+End Sub
+
+Private Sub cmd_flux_edge_Click()
+
+  Me!txt_magic_flux = Set_Flux_By_Distance(0)
+
+End Sub
+
+Private Sub cmd_flux1_Click()
+
+  Me!txt_magic_flux = Set_Flux_By_Distance(1)
+
+End Sub
+
+Private Sub cmd_flux2_Click()
+
+  Me!txt_magic_flux = Set_Flux_By_Distance(2)
+
+End Sub
+
+Private Sub cmd_flux3_Click()
+
+  Me!txt_magic_flux = Set_Flux_By_Distance(3)
+
+End Sub
+
+Private Sub cmd_generate_building_Click()
+
+  gob_Generate_Building_Location = Cvt_Gobject(gci_AREA, Me!fi_map, Me!txt_x_coord, Me!txt_y_coord)
+  DoCmd.OpenForm "fmnu_generate_building"
+  
+End Sub
+
+Private Sub cmd_generate_character_Click()
+
+  gob_Generate_Character_Location = Cvt_Gobject(gci_AREA, Me!fi_map, Me!txt_x_coord, Me!txt_y_coord)
+  DoCmd.OpenForm "fmnu_generate_character"
+
+End Sub
+
+Private Sub cmd_new_soldier_group_Click()
+
+  gob_Generate_Soldier_Group_Location = Cvt_Gobject(gci_AREA, Me!fi_map, Me!txt_x_coord, Me!txt_y_coord)
+  DoCmd.OpenForm "fmnu_generate_soldier_group"
+
+End Sub
+
+Private Sub cmd_open_overview_Click()
+
+  DoCmd.OpenForm "fmnu_map_editor_overview"
+  
+End Sub
+
+Private Sub cmd_open_terrain_box_Click()
+
+  DoCmd.OpenForm "fmnu_map_editor_terrain_select_box"
+
+End Sub
+
+Private Sub cmd_quadruple_crossing_Click()
+  
+  Me!txt_magic_flux = Random_Variation(gcn_SET_FLUX_VARIATION, Rnd) * 4
+
+End Sub
+
+Private Sub cmd_triple_crossing_Click()
+  
+  Me!txt_magic_flux = Random_Variation(gcn_SET_FLUX_VARIATION, Rnd) * 3
+
+End Sub
+
+Private Sub cmd_settings_Click()
+
+  DoCmd.OpenForm "fmnu_map_editor_settings"
+
+End Sub
+
+Private Sub cmd_std_weather_fertility_timber_Click()
+
+  '-- set to standard values as determined by the terrain --
+  Me!txt_dn_fertility = Me!dn_avg_fertility
+  Me!txt_dd_timber = Me!dd_avg_timber_capacity
+  Me!txt_dn_average_weather = Me!txt_default_avg_weather
+
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+  
+  If IsNull(DLookup("fi_map", "tkey_area", "fi_map=" & gi_Map_Editor_Map_Id)) Then  'purposely not using QDLookup becuase DLookup should be faster
+    'create first record
+    CurrentDb.Execute " INSERT INTO tkey_area (fi_map, id_x_coord, id_y_coord) SELECT " & gi_Map_Editor_Map_Id & " AS Expr1, " & gci_MAP_X_START & " AS Expr2, " & gci_MAP_Y_START & " AS Expr3"
+  End If
+    
+  '-- initialize area matrix for fast display --
+  If Not b_map_initialized Then Initialize_Fastshow_Map
+  
+  '-- make sure database path string holds a proper value --
+  If IsNull(gs_Current_DBDir) Then
+    gs_Current_DBDir = Current_DBPath(True)
+  ElseIf gs_Current_DBDir = "" Then
+    gs_Current_DBDir = Current_DBPath(True)
+  End If
+  
+  Call Map_Goto_XY(gci_MAP_X_START, gci_MAP_Y_START) 'walk to first point of map
+  Call Update_Area_Contents(True, True)
+  
+End Sub
+
+Private Sub Form_Current()
+On Local Error GoTo Form_Current_Err
+
+  '-- initialize update settings --
+  If Not b_settings_initialized Then Initialize_Default_Settings
+  
+  '-- make sure fasthow map holds values --
+  If Not b_map_initialized Then Initialize_Fastshow_Map
+  
+  '-- make sure database path string holds a proper value --
+  If IsNull(gs_Current_DBDir) Then
+    gs_Current_DBDir = Current_DBPath(True)
+  ElseIf gs_Current_DBDir = "" Then
+    gs_Current_DBDir = Current_DBPath(True)
+  End If
+  
+  '-- make sure i_map holds a proper value --
+  If i_map = 0 Then i_map = Me!fi_map
+  
+  '-- update the current coordinate viewer in the form --
+  Me!txt_x_coord = Me!id_x_coord
+  Me!txt_y_coord = Me!id_y_coord
+
+  '-- update the flux category --
+  Me!txt_categorize_flux = Categorize_Flux(Null_to_Zero(Me!dn_magic_flux))
+  
+  '-- update various toggle buttons --
+  Update_Coastal_Form_Btns
+  Update_Road_Btns
+  Update_River_Btns
+  Update_River_Lines
+  Update_Ford_Btns
+  Update_Ford_Images
+     
+  '-- update of area contents --
+  b_area_contents_updated = False
+  If Me!tab_main.Value = ci_CONTENTS_PAGE_INDEX Then 'if contents page is in foreground
+    Call Update_Area_Contents(True, True)
+  End If
+  
+  '-- make sure current record is updated to global map matrix --
+  Update_Terrain_on_Fastmap
+  
+Form_Current_Exit:
+  Exit Sub
+
+Form_Current_Err:
+  Warning Error, "fdlg_map_editor: Form_Current"
+  Exit Sub
+  
+End Sub
+
+Private Sub cmd_close_Click()
+On Local Error GoTo cmd_close_Click_Err
+
+Dim i_coastal_form_to_correct_to As Integer
+Dim i_result As Integer
+
+  '-- save current data before moving to next record --
+  If Me.Dirty Or b_changed_terrain Then Rec_Save
+    
+  i_coastal_form_to_correct_to = 0
+  
+  Call Check_Area_Coastal_Form(Cvt_Gobject(gci_AREA, Me!fi_map, Me!id_x_coord, Me!id_y_coord), False, i_coastal_form_to_correct_to)
+  If Me!fi_coastal_form <> i_coastal_form_to_correct_to Then
+    i_result = MsgBox("Area has incorrect coastal form." & vbCrLf & "Correct before exiting?", vbExclamation + vbYesNoCancel + vbDefaultButton1, gcs_PROGRAMNAME)
+    If i_result = vbYes Then
+      Me!fi_coastal_form = i_coastal_form_to_correct_to
+      Rec_Save
+    ElseIf i_result = vbCancel Then
+      Exit Sub
+    End If
+  End If
+  
+  If Form_Is_Loaded("fmnu_map_editor_settings") Then DoCmd.Close acForm, "fmnu_map_editor_settings"    'close the map editor settings in case it's open
+  If Form_Is_Loaded("fmnu_map_editor_terrain_select_box") Then DoCmd.Close acForm, "fmnu_map_editor_terrain_select_box"   'close the terrain select box in case it's open
+  If Form_Is_Loaded("fmnu_map_editor_overview") Then DoCmd.Close acForm, "fmnu_map_editor_overview"   'close the map overview in case it's open
+
+cmd_close_Click_Exit:
+  DoCmd.Close 'close the editor form
+  Exit Sub
+  
+cmd_close_Click_Err:
+  Warning Error, "fdlg_map_editor: cmd_close_Click"
+  Resume cmd_close_Click_Exit
+
+End Sub
+
+Private Sub cbo_fi_climate_zone_AfterUpdate()
+  
+  Check_Climate_Zone
+  Me!txt_dn_average_weather = Me!txt_default_avg_weather
+
+End Sub
+
+Private Sub cbo_fi_terrain_type_AfterUpdate()
+  
+  Terrain_Type_Changed True, True
+  b_terrain_just_updated = True
+  
+End Sub
+
+Private Sub cbo_fi_terrain_type_Change()
+  
+  If Not b_terrain_just_updated Then
+    Me!cbo_fi_terrain_type.Dropdown
+  Else
+    b_terrain_just_updated = False
+  End If
+  
+End Sub
+
+Private Sub Terrain_Type_Changed(b_refresh_view As Boolean, b_reset_standard_values As Boolean)
+On Error Resume Next
+
+Dim ctl As Control
+Dim i_coastal_form_to_correct_to As Integer
+  
+  b_changed_terrain = True
+  
+  Check_Climate_Zone
+
+  '-- set text, fertility, and timber to standard settings for this terrain type --
+  If b_reset_standard_values Then
+    cmd_std_text_Click
+    cmd_std_weather_fertility_timber_Click
+  End If
+  
+  '-- automatically set correct coastal form for water --
+  Set ctl = Me!cbo_fi_terrain_type
+  If ctl.Column(5) = gci_OCEAN_TERRAIN Or ctl.Column(5) = gci_LAKE_TERRAIN Then
+    If Me!fi_coastal_form <> 255 Then
+      Me!fi_coastal_form = 255
+      Update_Coastal_Form_Btns
+    End If
+  End If
+  
+  '-- make sure current record is updated to global map matrix & show new picture
+  If b_refresh_view Then
+    Update_Terrain_on_Fastmap
+    If fast_show_map(Me!id_x_coord, Me!id_y_coord).i_terrain <= ci_MAX_TERRAIN_TYPE_IMAGE_CONTROL Then
+      Me(cs_IMG_TERRAIN_BTN_PREFIX & "p0_p0").PictureData = Me(cs_IMG_TERRAIN_TYPE_PREFIX & Me!cbo_fi_terrain_type).PictureData
+    Else
+      If Null_to_Empty_String(gs_Current_DBDir) = "" Then gs_Current_DBDir = Current_DBPath(True)
+      Me(cs_IMG_TERRAIN_BTN_PREFIX & "p0_p0").picture = gs_Current_DBDir & QDLookup("ds_picture_source", "tfix_terrain_type", "[id_terrain_type]=" & Me!cbo_fi_terrain_type)
+    End If
+    Me.Refresh 'make sure unbound object frame is redisplayed
+  End If
+
+End Sub
+
+Private Sub Load_Standard_Changes()
+
+  i_standard_terrain_change_to = Me!cbo_fi_terrain_type
+  If Not IsNull(Me!cbo_fi_terrain_type.Column(1)) Then Me!txt_prev_terrain = Me!cbo_fi_terrain_type.Column(1)
+  
+  i_standard_climate_zone_change_to = Me!cbo_fi_climate_zone
+  If Not IsNull(Me!cbo_fi_climate_zone.Column(1)) Then Me!txt_prev_climate_zone = Me!cbo_fi_climate_zone.Column(1)
+  
+  l_standard_region_change_to = Me!cbo_fi_region
+  If Not IsNull(Me!cbo_fi_region.Column(1)) Then Me!txt_prev_region = Me!cbo_fi_region.Column(1)
+  
+  l_standard_text_change_to = Nz(Me!cbo_fi_appearance_text, 0)
+  b_standard_landing_possible = Nz(Me!chk_landing_possible.Value, 0)
+  
+End Sub
+
+Private Sub Apply_Standard_Changes(b_refresh_view As Boolean)
+
+  If gb_Prev_Climate_Zone_Default And i_standard_climate_zone_change_to > 0 Then Me!cbo_fi_climate_zone = i_standard_climate_zone_change_to
+  
+  If gb_Prev_Terrain_Default And i_standard_terrain_change_to > 0 Then
+    Me!cbo_fi_terrain_type = i_standard_terrain_change_to
+    Terrain_Type_Changed b_refresh_view, True
+    cmd_std_weather_fertility_timber_Click 'also apply new terrain-defined defaults
+  End If
+  
+  If gb_Prev_Region_Default And l_standard_region_change_to > 0 Then Me!cbo_fi_region = l_standard_region_change_to
+  
+  If gb_Prev_Text_Default And l_standard_text_change_to > cl_TEXT_CHANGE_TO_MIN Then
+    Me!cbo_fi_appearance_text = l_standard_text_change_to
+  Else
+    Me!cbo_fi_appearance_text = Me!fi_standard_text
+  End If
+
+  If gb_Prev_Land_Possible_Default Then
+    Me!chk_landing_possible.Value = b_standard_landing_possible
+  End If
+  
+End Sub
+
+Private Sub cmd_area_n1_n1_Click()
+  
+  Call Map_Goto_XY(Me!id_x_coord - 1, Me!id_y_coord - 1)
+
+End Sub
+
+Private Sub cmd_area_n1_n2_Click()
+  
+  Call Map_Goto_XY(Me!id_x_coord - 1, Me!id_y_coord - 2)
+
+End Sub
+
+Private Sub cmd_area_n1_p0_Click()
+  
+  Call Map_Goto_XY(Nz(Me!id_x_coord, 0) - 1, Nz(Me!id_y_coord, 0))
+  
+End Sub
+
+Private Sub cmd_area_n1_p1_Click()
+  
+  Call Map_Goto_XY(Me!id_x_coord - 1, Me!id_y_coord + 1)
+  
+End Sub
+
+Private Sub cmd_area_n1_p2_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord - 1, Me!id_y_coord + 2)
+
+End Sub
+
+Private Sub cmd_area_n2_n1_Click()
+  
+  Call Map_Goto_XY(Me!id_x_coord - 2, Me!id_y_coord - 1)
+
+End Sub
+
+Private Sub cmd_area_n2_n2_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord - 2, Me!id_y_coord - 2)
+
+End Sub
+
+Private Sub cmd_area_n2_p0_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord - 2, Me!id_y_coord)
+
+End Sub
+
+Private Sub cmd_area_n2_p1_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord - 2, Me!id_y_coord + 1)
+
+End Sub
+
+Private Sub cmd_area_n2_p2_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord - 2, Me!id_y_coord + 2)
+
+End Sub
+
+Private Sub cmd_area_p0_n1_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord, Me!id_y_coord - 1)
+
+End Sub
+
+Private Sub cmd_area_p0_n2_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord, Me!id_y_coord - 2)
+
+End Sub
+
+Private Sub cmd_area_p0_p1_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord, Me!id_y_coord + 1)
+  
+End Sub
+
+Private Sub cmd_area_p0_p2_Click()
+  
+  Call Map_Goto_XY(Me!id_x_coord, Me!id_y_coord + 2)
+
+End Sub
+
+Private Sub cmd_area_p1_n1_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 1, Me!id_y_coord - 1)
+
+End Sub
+
+Private Sub cmd_area_p1_n2_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 1, Me!id_y_coord - 2)
+
+End Sub
+
+Private Sub cmd_area_p1_p0_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 1, Me!id_y_coord)
+
+End Sub
+
+Private Sub cmd_area_p1_p1_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 1, Me!id_y_coord + 1)
+
+End Sub
+
+Private Sub cmd_area_p1_p2_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 1, Me!id_y_coord + 2)
+
+End Sub
+
+Private Sub cmd_area_p2_n1_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 2, Me!id_y_coord - 1)
+
+End Sub
+
+Private Sub cmd_area_p2_n2_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 2, Me!id_y_coord - 2)
+
+End Sub
+
+Private Sub cmd_area_p2_p0_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 2, Me!id_y_coord)
+
+End Sub
+
+Private Sub cmd_area_p2_p1_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 2, Me!id_y_coord + 1)
+
+End Sub
+
+Private Sub cmd_area_p2_p2_Click()
+
+  Call Map_Goto_XY(Me!id_x_coord + 2, Me!id_y_coord + 2)
+
+End Sub
+
+Private Sub cmd_char_quick_edit_Click()
+  
+  DoCmd.OpenForm "fdlg_character_quickedit", acNormal, , "[fi_body_map]=" & Me![fi_map] & " AND [fi_body_x_coord]=" & Me![txt_x_coord] & " AND [fi_body_y_coord]=" & Me![id_y_coord], acFormEdit, acWindowNormal, Str(Me!lst_character)
+
+End Sub
+
+Private Sub cmd_char_quick_new_Click()
+  
+  DoCmd.OpenForm "fdlg_character_quickedit", acNormal, , "[fi_body_map]=" & Me![fi_map] & " AND [fi_body_x_coord]=" & Me![txt_x_coord] & " AND [fi_body_y_coord] = " & Me![id_y_coord], acFormAdd, acNormal, "new"
+
+End Sub
+
+Private Sub cmd_del_deposit_Click()
+On Local Error GoTo cmd_del_deposit_Click_err
+
+
+Dim rs As DAO.Recordset
+
+  ' -- ask for user confirmation
+  If MsgBox("Do you really want to DELETE the marked deposit?", vbYesNo + vbExclamation, gcs_PROGRAMNAME) = vbNo Then
+    GoTo cmd_del_deposit_Click_Exit
+  End If
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_mineral_deposit.* FROM trel_mineral_deposit WHERE " & _
+    "(trel_mineral_deposit.fi_map=" & Me!fi_map & ") And (trel_mineral_deposit.fi_x_coord=" & Me!id_x_coord & ") And (trel_mineral_deposit.fi_y_coord=" & Me!id_y_coord & ")" & _
+    " And (trel_mineral_deposit.fi_mineral=" & Me!lst_mineral_deposit & ") And (trel_mineral_deposit.id_depth=" & Me!lst_mineral_deposit.Column(2) & ");", dbOpenDynaset, dbSeeChanges)
+  
+  If Not rs.EOF Then
+    rs.Delete
+  Else
+    Call MsgBox("Mineral deposit not found", vbOKOnly, gcs_PROGRAMNAME)
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_mineral_deposit
+
+cmd_del_deposit_Click_Exit:
+  Exit Sub
+  
+cmd_del_deposit_Click_err:
+  Warning Error, "fdlg_map_editor: cmd_del_deposit_Click"
+  Resume cmd_del_deposit_Click_Exit
+
+End Sub
+
+Private Sub cmd_edit_building_Click()
+
+  If Not b_area_contents_updated Then Call Update_Area_Contents(False, True)
+  If Not IsNull(Me!lst_building) Then
+    DoCmd.OpenForm "fdlg_building", acNormal, , "[id_building]=" & Me!lst_building, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_edit_character_Click()
+  
+  If Not b_area_contents_updated Then Call Update_Area_Contents(False, True)
+  If Not IsNull(Me!lst_character) Then
+    DoCmd.OpenForm "fdlg_character", acNormal, , "[id_character]=" & Me!lst_character, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_edit_dungeon_Click()
+
+  If Not b_area_contents_updated Then Call Update_Area_Contents(False, True)
+  If Not IsNull(Me!lst_dungeon) Then
+    DoCmd.OpenForm "fdlg_dungeon", acNormal, , "[id_dungeon]=" & Me!lst_dungeon, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_edit_estate_Click()
+
+  If Not b_area_contents_updated Then Call Update_Area_Contents(False, True)
+  If Not IsNull(Me!lst_estate) Then
+    DoCmd.OpenForm "fdlg_estate", acNormal, , "[id_estate]=" & Me!lst_estate, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_edit_group_Click()
+
+  If Not b_area_contents_updated Then Call Update_Area_Contents(False, True)
+  DoCmd.OpenForm "fdlg_group", acNormal, , "[id_group]=" & Me!lst_group, acFormEdit, acWindowNormal
+
+End Sub
+
+Private Sub cmd_edit_habitation_Click()
+
+  If Not b_area_contents_updated Then Call Update_Area_Contents(True, False)
+  If Me!img_town_p0_p0.Visible Then 'only edit if a habitation is present
+    DoCmd.OpenForm "fdlg_habitation", acNormal, , "[id_habitation]=" & Me!lst_habitation, acFormEdit, acWindowNormal
+  End If
+
+End Sub
+
+Private Sub cmd_goto_Click()
+On Local Error GoTo cmd_goto_Click_Err
+
+Dim v_x_coord As Variant
+Dim v_y_coord As Variant
+
+  If gb_Using_Terrain_Select_Box Then
+    v_x_coord = Me!txt_x_coord
+    v_y_coord = Me!txt_y_coord
+  Else 'need user input
+    v_x_coord = InputBox("Please enter the X-coordinate you wish to jump to:", gcs_PROGRAMNAME, Str(Me!txt_x_coord))
+    If Not IsNumeric(v_x_coord) Then GoTo cmd_goto_Click_Exit
+    v_y_coord = InputBox("Please enter the Y-coordinate you wish to jump to:", gcs_PROGRAMNAME, Str(Me!txt_y_coord))
+    If Not IsNumeric(v_y_coord) Then GoTo cmd_goto_Click_Exit
+  End If
+  Call Map_Goto_XY(CInt(v_x_coord), CInt(v_y_coord))
+
+cmd_goto_Click_Exit:
+  Exit Sub
+
+cmd_goto_Click_Err:
+  Warning Error, "fdlg_map_editor: cmd_goto_Click_Err"
+  GoTo cmd_goto_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_building_Click()
+
+  DoCmd.OpenForm "fdlg_building", acNormal, , "[fi_map]=" & Me!fi_map & " AND [fi_x_coord]=" & Me!txt_x_coord & " AND [fi_y_coord]=" & Me!txt_y_coord, acFormAdd, acWindowNormal, "new"
+
+End Sub
+
+Private Sub cmd_new_character_Click()
+
+  DoCmd.OpenForm "fdlg_character", acNormal, , "[fi_body_map]=" & Me!fi_map & " AND [fi_body_x_coord]=" & Me!txt_x_coord & " AND [fi_body_y_coord]=" & Me!txt_y_coord, acFormAdd, acWindowNormal, "new"
+
+End Sub
+
+Private Sub cmd_new_deposit_Click()
+On Local Error GoTo cmd_new_deposit_Click_Err
+  
+Dim rs As DAO.Recordset
+  
+  ' -- generate a new entry --
+  Sim_DB.Execute "INSERT INTO trel_mineral_deposit ( fi_map, fi_x_coord, fi_y_coord, fi_mineral, id_depth, dn_density ) SELECT " & Me!fi_map & " AS Expr1, " & Me!txt_x_coord & " AS Expr2, " & Me!txt_y_coord & " AS Expr3, 0 AS Expr4, 2 AS Expr5, 0.25 AS Expr6;", dbFailOnError
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_mineral_deposit, , 0
+
+cmd_new_deposit_Click_Exit:
+  Exit Sub
+cmd_new_deposit_Click_Err:
+  Warning Error, "fdlg_map_editor: cmd_new_deposit_Click"
+  Resume cmd_new_deposit_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_dungeon_Click()
+
+  DoCmd.OpenForm "fdlg_dungeon", acNormal, , "[fi_map]=" & Me!fi_map & " AND [fi_x_coord]=" & Me!txt_x_coord & " AND [fi_y_coord]=" & Me!id_y_coord, acFormAdd, acWindowNormal, "new"
+
+End Sub
+
+Private Sub cmd_new_estate_Click()
+
+  gob_Generate_Estate_Area = Cvt_Gobject(gci_AREA, Me!fi_map, Me!txt_x_coord, Me!txt_y_coord)
+  DoCmd.OpenForm "fmnu_generate_estates"
+  
+End Sub
+
+Private Sub cmd_new_group_Click()
+
+  DoCmd.OpenForm "fdlg_group", acNormal, , "[fi_map]=" & Me!fi_map & " AND [fi_x_coord]=" & Me!txt_x_coord & " AND [fi_y_coord]=" & Me!id_y_coord, acFormAdd, acWindowNormal, "new"
+
+End Sub
+
+Private Sub cmd_new_habitation_Click()
+
+  DoCmd.OpenForm "fdlg_habitation", acNormal, , "[fi_map]=" & Me!fi_map & " AND [fi_x_coord]=" & Me!txt_x_coord & " AND [fi_y_coord]=" & Me!id_y_coord, acFormAdd, acWindowNormal
+
+End Sub
+
+Private Sub cmd_sector_jump_1_Click()
+  
+  Call Map_Goto_XY(Me!txt_x_coord, Me!txt_y_coord - Me!txt_sector_jump)
+
+End Sub
+
+Private Sub cmd_sector_jump_2_Click()
+
+  Call Map_Goto_XY(Me!txt_x_coord + Me!txt_sector_jump, Me!txt_y_coord - Me!txt_sector_jump)
+
+End Sub
+
+Private Sub cmd_sector_jump_3_Click()
+  
+  Call Map_Goto_XY(Me!txt_x_coord + Me!txt_sector_jump, Me!txt_y_coord)
+
+End Sub
+
+Private Sub cmd_sector_jump_4_Click()
+  
+  Call Map_Goto_XY(Me!txt_x_coord + Me!txt_sector_jump, Me!txt_y_coord + Me!txt_sector_jump)
+
+End Sub
+
+Private Sub cmd_sector_jump_5_Click()
+  
+  Call Map_Goto_XY(Me!txt_x_coord, Me!txt_y_coord + Me!txt_sector_jump)
+
+End Sub
+
+Private Sub cmd_sector_jump_6_Click()
+  
+  Call Map_Goto_XY(Me!txt_x_coord - Me!txt_sector_jump, Me!txt_y_coord + Me!txt_sector_jump)
+
+End Sub
+
+Private Sub cmd_sector_jump_7_Click()
+  
+  Call Map_Goto_XY(Me!txt_x_coord - Me!txt_sector_jump, Me!txt_y_coord)
+
+End Sub
+
+Private Sub cmd_sector_jump_8_Click()
+  
+  Call Map_Goto_XY(Me!txt_x_coord - Me!txt_sector_jump, Me!txt_y_coord - Me!txt_sector_jump)
+
+End Sub
+
+Private Sub cmd_std_text_Click()
+   
+   Me!cbo_fi_appearance_text = Me![fi_standard_text]
+
+End Sub
+
+Private Function Get_Btn_Tag(i_x As Integer, i_y As Integer) As String
+  
+  Get_Btn_Tag = IIf(i_x < 0, "n", "p") & Abs(i_x) & "_" & IIf(i_y < 0, "n", "p") & Abs(i_y)
+
+End Function
+
+Private Sub grp_river_1_AfterUpdate()
+
+  Call Update_River_Entry_Exit(1)
+  Update_River_Lines
+
+End Sub
+
+Private Sub grp_river_2_AfterUpdate()
+
+  Call Update_River_Entry_Exit(2)
+  Update_River_Lines
+
+End Sub
+
+Private Sub grp_river_3_AfterUpdate()
+
+  Call Update_River_Entry_Exit(3)
+  Update_River_Lines
+
+End Sub
+
+Private Sub grp_river_4_AfterUpdate()
+
+  Call Update_River_Entry_Exit(4)
+  Update_River_Lines
+
+End Sub
+
+Private Sub grp_river_5_AfterUpdate()
+
+  Call Update_River_Entry_Exit(5)
+  Update_River_Lines
+
+End Sub
+
+Private Sub grp_river_6_AfterUpdate()
+
+  Call Update_River_Entry_Exit(6)
+  Update_River_Lines
+
+End Sub
+
+Private Sub grp_river_7_AfterUpdate()
+
+  Call Update_River_Entry_Exit(7)
+  Update_River_Lines
+
+End Sub
+
+Private Sub grp_river_8_AfterUpdate()
+  
+  Call Update_River_Entry_Exit(8)
+  Update_River_Lines
+
+End Sub
+
+Private Sub img_town_n1_n1_Click()
+
+  cmd_area_n1_n1_Click
+
+End Sub
+
+Private Sub img_town_n1_n2_Click()
+
+  cmd_area_n1_n2_Click
+
+End Sub
+
+Private Sub img_town_n1_p0_Click()
+
+  cmd_area_n1_p0_Click
+
+End Sub
+
+Private Sub img_town_n1_p1_Click()
+
+  cmd_area_n1_p1_Click
+
+End Sub
+
+Private Sub img_town_n1_p2_Click()
+
+  cmd_area_n1_p2_Click
+
+End Sub
+
+Private Sub img_town_n2_n1_Click()
+
+  cmd_area_n2_n1_Click
+
+End Sub
+
+Private Sub img_town_n2_n2_Click()
+
+  cmd_area_n2_n2_Click
+  
+End Sub
+
+Private Sub img_town_n2_p0_Click()
+
+  cmd_area_n2_p0_Click
+
+End Sub
+
+Private Sub img_town_n2_p1_Click()
+
+  cmd_area_n2_p1_Click
+
+End Sub
+
+Private Sub img_town_n2_p2_Click()
+
+  cmd_area_n2_p2_Click
+
+End Sub
+
+Private Sub img_town_p0_n1_Click()
+
+  cmd_area_p0_n1_Click
+
+End Sub
+
+Private Sub img_town_p0_n2_Click()
+
+  cmd_area_p0_n2_Click
+
+End Sub
+
+Private Sub img_town_p0_p0_DblClick(Cancel As Integer)
+
+  cmd_edit_habitation_Click
+
+End Sub
+
+Private Sub img_town_p0_p1_Click()
+
+  cmd_area_p0_p1_Click
+
+End Sub
+
+Private Sub img_town_p0_p2_Click()
+
+  cmd_area_p0_p2_Click
+
+End Sub
+
+Private Sub img_town_p1_n1_Click()
+
+  cmd_area_p1_n1_Click
+
+End Sub
+
+Private Sub img_town_p1_p0_Click()
+
+  cmd_area_p1_p0_Click
+
+End Sub
+
+Private Sub img_town_p1_p1_Click()
+
+  cmd_area_p1_p1_Click
+
+End Sub
+
+Private Sub img_town_p1_p2_Click()
+
+  cmd_area_p1_p2_Click
+
+End Sub
+
+Private Sub img_town_p2_n1_Click()
+
+  cmd_area_p2_n1_Click
+
+End Sub
+
+Private Sub img_town_p2_n2_Click()
+
+  cmd_area_p2_n2_Click
+
+End Sub
+
+Private Sub img_town_p1_n2_Click()
+
+  cmd_area_p1_n2_Click
+
+End Sub
+
+Private Sub img_town_p2_p0_Click()
+
+  cmd_area_p2_p0_Click
+
+End Sub
+
+Private Sub img_town_p2_p1_Click()
+
+  cmd_area_p2_p1_Click
+
+End Sub
+
+Private Sub img_town_p2_p2_Click()
+
+  cmd_area_p2_p2_Click
+
+End Sub
+
+Private Sub lst_building_DblClick(Cancel As Integer)
+  
+  cmd_edit_building_Click
+
+End Sub
+
+Private Sub lst_character_DblClick(Cancel As Integer)
+
+  cmd_edit_character_Click
+
+End Sub
+
+Private Sub lst_dungeon_DblClick(Cancel As Integer)
+
+  cmd_edit_dungeon_Click
+
+End Sub
+
+Private Sub lst_estate_DblClick(Cancel As Integer)
+
+  cmd_edit_estate_Click
+
+End Sub
+
+Private Sub lst_group_DblClick(Cancel As Integer)
+
+  cmd_edit_group_Click
+
+End Sub
+
+Private Sub lst_habitation_DblClick(Cancel As Integer)
+
+  cmd_edit_habitation_Click
+
+End Sub
+
+Private Sub pag_contents_Click()
+
+  If Not b_area_contents_updated Then Call Update_Area_Contents(True, True) 'update only if not already updated
+
+End Sub
+
+Private Sub pag_contents_DblClick(Cancel As Integer)
+
+  Call Update_Area_Contents(True, True) 'always update
+
+End Sub
+
+Private Sub tab_main_Change()
+
+  Select Case Me!tab_main.Value
+  
+  Case ci_MAGIC_FLUX_PAGE_INDEX
+    Show_Neigboring_Areas Me!id_x_coord, Me!id_y_coord
+    
+  Case ci_CONTENTS_PAGE_INDEX
+    If Not b_area_contents_updated Then
+      Call Update_Area_Contents(True, True) 'update only if not already updated
+    End If
+    If Me(cs_LBL_X_PREFIX & Get_Btn_Tag(0, 0)).Visible Then
+      Show_Neigboring_Areas Me!id_x_coord, Me!id_y_coord 'remove flux dots
+    End If
+    
+  Case Else
+    If Me(cs_LBL_X_PREFIX & Get_Btn_Tag(0, 0)).Visible Then
+      Show_Neigboring_Areas Me!id_x_coord, Me!id_y_coord 'remove flux dots
+    End If
+    
+  End Select
+  
+End Sub
+
+Private Sub tgl_coastal_1_Click()
+    
+    If tgl_coastal_1.Value Then
+      tgl_coastal_2 = True
+      tgl_coastal_8 = True
+    End If
+    Update_Coastal_Form
+
+End Sub
+
+Private Sub tgl_coastal_2_Click()
+    
+    If Not tgl_coastal_2.Value Then
+      tgl_coastal_1 = False
+      tgl_coastal_3 = False
+    End If
+    Update_Coastal_Form
+
+End Sub
+
+Private Sub tgl_coastal_3_Click()
+    
+    If tgl_coastal_3.Value Then
+      tgl_coastal_2 = True
+      tgl_coastal_4 = True
+    End If
+    Update_Coastal_Form
+
+End Sub
+
+Private Sub tgl_coastal_4_Click()
+    
+    If Not tgl_coastal_4.Value Then
+        tgl_coastal_5 = False
+        tgl_coastal_3 = False
+    End If
+  
+    Update_Coastal_Form
+
+End Sub
+
+Private Sub tgl_coastal_5_Click()
+    
+    If tgl_coastal_5.Value Then
+      tgl_coastal_6 = True
+      tgl_coastal_4 = True
+    End If
+    Update_Coastal_Form
+
+End Sub
+
+Private Sub tgl_coastal_6_Click()
+    
+    If Not tgl_coastal_6.Value Then
+        tgl_coastal_5 = False
+        tgl_coastal_7 = False
+    End If
+    
+    Update_Coastal_Form
+
+End Sub
+
+Private Sub tgl_coastal_7_Click()
+    
+    If tgl_coastal_7.Value Then
+      tgl_coastal_6 = True
+      tgl_coastal_8 = True
+    End If
+    Update_Coastal_Form
+
+End Sub
+
+Private Sub tgl_coastal_8_Click()
+    
+    If Not tgl_coastal_8.Value Then
+        tgl_coastal_1 = False
+        tgl_coastal_7 = False
+    End If
+
+    Update_Coastal_Form
+
+End Sub
+
+Private Sub tgl_ford_1_Click()
+
+  Call Update_Single_Ford(1)
+  Update_Ford_Images
+  
+End Sub
+
+Private Sub tgl_ford_2_Click()
+
+  Call Update_Single_Ford(2)
+  Update_Ford_Images
+
+End Sub
+
+Private Sub tgl_ford_3_Click()
+
+  Call Update_Single_Ford(3)
+  Update_Ford_Images
+
+End Sub
+
+Private Sub tgl_ford_4_Click()
+
+  Call Update_Single_Ford(4)
+  Update_Ford_Images
+
+End Sub
+
+Private Sub tgl_ford_5_Click()
+
+  Call Update_Single_Ford(5)
+  Update_Ford_Images
+
+End Sub
+
+Private Sub tgl_ford_6_Click()
+
+  Call Update_Single_Ford(6)
+  Update_Ford_Images
+
+End Sub
+
+Private Sub tgl_ford_7_Click()
+
+  Call Update_Single_Ford(7)
+  Update_Ford_Images
+
+End Sub
+
+Private Sub tgl_ford_8_Click()
+
+  Call Update_Single_Ford(8)
+  Update_Ford_Images
+
+End Sub
+
+Private Sub tgl_river_side_1_Click()
+
+  Call Update_River_Side(1)
+  Update_River_Lines
+
+End Sub
+
+Private Sub tgl_river_side_2_Click()
+
+  Call Update_River_Side(2)
+  Update_River_Lines
+
+End Sub
+
+Private Sub tgl_river_side_3_Click()
+
+  Call Update_River_Side(3)
+  Update_River_Lines
+
+End Sub
+
+Private Sub tgl_river_side_4_Click()
+
+  Call Update_River_Side(4)
+  Update_River_Lines
+
+End Sub
+
+Private Sub tgl_road_1_Click()
+
+  Call Update_Single_Road_Btn(1, Me(cs_TGL_ROAD_PREFIX & 1))
+
+End Sub
+
+Private Sub tgl_road_2_Click()
+
+  Call Update_Single_Road_Btn(2, Me(cs_TGL_ROAD_PREFIX & 2))
+
+End Sub
+
+Private Sub tgl_road_3_Click()
+
+  Call Update_Single_Road_Btn(3, Me(cs_TGL_ROAD_PREFIX & 3))
+
+End Sub
+
+Private Sub tgl_road_4_Click()
+
+  Call Update_Single_Road_Btn(4, Me(cs_TGL_ROAD_PREFIX & 4))
+
+End Sub
+
+Private Sub tgl_road_5_Click()
+
+  Call Update_Single_Road_Btn(5, Me(cs_TGL_ROAD_PREFIX & 5))
+
+End Sub
+
+Private Sub tgl_road_6_Click()
+
+  Call Update_Single_Road_Btn(6, Me(cs_TGL_ROAD_PREFIX & 6))
+
+End Sub
+
+Private Sub tgl_road_7_Click()
+
+  Call Update_Single_Road_Btn(7, Me(cs_TGL_ROAD_PREFIX & 7))
+
+End Sub
+
+Private Sub tgl_road_8_Click()
+
+  Call Update_Single_Road_Btn(8, Me(cs_TGL_ROAD_PREFIX & 8))
+
+End Sub
+
+Private Sub txt_magic_flux_AfterUpdate()
+
+  Me!txt_categorize_flux = Categorize_Flux(Null_to_Zero(Me!txt_magic_flux))
+  fast_show_map(Me!id_x_coord, Me!id_y_coord).n_flux = Me!txt_magic_flux
+  
+End Sub
+
+Private Sub txt_sector_jump_Change()
+
+  If Me!txt_sector_jump < 1 Then
+    Me!txt_sector_jump = 1
+  End If
+  
+End Sub
+
+Private Sub txt_x_coord_AfterUpdate()
+  
+  Call Map_Goto_XY(Me!txt_x_coord, Me!id_y_coord)
+
+End Sub
+
+Private Sub txt_y_coord_AfterUpdate()
+  
+  Call Map_Goto_XY(Me!id_x_coord, Me!txt_y_coord)
+
+End Sub
+
+Private Sub Update_Area_Contents(b_update_habitations As Boolean, b_update_rest As Boolean)
+  
+Dim ctl As Control
+
+  ' -- refresh the listboxes --
+  
+  If b_update_habitations Then
+    Set ctl = Me!lst_habitation
+    Listbox_Requery ctl
+    If Not IsNull(ctl.ItemData(0)) Then
+      Me!txt_habitation_name = ctl.Column(1)
+      Me!img_town_p0_p0.Visible = True
+      fast_show_map(Me!txt_x_coord, Me!txt_y_coord).b_habitation_present = True
+      fast_show_map(Me!txt_x_coord, Me!txt_y_coord).s_habitation_name = Left(Nz(ctl.Column(1), ""), ci_AREA_DATA_HABITATION_NAME_LENGTH)
+    Else
+      Me!txt_habitation_name = ""
+      Me!img_town_p0_p0.Visible = False
+      fast_show_map(Me!txt_x_coord, Me!txt_y_coord).b_habitation_present = False
+      fast_show_map(Me!txt_x_coord, Me!txt_y_coord).s_habitation_name = ""
+    End If
+  End If
+
+  If b_update_rest Then
+    Listbox_Requery Me!lst_estate
+    Listbox_Requery Me!lst_dungeon
+    Listbox_Requery Me!lst_building
+    Listbox_Requery Me!lst_group
+    Listbox_Requery Me!lst_character
+    Listbox_Requery Me!lst_mineral_deposit
+  End If
+  
+  '-- show execute update toggle button pressed down when fully executed --
+  If b_update_habitations And b_update_rest Then
+    b_area_contents_updated = True
+  End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Update_Coastal_Form>
+'
+' in:  --
+'
+' out: --
+'
+' purpose: update <fi_coastal_form> depending on the <tgl_coastal_x> toggle buttons
+'
+' history: 20.05.1996 Marc - created
+'
+'*****************************************************************************
+Private Sub Update_Coastal_Form()
+On Local Error GoTo Update_Coastal_Form_err
+
+Dim ctl As Control
+Dim i As Integer
+Dim i_coastal_form_new As Integer
+
+  i_coastal_form_new = 0
+  
+  For i = 1 To 8
+    ' -- select button --
+    Set ctl = Me(cs_TGL_COASTAL_PREFIX & i)
+
+    If CBool(ctl.Value) Then
+      i_coastal_form_new = i_coastal_form_new Or 2 ^ (i - 1)
+      If ctl.Tag <> cs_SHOWING_WATER Then
+        ctl.PictureData = Me!img_blue.PictureData 'gs_Current_DBDir & cs_SEA_BTN_FNAME
+        ctl.Tag = cs_SHOWING_WATER
+      End If
+      
+    Else
+      If ctl.Tag <> cs_SHOWING_LAND Then
+        ctl.PictureData = Me!img_green.PictureData 'gs_Current_DBDir & cs_LAND_BTN_FNAME
+        ctl.Tag = cs_SHOWING_LAND
+      End If
+      
+    End If
+    
+  Next i
+
+  Me!fi_coastal_form = i_coastal_form_new
+
+Update_Coastal_Form_Exit:
+  Exit Sub
+Update_Coastal_Form_err:
+  Warning Error, "fdlg_map_editor: update_coastal_form"
+  Resume Update_Coastal_Form_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Update_Coastal_Form_Btns>
+'
+' in:  --
+'
+' out: --
+'
+' purpose: update <tgl_coastal_x> toggle buttons depending on the value <fi_coastal_form>
+'
+' history: 20.05.1996 Marc - created
+'
+'*****************************************************************************
+Private Sub Update_Coastal_Form_Btns()
+On Local Error GoTo Update_Coastal_Form_Btns_Err
+
+Dim i As Integer
+Dim ctl As Control
+
+  For i = 1 To 8
+    ' -- select a button --
+    Set ctl = Me(cs_TGL_COASTAL_PREFIX & i)
+
+    ' -- calculate current value --
+    ctl = ((Me!fi_coastal_form And (2 ^ (i - 1))) <> 0)
+
+    ' -- update the pictures on the buttons --
+    If CBool(Nz(ctl.Value, 0)) Then '=True if showing water
+      If ctl.Tag <> cs_SHOWING_WATER Then
+        ctl.PictureData = Me!img_blue.PictureData 'gs_Current_DBDir & cs_SEA_BTN_FNAME
+        ctl.Tag = cs_SHOWING_WATER
+      End If
+      
+    Else 'otherwise showing land
+      If ctl.Tag <> cs_SHOWING_LAND Then
+        ctl.PictureData = Me!img_green.PictureData 'gs_Current_DBDir & cs_LAND_BTN_FNAME
+        ctl.Tag = cs_SHOWING_LAND
+      End If
+      
+    End If
+  Next i
+
+Update_Coastal_Form_Btns_Exit:
+  Exit Sub
+  
+Update_Coastal_Form_Btns_Err:
+  Warning Error, "fdlg_map_editor: Update_Coastal_Form_Btns"
+  Resume Update_Coastal_Form_Btns_Exit
+  
+End Sub
+
+'*****************************************************************************
+' name: <Update_Roads>
+'
+' in:  --
+'
+' out: --
+'
+' purpose: update <dy_roads> depending on the <tgl_road_x> toggle buttons
+'
+' history: 15.10.1997 Channing - created
+'
+'*****************************************************************************
+Private Sub Update_Roads()
+On Local Error GoTo Update_Roads_err
+
+Dim i As Integer
+Dim i_roads_new As Integer
+
+  i_roads_new = 0
+  
+  For i = 1 To 8
+    If Me(cs_TGL_ROAD_PREFIX & i) Then
+      i_roads_new = i_roads_new Or 2 ^ (i - 1)
+    End If
+  Next
+
+  Me!dy_roads = i_roads_new
+
+Update_Roads_Exit:
+  Exit Sub
+Update_Roads_err:
+  Warning Error, "fdlg_map_editor: update_Roads"
+  Resume Update_Roads_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Update_Road_Btns>
+'
+' in:  --
+'
+' out: --
+'
+' purpose: update <tgl_road_x> toggle buttons and <lin_road_x> depending on the value <dy_road>
+'
+' history: 15.10.1997 Channing - created
+'
+'*****************************************************************************
+Private Sub Update_Road_Btns()
+On Local Error GoTo Update_Road_Btns_Err
+
+Dim i As Integer
+Dim b_road_set As Boolean
+
+  For i = 1 To 8
+    ' -- display depending on current value --
+    If (Me!dy_roads And (2 ^ (i - 1))) <> 0 Then
+      Me(cs_LIN_ROAD_PREFIX & i).Visible = True
+      Me(cs_TGL_ROAD_PREFIX & i) = True
+    Else
+      Me(cs_LIN_ROAD_PREFIX & i).Visible = False
+      Me(cs_TGL_ROAD_PREFIX & i) = False
+    End If
+  Next
+
+Update_Road_Btns_Exit:
+  Exit Sub
+  
+Update_Road_Btns_Err:
+  Warning Error, "fdlg_map_editor: Update_Road_Btns"
+  Resume Update_Road_Btns_Exit
+  
+End Sub
+
+Public Sub Update_Single_Road_Btn(i_direction As Integer, b_set_road As Boolean)
+  
+  If b_set_road Then
+    Me!dy_roads = Me!dy_roads Or (2 ^ (i_direction - 1))
+    Me(cs_LIN_ROAD_PREFIX & i_direction).Visible = True
+  Else
+    Me!dy_roads = Me!dy_roads And (Not (2 ^ (i_direction - 1)))
+    Me(cs_LIN_ROAD_PREFIX & i_direction).Visible = False
+  End If
+
+End Sub
+
+Public Sub Update_River_Entry_Exit(i_direction As Integer)
+  
+Dim b_set_entry As Boolean
+Dim b_set_exit As Boolean
+ 
+  If Me(cs_GRP_RIVER_PREFIX & i_direction) = 0 Then
+    b_set_entry = False
+    b_set_exit = False
+  ElseIf Me(cs_GRP_RIVER_PREFIX & i_direction) = 1 Then
+    b_set_entry = True
+    b_set_exit = False
+  ElseIf Me(cs_GRP_RIVER_PREFIX & i_direction) = 2 Then
+    b_set_entry = False
+    b_set_exit = True
+  End If
+
+  If b_set_entry Then
+    Me!dy_river_entries = Me!dy_river_entries Or 2 ^ (i_direction - 1)
+  Else
+    Me!dy_river_entries = Me!dy_river_entries And (Not 2 ^ (i_direction - 1))
+  End If
+  
+  If b_set_exit Then
+    Me!dy_river_exits = Me!dy_river_exits Or 2 ^ (i_direction - 1)
+  Else
+    Me!dy_river_exits = Me!dy_river_exits And (Not 2 ^ (i_direction - 1))
+  End If
+
+End Sub
+
+Public Sub Update_River_Side(i_direction As Integer)
+
+  If Me(cs_TGL_RIVER_SIDE_PREFIX & i_direction) Then
+    Me!dy_river_sides = Me!dy_river_sides Or 2 ^ (i_direction - 1)
+  Else
+    Me!dy_river_sides = Me!dy_river_sides And (Not 2 ^ (i_direction - 1))
+  End If
+
+End Sub
+
+Public Sub Update_River_Btns()
+
+Dim i As Integer
+
+  For i = 1 To 8
+    If (Me!dy_river_entries And 2 ^ (i - 1)) <> 0 Then
+      Me(cs_GRP_RIVER_PREFIX & i) = 1
+    ElseIf (Me!dy_river_exits And 2 ^ (i - 1)) <> 0 Then
+      Me(cs_GRP_RIVER_PREFIX & i) = 2
+    Else
+      Me(cs_GRP_RIVER_PREFIX & i) = 0
+    End If
+    
+  Next
+  
+  For i = 1 To 4
+    Me(cs_TGL_RIVER_SIDE_PREFIX & i) = ((Me!dy_river_sides And 2 ^ (i - 1)) <> 0)
+  Next
+  
+End Sub
+
+Public Sub Update_River_Lines()
+On Error Resume Next
+
+Dim i As Integer
+Dim b_river As Boolean
+
+  For i = 1 To 8
+    If (Me!dy_river_entries And 2 ^ (i - 1)) <> 0 Or (Me!dy_river_exits And 2 ^ (i - 1)) <> 0 Then
+      Me(cs_LIN_RIVER_IN_OUT_PREFIX & i).Visible = True
+    Else
+      Me(cs_LIN_RIVER_IN_OUT_PREFIX & i).Visible = False
+    End If
+    Me(cs_IMG_FORD_PREFIX & i).Visible = ((Me!dy_fords And 2 ^ (i - 1)) <> 0)
+  Next
+  
+  For i = 1 To 4
+    b_river = ((Me!dy_river_sides And 2 ^ (i - 1)) <> 0)
+    Me(cs_LIN_RIVER_SIDE_PREFIX & i).Visible = b_river
+    Select Case i
+    Case 1
+      Me(cs_LIN_RIVER_PREFIX & "p0_p0_n").Visible = b_river
+      fast_show_map(Me!txt_x_coord, Me!txt_y_coord).river_north = b_river
+    Case 2
+      Me(cs_LIN_RIVER_PREFIX & "p0_p0_e").Visible = b_river
+      fast_show_map(Me!txt_x_coord, Me!txt_y_coord).river_east = b_river
+    Case 3
+      Me(cs_LIN_RIVER_PREFIX & "p0_p0_s").Visible = b_river
+      fast_show_map(Me!txt_x_coord, Me!txt_y_coord).river_south = b_river
+    Case 4
+      Me(cs_LIN_RIVER_PREFIX & "p0_p0_w").Visible = b_river
+      fast_show_map(Me!txt_x_coord, Me!txt_y_coord).river_west = b_river
+    End Select
+  Next
+  
+End Sub
+
+Public Sub Update_Single_Ford(i_direction As Integer)
+
+  If Me(cs_TGL_FORD_PREFIX & i_direction) Then
+    Me!dy_fords = Me!dy_fords Or 2 ^ (i_direction - 1)
+  Else
+    Me!dy_fords = Me!dy_fords And (Not 2 ^ (i_direction - 1))
+  End If
+  
+End Sub
+
+Public Sub Update_Ford_Btns()
+
+Dim i As Integer
+
+  For i = 1 To 8
+    Me(cs_TGL_FORD_PREFIX & i) = ((Me!dy_fords And 2 ^ (i - 1)) <> 0)
+  Next
+  
+End Sub
+
+Public Sub Update_Ford_Images()
+
+Dim i As Integer
+
+  For i = 1 To 8
+    Me(cs_IMG_FORD_PREFIX & i).Visible = ((Nz(Me!dy_fords, 0) And 2 ^ (i - 1)) <> 0)
+  Next
+
+End Sub
+
+Private Sub Update_Terrain_on_Fastmap()
+
+  ' -- update the terrain map --
+  If b_map_initialized And Not IsNull(Me!id_x_coord) And Not IsNull(Me!id_y_coord) Then fast_show_map(Me!id_x_coord, Me!id_y_coord).i_terrain = Me!fi_terrain_type
+
+End Sub
+
+Private Sub Initialize_Default_Settings()
+
+  '-- set beginning current terrain to change to --
+  i_standard_terrain_change_to = ci_DEFAULT_CURRENT_TERRAIN_TYPE
+  
+  '-- default user settings --
+  gb_Prev_Terrain_Default = True
+  gb_Prev_Climate_Zone_Default = True
+  gb_Prev_Region_Default = True
+  gb_Prev_Text_Default = True
+    
+  '-- set section jump distance --
+  Me!txt_sector_jump = ci_DEFAULT_SECTOR_JUMP
+  
+  b_settings_initialized = True
+  
+End Sub
+
+Private Sub Initialize_Map_Boundaries()
+
+Dim rs As DAO.Recordset
+  
+  i_map = Current_Map()
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_map.* FROM tkey_map WHERE (tkey_map.id_map)=" & i_map, dbOpenSnapshot)
+
+  If rs.EOF Then
+    Warning "Could not find map #" & i_map, " in fdlg_map_editor: Form_Load"
+    rs.Close
+    Exit Sub
+  End If
+
+  l_xmax = rs!dl_max_x
+  l_ymax = rs!dl_max_y
+  l_xmin = rs!dl_min_x
+  l_ymin = rs!dl_min_y
+  rs.Close
+
+End Sub
+
+Private Sub Initialize_Fastshow_Map()
+
+Dim rs As DAO.Recordset
+Dim i_x As Integer, i_y As Integer 'loop variables
+Dim i_river_sides As Integer
+  
+  Initialize_Map_Boundaries
+  
+  '-- prepare terrain map --
+  ReDim fast_show_map(l_xmin To l_xmax, l_ymin To l_ymax)
+  For i_x = l_xmin To l_xmax
+    For i_y = l_ymin To l_ymax
+      fast_show_map(i_x, i_y).i_terrain = ci_NOT_AREA 'default setting when area does not exist
+    Next
+  Next
+  
+  'store terrain type information
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.id_x_coord, tkey_area.id_y_coord, tkey_area.fi_terrain_type, tkey_area.dy_river_sides, tkey_area.dn_magic_flux FROM tkey_area WHERE " & _
+    "(tkey_area.fi_map=" & i_map & ") And (tkey_area.id_x_coord>=" & l_xmin & ") And (tkey_area.id_y_coord>=" & l_ymin & ");", dbOpenSnapshot)
+  While Not rs.EOF
+    i_x = rs!id_x_coord
+    i_y = rs!id_y_coord
+    i_river_sides = rs!dy_river_sides
+    fast_show_map(i_x, i_y).i_terrain = rs!fi_terrain_type
+    fast_show_map(i_x, i_y).river_north = (i_river_sides And 1)
+    fast_show_map(i_x, i_y).river_east = (i_river_sides And 2)
+    fast_show_map(i_x, i_y).river_south = (i_river_sides And 4)
+    fast_show_map(i_x, i_y).river_west = (i_river_sides And 8)
+    fast_show_map(i_x, i_y).n_flux = rs!dn_magic_flux
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  'store habitation presence
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_habitation.id_habitation,tkey_habitation.ds_habitation_name,tkey_habitation.fi_x_coord,tkey_habitation.fi_y_coord FROM tkey_habitation WHERE " & _
+    "(tkey_habitation.fi_map=" & i_map & ") And (tkey_habitation.fi_x_coord>=" & l_xmin & ") And (tkey_habitation.fi_y_coord>=" & l_ymin & ") And (tkey_habitation.id_habitation>0);", dbOpenSnapshot)
+  While Not rs.EOF
+    fast_show_map(rs!fi_x_coord, rs!fi_y_coord).b_habitation_present = True
+    fast_show_map(rs!fi_x_coord, rs!fi_y_coord).s_habitation_name = Left(rs!ds_habitation_name, ci_AREA_DATA_HABITATION_NAME_LENGTH)
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  b_map_initialized = True
+  
+End Sub
+
+'*****************************************************************************
+' name: <Check_Climate_Zone>
+'
+' in:  --
+'
+' out: --
+'
+' purpose: check depending on <fi_terrain_type> a correct setting of
+'          <fi_climate_zone>
+'
+' history: 21.05.1996 Marc - created
+'
+'*****************************************************************************
+Private Sub Check_Climate_Zone()
+On Local Error GoTo Check_Climate_Zone_Err
+    
+Dim i_low As Integer, i_high As Integer
+Dim i_low2 As Integer, i_high2 As Integer
+Dim ctl As Control
+Dim b_ok As Boolean
+Dim s_msg As String, s As String
+
+  b_ok = False
+  Set ctl = cbo_fi_terrain_type
+  i_low = Nz(ctl.Column(2), 0)
+  i_high = Nz(ctl.Column(3), 0)
+  b_ok = (cbo_fi_climate_zone >= i_low) And (cbo_fi_climate_zone <= i_high)
+  
+  ' -- check if zone is mirrored --
+  If Not b_ok And ctl.Column(4) Then
+    i_low2 = 10 - ctl.Column(3)
+    i_high2 = 10 - ctl.Column(3)
+    
+    b_ok = (cbo_fi_climate_zone >= i_low2) And (cbo_fi_climate_zone <= i_high2)
+  End If
+  
+  ' -- operate result --
+  If Not b_ok Then
+           
+    ' -- generate full msg text --
+    s_msg = "Wrong climate zone!" & vbCrLf & vbCrLf & "Must be between "
+    s = QDLookup("[ds_climate_zone_name]", "tfix_climate_zone", "[id_climate_zone]=" & i_low)
+    s_msg = s_msg & "'" & s & "'" & " and "
+    s = QDLookup("[ds_climate_zone_name]", "tfix_climate_zone", "[id_climate_zone]=" & i_high)
+    s_msg = s_msg & "'" & s & "'"
+    
+    ' -- does a mirror zone exist? --
+    If ctl.Column(4) Then
+      s = QDLookup("[ds_climate_zone_name]", "tfix_climate_zone", "[id_climate_zone]=" & i_low2)
+      s_msg = s_msg & vbCrLf & " or between " & "'" & s & "'" & " and "
+      s = QDLookup("[ds_climate_zone_name]", "tfix_climate_zone", "[id_climate_zone]=" & i_high2)
+      s_msg = s_msg & "'" & s & "'"
+    End If
+    
+    Call MsgBox(s_msg, vbExclamation + vbOKOnly, gcs_PROGRAMNAME)
+    cbo_fi_climate_zone = Nz(ctl.Column(2), 0)
+    
+  End If
+  
+  Exit Sub
+  
+Check_Climate_Zone_Err:
+  Warning Error, "fdlg_map_editor: Check_Climate_Zone"
+  Exit Sub
+  
+End Sub
+
+'*****************************************************************************
+' name: <Show_Neigboring_Areas>
+'
+' in: <i_x_coord>,<i_y_coord> - new location in the map editor
+'
+' out: <nothing>
+'
+' purpose: this sub update the filename of the buttons
+'
+' history: 09.05.1996 Marc - created
+'          04.06.1996 Channing - now uses path variable gs_CURRENT_DIR
+'          10.10.1997 Channing - now uses global terrain matrix
+'
+'*****************************************************************************
+Private Sub Show_Neigboring_Areas(i_x_coord As Integer, i_y_coord As Integer)
+On Local Error GoTo Show_Neigboring_Areas_Err
+
+Dim i_x As Integer, i_y As Integer 'loop variables
+Dim s_standard_tag As String
+Dim s_img_terrain_name As String
+Dim s_img_town_name As String
+Dim s_lin_river_name As String
+Dim s_lbl_x_name As String
+  
+  ' -- search neighboring areas --
+  Echo_Off
+  For i_y = -2 To 2
+    For i_x = -2 To 2
+      
+      s_standard_tag = Get_Btn_Tag(i_x, i_y)
+      s_img_terrain_name = cs_IMG_TERRAIN_BTN_PREFIX & s_standard_tag
+      s_img_town_name = cs_IMG_TOWN_PREFIX & s_standard_tag
+      s_lin_river_name = cs_LIN_RIVER_PREFIX & s_standard_tag
+      s_lbl_x_name = cs_LBL_X_PREFIX & s_standard_tag
+      
+      If i_x + i_x_coord >= l_xmin And i_x + i_x_coord <= l_xmax And i_y + i_y_coord >= l_ymin And i_y + i_y_coord <= l_ymax Then
+      
+        'showing terrain icons
+        If fast_show_map(i_x + i_x_coord, i_y + i_y_coord).i_terrain = ci_NOT_AREA Then
+          Me(s_img_terrain_name).PictureData = Me("img_not_area").PictureData
+        ElseIf fast_show_map(i_x + i_x_coord, i_y + i_y_coord).i_terrain <= ci_MAX_TERRAIN_TYPE_IMAGE_CONTROL Then
+          Me(s_img_terrain_name).PictureData = Me(cs_IMG_TERRAIN_TYPE_PREFIX & fast_show_map(i_x + i_x_coord, i_y + i_y_coord).i_terrain).PictureData
+        Else
+          Me(s_img_terrain_name).picture = gs_Current_DBDir & QDLookup("ds_picture_source", "tfix_terrain_type", "[id_terrain_type]=" & fast_show_map(i_x + i_x_coord, i_y + i_y_coord).i_terrain)
+        End If
+        
+        'showing town icons
+        Me(s_img_town_name).Visible = fast_show_map(i_x + i_x_coord, i_y + i_y_coord).b_habitation_present
+        If i_x = 0 And i_y = 0 Then
+          If Me(s_img_town_name).Visible Then
+            Me!txt_habitation_name = fast_show_map(i_x + i_x_coord, i_y + i_y_coord).s_habitation_name
+          Else
+            Me!txt_habitation_name = ""
+          End If
+        End If
+        
+        'showing river icons
+        Me(s_lin_river_name & "_n").Visible = fast_show_map(i_x + i_x_coord, i_y + i_y_coord).river_north
+        Me(s_lin_river_name & "_e").Visible = fast_show_map(i_x + i_x_coord, i_y + i_y_coord).river_east
+        Me(s_lin_river_name & "_s").Visible = fast_show_map(i_x + i_x_coord, i_y + i_y_coord).river_south
+        Me(s_lin_river_name & "_w").Visible = fast_show_map(i_x + i_x_coord, i_y + i_y_coord).river_west
+        
+        'showing special X label (e.g. magic flux)
+        If Me!tab_main = ci_MAGIC_FLUX_PAGE_INDEX Then 'if magic-flux page in front
+          Me(s_lbl_x_name).BackColor = Magic_Flux_Color_Code(fast_show_map(i_x + i_x_coord, i_y + i_y_coord).n_flux)
+          Me(s_lbl_x_name).Visible = True
+        Else
+          Me(s_lbl_x_name).Visible = False
+        End If
+        
+      Else
+        Me(s_img_terrain_name).PictureData = Me("img_not_area").PictureData
+        Me(s_img_town_name).Visible = False
+        Me(s_lbl_x_name).Visible = False
+        
+      End If
+  
+    Next i_x
+  Next i_y
+  Echo_On
+
+Show_Neigboring_Areas_Exit:
+  Exit Sub
+  
+Show_Neigboring_Areas_Err:
+  Warning Error, "fdlg_map_editor: Show_Neigboring_Areas"
+  Resume Show_Neigboring_Areas_Exit
+  
+End Sub
+
+'*****************************************************************************
+' name: <Map_Goto_XY>
+'
+' in:  <i_x_coord>, <i_y_coord> - new location on the map
+'
+' out: --
+'
+' purpose: moves the map_editor to new location and refreshes the buttons
+'
+' history: 08.05.1996 Marc - created
+'          21.05.1996 Marc - foreign keys are now correctly initialized by new area
+'          10.10.1997 Channing - removed superfluous variables, converted to Sub
+'
+'*****************************************************************************
+Private Sub Map_Goto_XY(ByVal i_x_coord As Integer, ByVal i_y_coord As Integer)
+On Local Error GoTo Map_Goto_XY_Err
+
+Dim rs As DAO.Recordset
+Dim ctl As Control
+Dim s_bookmark As String
+Dim i_coastal_form_to_correct_to As Integer
+Dim i As Integer
+Static b_not_first_goto As Boolean
+
+  i_coastal_form_to_correct_to = 0
+  
+  '-- validate map boundaries --
+  If l_xmax = 0 Or l_ymax = 0 Then 'reload maximums because assume that all variables have been reset
+    Initialize_Map_Boundaries
+  End If
+  If i_x_coord < l_xmin Or i_y_coord < l_ymin Or i_x_coord > l_xmax Or i_y_coord > l_ymax Then
+    Call MsgBox("The coordinates " & i_x_coord & " / " & i_y_coord & " are outside of the map boundaries!", vbExclamation + vbOKOnly, gcs_PROGRAMNAME)
+    Exit Sub
+  End If
+
+  '-- already at these coordinates (and is not opening form) --
+  If (i_x_coord = Me!id_x_coord And i_y_coord = Me!id_y_coord) And b_not_first_goto Then
+    Exit Sub
+  End If
+  b_not_first_goto = True
+    
+  Set ctl = Me!cbo_fi_terrain_type
+  If ctl.Column(5) = gci_OCEAN_TERRAIN Or ctl.Column(5) = gci_LAKE_TERRAIN Then
+    If Me!fi_coastal_form <> 255 Then
+      Me!fi_coastal_form = 255 'automatically correct water terrain
+    End If
+  End If
+    
+  If Me.Dirty Or b_changed_terrain Then 'if changes were made then save current data
+    Rec_Save
+    Call Check_Area_Coastal_Form(Cvt_Gobject(gci_AREA, Me!fi_map, Me!id_x_coord, Me!id_y_coord), False, i_coastal_form_to_correct_to)
+    If Me!fi_coastal_form <> i_coastal_form_to_correct_to Then
+      Me!fi_coastal_form = i_coastal_form_to_correct_to
+      Rec_Save
+    End If
+    
+  End If
+      
+  '-- load standard change variables for next record in case it is a new one --
+  Load_Standard_Changes
+      
+  '-- make sure current record is updated to global map matrix --
+  Update_Terrain_on_Fastmap
+   
+  ' -- search new position --
+  Set rs = Sim_DB.OpenRecordset("SELECT id_x_coord, id_y_coord FROM tkey_area WHERE fi_map=" & i_map & " AND id_x_coord=" & i_x_coord & " AND id_y_coord=" & i_y_coord, dbOpenSnapshot)
+  If rs.EOF Then
+    b_changed_terrain = True 'forces a save when exiting this area
+  
+    ' -- create a new entry in the map --
+    Sim_DB.Execute "INSERT INTO tkey_area ( fi_map, id_x_coord, id_y_coord ) SELECT " & i_map & " AS Expr1, " & i_x_coord & " AS Expr2, " & i_y_coord & " AS Expr3;"
+    
+  Else 'area already exists
+    b_changed_terrain = False
+    
+  End If
+
+  '-- center the form on the new coordinate --
+  Me.RecordSource = Map_SQL(i_map, i_x_coord, i_y_coord)
+
+  '-- update the display --
+  Show_Neigboring_Areas i_x_coord, i_y_coord
+
+  '-- if terrain type is zero then open combo box --
+  If Me!cbo_fi_terrain_type = 0 Then
+    Apply_Standard_Changes False
+    
+    '-- make sure current record is updated to global map matrix & show new picture
+    Update_Terrain_on_Fastmap
+    If Me!cbo_fi_terrain_type <= ci_MAX_TERRAIN_TYPE_IMAGE_CONTROL Then
+      Me(cs_IMG_TERRAIN_BTN_PREFIX & "p0_p0").PictureData = Me(cs_IMG_TERRAIN_TYPE_PREFIX & Me!cbo_fi_terrain_type).PictureData
+    Else
+      Me(cs_IMG_TERRAIN_BTN_PREFIX & "p0_p0").picture = gs_Current_DBDir & QDLookup("ds_picture_source", "tfix_terrain_type", "[id_terrain_type]=" & Me!cbo_fi_terrain_type)
+    End If
+    
+    '-- set text, fertility, and timber to standard settings for this terrain type --
+    Me!txt_dn_fertility = Me!dn_avg_fertility
+    Me!txt_dd_timber = Me!dd_avg_timber_capacity
+    Me!txt_dn_average_weather = Me!txt_default_avg_weather
+    
+    Me!cbo_fi_terrain_type.SetFocus
+    Me!cbo_fi_terrain_type.Dropdown 'formerly SendKeys "{F4}"
+  End If
+
+Map_Goto_XY_Exit:
+  Exit Sub
+
+Map_Goto_XY_Err:
+  Warning Error, "fdlg_map_editor: Map_Goto_XY"
+  Resume Map_Goto_XY_Exit
+  
+End Sub
+
+Private Sub cmd_calc_distance_Click()
+
+Dim i As Integer
+Dim d_distance As Double
+Dim v_new_flux_rating As Variant
+Dim s_sql As String
+Dim rs As DAO.Recordset
+
+  s_sql = "SELECT id_x_coord, id_y_coord FROM tkey_area WHERE (Dist(" & Me!id_x_coord & "," & Me!id_y_coord & _
+          ",id_x_coord,id_y_coord) <= " & Str(gcn_LEY_LINE_SEARCH_DISTANCE) & ") AND (fi_map = " & Me!fi_map & ") AND (dn_magic_flux >= " & Str(gcn_LEY_LINE_MAGIC_FLUX_THRESHOLD) & ")" & _
+          "ORDER BY Dist(" & Me!id_x_coord & "," & Me!id_y_coord & ",id_x_coord,id_y_coord);"
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If Not rs.EOF Then 'an area on a ley line was found
+    d_distance = Dist(Me!id_x_coord, Me!id_y_coord, rs!id_x_coord, rs!id_y_coord)
+    If d_distance <= 0 Then
+      Call MsgBox("You are currently already on a ley-line.", vbOKOnly + vbInformation, gcs_PROGRAMNAME)
+    Else
+      v_new_flux_rating = InputBox("A ley line was found " & Round(d_distance, 2) & " areas away in " & rs!id_x_coord & "/" & rs!id_y_coord & "." & vbCrLf & "Therefore the following magic flux rating is suggested:", gcs_PROGRAMNAME, Set_Flux_By_Distance(d_distance))
+      If Not IsNull(v_new_flux_rating) Then
+        If IsNumeric(v_new_flux_rating) Then Me!txt_magic_flux = CSng(v_new_flux_rating)
+      End If
+    End If
+  Else
+    MsgBox "No ley line was found within " & gcn_LEY_LINE_SEARCH_DISTANCE & " areas.", vbOKOnly, gcs_PROGRAMNAME
+  End If
+  rs.Close
+  
+End Sub
+
+Private Function Categorize_Flux(d_magic_flux As Double) As String
+
+  Select Case d_magic_flux
+  Case Is <= 0
+    Categorize_Flux = "total flux hole"
+  Case Is <= 0.2
+    Categorize_Flux = "occasional flux hole"
+  Case Is < gcn_LEY_LINE_MAGIC_FLUX_THRESHOLD
+    Categorize_Flux = "normal (non-line)"
+  Case Is < (1 - gcn_SET_FLUX_VARIATION) * 2
+    Categorize_Flux = "ley-line"
+  Case Is < (1 - gcn_SET_FLUX_VARIATION) * 3
+    Categorize_Flux = "ley-line crossing"
+  Case Is < (1 - gcn_SET_FLUX_VARIATION) * 4
+    Categorize_Flux = "triple ley-line crossing"
+  Case Is < (1 - gcn_SET_FLUX_VARIATION) * 5
+    Categorize_Flux = "quadruple ley-line crossing"
+  Case Else
+    Categorize_Flux = "5x or higher ley-line crossing"
+  End Select
+  
+End Function
+
+Private Sub cmd_insert_from_previous_area_Click()
+
+  Apply_Standard_Changes True 'insert the change to values stored in the previous area
+    
+End Sub
+
+Private Function Map_SQL(i_map As Integer, i_x_coord As Integer, i_y_coord As Integer) As String
+
+  Map_SQL = "SELECT DISTINCTROW tkey_area.*, tfix_terrain_type.fi_terrain_type_category, tfix_terrain_type.do_editor_picture, " & _
+    "tfix_terrain_type.ds_picture_source, tfix_terrain_type.dn_avg_fertility, tfix_terrain_type.dd_avg_timber_capacity, " & _
+    "tfix_terrain_type.fi_standard_text, tfix_coastal_form.ds_description, tkey_map.ds_map_name, " & _
+    "tfix_terrain_type.dn_standard_avg_weather_bonus, tfix_climate_zone.dn_standard_avg_weather " & _
+    "FROM tkey_map INNER JOIN (tfix_climate_zone INNER JOIN (tfix_coastal_form INNER " & _
+    "JOIN (tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type " & _
+    "= tkey_area.fi_terrain_type) ON tfix_coastal_form.id_coastal_form = tkey_area.fi_coastal_form) " & _
+    "ON tfix_climate_zone.id_climate_zone = tkey_area.fi_climate_zone) ON tkey_map.id_map " & _
+    "= tkey_area.fi_map WHERE (((tkey_area.id_x_coord)=" & i_x_coord & ") AND ((tkey_area.id_y_coord)=" & _
+    i_y_coord & ") AND ((tkey_area.fi_map)=" & i_map & "));"
+
+End Function

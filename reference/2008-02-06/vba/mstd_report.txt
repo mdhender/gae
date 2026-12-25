@@ -1,0 +1,1369 @@
+Attribute VB_Name = "mstd_report"
+'------------------------------------------------------------------------
+'
+' MODULE:  mstd_report
+'
+' PURPOSE: routines for generating and handling reports
+'
+' HISTORY: 07.12.2004 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Global Const gci_REPORT_MAP_WIDTH = 5 'the width of "area explored" map reports
+
+Global gci_Report_Page_Count As Integer 'used to count the pages in a report
+
+'-- player report generation --
+Global Const gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS = 3 'replace with mathematical knowledge of owning character
+Global Const gci_PLAYER_REPORT_ITEM_DATA_ROUND = 4 'round to this amount of fixed digits for all item data
+Global Const gci_PLAYER_REPORT_POPULATION_ROUND = 2 'round to this amount number of populations
+
+'-- e-mail subject line --
+Const cs_MESSAGE_FROM_MYR_SERVER = "Message from " & gcs_PROGRAMNAME & " server"
+Const cs_MESSAGE_FROM_MYR_SERVER_GERMAN = "Nachricht vom Server für " & gcs_PROGRAMNAME_GERMAN
+
+'-- report controls --
+Const cs_REPORT_CONTROL_PICTURE = "(Picture "
+Const cs_REPORT_CONTROL_PICTURE_GERMAN = "(Bild "
+
+'-- formatting --
+Global Const gcs_LINE_MARKER_FORMAT = "000: "
+Const cn_RIGHT_MARGIN = 0.25 'percentage of total page width that will be used as right margin for results
+Const cs_HORIZONTAL_RULE = "-" 'character that is used to create a horizontal rule
+
+Const cl_TEXT_REPORT_INTRODUCTORY_LINE1 = 83
+Const cl_TEXT_REPORT_INTRODUCTORY_LINE2 = 84
+Const cl_TEXT_REPORT_INTRODUCTORY_LINE3 = 85
+Const cl_TEXT_REPORT_INTRODUCTORY_LINE4 = 86
+Const cl_TEXT_REPORT_INTRODUCTORY_LINE_NO_ACTOR = 87
+
+'-- player event report formatting --
+Const cs_PLAYER_EVENT_REPORT_SIGNATURE_LEFT_MARGIN = 5
+
+'*****************************************************************************
+' name: <Send_Player_Message_Txt>
+'
+' in: <rs_position>        the player position receiving the e-mail
+'     <rs_account>         the account that belongs to this position
+'     <txt_message>        the content of the e-mail
+'     <b_send_immediately> if TRUE, the e-mail will go out immediately,
+'                          otherwise it will be placed in an "outbox"
+'
+' purpose: a 'shell'-function for the Send_Player_Message() function,
+'          it mainly figures out which language to send in and hands
+'          over the parameters to the next function
+'
+' history: 06.12.1996 Channing - created
+'          11.10.1999 Channing - totally changed functionality
+'          29.07.2000 Channing - now just shells out to Send_Player_Message
+'          15.12.2000 Channing - debugging
+'
+'*****************************************************************************
+Public Sub Send_Player_Message_Txt(rs_position As DAO.Recordset, rs_account As DAO.Recordset, txt_message As Text_List, b_send_immediately As Boolean)
+On Local Error GoTo Send_Player_Message_Txt_Err
+
+Dim s_subject As String
+Dim s_language As String
+
+  s_language = Player_Position_Language(rs_position)
+  s_subject = Send_Player_Message_Subject_Line(s_language)
+  
+  'here, the actual message is sent
+  Send_Player_Message rs_position!fi_game, rs_position!id_position, Current_Date, s_subject, Choose_Text(s_language, txt_message), Not b_send_immediately, Holiday_Substitute_Player(rs_account, rs_position), rs_account!id_Spielteilnehmer
+  If b_send_immediately Then
+    Simulation_Remark "Sent message to player position #" & rs_position!id_position & ": " & txt_message.text, "mstd_report: Send_Player_Message_Txt"
+  End If
+  
+Send_Player_Message_Txt_Exit:
+  Exit Sub
+
+Send_Player_Message_Txt_Err:
+  Simulation_Warning Error, "mstd_report: Send_Player_Message_Txt", , , err.Number
+  Resume Send_Player_Message_Txt_Exit
+
+End Sub
+
+Public Function Send_Player_Message_Subject_Line(s_language As String) As String
+
+  If s_language = gcs_GERMAN Then
+    Send_Player_Message_Subject_Line = cs_MESSAGE_FROM_MYR_SERVER_GERMAN
+  Else
+    Send_Player_Message_Subject_Line = cs_MESSAGE_FROM_MYR_SERVER
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Create_Compiler_Report>
+'
+' in: <l_position> the position id
+'     <l_module_day> the module date
+'
+' purpose: initial creation of a compiler report
+'          does nothing if compiler report for current day and position already exists
+'
+' history: 16.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Sub Create_Compilation_Report(Optional ByVal l_position As Long = 0, Optional ByVal l_module_day As Long = 0)
+On Local Error GoTo Create_Compilation_Report_Err
+
+Dim l_report As Long
+
+  If l_position = 0 Then
+    If gl_Position_Being_Played > 0 Then
+      l_position = gl_Position_Being_Played
+    Else
+      Simulation_Warning "No position id to create compilation report for", "mstd_report: Create_Compilation_Report"
+      Exit Sub
+    End If
+  End If
+  
+  If l_module_day = 0 Then
+    l_module_day = Current_Date
+  End If
+  
+  l_report = Create_Report(gci_REPORT_TYPE_ORDER_COMPILATION, l_position, l_module_day, False, True, Current_Game())
+  
+  Add_Text_to_Report l_report, Cvt_Text_List(Horizontal_Rule & vbCrLf & Centrify_Text(Fill_Template_Text(gcl_TEXT_COMPILATION_RPT_TITLE, gcs_ENGLISH, Datenumber_to_String(l_module_day, gcs_ENGLISH))) & vbCrLf, _
+                                  Horizontal_Rule & vbCrLf & Centrify_Text(Fill_Template_Text(gcl_TEXT_COMPILATION_RPT_TITLE, gcs_GERMAN, Datenumber_to_String(l_module_day, gcs_GERMAN))) & vbCrLf)
+  
+Create_Compilation_Report_Exit:
+  Exit Sub
+
+Create_Compilation_Report_Err:
+  Simulation_Warning Error, "mstd_report: Create_Compilation_Report", , , err.Number
+  Resume Create_Compilation_Report_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Centrify_Text>
+'
+' in: <s_Text> the text to be centered
+'     <i_page_width> optionally the page width on which to center
+'      the default is the constant gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH
+'
+' purpose: adds a number of spaces to left side of string so that it will
+'          be centered when shown with non-proportional font
+'
+' history: 31.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Centrify_Text(ByVal s_text As String, Optional i_page_width As Integer = gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH) As String
+On Local Error GoTo Centrify_Text_Err
+
+  If Len(LTrim(s_text)) < i_page_width Then
+    Centrify_Text = Space((i_page_width - Len(s_text)) \ 2) & LTrim(s_text)
+  Else
+    Centrify_Text = s_text
+  End If
+
+Centrify_Text_Exit:
+  Exit Function
+
+Centrify_Text_Err:
+  Simulation_Warning Error, "mstd_report: Centrify_Text", , , err.Number
+  Resume Centrify_Text_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Add_to_Compilation_Report>
+'
+' in: <s_text_to_add> the line(s) to be added to the comipilation report
+'     <l_position> the position id
+'     <l_module_day> the module date
+'
+' purpose: adds a line to a compilation report
+'
+' history: 16.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Sub Add_to_Compilation_Report(ByRef s_text_to_add As Text_List, Optional ByVal l_position As Long = 0, Optional ByVal l_module_day As Long = 0)
+On Local Error GoTo Add_to_Compilation_Report_Err
+
+Dim rs As DAO.Recordset
+
+  If l_position = 0 Then
+    l_position = gl_Position_Being_Played
+  End If
+  
+  If l_module_day = 0 Then
+    l_module_day = Current_Date
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_report WHERE (fi_player_position=" & l_position & ") AND (dl_module_day=" & l_module_day & ") AND (fi_report_type=" & gci_REPORT_TYPE_ORDER_COMPILATION & ");", dbOpenDynaset, dbSeeChanges)
+  
+  If rs.EOF Then
+    rs.Close
+    Create_Compilation_Report l_position, l_module_day
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_report WHERE (fi_player_position=" & l_position & ") AND (dl_module_day=" & l_module_day & ") AND (fi_report_type=" & gci_REPORT_TYPE_ORDER_COMPILATION & ");", dbOpenDynaset, dbSeeChanges)
+  End If
+
+  If Not rs.EOF Then
+    rs.Edit
+    rs!dm_text = rs!dm_text & s_text_to_add.text & vbCrLf
+    rs!dm_text_german = rs!dm_text_german & s_text_to_add.text_german & vbCrLf
+    rs.Update
+  End If
+
+  rs.Close
+
+Add_to_Compilation_Report_Exit:
+  Exit Sub
+
+Add_to_Compilation_Report_Err:
+  Simulation_Warning Error, "mstd_report: Add_to_Compilation_Report", , , err.Number
+  Resume Add_to_Compilation_Report_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Format_Compilation_Report_Line>
+'
+' in: <l_line_number> the numerical tag or marker at the left end of line
+'     <s_player_line> the actual content of the compiled line
+'     <s_comment>     the comment from the compiler to be added at the right end of the line
+'
+' out: the build string with fixed tabs to be added to a compilation report
+'
+' history: 16.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Format_Compilation_Report_Line(l_line_number As Long, s_player_line As String, s_comment As String) As String
+On Local Error GoTo Format_Compilation_Report_Line_Err
+
+Dim s As String
+
+  s = Format(l_line_number, gcs_LINE_MARKER_FORMAT) & s_player_line
+  If Len(s) + Len(s_comment) >= gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH Or Len(s_comment) > gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH * cn_RIGHT_MARGIN Or Len(s) >= Int(gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH * (1 - cn_RIGHT_MARGIN)) Then
+    '-- do carriage return for additional line for comment --
+    s = s & vbCrLf & Space(InStr(1, s, " ")) & s_comment
+  Else
+    s = s & Space(Int(gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH * (1 - cn_RIGHT_MARGIN)) - Len(s)) & s_comment
+  End If
+  Format_Compilation_Report_Line = s
+    
+Format_Compilation_Report_Line_Exit:
+  Exit Function
+
+Format_Compilation_Report_Line_Err:
+  Simulation_Warning Error, "mstd_report: Format_Compilation_Report_Line", , , err.Number
+  Resume Format_Compilation_Report_Line_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Horizontal_Rule>
+'
+' in: <d_relative_width> the relative width (i.e. 0%-100%) of the line
+'     the default value being 100%
+'
+' out: a string of characters forming a line
+'
+' history: 16.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Horizontal_Rule(Optional d_relative_width As Double = 0) As String
+On Local Error GoTo Horizontal_Rule_Err
+
+Dim i_chars As Integer
+
+  If d_relative_width = 0 Then
+    i_chars = gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH
+  Else
+    i_chars = CInt(Maximum(Minimum(gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH, d_relative_width * gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH), 1))
+  End If
+  Horizontal_Rule = String(i_chars, Asc(cs_HORIZONTAL_RULE))
+
+Horizontal_Rule_Exit:
+  Exit Function
+
+Horizontal_Rule_Err:
+  Simulation_Warning Error, "mstd_report: Horizontal_Rule", , , err.Number
+  Resume Horizontal_Rule_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Replace_Order_Codes_for_Presentation>
+'
+' in: <s_Order_Line> the line modified for use with the compiler
+'
+' out: the function returns the string with the order codes replaced with the full name
+'
+' purpose: create a more readable compilation report even if the player used order codes
+'
+' history: 22.01.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Replace_Order_Codes_for_Presentation(ByVal s_order_line As String, ByVal s_language As String) As String
+On Local Error GoTo Replace_Order_Codes_for_Presentation_Err
+
+Dim i_order_name_begin As Integer
+Dim i_order_name_end As Integer
+Dim s_name_to_be_replaced As String
+Dim rs_order As DAO.Recordset
+
+  If s_language = "" Or s_language = gcs_ENGLISH Then
+    s_language = ""
+  ElseIf s_language = gcs_GERMAN Then
+    s_language = "_" & LCase(gcs_GERMAN)
+  Else
+    Simulation_Warning "The language " & s_language & " is not specified. Could not could not create presentation line for compiler report.", "mstd_report: Replace_Order_Codes_for_Presentation"
+    Exit Function
+  End If
+
+
+  Set rs_order = Sim_DB.OpenRecordset("tfix_order", dbOpenSnapshot)
+  
+  i_order_name_begin = InStr(1, s_order_line, gcs_MYR_ORDER_PREFIX, vbTextCompare)
+  Do While i_order_name_begin > 0
+    i_order_name_end = InStr(i_order_name_begin, s_order_line, "(", vbTextCompare)
+    If i_order_name_end > i_order_name_begin Then
+      s_name_to_be_replaced = Mid(s_order_line, i_order_name_begin, i_order_name_end - i_order_name_begin)
+      rs_order.FindFirst "[ds_basic_routine]='" & RTrim(s_name_to_be_replaced) & "'"
+      If Not rs_order.NoMatch Then
+        s_order_line = Replace_Str(s_order_line, s_name_to_be_replaced, rs_order("ds_order_name" & s_language), vbTextCompare)
+      Else
+        s_order_line = Replace_Str(s_order_line, s_name_to_be_replaced, Right(s_name_to_be_replaced, Len(s_name_to_be_replaced) - Len(gcs_MYR_ORDER_PREFIX)), vbTextCompare)
+      End If
+    Else
+      Exit Do
+    End If
+    i_order_name_begin = InStr(1, s_order_line, gcs_MYR_ORDER_PREFIX, vbTextCompare)
+  Loop
+
+  rs_order.Close
+  Replace_Order_Codes_for_Presentation = s_order_line
+
+Replace_Order_Codes_for_Presentation_Exit:
+  Exit Function
+
+Replace_Order_Codes_for_Presentation_Err:
+  Simulation_Warning Error, "mstd_report: Replace_Order_Codes_for_Presentation", , , err.Number
+  Resume Replace_Order_Codes_for_Presentation_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Report_Round>
+'
+' in: <d_number> the number to be modified
+'     <d_digits> the number of digits (starting with leftmost) to be correctly represented
+'                display "fraction" digits by using a decimal that evenly divides through 10, e.g. 0.2
+'
+'     the following is optional:
+'     <b_random> whether to round randomly or not, the default value is FALSE
+'     <d_rnd>    the randomly generated number to use, Rnd() will be used if left empty
+'
+' out: the function returns a value that is rounded to a certain number of digits from given number
+'
+' purpose: create inexact numbers for player reports representing low numerical accuracy in game world
+'
+' history: ??.??.1997 Channing - created
+'          09.05.1997 Channing - added header
+'          20.02.2000 Channing - added parameter and functionality for <b_random> and <d_rnd>
+'
+'*****************************************************************************
+Public Function Report_Round(ByVal d_number As Double, ByVal d_digits As Double, Optional b_random As Boolean = False, Optional ByVal d_rnd As Double = 0) As Double
+On Local Error GoTo Report_Round_Err
+
+Dim i_order_of_number As Integer
+Dim d_result As Double
+
+  If d_number = 0 Then
+    Report_Round = 0
+  Else
+    If d_digits < 0 Then d_digits = 0
+    i_order_of_number = Int(Log10(Abs(d_number))) + 1
+    Select Case Frac(d_digits)
+    Case Is < Log10(2) / 2
+        d_digits = Int(d_digits)
+    Case Is < (Log10(2) + Log10(5)) / 2
+        d_digits = Int(d_digits) + Log10(2)
+    Case Is < Log10(5) + (1 - Log10(5)) / 2
+        d_digits = Int(d_digits) + Log10(5)
+    Case Else
+        d_digits = Int(d_digits) + 1
+    End Select
+    If b_random Then
+      If d_rnd <= 0 Then d_rnd = Rnd
+      d_result = Random_Round(Abs(d_number), d_rnd, d_digits - i_order_of_number)
+    Else
+      d_result = Round(Abs(d_number), d_digits - i_order_of_number)
+    End If
+    If d_result < 10 ^ (i_order_of_number - 1) Then
+        d_result = 10 ^ (i_order_of_number - 1)
+    End If
+    Report_Round = Sgn(d_number) * Round(d_result, 12)
+  End If
+
+Report_Round_Exit:
+  Exit Function
+
+Report_Round_Err:
+  Simulation_Warning Error, "mstd_report: Report_Round", , , err.Number
+  Resume Report_Round_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Add_Picture_to_Report>
+'
+' in: <l_report_id>  the id of the report whereto a picture will be added
+'     <l_picture_id> the id of picture that will be inserted later
+'     <txt_caption>  a caption that will appear below the picture
+'
+'     the following parameters are optional:
+'     <b_add_trailing_CR>        whether or not a trailing carriage return will be added to the text
+'                                (the default value is TRUE)
+'     <b_create_default_caption> if no proper caption is given then the description text
+'                                stored in the pictures table will be used as caption
+'
+' purpose: reserve a place in a report for a picture to be inserted when the report is actually created
+'
+' history: 12.01.1998 Channing - created
+'          16.01.2001 Alexis - debugged
+'
+'*****************************************************************************
+Public Sub Add_Picture_to_Report(l_report_id As Long, l_picture_id As Long, txt_caption As Text_List, Optional b_add_trailing_CR As Boolean = True, Optional b_create_default_caption As Boolean = True)
+On Local Error GoTo Add_Picture_to_Report_Err
+
+Dim rs As DAO.Recordset
+Dim txt_insert As Text_List
+
+  If l_picture_id <= 0 Then Exit Sub      '#0 is no picture
+  
+  If l_report_id <= 0 Then
+    Simulation_Warning "Invalid report #" & l_report_id & " given", "mstd_report: Add_Picture_to_Report"
+    Exit Sub
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_report.dm_text,tdta_report.dm_text_german FROM tdta_report WHERE (tdta_report.id_report)=" & l_report_id & ";", dbOpenDynaset, dbSeeChanges)
+  
+  If rs.EOF Then
+    rs.Close
+    Simulation_Warning "Could not find report #" & l_report_id & "", "mstd_report: Add_Picture_to_Report"
+    Exit Sub
+  End If
+  
+  rs.Edit
+  
+  'insert references into a table
+  Sim_DB.Execute "INSERT INTO trel_report_x_picture ( fi_report, fi_picture, ds_caption, ds_caption_german ) SELECT " & _
+    l_report_id & " AS Expr1, " & l_picture_id & " AS Expr2, '" & Replace_Str(txt_caption.text, "'", "''") & "' AS Expr3, '" & Replace_Str(txt_caption.text_german, "'", "''") & "' AS Expr4;"
+
+  '-- create default captions --
+  If Null_to_Empty_String(txt_caption.text) = "" And b_create_default_caption Then
+    txt_insert.text = Null_to_Empty_String(QDLookup("ds_picture_description", "tkey_picture", "[id_picture]=" & l_picture_id))
+  Else
+    txt_insert.text = Null_to_Empty_String(txt_caption.text)
+  End If
+  If Null_to_Empty_String(txt_caption.text_german) = "" And b_create_default_caption Then
+    txt_insert.text_german = Null_to_Empty_String(QDLookup("ds_picture_description_german", "tkey_picture", "[id_picture]=" & l_picture_id))
+  Else
+    txt_insert.text_german = Null_to_Empty_String(txt_caption.text_german)
+  End If
+  If txt_insert.text <> "" Then txt_insert.text = ", " & Trim(txt_insert.text)
+  If txt_insert.text_german <> "" Then txt_insert.text_german = ", " & Trim(txt_insert.text_german)
+  
+  '-- create control --
+  txt_insert.text = cs_REPORT_CONTROL_PICTURE & Report_ID_Format(l_picture_id, gcs_ENGLISH, , False) & txt_insert.text & ")"
+  txt_insert.text_german = cs_REPORT_CONTROL_PICTURE_GERMAN & Report_ID_Format(l_picture_id, gcs_GERMAN, , False) & txt_insert.text_german & ")"
+  
+  '-- add text --
+  rs.Edit
+  rs!dm_text = rs!dm_text & txt_insert.text
+  rs!dm_text_german = rs!dm_text_german & txt_insert.text_german
+  
+  If b_add_trailing_CR Then
+    rs!dm_text = rs!dm_text & vbCrLf
+    rs!dm_text_german = rs!dm_text_german & vbCrLf
+  End If
+  
+  rs.Update
+  rs.Close
+  
+Add_Picture_to_Report_Exit:
+  Exit Sub
+
+Add_Picture_to_Report_Err:
+  Simulation_Warning Error, "mstd_report: Add_Picture_to_Report", , , err.Number
+  Resume Add_Picture_to_Report_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Add_Text_to_Report>
+'
+' in: <l_report_id>               the id of the report whereto text will be added
+'     <txt_additional_content>    the actual text to be added
+'
+'     the following parameters are optional:
+'     <b_add_trailing_CR>         whether or not a trailing carriage return will be added to the text
+'                                 (the default value is FALSE)
+'     <b_empty_text_allowed>      set to TRUE if no error shall be given, if an empty text is no sign for an error
+'     <b_suppress_report0_error>  if True, then no error will be thrown is report id is 0, default is False
+'
+' purpose: add text to a specific report
+'
+' history: 25.05.1997 Channing - created
+'          03.04.2001 Alexis - added new parameter b_empty_text_allowed
+'          04.04.2001 Alexis - debugged
+'          25.04.2001 Channing - set default value of b_add_trailing_CR to False
+'
+'*****************************************************************************
+Public Sub Add_Text_to_Report(l_report_id As Long, txt_additional_content As Text_List, Optional b_add_trailing_CR As Boolean = False, Optional b_empty_text_allowed As Boolean = False, Optional b_suppress_report0_error As Boolean = False)
+On Local Error GoTo Add_Text_to_Report_Err
+
+Dim rs As DAO.Recordset
+Dim b_empty_report As Boolean
+
+  If l_report_id <= 0 And Not b_suppress_report0_error Then
+    Simulation_Warning "Invalid report #" & l_report_id & " given", "mstd_report: Add_Text_to_Report"
+    Exit Sub
+  End If
+  
+  If Is_Empty_Text_List(txt_additional_content) Then
+    If Not b_empty_text_allowed Then
+      Simulation_Warning "Text to be added to report #" & l_report_id & " was empty.", "mstd_report: Add_Text_to_Report"
+    End If
+    Exit Sub
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_report.dm_text,tdta_report.dm_text_german FROM tdta_report WHERE (tdta_report.id_report)=" & l_report_id & ";", dbOpenDynaset, dbSeeChanges)
+  
+  If rs.EOF Then
+    rs.Close
+    Simulation_Warning "Could not find report #" & l_report_id & "", "mstd_report: Add_Text_to_Report"
+    Exit Sub
+  End If
+  
+  rs.Edit
+
+  If Nz(txt_additional_content.text, "") <> "" Then
+    rs!dm_text = Concat_Sentences(Nz(rs!dm_text, ""), Nz(txt_additional_content.text, "")) & IIf(b_add_trailing_CR, vbCrLf, "")
+    'Debug.Print rs!dm_text 'Nan_Check
+  End If
+  If Nz(txt_additional_content.text_german, "") <> "" Then
+    rs!dm_text_german = Concat_Sentences(Nz(rs!dm_text_german, ""), Nz(txt_additional_content.text_german, "")) & IIf(b_add_trailing_CR, vbCrLf, "")
+    'Debug.Print rs!dm_text_german 'Quite useful for having direct replies what text was printed to report.
+  End If
+  
+  rs.Update
+  rs.Close
+  
+Add_Text_to_Report_Exit:
+  Exit Sub
+
+Add_Text_to_Report_Err:
+  Simulation_Warning Error, "mstd_report: Add_Text_to_Report", , , err.Number
+  Resume Add_Text_to_Report_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Duplicate_Report>
+'
+' in: <l_report_id> the (old) report containing the data to be duplicated
+'
+'     the following parameters are optional:
+'     <l_module_day> the module day for which this report is for (the default value is the game date of the old report)
+'
+' out: the function returns the id number of the newly created report, 0 if function failed
+'
+' purpose: create a report as an identical copy of a given report
+'
+' history: 25.05.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Duplicate_Report(ByVal l_report_id As Long, Optional l_module_day As Long = 0) As Long
+On Local Error GoTo Duplicate_Report_Err
+
+Dim rs_old_report As DAO.Recordset
+Dim rs_new_report As DAO.Recordset
+
+  '-- error value if creation fails --
+  Duplicate_Report = 0
+    
+  Set rs_old_report = Sim_DB.OpenRecordset("tdta_report", dbOpenSnapshot)
+  
+  If Not rs_old_report.EOF Then
+    rs_old_report.FindFirst "[id_report]=" & l_report_id
+    If rs_old_report.NoMatch Then
+      rs_old_report.Close
+      Simulation_Warning "Could not find report #" & l_report_id & "", "mstd_report: Duplicate_Report"
+      Exit Function
+    End If
+  Else
+    rs_old_report.Close
+    Simulation_Warning "There are no reports! Report #" & l_report_id & " could not be duplicated", "mstd_report: Duplicate_Report"
+    Exit Function
+  End If
+  
+  Set rs_new_report = Sim_DB.OpenRecordset("tdta_report", dbOpenDynaset, dbSeeChanges)
+  rs_new_report.AddNew
+  rs_new_report!fi_report_type = rs_old_report!fi_report_type
+  rs_new_report!fi_game = rs_old_report!fi_game
+  rs_new_report!fi_player_position = rs_old_report!fi_player_position
+  rs_new_report!db_public = rs_old_report!db_public
+  rs_new_report!dm_text = rs_old_report!dm_text
+  rs_new_report!dm_text_german = rs_old_report!dm_text_german
+  If l_module_day = 0 Then
+    rs_new_report!dl_module_day = rs_old_report!dl_module_day
+  Else
+    rs_new_report!dl_module_day = l_module_day
+  End If
+  
+  Duplicate_Report = rs_new_report!id_report
+  
+  rs_new_report.Update
+  
+  rs_new_report.Close
+  rs_old_report.Close
+  
+Duplicate_Report_Exit:
+  Exit Function
+
+Duplicate_Report_Err:
+  Simulation_Warning Error, "mstd_report: Duplicate_Report", , , err.Number
+  Resume Duplicate_Report_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Link_Report>
+'
+' in: <gob_reporter> the game object to which the following report will be linked
+'     <l_report_id>  the report which the above game object can deliver
+'
+' out: --
+'
+' purpose: for a given event description (=report) determine who or what can report it
+'
+' history: 23.06.1997 Channing - created
+'          23.06.1999 Alexis - implemented handling for solder units
+'          10.05.2001 Alexis - added error boolean
+'
+'*****************************************************************************
+Public Sub Link_Report(gob_reporter As Game_Object, l_report_id As Long, Optional b_silent_if_error As Boolean = False)
+On Local Error GoTo Link_Report_Err
+
+Dim rs As DAO.Recordset
+
+  Select Case gob_reporter.type
+  Case gci_BUILDING, gci_CHARACTER, gci_ESTATE, gci_GROUP, gci_HABITATION
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_report, fi_" & Gobject_Type_Name(gob_reporter.type) & " AS reporter FROM trel_report_x_" & Gobject_Type_Name(gob_reporter.type) & " WHERE (fi_report=" & l_report_id & ") AND (fi_" & Gobject_Type_Name(gob_reporter.type) & "=" & gob_reporter.id & ");", dbOpenDynaset, dbSeeChanges)
+    If rs.EOF Then
+      rs.AddNew
+      rs!fi_report = l_report_id
+      rs!reporter = gob_reporter.id
+      rs.Update
+    Else
+      If Not b_silent_if_error Then
+        Simulation_Remark "Report #" & l_report_id & " already linked to " & Gobject_Type_Name(gob_reporter.type) & " #" & gob_reporter.id, "mstd_report: Link_Report"
+      End If
+    End If
+    rs.Close
+  Case gci_SOLDIER_UNIT
+    Link_Report Cvt_Gobject(gci_GROUP, Null_to_Zero(QDLookup("fi_group", "tkey_soldier_unit", "id_soldier_unit=" & gob_reporter.id))), l_report_id
+  Case Else
+    If Not b_silent_if_error Then
+      Simulation_Warning "Illegal game object type " & Gobject_Type_Name(gob_reporter.type) & " given as reporter to report #" & l_report_id & "", "mstd_report: Link_Report"
+    End If
+  End Select
+
+Link_Report_Exit:
+  Exit Sub
+
+Link_Report_Err:
+  Simulation_Warning Error, "mstd_report: Link_Report", , , err.Number
+  Resume Link_Report_Exit
+    
+End Sub
+
+'*****************************************************************************
+' name: <Unlink_Report>
+'
+' in: <gob_ex_reporter> the game object to which the following report will be linked
+'     <l_report_id> the report which the above game object can deliver
+'     the following parameters are optional:
+'
+' out: -
+'
+' purpose: for a given event description (=report) determine who or what can report it
+'
+' history: 23.06.1997 Channing - created
+'
+'*****************************************************************************
+Public Sub Unlink_Report(gob_ex_reporter As Game_Object, l_report_id As Long)
+On Local Error GoTo Unlink_Report_Err
+
+Dim rs As DAO.Recordset
+
+  Select Case gob_ex_reporter.type
+  Case gci_BUILDING, gci_CHARACTER, gci_ESTATE, gci_GROUP, gci_HABITATION
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_report, fi_" & Gobject_Type_Name(gob_ex_reporter.type) & " AS reporter FROM trel_report_x_" & Gobject_Type_Name(gob_ex_reporter.type) & " WHERE (fi_report=" & l_report_id & ") AND (fi_" & Gobject_Type_Name(gob_ex_reporter.type) & "=" & gob_ex_reporter.id & ");", dbOpenDynaset, dbSeeChanges)
+    If Not rs.EOF Then
+      rs.Delete
+    Else
+      Simulation_Remark "Report #" & l_report_id & " was not linked to " & Gobject_Type_Name(gob_ex_reporter.type) & " #" & gob_ex_reporter.id, "mstd_report: Unlink_Report"
+    End If
+    rs.Close
+  Case Else
+    Simulation_Warning "Illegal game object type " & Gobject_Type_Name(gob_ex_reporter.type) & " given as ex-reporter to report #" & l_report_id & "", "mstd_report: Unlink_Report"
+  End Select
+
+Unlink_Report_Exit:
+  Exit Sub
+
+Unlink_Report_Err:
+  Simulation_Warning Error, "mstd_report: Unlink_Report", , , err.Number
+  Resume Unlink_Report_Exit
+  
+End Sub
+
+'*****************************************************************************
+' name: <Report_Type_for_GOB>
+'
+' in: <gob>
+'
+' out: a Integer value, representing the suiting gci_REPORT_TYPE_* const
+'
+' purpose: used to determine the correct report type to use for a certain gob
+'
+' history:  23.08.2000 Alexis   - created
+'           30.07.2003 Channing - added soldier unit case and warning when illegal type
+'
+'*****************************************************************************
+Public Function Report_Type_for_GOB(gob As Game_Object) As Integer
+On Local Error GoTo Report_Type_for_GOB_Err
+
+  Select Case gob.type
+  Case gci_CHARACTER
+    Report_Type_for_GOB = gci_REPORT_TYPE_CHARACTER_EVENTS
+  Case gci_GROUP
+    Report_Type_for_GOB = gci_REPORT_TYPE_GROUP_EVENTS
+  Case gci_BUILDING
+    Report_Type_for_GOB = gci_REPORT_TYPE_BUILDING_EVENTS
+  Case gci_ESTATE
+    Report_Type_for_GOB = gci_REPORT_TYPE_ESTATE_EVENTS
+  Case gci_HABITATION
+    Report_Type_for_GOB = gci_REPORT_TYPE_HABITATION_EVENTS
+  Case gci_SOLDIER_UNIT
+    Report_Type_for_GOB = gci_REPORT_TYPE_GROUP_EVENTS
+  Case Else
+    Simulation_Warning "Game object type of " & Gobject_Type_Name(gob.type) & " not supported with a report type", "mstd_report: Report_Type_for_GOB"
+    Report_Type_for_GOB = gci_REPORT_TYPE_NO_REPORT_TYPE
+  End Select
+
+Report_Type_for_GOB_Exit:
+  Exit Function
+
+Report_Type_for_GOB_Err:
+  Simulation_Warning Error, "mstd_report: Report_Type_for_GOB", , , err.Number
+  Resume Report_Type_for_GOB_Exit
+End Function
+
+'*****************************************************************************
+' name: <Change_Report_Font>
+'
+' in: <l_report>
+'
+'     the following are optional:
+'     <b_use_non_proportional_font>   if set to TRUE, then report MUST use a non-proportional font
+'
+' purpose: changes font used in report, e.g. to display tables in a correct way
+'
+' history:  28.08.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub Change_Report_Font(l_report, Optional b_use_non_proportional_font As Boolean = True)
+On Local Error GoTo Change_Report_Font_Err
+  
+  DSave "db_non_proportional_font", "tdta_report", b_use_non_proportional_font, "id_report=" & l_report
+
+Change_Report_Font_Exit:
+  Exit Sub
+
+Change_Report_Font_Err:
+  Simulation_Warning Error, "mstd_report: Change_Report_Font", , , err.Number
+  Resume Change_Report_Font_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Introductory_Report_Line>
+'
+' in: <gob_acting>      the game object executing an order (may be a "no-game-object")
+'     <txt_action_verb> give the action here with the verb in infinitive form, e.g. "to do"
+'     <l_module_date>   give the module date here
+'
+' out: a Text_List value, use this to insert at the beginning of a report text
+'
+' purpose: an easy method to generated an introductory line for a player report,
+'          note that the action verb may include any targets, e.g.:
+'          "to steal the legendary crown fo Fumbledee"
+'          "die legendäre Krone von Fumbledee zu stehlen"
+'
+' history:  24.12.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Introductory_Report_Line(gob_acting As Game_Object, txt_action_verb As Text_List, l_module_date As Long) As Text_List
+On Local Error GoTo Introductory_Report_Line_Err
+
+Dim l_text As Long
+  
+  If Is_Proper_Game_Object(gob_acting, False, True) Then
+    l_text = Random_Select(Rnd, cl_TEXT_REPORT_INTRODUCTORY_LINE1, cl_TEXT_REPORT_INTRODUCTORY_LINE2, cl_TEXT_REPORT_INTRODUCTORY_LINE3, cl_TEXT_REPORT_INTRODUCTORY_LINE4)
+    Introductory_Report_Line = Fill_Template_Text_List(Get_Text(l_text), _
+                              Array(Report_GOB_Name(gob_acting, gcs_ENGLISH), txt_action_verb.text, Datenumber_to_Fancystring(l_module_date, gcs_ENGLISH)), _
+                              Array(Report_GOB_Name(gob_acting, gcs_GERMAN), txt_action_verb.text_german, Datenumber_to_Fancystring(l_module_date, gcs_GERMAN)))
+  Else
+    l_text = cl_TEXT_REPORT_INTRODUCTORY_LINE_NO_ACTOR
+    Introductory_Report_Line = Fill_Template_Text_List(Get_Text(l_text), _
+                              Array(txt_action_verb.text, Datenumber_to_Fancystring(l_module_date, gcs_ENGLISH)), _
+                              Array(txt_action_verb.text_german, Datenumber_to_Fancystring(l_module_date, gcs_GERMAN)))
+  End If
+  
+Introductory_Report_Line_Exit:
+  Exit Function
+
+Introductory_Report_Line_Err:
+  Simulation_Warning Error, "mstd_report: Introductory_Report_Line", , , err.Number
+  Resume Introductory_Report_Line_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Player_Event_Report_As_Letter>
+'
+' in: <l_report_id>     the id of the report
+'     <s_report_text>   the actual report text
+'     <s_language>      either english or the alternative language
+'     <b_skip>          use this to skip function if wrong font type (proportional/non-proportional)
+'
+' out: a String value, the final format of a player event report
+'
+' purpose: add formatting to a player event report to make it look like a letter,
+'          used in rpt_player_event
+'
+' history:  05.01.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Player_Event_Report_As_Letter(l_report_id As Long, s_report_text As String, s_language As String, b_skip As Boolean) As String
+On Local Error GoTo Player_Event_Report_As_Letter_Err
+
+Dim rs As DAO.Recordset
+
+Dim b_found_reporting_GOB As Boolean
+Dim i_gob_type As Integer
+Dim s_gob_type_name As String
+Dim gob As Game_Object
+Dim s_from_list As String
+Dim s_signature As String
+
+  If b_skip Then
+    Player_Event_Report_As_Letter = ""
+    Exit Function
+  End If
+  
+  Player_Event_Report_As_Letter = s_report_text
+  
+  'get list of reporting GOBs
+  b_found_reporting_GOB = False
+  s_from_list = ""
+  s_signature = ""
+  i_gob_type = gci_CHARACTER
+  GoSub Add_GOBs
+  i_gob_type = gci_GROUP
+  GoSub Add_GOBs
+  i_gob_type = gci_HABITATION
+  GoSub Add_GOBs
+  i_gob_type = gci_ESTATE
+  GoSub Add_GOBs
+  If b_found_reporting_GOB Then
+    Player_Event_Report_As_Letter = s_from_list & vbCrLf & vbCrLf & Player_Event_Report_As_Letter
+  End If
+    
+  'add 2 preceding empty lines
+  Player_Event_Report_As_Letter = vbCrLf & vbCrLf & Player_Event_Report_As_Letter
+  
+  'add empty line at end
+  If Right(s_report_text, Len(vbCrLf)) <> vbCrLf Then
+    Player_Event_Report_As_Letter = Player_Event_Report_As_Letter & vbCrLf
+  End If
+  
+  'possible signature at end of report
+  If s_signature <> "" Then
+    Player_Event_Report_As_Letter = Player_Event_Report_As_Letter & vbCrLf & s_signature & vbCrLf
+  End If
+  
+  'make sure empty line at end is shown
+  Player_Event_Report_As_Letter = Player_Event_Report_As_Letter & " "
+    
+  GoTo Player_Event_Report_As_Letter_Exit
+  
+Add_GOBs:
+  s_gob_type_name = Gobject_Type_Name(i_gob_type)
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_report_x_" & s_gob_type_name & " WHERE fi_report=" & l_report_id, dbOpenSnapshot)
+  Do While Not rs.EOF
+    gob = Cvt_Gobject(i_gob_type, rs("fi_" & s_gob_type_name))
+    If b_found_reporting_GOB = False Then
+      s_signature = Space(cs_PLAYER_EVENT_REPORT_SIGNATURE_LEFT_MARGIN)
+      '-- if main character then write as if entry into diary --
+      If gob.type = gci_CHARACTER Then
+        If Is_Main_Character(gob.id) Then
+          s_from_list = Possessive_Form_of_Noun(QDLookup("ds_first_name", "tkey_character", "id_character=" & gob.id, ""), s_language)
+          If s_language = gcs_GERMAN Then
+            s_from_list = "Eintrag in " & s_from_list & " Tagebuch:"
+          Else
+            s_from_list = "Entry in " & s_from_list & " Diary:"
+          End If
+          s_signature = ""
+          b_found_reporting_GOB = True
+          Exit Do
+        End If
+      End If
+      '-- build from list and signature --
+      If s_language = gcs_GERMAN Then
+        s_from_list = vbCrLf & "Von:"
+        s_signature = s_signature & "Euch ergebenst zu Diensten,"
+      Else
+        s_from_list = vbCrLf & "From:"
+        s_signature = s_signature & "yours most obediently,"
+      End If
+      s_signature = s_signature & vbCrLf & Space(cs_PLAYER_EVENT_REPORT_SIGNATURE_LEFT_MARGIN) & Signature_Name(gob, s_language)
+      b_found_reporting_GOB = True
+      s_from_list = s_from_list & vbCrLf & Report_GOB_Name(gob, s_language)
+    Else
+      '-- append to from list if not a main character --
+      If gob.type = gci_CHARACTER Then
+        If Not Is_Main_Character(gob.id) Then
+          s_from_list = s_from_list & vbCrLf & Report_GOB_Name(gob, s_language)
+        End If
+      Else
+        s_from_list = s_from_list & vbCrLf & Report_GOB_Name(gob, s_language)
+      End If
+    End If
+    rs.MoveNext
+  Loop
+  Set rs = Nothing
+  Return
+  
+Player_Event_Report_As_Letter_Exit:
+  Exit Function
+
+Player_Event_Report_As_Letter_Err:
+  Simulation_Warning Error, "mstd_report: Player_Event_Report_As_Letter", , , err.Number
+  Resume Player_Event_Report_As_Letter_Exit
+
+End Function
+
+Private Function Signature_Name(gob_signing As Game_Object, s_language As String) As String
+
+  Select Case gob_signing.type
+  Case gci_CHARACTER
+    Signature_Name = QDLookup("ds_first_name", "tkey_character", "id_character=" & gob_signing.id, "")
+    If Signature_Name = "" Then
+      Signature_Name = QDLookup("ds_family_name", "tkey_character", "id_character=" & gob_signing.id, "")
+    End If
+  Case gci_GROUP
+    Signature_Name = Choose_Text(s_language, Name_Of(gob_signing))
+  Case gci_ESTATE
+    If s_language = gcs_GERMAN Then
+      Signature_Name = "bailiff of "
+    Else
+      Signature_Name = "Büttel von "
+    End If
+    Signature_Name = Signature_Name & Choose_Text(s_language, Name_Of(gob_signing))
+  Case gci_HABITATION
+    If s_language = gcs_GERMAN Then
+      Signature_Name = "steward of "
+    Else
+      Signature_Name = "Verwalter von "
+    End If
+    Signature_Name = Signature_Name & Choose_Text(s_language, Name_Of(gob_signing))
+  End Select
+  
+End Function
+
+'*****************************************************************************
+' name: <Player_Event_Report_Letter_Date>
+'
+' in: <l_module_date>   the module date to represent
+'     <s_language>      either english or the alternative language
+'     <b_skip>          use this to skip function if wrong font type (proportional/non-proportional)
+'
+' out: a String value, the date as text, formatted for use in player report
+'
+' purpose: format the module date for use in a player event report,
+'          used in rpt_player_event
+'
+' history:  05.01.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Player_Event_Report_Letter_Date(l_module_date As Long, s_language As String, b_skip As Boolean) As String
+On Local Error GoTo Player_Event_Report_Letter_Date_Err
+
+  If b_skip Then
+    Player_Event_Report_Letter_Date = ""
+  Else
+    'Player_Event_Report_Letter_Date = Space(i_preceding_spaces) & Datenumber_to_Fancystring(l_module_date, s_language) & Space(i_following_spaces)
+    '## REDO ABOVE LINE IF DATES ON HTML-REPORTS ARE IN WRONG FONT ##
+    Player_Event_Report_Letter_Date = Datenumber_to_Fancystring(l_module_date, s_language)
+  End If
+
+Player_Event_Report_Letter_Date_Exit:
+  Exit Function
+
+Player_Event_Report_Letter_Date_Err:
+  Simulation_Warning Error, "mstd_report: Player_Event_Report_Letter_Date", , , err.Number
+  Resume Player_Event_Report_Letter_Date_Exit
+
+End Function
+
+Public Function Show_Order_to_be_Executed(i_order_execution_status As Integer, l_retries_left As Long, l_repeats_left As Long) As Boolean
+
+  Select Case i_order_execution_status
+  Case gci_EXE_PENDING_FIRST_TRY, gci_EXE_BEGUN_BUT_NOT_FINISHED
+    Show_Order_to_be_Executed = True
+  Case gci_EXE_USER_ERROR
+    Show_Order_to_be_Executed = (l_retries_left > 0)
+  Case gci_EXE_FINISHED_UNSUCCESSFUL, gci_EXE_FINISHED_HALF_SUCCESSFUL, gci_EXE_FINISHED_SUCCESSFUL
+    Show_Order_to_be_Executed = (l_repeats_left > 0)
+  Case Else
+    Show_Order_to_be_Executed = False
+  End Select
+  
+End Function
+
+'*****************************************************************************
+' name: <Add_GOB_Sighted_To_Sightings>
+'
+' in: <l_report>        the report being created while the GOB was sighted
+'     <gob_sighted>     the gob, being sighted
+'     <txt_name>        the name of the GOB (may also be a vague description or whatever)
+'
+' purpose: saves where a certain GOB was sighted and saves it for further usage into the
+'          database
+'
+' history:  04.04.2001 Alexis - created
+'
+'*****************************************************************************
+Public Sub Add_GOB_Sighted_To_Sightings(l_report As Long, gob_sighted As Game_Object, txt_name As Text_List, Optional l_module_date As Long = 0)
+On Local Error GoTo Add_GOB_Sighted_To_Sightings_Err
+
+  Dim rs As DAO.Recordset
+  Dim gob_coords As Game_Object
+
+  gob_coords = Coords_Of(gob_sighted)
+  If l_module_date = 0 Then l_module_date = Current_Date()
+
+  ' check if a record exists
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_report_area_sighting WHERE " & _
+                                "(fi_report=" & l_report & ")AND(fi_area_x_coord=" & gob_coords.id2 & ")AND(fi_area_y_coord=" & gob_coords.id3 & ")AND(fi_area_map=" & gob_coords.id & ")" & _
+                                "AND(id_module_date=" & l_module_date & ")AND(fi_game_object_sighted_type=" & gob_sighted.type & ")AND(id_game_object_sighted=" & gob_sighted.id & ")", dbOpenDynaset, dbSeeChanges)
+  If rs.EOF Then
+    rs.AddNew
+    rs!fi_report = l_report
+    rs!fi_area_x_coord = gob_coords.id2
+    rs!fi_area_y_coord = gob_coords.id3
+    rs!fi_area_map = gob_coords.id
+    rs!id_module_date = l_module_date
+    rs!fi_game_object_sighted_type = gob_sighted.type
+    rs!id_game_object_sighted = gob_sighted.id
+    rs!ds_game_object_sighted_name = txt_name.text
+    rs!ds_game_object_sighted_name_german = txt_name.text_german
+    rs.Update
+  End If
+  rs.Close
+
+Add_GOB_Sighted_To_Sightings_Exit:
+  Exit Sub
+
+Add_GOB_Sighted_To_Sightings_Err:
+  Simulation_Warning Error, "mstd_report: Add_GOB_Sighted_To_Sightings", , , err.Number
+  Resume Add_GOB_Sighted_To_Sightings_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Append_CR_To_Report>
+'
+' in: <l_report>      any report
+'
+'     the following are optional:
+'     <b_force_cr>    if set to TRUE also add CR if report already ends with an CR
+'                     if set to FALSE do nothing, if report already ends with an CR
+'
+' out: --
+'
+' purpose: used to append an CR to the output of a report
+'
+' history:  19.05.2001 Alexis - created
+'
+'*****************************************************************************
+Public Sub Append_CR_To_Report(l_report As Long, Optional b_force_cr As Boolean = False)
+On Local Error GoTo Append_CR_To_Report_Err
+
+  Dim rs As DAO.Recordset
+  Dim b_edited As Boolean
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT dm_text,dm_text_german FROM tdta_report WHERE id_report=" & l_report, dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    b_edited = False
+    If Len(Nz(rs!dm_text, "")) > 0 Then ' don't add cr as first character
+      If (Right$(rs!dm_text, Len(vbCrLf)) <> vbCrLf) Or (b_force_cr) Then
+        rs.Edit
+        rs!dm_text = rs!dm_text & vbCrLf
+        b_edited = True
+      End If
+    End If
+    If Len(Nz(rs!dm_text_german, "")) > 0 Then ' don't add cr as first character
+      If (Right$(rs!dm_text_german, Len(vbCrLf)) <> vbCrLf) Or (b_force_cr) Then
+        If Not b_edited Then rs.Edit
+        rs!dm_text_german = rs!dm_text_german & vbCrLf
+        b_edited = True
+      End If
+    End If
+    If b_edited Then rs.Update
+  Else
+    Simulation_Warning "Called with non-existing report", "mstd_report: Append_CR_To_Report", , , err.Number
+  End If
+  rs.Close
+
+Append_CR_To_Report_Exit:
+  Exit Sub
+
+Append_CR_To_Report_Err:
+  Simulation_Warning Error, "mstd_report: Append_CR_To_Report", , , err.Number
+  Resume Append_CR_To_Report_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Is_Empty_Report>
+'
+' in: <l_report_id> the id number of the report
+'
+' out: a Boolean value, True if the report contains no text, False if it does
+'
+' purpose: check if a leading sentence needs to be inserted
+'
+' history:  24.11.2002 Channing - created
+'
+'*****************************************************************************
+Public Function Is_Empty_Report(l_report_id As Long) As Boolean
+On Local Error GoTo Is_Empty_Report_Err
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT dm_text, dm_text_german FROM tdta_report WHERE id_report=" & l_report_id, dbOpenSnapshot)
+  If Nz(rs!dm_text, "") = "" Or Nz(rs!dm_text_german, "") = "" Then
+    Is_Empty_Report = True
+  Else
+    Is_Empty_Report = False
+  End If
+  rs.Close
+  
+Is_Empty_Report_Exit:
+  Exit Function
+
+Is_Empty_Report_Err:
+  Simulation_Warning Error, "mstd_report: Is_Empty_Report", , , err.Number
+  Resume Is_Empty_Report_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Generate_Report_Map_Sections>
+'
+' in: <l_report>
+'
+' out: --
+'
+' purpose: create map sections in tdta_report_area_explored_map
+'          expecting *no* map reports sections created yet for this report!
+'          is called during generation of player reports
+'
+' history:  30.05.2002 Channing - created
+'
+'*****************************************************************************
+Public Sub Generate_Report_Map_Sections(l_report As Long)
+On Local Error GoTo Generate_Report_Map_Sections_Err
+
+Dim l_section_id As Long
+Dim rs_map As DAO.Recordset
+Dim rs_area As DAO.Recordset
+
+Dim i_map As Integer
+Dim i_x_min As Integer
+Dim i_y_min As Integer
+Dim i_x_max As Integer
+Dim i_y_max As Integer
+Dim i_x_section As Integer
+Dim i_y_section As Integer
+
+  l_section_id = Nz(DMax("id_section", "tdta_report_area_explored_map", "fi_report_area_explored=" & l_report), 0) + 1
+  Set rs_map = Sim_DB.OpenRecordset("SELECT tdta_report_area_explored.fi_area_map FROM tdta_report_area_explored " & _
+    "WHERE (((tdta_report_area_explored.fi_report) = " & l_report & ")) GROUP BY tdta_report_area_explored.fi_area_map;", dbOpenSnapshot)
+  Do While Not rs_map.EOF 'do for each map separately
+    i_map = rs_map!fi_area_map
+    
+    'determine outer limits of explored areas
+    i_x_min = DMin("fi_area_x_coord", "tdta_report_area_explored", "fi_report=" & l_report & " AND fi_area_map=" & i_map)
+    i_y_min = DMin("fi_area_y_coord", "tdta_report_area_explored", "fi_report=" & l_report & " AND fi_area_map=" & i_map)
+    i_x_max = DMax("fi_area_x_coord", "tdta_report_area_explored", "fi_report=" & l_report & " AND fi_area_map=" & i_map)
+    i_y_max = DMax("fi_area_y_coord", "tdta_report_area_explored", "fi_report=" & l_report & " AND fi_area_map=" & i_map)
+        
+    'loop over sections
+    For i_y_section = i_y_min To i_y_max Step gci_REPORT_MAP_WIDTH 'loop over rows
+      For i_x_section = i_x_min To i_x_max Step gci_REPORT_MAP_WIDTH 'loop over columns
+        Set rs_area = Sim_DB.OpenRecordset("SELECT * FROM tdta_report_area_explored WHERE (((tdta_report_area_explored.fi_area_x_coord)>=" & i_x_section & " And (tdta_report_area_explored.fi_area_x_coord)<=" & (i_x_section + gci_REPORT_MAP_WIDTH - 1) & ") " & _
+          "AND ((tdta_report_area_explored.fi_area_y_coord)>=" & i_y_section & " And (tdta_report_area_explored.fi_area_y_coord)<=" & (i_y_section + gci_REPORT_MAP_WIDTH - 1) & ") AND ((tdta_report_area_explored.fi_area_map)=" & i_map & ") " & _
+          "AND ((tdta_report_area_explored.fi_report)=" & l_report & "));", dbOpenSnapshot)
+        Create_Section l_report, l_section_id, i_map, i_x_section, i_y_section, rs_area 'actually create the report section record here
+        rs_area.Close
+      Next
+    Next
+    
+    rs_map.MoveNext
+  Loop
+  rs_map.Close
+  
+Generate_Report_Map_Sections_Exit:
+  Exit Sub
+
+Generate_Report_Map_Sections_Err:
+  Simulation_Warning Error, "mstd_report: Generate_Report_Map_Sections", , , err.Number
+  Resume Generate_Report_Map_Sections_Exit
+
+End Sub
+
+Private Sub Create_Section(l_report As Long, ByRef l_section_id As Long, i_map As Integer, i_x_top_left As Integer, i_y_top_left As Integer, rs_area As DAO.Recordset)
+
+Dim rs_section As DAO.Recordset
+Dim i_x As Integer
+Dim i_y As Integer
+
+  If Not rs_area.EOF Then
+    Set rs_section = Sim_DB.OpenRecordset("SELECT * FROM tdta_report_area_explored_map", dbOpenDynaset, dbAppendOnly)
+    rs_section.AddNew
+    rs_section!fi_report_area_explored = l_report
+    rs_section!id_section = l_section_id
+    rs_section!fi_map = i_map
+    rs_section!fi_x_coord = i_x_top_left
+    rs_section!fi_y_coord = i_y_top_left
+    'set each area
+    Do
+      i_x = rs_area!fi_area_x_coord
+      i_y = rs_area!fi_area_y_coord
+      rs_section("fi_terrain_" & (i_y - i_y_top_left + 1) & "_" & (i_x - i_x_top_left + 1)) = rs_area!fi_terrain_type 'first row (y) then column (x)
+      rs_area.MoveNext
+    Loop Until rs_area.EOF
+    rs_section.Update
+    l_section_id = l_section_id + 1
+  End If
+  
+End Sub
+
+'*****************************************************************************
+' name: <Clear_Report>
+'
+' in: <l_report_id>
+'
+' out: --
+'
+' purpose: Emptying texts in reports.
+'
+' history:  07.03.2002 Nan - created
+'           17.05.2002 Nan - moved from msim_set_parameter
+'
+'*****************************************************************************
+Public Sub Clear_Report(l_report_id As Long)
+On Local Error GoTo Clear_Report_Err
+
+Dim rs_report As DAO.Recordset
+
+  Set rs_report = Sim_DB.OpenRecordset("SELECT dm_text,dm_text_german FROM tdta_report WHERE id_report=" & l_report_id, dbOpenDynaset, dbSeeChanges)
+  If Not rs_report.EOF Then
+    rs_report.Edit
+    rs_report!dm_text_german = "-"
+    rs_report!dm_text = "-"
+    rs_report.Update
+  End If
+  rs_report.Close
+
+Clear_Report_Exit:
+  Exit Sub
+
+Clear_Report_Err:
+  Simulation_Warning Error, "mstd_report: Clear_Report", , , err.Number
+  Resume Clear_Report_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Create_Report>
+'
+' in: <i_report_type> the type of report to be created
+'
+'     the following parameters are optional:
+'     <l_position>              the position to which this report will be connected
+'     <l_module_day>            the module day for which this report is for (the default value is the current game date)
+'     <b_public>                whether or not this report is available to other playters (i.e. is part of game world)
+'     <v_non_proportional_font> if TRUE, then report text must be in a non-proportional font (e.g. for text tables or compilation reports)
+'     <i_game>                  the game under which this report was made, the default value is the current game
+'
+' out: the function returns the id number of the report created, 0 if an error occured
+'
+' purpose: create a report to be filled later and get its id number
+'
+' history: 25.05.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Create_Report(i_report_type As Integer, Optional l_position As Long = 0, Optional ByVal l_module_day As Long = 0, Optional b_public As Boolean = False, Optional v_non_proportional_font As Variant, Optional i_game As Integer = 0) As Long
+On Local Error GoTo Create_Report_Err
+
+Dim rs As DAO.Recordset
+
+  '-- error value if creation fails --
+  Create_Report = 0
+  
+  If l_module_day = 0 Then
+    l_module_day = Current_Date
+  End If
+  If i_game <= 0 Then
+    i_game = Current_Game
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("tdta_report", dbOpenDynaset, dbSeeChanges)
+  
+  rs.AddNew
+  rs!fi_report_type = CByte(i_report_type)
+  rs!fi_game = i_game
+  rs!fi_player_position = l_position
+  rs!db_public = b_public
+  rs!dl_module_day = l_module_day
+  If IsMissing(v_non_proportional_font) Then
+    rs!db_non_proportional_font = CBool(QDLookup("db_use_non_proportional_font", "tfix_report_type", "id_report_type=" & i_report_type))
+  Else
+    rs!db_non_proportional_font = CBool(v_non_proportional_font)
+  End If
+  rs.Update
+  rs.Bookmark = rs.LastModified
+  Create_Report = rs!id_report
+  
+  rs.Close
+  
+Create_Report_Exit:
+  Exit Function
+
+Create_Report_Err:
+  Simulation_Warning Error, "mstd_report: Create_Report", , , err.Number
+  Resume Create_Report_Exit
+  
+End Function

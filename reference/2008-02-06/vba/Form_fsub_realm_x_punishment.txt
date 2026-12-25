@@ -1,0 +1,14 @@
+Attribute VB_Name = "Form_fsub_realm_x_punishment"
+Attribute VB_Base = "0{3007ABD7-C8F4-46CE-B134-FED6035EA593}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Private Sub Form_AfterUpdate()
+
+  Me.Parent!lst_punishment.Requery
+  
+End Sub
+

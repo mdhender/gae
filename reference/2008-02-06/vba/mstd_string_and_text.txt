@@ -1,0 +1,4416 @@
+Attribute VB_Name = "mstd_string_and_text"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_string_and_text
+'
+' PURPOSE: contains routines for handling strings and texts,
+'          for use with the simulation
+'
+' HISTORY: 08.01.1997 Channing - created
+'          25.08.1997 Channing - imported functions handling Text_List
+'          09.04.1999 Alexis - debugged Fill_Template_String
+'          16.04.1999 Alexis - added Remove_Umlauts
+'          28.04.1999 Alexis - modified Remove_Umlauts
+'          02.08.1999 Alexis - created Cvt_GOL_To_Name_List
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          31.03.2000 Alexis - debugged Add_Name_To_List
+'          05.04.2000 Alexis - created Text_List_Insert_CR
+'          12.06.2000 Alexis - created Create_Standard_String
+'          03.08.2000 Alexis - debugged Translate
+'          04.08.2000 Alexis - debugged Fill_Special_Templates
+'          10.08.2000 Alexis - debugged Parse_Coordinate_String
+'          14.08.2000 Alexis - created Levenstein_Metric
+'          13.06.2001 Nan - changed datastructure of Name_List.txt_list()
+'          28.07.2001 Nan - changed datastructure of Name_List.non_empty and Name_List.l_amount()
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- used for suppression of error messages due to incompleteness of texts --
+#Const cb_SUPPRESS_MISSING_ENGLISH_TEXT_ERROR = False
+#Const cb_SUPPRESS_MISSING_TEMPLATE = False
+#Const cb_UPDATE_FIELD_TKEY_TEXT_DL_TIMES_USED = True
+
+'-- parameters for map editor (when parsing the coordinate string) --
+Global gi_Map_Editor_Map_Id As Integer 'current map selected for editing
+
+'-- exactness of description generated in Minutes_To_Time_Description --
+Const cn_MINUTES_TO_TIME_DESCRIPTION_ONLY_YEARS = 10
+Const cn_MINUTES_TO_TIME_DESCRIPTION_ONLY_HALF_YEARS = 5
+Const cn_MINUTES_TO_TIME_DESCRIPTION_ONLY_QUARTER_YEARS = 1.2
+Const cn_MINUTES_TO_TIME_DESCRIPTION_ONLY_MONTH = 3
+Const cn_MINUTES_TO_TIME_DESCRIPTION_WEEKS = 3.5
+Const cn_MINUTES_TO_TIME_DESCRIPTION_DAYS = 5
+Const cn_MINUTES_TO_TIME_DESCRIPTION_HALF_DAYS = 1.3
+Const cn_MINUTES_TO_TIME_DESCRIPTION_ONE_DAY = 20
+Const cn_MINUTES_TO_TIME_DESCRIPTION_MORE_THAN_HALF_DAY = 15
+Const cn_MINUTES_TO_TIME_DESCRIPTION_HALF_DAY = 9.5
+Const cn_MINUTES_TO_TIME_DESCRIPTION_SOME_HOURS = 5.5
+Const cn_MINUTES_TO_TIME_DESCRIPTION_FEW_HOURS = 2.25
+Const cn_MINUTES_TO_TIME_DESCRIPTION_TWO_HOURS = 105
+Const cn_MINUTE_TO_TIME_DESCRIPTION_MORE_THAN_ONE_HOUR = 75
+Const cn_MINUTE_TO_TIME_DESCRIPTION_ONE_HOUR = 50
+Const cn_MINUTE_TO_TIME_DESCRIPTION_THREE_QUARTER_HOUR = 37.5
+Const cn_MINUTE_TO_TIME_DESCRIPTION_HALF_AN_HOUR = 22.5
+Const cn_MINUTES_TO_TIME_DESCRIPTION_QUARTER_HOUR = 12
+Const cn_MINUTES_TO_TIME_DESCRIPTION_SOME_MINUTES = 7
+Const cn_MINUTES_TO_TIME_DESCRIPTION_FEW_MINUTES = 1.5
+Const cn_MINUTES_TO_TIME_DESCRIPTION_ONE_MINUTES = 50
+Const cn_MINUTES_TO_TIME_DESCRIPTION_LESS_THAN_ONE_MINUTES = 30
+Const cn_MINUTES_TO_TIME_DESCRIPTION_SOME_SECONDS = 12
+Const cn_MINUTES_TO_TIME_DESCRIPTION_FEW_SECONDS = 1.5
+Const cn_MINUTES_TO_TIME_DESCRIPTION_ONE_SECOND = 0.8
+
+Const cn_MINUTES_TO_TIME_DESCRIPTION_NO_YEAR = 0.95833
+Const cn_MINUTES_TO_TIME_DESCRIPTION_HALF_YEAR_FACTOR = 2
+Const cn_MINUTES_TO_TIME_DESCRIPTION_QUARTER_YEAR_FACTOR = 4
+Const cn_MINUTES_TO_TIME_DESCRIPTION_MONTH_FACTOR = 12
+Const cn_MINUTES_TO_TIME_DESCRIPTION_WEEK_FACTOR = 7
+Const cn_MINUTES_TO_TIME_DESCRIPTION_HALF_DAY_FACTOR = 2
+
+
+'-- for Number_Description --
+Const ci_FRACTIONAL_DIGITS = 14 'the maximum number of relevant post-decimal digits for presenting as 1/<whole number>
+Const cs_DEFAULT_ZERO_WORD = "no"
+Const cs_DEFAULT_ZERO_WORD_GERMAN = "kein"
+Const cs_DEFAULT_ONE_WORD = "one"
+Const cs_DEFAULT_ONE_WORD_GERMAN = "ein"
+Const cs_DECIMAL_POINT = "."
+Const cs_DECIMAL_POINT_GERMAN = ","
+Const cs_THOUSANDS_SEPARATOR = ","
+Const cs_THOUSANDS_SEPARATOR_GERMAN = "."
+
+'-- the string returned by Format_Number and Number_Description when something other than a number has been given --
+Global Const gcs_REPORT_STR_GIVEN_WHEN_NOT_NUMBER = "?"
+
+'-- generating text from a table --
+Const ci_GENERATE_TEXT_TABLE_MIN_DIST_BETWEEN_COLS = 2
+Const cs_GENERATE_TEXT_TABLE_TRUE_WORD_GERMAN = "Ja"
+Const cs_GENERATE_TEXT_TABLE_FALSE_WORD_GERMAN = "Nein"
+
+'--- describing levels in textual form in Levels_as_Text ---
+Const ci_TEXT_LEVELS_STANDARD_MINIMUM = 1
+Const ci_TEXT_LEVELS_STANDARD_MAXIMUM = 6
+Global Const gci_TEXT_LEVELS_A_BIT_TO_A_LOT = 1
+Global Const gci_TEXT_LEVELS_FEW_TO_MANY = 2
+Global Const gci_TEXT_LEVELS_SMALL_TO_LARGE = 3
+Global Const gci_TEXT_LEVELS_BAD_TO_GOOD = 4
+
+'-- constants used for minutes_to_time_description
+Const cn_MINUTES_PER_TEN_MINUTES = 10
+Const cn_MINUTES_PER_FIVE_MINUTES = 5
+Const cn_MINUTES_PER_TWO_MINUTES = 2
+
+'-- the standard numbers of different texts for description of levels --
+Const ci_STANDARD_NUMBER_OF_TEXT_LEVELS = 5
+
+'-- the special character sequence that marks a template --
+Const cs_TEMPLATE_LEFT_MARKER = "<#"
+Const cs_TEMPLATE_RIGHT_MARKER = ">"
+
+'-- special template classes --
+Const cs_TEMPLATE_CLASSIFIER_RANDOM_SELECT = "R"
+Const cs_TEMPLATE_CLASSIFIER_MONEY_NAME = "MONEY"
+Const cs_TEMPLATE_CLASSIFIER_APPEND_MONEY_NAME = "+MONEY"
+Const cs_TEMPLATE_CLASSIFIER_APPEND_POSSESSIVE = "+POSSESSIVE"
+Const cs_TEMPLATE_CLASSIFIER_APPEND_ID = "+ID"
+
+'-- template selection list delimiter --
+Const cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER = ","
+Const cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER2 = """" 'used e.g. if first delimiter is needed in text
+
+'-- for manipulating hyperlinks ---
+Const cs_HYPERLINK_INTERNAL_MARKER = "#"
+Const cs_HYPERLINK_EMAIL_CHAR = "@"
+Const cs_HYPERLINK_WWW_PREFIX = "http://"
+Const cs_HYPERLINK_EMAIL_PREFIX = "mailto:"
+Const cs_HYPERLINK_FTP_PREFIX = "ftp://"
+
+'--- strings to be replaced with Umlaut-characters ---
+'-- replace with ß --
+Const cs_Sharp_s_1 = "ss"
+Const cs_Sharp_s_2 = "=DF" '7-bit encoding e-mail format
+'-- replace with ü --
+Const cs_Small_u_1 = "ue"
+Const cs_Small_u_2 = "=FC" '7-bit encoding e-mail format
+'-- replace with Ü --
+Const cs_Capital_U_1 = "Ue"
+Const cs_Capital_U_2 = "=DC"
+'-- replace with ö --
+Const cs_Small_o_1 = "oe"
+Const cs_Small_o_2 = "=F6" '7-bit encoding e-mail format
+'-- replace with ö --
+Const cs_Capital_O_1 = "Oe"
+Const cs_Capital_O_2 = "=D6" '7-bit encoding e-mail format
+'-- replace with ä --
+Const cs_Small_a_1 = "ae"
+Const cs_Small_a_2 = "=E4" '7-bit encoding e-mail format
+'-- replace with ä --
+Const cs_Capital_A_1 = "Ae"
+Const cs_Capital_A_2 = "=C4" '7-bit encoding e-mail format
+'-- replace with § --
+Const cs_Paragraph = "=A7"
+
+' used to create a correct enumeration of names (refer to Add_Name_To_List). For use use prefix "nl_"
+Public Type Name_List
+  txt_list() As Text_List         ' an array of names
+  l_amount() As Long              ' an array of amounts connected to the name
+  non_empty As Boolean            ' a flag
+End Type
+
+' used vor Create_Enumeration_From_Variant
+Const cd_EMPTY_ARRAY = -1
+
+' constants for describe_length
+Const cd_DESCRIBE_LENGTH_FINGER = 0.01
+Const cd_DESCRIBE_LENGTH_FINGERS = 0.5
+Const cd_DESCRIBE_LENGTH_FEET_ONE_COMMA = 1.9
+Const cd_DESCRIBE_LENGTH_FEET = 1900
+Const cd_DESCRIBE_LENGTH_MILE_ONE_COMMA = 4900
+Const cd_DESCRIBE_LENGTH_LOG_ADD = 2
+Const cd_DESCRIBE_LENGTH_ROUND_EXACTNESS_FEET_ONE_COMMA = 1
+
+'For Strings
+Const cs_FULL_STOP As String = "."
+Const cs_COMMA As String = ","
+Const cs_SPACE As String = " "
+Const cs_TEXT_ZERO As String = "no"
+Const cs_TEXT_ZERO_GERMAN As String = "keine"
+Const cs_BRACKET_LEFT As String = "("
+Const cs_BRACKET_RIGHT As String = ")"
+Const cs_PLURAL_S As String = "s"
+
+'Get_Text_Select()
+Global Const gci_GENDER_OPTION_OFF As Integer = -1 'marks that gender does not have to be returned rsp. is not available.
+
+'Crop Options
+Global Const gcb_TEXT_LIST_CROP_RIGHT As Boolean = True 'Crop left or right side of text_list. if true, right side.
+
+'*****************************************************************************
+' name: <Replace_Str>
+'
+' in: <s_text_in> the string to be converted
+'     <s_search_str> the string to be searched for & replaced
+'     <s_replacement> the replacement string
+'
+' out: the modified string
+'
+' purpose: replace all instances of a string within another
+'
+' history: 06.12.1996 Channing - created
+'          15.12.2000 Alexis - debugged and rewrote to original state
+'          15.12.2000 Channing - added b_double_replace
+'
+'*****************************************************************************
+Public Function Replace_Str(ByVal s_text_in As String, s_search_str As String, s_replacement As String, Optional i_comp_mode As Integer = vbTextCompare, Optional i_start As Integer = 1, Optional b_double_replace As Boolean = False) As String
+On Local Error GoTo Replace_Str_Err
+
+Dim s_work_text As String
+Dim i_pointer As Integer
+Dim i_reduce_per_step As Integer
+    
+  If b_double_replace Then
+    i_reduce_per_step = 1
+  Else
+    i_reduce_per_step = 0
+  End If
+    
+  If IsNull(s_text_in) Then
+    Replace_Str = Null
+  Else
+    s_work_text = s_text_in
+    i_pointer = InStr(i_start, s_work_text, s_search_str, i_comp_mode)
+    Do While i_pointer > 0
+      s_work_text = Left(s_work_text, i_pointer - 1) & s_replacement & Mid(s_work_text, i_pointer + Len(s_search_str))
+      i_pointer = InStr(i_pointer + Len(s_replacement) - i_reduce_per_step, s_work_text, s_search_str, i_comp_mode)
+    Loop
+    Replace_Str = s_work_text
+  End If
+  
+Replace_Str_Exit:
+  Exit Function
+
+Replace_Str_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Replace_Str", , , err.Number
+  Resume Replace_Str_Exit
+
+End Function
+
+'these shell functions allowing passes of txt_-variables as insertions in varying amounts:
+Public Function Fill_Template_TXT_1(txt_template As Text_List, txt_insertion_1 As Text_List, Optional b_capitalize_first_letter As Boolean = True) As Text_List
+  Fill_Template_TXT_1 = Fill_Template_Text_List(txt_template, Array(txt_insertion_1.text), Array(txt_insertion_1.text_german), b_capitalize_first_letter)
+End Function
+
+Public Function Fill_Template_TXT_2(txt_template As Text_List, txt_insertion_1 As Text_List, txt_insertion_2 As Text_List, Optional b_capitalize_first_letter As Boolean = True) As Text_List
+  Fill_Template_TXT_2 = Fill_Template_Text_List(txt_template, Array(txt_insertion_1.text, txt_insertion_2.text), Array(txt_insertion_1.text_german, txt_insertion_2.text_german), b_capitalize_first_letter)
+End Function
+
+Public Function Fill_Template_TXT_3(txt_template As Text_List, txt_insertion_1 As Text_List, txt_insertion_2 As Text_List, txt_insertion_3 As Text_List, Optional b_capitalize_first_letter As Boolean = True) As Text_List
+  Fill_Template_TXT_3 = Fill_Template_Text_List(txt_template, Array(txt_insertion_1.text, txt_insertion_2.text, txt_insertion_3.text), Array(txt_insertion_1.text_german, txt_insertion_2.text_german, txt_insertion_3.text_german), b_capitalize_first_letter)
+End Function
+
+Public Function Fill_Template_TXT_4(txt_template As Text_List, txt_insertion_1 As Text_List, txt_insertion_2 As Text_List, txt_insertion_3 As Text_List, txt_insertion_4 As Text_List, Optional b_capitalize_first_letter As Boolean = True) As Text_List
+  Fill_Template_TXT_4 = Fill_Template_Text_List(txt_template, Array(txt_insertion_1.text, txt_insertion_2.text, txt_insertion_3.text, txt_insertion_4.text), Array(txt_insertion_1.text_german, txt_insertion_2.text_german, txt_insertion_3.text_german, txt_insertion_4.text_german), b_capitalize_first_letter)
+End Function
+
+Public Function Fill_Template_TXT_5(txt_template As Text_List, txt_insertion_1 As Text_List, txt_insertion_2 As Text_List, txt_insertion_3 As Text_List, txt_insertion_4 As Text_List, txt_insertion_5 As Text_List, Optional b_capitalize_first_letter As Boolean = True) As Text_List
+  Fill_Template_TXT_5 = Fill_Template_Text_List(txt_template, Array(txt_insertion_1.text, txt_insertion_2.text, txt_insertion_3.text, txt_insertion_4.text, txt_insertion_5.text), Array(txt_insertion_1.text_german, txt_insertion_2.text_german, txt_insertion_3.text_german, txt_insertion_4.text_german, txt_insertion_5.text_german), b_capitalize_first_letter)
+End Function
+
+Public Function Fill_Template_TXT_6(txt_template As Text_List, txt_insertion_1 As Text_List, txt_insertion_2 As Text_List, txt_insertion_3 As Text_List, txt_insertion_4 As Text_List, txt_insertion_5 As Text_List, txt_insertion_6 As Text_List, Optional b_capitalize_first_letter As Boolean = True) As Text_List
+  Fill_Template_TXT_6 = Fill_Template_Text_List(txt_template, Array(txt_insertion_1.text, txt_insertion_2.text, txt_insertion_3.text, txt_insertion_4.text, txt_insertion_5.text, txt_insertion_6.text), Array(txt_insertion_1.text_german, txt_insertion_2.text_german, txt_insertion_3.text_german, txt_insertion_4.text_german, txt_insertion_5.text_german, txt_insertion_6.text_german), b_capitalize_first_letter)
+End Function
+
+Public Function Fill_Template_TXT_7(txt_template As Text_List, txt_insertion_1 As Text_List, txt_insertion_2 As Text_List, txt_insertion_3 As Text_List, txt_insertion_4 As Text_List, txt_insertion_5 As Text_List, txt_insertion_6 As Text_List, txt_insertion_7 As Text_List, Optional b_capitalize_first_letter As Boolean = True) As Text_List
+  Fill_Template_TXT_7 = Fill_Template_Text_List(txt_template, Array(txt_insertion_1.text, txt_insertion_2.text, txt_insertion_3.text, txt_insertion_4.text, txt_insertion_5.text, txt_insertion_6.text, txt_insertion_7.text), Array(txt_insertion_1.text_german, txt_insertion_2.text_german, txt_insertion_3.text_german, txt_insertion_4.text_german, txt_insertion_5.text_german, txt_insertion_6.text_german, txt_insertion_7.text_german), b_capitalize_first_letter)
+End Function
+
+Public Function Fill_And_Get_Template_TXT(l_id_template As Long, v_insertions_eng As Variant, v_insertions_ger As Variant, Optional b_capitalize_first_letter As Boolean = True) As Text_List
+  Fill_And_Get_Template_TXT = Fill_Template_Text_List(Get_Text(l_id_template), v_insertions_eng, v_insertions_ger, b_capitalize_first_letter)
+End Function
+'*****************************************************************************
+' name: <Fill_Template_Text>
+'
+' in: <l_text_id>      the id of the text in text table to be used as template
+'     <s_language>     as either "german" or "english" is the language of the final text
+'     <v_insertions()> as list of strings or numbers of variable length to fill in the template
+'
+' out: the function returns the string with the final text
+'
+' purpose: fill a template text with a list of strings
+'
+' history: 06.12.1996 Channing - created
+'          05.10.1997 Channing - made use of Format_Number
+'
+'*****************************************************************************
+Public Function Fill_Template_Text(l_text_id As Long, ByVal s_language As String, ParamArray v_insertions() As Variant) As String
+On Local Error GoTo Fill_Template_Text_Err
+
+Dim v_text As Variant
+Dim v_fill_array() As Variant
+Dim i_loop As Integer
+Dim s_sql_insert As String
+
+  Fill_Template_Text = ""
+  
+  If IsNull(s_language) Then
+    s_sql_insert = ""
+  ElseIf s_language = "" Or s_language = gcs_ENGLISH Then
+    s_sql_insert = ""
+  ElseIf s_language = gcs_GERMAN Then
+    s_sql_insert = "_" & LCase(gcs_GERMAN)
+  Else
+    Simulation_Warning "The language " & LCase(s_language) & " is not specified. Could not could not create filled in text", "mstd_string_and_text: Fill_Template_Text"
+    Exit Function
+  End If
+
+  v_text = QDLookup("dm_text" & s_sql_insert, "tkey_text", "[db_template_text]<>False AND [id_text]=" & l_text_id)
+   
+  If IsNull(v_text) Then
+    Simulation_Warning "Could not find text id #" & l_text_id & " as a template text or there exist no template texts. Could not could not create filled in text", "mstd_string_and_text: Fill_Template_Text"
+    GoTo Fill_Template_Text_Exit
+  ElseIf IsEmpty(v_text) Then
+    Simulation_Warning "Could not find text id #" & l_text_id & " as a template text or there exist no template texts. Could not could not create filled in text", "mstd_string_and_text: Fill_Template_Text"
+    GoTo Fill_Template_Text_Exit
+  ElseIf VarType(v_text) = vbString Then
+    Fill_Template_Text = v_text
+  Else
+    Fill_Template_Text = Str(v_text)
+  End If
+  
+  If IsMissing(v_insertions()) Then
+    If InStr(1, Fill_Template_Text, cs_TEMPLATE_LEFT_MARKER & 1 & cs_TEMPLATE_RIGHT_MARKER) > 0 Then
+      Simulation_Warning "No parameters were given for creating filled text #" & l_text_id & " although at least one is needed", "mstd_string_and_text: Fill_Template_Text"
+    End If
+    GoTo Fill_Template_Text_Exit
+  Else
+    ReDim v_fill_array(UBound(v_insertions))
+    For i_loop = 0 To UBound(v_fill_array)
+      v_fill_array(i_loop) = v_insertions(i_loop)
+    Next
+    Fill_Template_Text = Fill_Template_String(Fill_Template_Text, s_language, v_fill_array)
+    Erase v_fill_array
+  End If
+  
+Fill_Template_Text_Exit:
+  Exit Function
+
+Fill_Template_Text_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Fill_Template_Text", , , err.Number
+  Resume Fill_Template_Text_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Template_Text_List>
+'
+' in: <txt_template>           the template text (use e.g. Get_Text())
+'
+'     the following insertions may be left away if there are no insertions to be made
+'     <v_insertions>           use the function Array(...) to hand over the insertions for the templates
+'     <v_insertions_german>    the german insertions, use the function Array(...) to hand over the insertions for the templates
+'     the following variables are optional:
+'     <b_capitalize_first_letter> default value is true. needed for fill_template_string
+'
+' out: the function returns the the final text (as Text_List)
+'
+' purpose: fill a template text list with the contents of variants that are actually arrays
+'
+' history: 06.04.1996 Channing - created
+'          12.10.2001 Channing - now fills template texts that have just random-templates; no need to give "dummy" templates
+'
+'*****************************************************************************
+Public Function Fill_Template_Text_List(txt_template As Text_List, Optional v_insertions As Variant, Optional v_insertions_german As Variant, Optional b_capitalize_first_letter As Boolean = True) As Text_List
+On Local Error GoTo Fill_Template_Text_List_Err
+
+Dim v_fill_array() As Variant
+Dim v_fill_array_german() As Variant
+Dim i As Integer
+
+  If IsMissing(v_insertions) And InStr(1, txt_template.text, cs_TEMPLATE_LEFT_MARKER) = 0 Then
+    Fill_Template_Text_List.text = txt_template.text
+  Else
+    If Not IsArray(v_insertions) Then
+      ReDim v_fill_array(0 To 0)
+      v_fill_array(0) = v_insertions
+    Else
+      ReDim v_fill_array(0 To UBound(v_insertions) - LBound(v_insertions))
+      For i = LBound(v_insertions) To UBound(v_insertions)
+        v_fill_array(i - LBound(v_insertions)) = v_insertions(i)
+      Next
+    End If
+    If UBound(v_fill_array) >= 0 Then 'a upper bound of -1 is considered an empty array
+      Fill_Template_Text_List.text = Fill_Template_String(txt_template.text, gcs_ENGLISH, v_fill_array, b_capitalize_first_letter)
+    Else
+      Fill_Template_Text_List.text = txt_template.text
+    End If
+    Erase v_fill_array
+  End If
+  
+  If IsMissing(v_insertions_german) And InStr(1, txt_template.text_german, cs_TEMPLATE_LEFT_MARKER) = 0 Then
+    Fill_Template_Text_List.text_german = txt_template.text_german
+  Else
+    If Not IsArray(v_insertions_german) Then
+      ReDim v_fill_array_german(0 To 0)
+      v_fill_array_german(0) = v_insertions_german
+    Else
+      ReDim v_fill_array_german(0 To UBound(v_insertions_german) - LBound(v_insertions_german))
+      For i = LBound(v_insertions_german) To UBound(v_insertions_german)
+        v_fill_array_german(i - LBound(v_insertions_german)) = v_insertions_german(i)
+      Next
+    End If
+    If UBound(v_fill_array_german) >= 0 Then 'a upper bound of -1 is considered an empty array
+      Fill_Template_Text_List.text_german = Fill_Template_String(txt_template.text_german, gcs_GERMAN, v_fill_array_german, b_capitalize_first_letter)
+    Else
+      Fill_Template_Text_List.text_german = txt_template.text_german
+    End If
+    Erase v_fill_array_german
+  End If
+  
+Fill_Template_Text_List_Exit:
+  Exit Function
+
+Fill_Template_Text_List_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Fill_Template_Text", , , err.Number
+  Resume Fill_Template_Text_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Template_String>
+'
+' in: <txt_template> the template text (use e.g. Get_Text())
+'     <v_insertions> use the function Array(...) to hand over the insertions for the templates
+'
+' the following variables are optional
+'     <b_capitalize_first_letter> default value is true
+'
+' out: the function returns the the final text (as Text_List)
+'
+' purpose: fill a template text list with the contents of variants that are actually arrays;
+'          KERNEL-function of Fill_Template_Text and Fill_Template_Text_List
+'
+' history: 06.04.1996 Channing - created
+'          09.04.1999 Alexis - debugged for use with special templates
+'          15.12.2000 Alexis - debugged
+'          16.08.2001 Nan - added b_capitalize_first_letter
+'
+'*****************************************************************************
+Private Function Fill_Template_String(s_template As String, s_language As String, v_insertions() As Variant, Optional b_capitalize_first_letter As Boolean = True) As String
+On Local Error GoTo Fill_Template_String_Err
+
+Dim l_loop As Long
+Dim s_preceding_char As String 'holds the char preceding a dot
+Dim b_special_templates_used As Boolean
+
+  Fill_Template_String = s_template
+  
+  If UBound(v_insertions) < 0 Then
+    If InStr(1, Fill_Template_String, cs_TEMPLATE_LEFT_MARKER & 1 & cs_TEMPLATE_RIGHT_MARKER) > 0 Then
+      Simulation_Warning "No parameters were given for creating filled string although at least one is needed", "mstd_string_and_text: Fill_Template_String"
+    End If
+    Exit Function
+  Else
+    '-- go through all parameters and replace standard templates --
+    l_loop = 0
+    Do While l_loop <= UBound(v_insertions())
+      If InStr(1, Fill_Template_String, cs_TEMPLATE_LEFT_MARKER & (l_loop + 1) & cs_TEMPLATE_RIGHT_MARKER) > 0 Then
+        If IsNull(v_insertions(l_loop)) Or IsEmpty(v_insertions(l_loop)) Then
+          Simulation_Warning "Insertion parameter #" & (l_loop) & " given for creating " & LCase(s_language) & " template string, '" & Left(Fill_Template_String, 30) & "... ', was null or empty", "mstd_string_and_text: Fill_Template_String"
+        Else
+          If Value_In_Set(VarType(v_insertions(l_loop)), vbString, vbDate) Then
+            Fill_Template_String = Replace_Str(Fill_Template_String, cs_TEMPLATE_LEFT_MARKER & (l_loop + 1) & cs_TEMPLATE_RIGHT_MARKER, CStr(v_insertions(l_loop)), vbTextCompare)
+          Else
+            '-- convert to string before replacing --
+            Fill_Template_String = Replace_Str(Fill_Template_String, cs_TEMPLATE_LEFT_MARKER & (l_loop + 1) & cs_TEMPLATE_RIGHT_MARKER, Format_Number(v_insertions(l_loop), s_language), vbTextCompare)
+          End If
+        End If
+      End If
+      l_loop = l_loop + 1
+    Loop
+    
+    '-- replace special templates --
+    b_special_templates_used = Fill_Special_Templates(Fill_Template_String, s_language, v_insertions)
+    
+    '-- check for excess or too few parameters given --
+    If Not b_special_templates_used Then
+      If l_loop > UBound(v_insertions()) And InStr(1, Fill_Template_String, cs_TEMPLATE_LEFT_MARKER & (l_loop + 1) & cs_TEMPLATE_RIGHT_MARKER) > 0 Then
+        Simulation_Warning "At least " & (l_loop + 1) & " parameters are needed for creating " & LCase(s_language) & " template string, '" & Left(Fill_Template_String, 30) & "... ', but only " & l_loop & " were given", "mstd_string_and_text: Fill_Template_String"
+      ElseIf l_loop <= UBound(v_insertions()) Then
+        Simulation_Warning "Although " & (UBound(v_insertions()) + 1) & " parameters were given for creating " & LCase(s_language) & " template string, '" & Left(Fill_Template_String, 30) & "... ', only " & (l_loop) & " are needed", "mstd_string_and_text: Fill_Template_String"
+      End If
+    End If
+    
+    '-- capitalize --
+    l_loop = InStr(1, Fill_Template_String, ".") 'find where there is a dot
+    If b_capitalize_first_letter Then
+      If l_loop > 0 Then Fill_Template_String = Capitalize(Fill_Template_String) 'capitalize first word because assume it is the beginning of a sentence
+    End If
+    While l_loop > 1 And l_loop <= Len(Fill_Template_String) - 2 'go to each beginning of a sentence
+      s_preceding_char = Mid(Fill_Template_String, l_loop - 1, 1)
+      If StrComp(s_preceding_char, UCase(s_preceding_char), vbBinaryCompare) <> 0 Then 'if preceding character is a lowercase letter
+        Fill_Template_String = Left(Fill_Template_String, l_loop + 1) & Capitalize(Mid(Fill_Template_String, l_loop + 2)) 'then capitalize the following part
+      End If
+      l_loop = InStr(l_loop + 1, Fill_Template_String, ". ")
+    Wend
+    
+    '-- check for inconsistencies --
+    If InStr(1, Fill_Template_String, ",,") > 0 Then
+      Fill_Template_String = Replace_Str(Fill_Template_String, ",,", ",")
+    End If
+    If InStr(1, Fill_Template_String, ",.") > 0 Then
+      Fill_Template_String = Replace_Str(Fill_Template_String, ",.", ".")
+    End If
+    
+  End If
+  
+Fill_Template_String_Exit:
+  Exit Function
+
+Fill_Template_String_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Fill_Template_String", , , err.Number
+  Resume Fill_Template_String_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Fill_Special_Templates>
+'
+' in: <s_text>
+'     <s_language>
+'     <v_insertions()>
+'
+' out: a Boolean value, TRUE if special templates were found and filled, FALSE if not
+'
+' purpose: handle any non-standard template classes
+'          these currently are:
+'          - selection lists (inserted behind the template class identifier as sequence of strings delimited by quotation marks and separated by commas)
+'          - random selector (randomly selects selection list element)
+'          note: if a string or date is given as filling for a selection list, the list elements will be ignored and the given filling used,
+'                otherwise, if a numeric filling is given, then it will be used as index to select an element out of the following list,
+'                list elements are indexed beginning with 1
+'                if the numeric filling subcedes or excedes the index boundaries the first or last list element will be selected respectively
+'
+' history:  11.11.1998 Channing - created
+'           09.04.1999 Alexis   - made public
+'           12.04.1999 Channing - made private again!
+'           14.04.1999 Alexis   - debugged random select template class
+'           04.08.2000 Alexis - debugged  -- find the right end of the template classifier -- works silently now
+'           22.10.2002 Channing - can now handle nested special templates
+'
+'*****************************************************************************
+Private Function Fill_Special_Templates(ByRef s_text As String, s_language As String, v_insertions() As Variant) As Boolean
+On Local Error GoTo Fill_Special_Templates_Err
+
+Dim d_fixed_random_number() As Double
+Dim v_list_array As Variant
+Dim s_template_classifier As String
+Dim s_filling As String
+Dim l_position As Long
+Dim l_position2 As Long
+Dim l_position_classifier_end As Long
+Dim l_parameter_index As Long
+Dim l_position_end_left_marker As Long
+Dim l_text_end As Long
+Dim i_fixed_random_index As Integer
+
+  If IsNull(s_text) Then
+    Simulation_Warning "Null text string given", "mstd_string_and_text: Fill_Special_Templates"
+    Exit Function
+  End If
+  
+  l_position = InStr(1, s_text, cs_TEMPLATE_LEFT_MARKER)
+  If l_position > 0 Then
+    Fill_Special_Templates = True
+    Do While l_position > 0
+      '-- find the right end of the template classifier --
+      l_text_end = Len(s_text) + 1
+      l_position_end_left_marker = l_position + Len(cs_TEMPLATE_LEFT_MARKER)
+      l_position_classifier_end = Minimum(Replace_Zero(InStr(l_position_end_left_marker, s_text, " "), l_text_end), _
+                                  Replace_Zero(InStr(l_position_end_left_marker, s_text, """"), l_text_end), _
+                                  Replace_Zero(InStr(l_position_end_left_marker, s_text, cs_TEMPLATE_RIGHT_MARKER), l_text_end))
+      
+      'extract the template classifier
+      s_template_classifier = Trim(Mid(s_text, l_position_end_left_marker, l_position_classifier_end - l_position_end_left_marker))
+      
+      '-- find the end of the template --
+      l_position2 = Replace_Zero(Find_Right_End_of_Classifier(s_text, l_position_classifier_end), l_text_end)
+
+      '-- generate the filling depending on the given template class (insert new template functionality here!!!) --
+      s_filling = "" 'default value
+      '-- empty template class --
+      If s_template_classifier = "" Then
+        Simulation_Warning "Empty template class identifier given in " & s_language & " text", "mstd_string_and_text: Fill_Special_Templates"
+        
+      '-- numeric template class --
+      ElseIf IsNumeric(s_template_classifier) Then
+        l_parameter_index = CLng(s_template_classifier) - 1
+        If l_parameter_index >= LBound(v_insertions) And l_parameter_index <= UBound(v_insertions) Then
+          '-- replace template --
+          If Value_In_Set(VarType(v_insertions(l_parameter_index)), vbString, vbDate) And Not IsNumeric(v_insertions(l_parameter_index)) Then 'simply replace (and ignore any selection list) if the filling is a string or a date
+            s_filling = CStr(v_insertions(l_parameter_index))
+          ElseIf IsNumeric(v_insertions(l_parameter_index)) Then 'use as number for selection list element
+            v_list_array = Parse_Selection_List(Mid(s_text, l_position_classifier_end, l_position2 - l_position_classifier_end))
+            If IsArray(v_list_array) Then
+              'round number and limit to boundaries
+              s_filling = CStr(v_list_array(Value_In_Bounds(CLng(Round(v_insertions(l_parameter_index))), LBound(v_list_array), UBound(v_list_array))))
+            Else 'otherwise simply replace
+              s_filling = CStr(v_insertions(l_parameter_index))
+            End If
+          ElseIf Value_In_Set(VarType(v_insertions(l_parameter_index)), vbNull, vbEmpty) Then 'randomly select a list element if Null or Empty
+            v_list_array = Parse_Selection_List(Mid(s_text, l_position_classifier_end, l_position2 - l_position_classifier_end))
+            If IsArray(v_list_array) Then s_filling = CStr(v_list_array(Int(Rnd * (UBound(v_list_array) + 1))))
+          Else 'also simply replace
+            s_filling = CStr(v_insertions(l_parameter_index))
+          End If
+        Else
+          v_list_array = Parse_Selection_List(Mid(s_text, l_position_classifier_end, l_position2 - l_position_classifier_end))
+          If IsArray(v_list_array) Then
+            'randomly select a list element
+            s_filling = CStr(v_list_array(Int(Rnd * (UBound(v_list_array) - LBound(v_list_array) + 1) + LBound(v_list_array))))
+          Else
+            'may be suppressed for silent work
+            #If Not cb_SUPPRESS_MISSING_TEMPLATE Then
+              Simulation_Warning "Template #" & (l_parameter_index + 1) & " does not have a fill parameter in text: " & s_text, "mstd_string_and_text: Fill_Special_Templates"
+            #End If
+          End If
+        End If
+      
+      '-- random select template class --
+      ElseIf s_template_classifier = cs_TEMPLATE_CLASSIFIER_RANDOM_SELECT Then
+        v_list_array = Parse_Selection_List(Mid(s_text, l_position_classifier_end, l_position2 - l_position_classifier_end))
+        If IsArray(v_list_array) Then s_filling = CStr(v_list_array(Int(Rnd * UBound(v_list_array) + LBound(v_list_array))))
+        
+      '-- fixed random select template class --
+      ElseIf s_template_classifier Like cs_TEMPLATE_CLASSIFIER_RANDOM_SELECT & "#" Then
+        i_fixed_random_index = Val(Mid(s_template_classifier, Len(cs_TEMPLATE_CLASSIFIER_RANDOM_SELECT) + 1))
+        If IsEmptyDynamicDoubleArray(d_fixed_random_number) Then
+          ReDim d_fixed_random_number(0 To i_fixed_random_index)
+        End If
+        If UBound(d_fixed_random_number) < i_fixed_random_index Then
+          ReDim Preserve d_fixed_random_number(0 To i_fixed_random_index)
+        End If
+        If d_fixed_random_number(i_fixed_random_index) = 0 Then d_fixed_random_number(i_fixed_random_index) = Rnd
+        v_list_array = Parse_Selection_List(Mid(s_text, l_position_classifier_end, l_position2 - l_position_classifier_end))
+        If IsArray(v_list_array) Then s_filling = CStr(v_list_array(Int(d_fixed_random_number(i_fixed_random_index) * UBound(v_list_array) + LBound(v_list_array))))
+        
+      '-- standalone money name class --
+      ElseIf s_template_classifier = cs_TEMPLATE_CLASSIFIER_MONEY_NAME Then
+        s_filling = Money_Name(s_language, False)
+        
+      '-- append money name class --
+      ElseIf s_template_classifier Like "*#" & cs_TEMPLATE_CLASSIFIER_APPEND_MONEY_NAME Then
+        l_parameter_index = CLng(Left(s_template_classifier, InStr(1, s_template_classifier, cs_TEMPLATE_CLASSIFIER_APPEND_MONEY_NAME, vbTextCompare))) - 1
+        If l_parameter_index >= LBound(v_insertions) And l_parameter_index <= UBound(v_insertions) Then
+          If IsNumeric(v_insertions(l_parameter_index)) Then
+            If v_insertions(l_parameter_index) = 1 Then
+              s_filling = v_insertions(l_parameter_index) & " " & Money_Name(s_language, False)
+            Else
+              s_filling = v_insertions(l_parameter_index) & " " & Money_Name(s_language, True)
+            End If
+          Else
+            If Value_In_Set(Left(CStr(v_insertions(l_parameter_index)), 3), IIf(s_language = gcs_GERMAN, "ein", "one"), IIf(s_language = gcs_GERMAN, "ein", "a")) Then
+              s_filling = v_insertions(l_parameter_index) & " " & Money_Name(s_language, False)
+            Else
+              s_filling = v_insertions(l_parameter_index) & " " & Money_Name(s_language, True)
+            End If
+          End If
+        Else
+          'may be suppressed for silent work
+          #If Not cb_SUPPRESS_MISSING_TEMPLATE Then
+            Simulation_Warning "Template #" & (l_parameter_index + 1) & " does not have a fill parameter in text: " & s_text, "mstd_string_and_text: Fill_Special_Templates"
+          #End If
+        End If
+      
+      '-- append possessive form class --
+      ElseIf s_template_classifier Like "*#" & cs_TEMPLATE_CLASSIFIER_APPEND_POSSESSIVE Then
+        l_parameter_index = CLng(Left(s_template_classifier, InStr(1, s_template_classifier, cs_TEMPLATE_CLASSIFIER_APPEND_POSSESSIVE, vbTextCompare))) - 1
+        If l_parameter_index >= LBound(v_insertions) And l_parameter_index <= UBound(v_insertions) Then
+          s_filling = Possessive_Form_of_Noun(CStr(v_insertions(l_parameter_index)), s_language)
+        Else
+          'may be suppressed for silent work
+          #If Not cb_SUPPRESS_MISSING_TEMPLATE Then
+            Simulation_Warning "Template #" & (l_parameter_index + 1) & " does not have a fill parameter in text: " & s_text, "mstd_string_and_text: Fill_Special_Templates"
+          #End If
+        End If
+      
+      '-- append ID format class --
+      ElseIf s_template_classifier Like "*#" & cs_TEMPLATE_CLASSIFIER_APPEND_ID Then
+        l_parameter_index = CLng(Left(s_template_classifier, InStr(1, s_template_classifier, cs_TEMPLATE_CLASSIFIER_APPEND_ID, vbTextCompare))) - 1
+        If l_parameter_index >= LBound(v_insertions) And l_parameter_index <= UBound(v_insertions) Then
+          s_filling = Report_ID_Format(CLng(v_insertions(l_parameter_index)), s_language)
+        Else
+          'may be suppressed for silent work
+          #If Not cb_SUPPRESS_MISSING_TEMPLATE Then
+            Simulation_Warning "Template #" & (l_parameter_index + 1) & " does not have a fill parameter", "mstd_string_and_text: Fill_Special_Templates"
+          #End If
+        End If
+      
+      
+      'unknown template class
+      Else
+        Simulation_Warning "Unknown or illegal template class " & cs_TEMPLATE_LEFT_MARKER & s_template_classifier & cs_TEMPLATE_RIGHT_MARKER & " given in " & s_language & " text", "mstd_string_and_text: Fill_Special_Templates"
+        
+      End If
+      
+      '-- fill in the filling --
+      If Mid(s_text, l_position2, 1) = cs_TEMPLATE_RIGHT_MARKER Then l_position2 = l_position2 + 1 'include right template delimiter
+      s_text = Replace_Str(s_text, Mid(s_text, l_position, l_position2 - l_position), s_filling, vbTextCompare)
+      
+      'search for next special template
+      l_position = InStr(1, s_text, cs_TEMPLATE_LEFT_MARKER)
+      
+    Loop
+  Else
+    Fill_Special_Templates = False
+  End If
+  
+Fill_Special_Templates_Exit:
+  Erase d_fixed_random_number
+  Exit Function
+
+Fill_Special_Templates_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Fill_Special_Templates", , , err.Number
+  Resume Fill_Special_Templates_Exit
+
+End Function
+
+Private Function Find_Right_End_of_Classifier(s_text As String, Optional l_start As Long = 1) As Long
+'search for closing parenthesis of classifier
+
+Dim l As Long
+Dim i_classifier_depth As Integer
+
+  i_classifier_depth = 0
+  Find_Right_End_of_Classifier = 0
+  For l = l_start To Len(s_text)
+    If Mid(s_text, l, Len(cs_TEMPLATE_RIGHT_MARKER)) = cs_TEMPLATE_RIGHT_MARKER Then
+      If i_classifier_depth = 0 Then
+        Find_Right_End_of_Classifier = l
+        Exit For
+      ElseIf i_classifier_depth > 0 Then
+        i_classifier_depth = i_classifier_depth - 1
+      End If
+    ElseIf Mid(s_text, l, Len(cs_TEMPLATE_LEFT_MARKER)) = cs_TEMPLATE_LEFT_MARKER Then
+      i_classifier_depth = i_classifier_depth + 1
+    End If
+  Next
+  
+End Function
+
+Private Function Find_Right_End_Selection_List_Element(s_text As String, Optional l_start As Long = 1) As Long
+'search for closing parenthesis of template
+
+Dim l As Long
+Dim i_template_depth As Integer
+
+  i_template_depth = 0
+  Find_Right_End_Selection_List_Element = 0
+  For l = l_start To Len(s_text)
+    If Mid(s_text, l, Len(cs_TEMPLATE_RIGHT_MARKER)) = cs_TEMPLATE_RIGHT_MARKER Then
+       If i_template_depth > 0 Then
+        i_template_depth = i_template_depth - 1
+      End If
+    ElseIf Mid(s_text, l, Len(cs_TEMPLATE_LEFT_MARKER)) = cs_TEMPLATE_LEFT_MARKER Then
+      i_template_depth = i_template_depth + 1
+    ElseIf Mid(s_text, l, Len(cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER2)) = cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER2 Then
+      If i_template_depth = 0 Then
+        Find_Right_End_Selection_List_Element = l
+        Exit For
+      End If
+    End If
+  Next
+  
+End Function
+
+Private Function Replace_Zero(l_number As Long, l_zero_replacement As Long) As Long
+
+  If l_number = 0 Then
+    Replace_Zero = l_zero_replacement
+  Else
+    Replace_Zero = l_number
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Parse_Selection_List>
+'
+' in: <s_selection_list> the bare selection list string (without the template delimiters)
+'
+'     the following are optional:
+'     <i_option_base>    gives the index of the first element in the array to return
+'                        the default value is 1
+'
+' out: a variant-array, each element containing one of the selection entries
+'
+' purpose: convert a string of elements into an actual array
+
+' history:  11.11.1998 Channing - created
+'           22.10.2002 Channing - now ignores nested special templates in the selection list elements
+'
+'*****************************************************************************
+Private Function Parse_Selection_List(ByVal s_selection_list As String, Optional i_option_base As Integer = 1) As Variant
+On Local Error GoTo Parse_Selection_List_Err
+
+Dim l_position As Long
+Dim l_next_position As Long
+Dim l_string_length As Long
+Dim b_using_quotation_marks As Boolean
+Dim v_array As Variant
+Dim l_index As Long
+
+  If IsNull(s_selection_list) Then Exit Function
+  
+  s_selection_list = Trim(s_selection_list)
+  
+  If s_selection_list = "" Then Exit Function
+  
+  ReDim v_array(i_option_base To i_option_base) 'necessary to convert it into a variant-array
+  l_position = 1
+  l_next_position = 0
+  l_string_length = Len(s_selection_list)
+  l_index = i_option_base - 1
+  Do While l_position <= l_string_length
+    '-- prepare array generation --
+    l_index = l_index + 1
+    ReDim Preserve v_array(i_option_base To l_index)
+    
+    b_using_quotation_marks = (Left(LTrim(Mid(s_selection_list, l_position)), 1) = cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER2)
+    If b_using_quotation_marks Then 'need to search for quotation mark counterpart
+      'find first quotation mark
+      l_next_position = InStr(l_position, s_selection_list, cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER2)
+      l_position = l_next_position 'in order to actually set to beginning of quotation mark
+      
+      'then find final quotation mark
+      Do
+        l_next_position = Find_Right_End_Selection_List_Element(s_selection_list, l_next_position + 1)
+        'if not found at all
+        If l_next_position = 0 Then
+          l_next_position = l_string_length + 1
+          Exit Do
+        End If
+        
+        'if found end of string
+        If l_next_position = 0 Or l_next_position >= l_string_length Then
+          l_next_position = l_string_length
+          Exit Do
+        End If
+        
+        'check if this is a double quotation mark
+        If Mid(s_selection_list, l_next_position + 1, 1) = cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER2 Then
+          l_next_position = l_next_position + 1
+        Else
+          Exit Do
+        End If
+        
+      Loop
+      
+      'add to array
+      v_array(l_index) = Mid(s_selection_list, l_position + 1, l_next_position - l_position - 1)
+      
+      'remove double quotation marks
+      v_array(l_index) = Replace_Str(v_array(l_index), cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER2 & cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER2, cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER2)
+      
+      '-- find next element --
+      l_position = InStr(l_next_position + 1, s_selection_list, cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER)
+      If l_position = 0 Then
+        l_position = l_string_length + 1
+      Else
+        'skip the element delimiter found
+        l_position = l_position + 1
+      End If
+      
+    Else 'just go to next element delimiter
+      '-- find next element --
+      l_next_position = InStr(l_position + 1, s_selection_list, cs_TEMPLATE_SELECTION_LIST_ELEMENT_DELIMITER)
+      If l_next_position = 0 Then
+        l_next_position = l_string_length + 1
+      End If
+          
+      'add to array
+      v_array(l_index) = Trim(Mid(s_selection_list, l_position, l_next_position - l_position))
+      
+      'skip the element delimiter found for the new position
+      l_position = l_next_position + 1
+      
+    End If
+    
+  Loop
+  
+  Parse_Selection_List = v_array
+  
+Parse_Selection_List_Exit:
+  Exit Function
+
+Parse_Selection_List_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Parse_Selection_List", , , err.Number
+  Resume Parse_Selection_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Convert_to_Umlauts>
+'
+' in: <s_german_text> the to be converted
+'     <b_joker_replacement> a flag that determines whether to activate joker replacement or not
+'
+' out: returns the converted string
+'
+' purpose: convert a text WITHOUT special Umlaut-characters into a text WITH these special characters
+'          also, if joker replacement is set then replace all non-letters with the ?-character
+'
+' history: 11.12.1996 Channing - created
+'          25.06.1997 Channing - NOTE: now obsolete because Compuserve supports MIME standard
+'
+'*****************************************************************************
+Public Function Convert_to_Umlauts(ByVal s_german_text As String, Optional b_joker_replacement As Boolean = False) As String
+On Local Error GoTo Convert_to_Umlauts_Err
+
+Dim l_loop As Long
+Dim y_char As Byte
+Dim s As String
+  
+  s = s_german_text
+  
+  s = Replace_Str(s, cs_Sharp_s_1, "ß", vbBinaryCompare)
+  s = Replace_Str(s, cs_Small_u_1, "ü", vbBinaryCompare)
+  s = Replace_Str(s, cs_Capital_U_1, "Ü", vbBinaryCompare)
+  s = Replace_Str(s, cs_Small_o_1, "ö", vbBinaryCompare)
+  s = Replace_Str(s, cs_Capital_O_1, "Ö", vbBinaryCompare)
+  s = Replace_Str(s, cs_Small_a_1, "ä", vbBinaryCompare)
+  s = Replace_Str(s, cs_Capital_A_1, "Ä", vbBinaryCompare)
+  
+  Convert_to_Umlauts = s
+  
+  If b_joker_replacement Then
+    For l_loop = 1 To Len(s)
+      y_char = Asc(Mid(s, l_loop, 1))
+      If Not ((y_char >= Asc("A") And y_char <= Asc("Z")) Or (y_char >= Asc("a") And y_char <= Asc("z")) Or y_char = Asc("ä") Or y_char = Asc("Ä") Or y_char = Asc("ö") Or y_char = Asc("Ö") Or y_char = Asc("ü") Or y_char = Asc("Ü") Or y_char = Asc("ß")) Then
+        Convert_to_Umlauts = Left(Convert_to_Umlauts, l_loop - 1) & "?" & Right(Convert_to_Umlauts, Len(Convert_to_Umlauts) - l_loop)
+      End If
+    Next
+  End If
+
+Convert_to_Umlauts_Exit:
+  Exit Function
+
+Convert_to_Umlauts_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Convert_to_Umlauts", , , err.Number
+  Resume Convert_to_Umlauts_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Convert_7Bit_Encoding_Umlauts>
+'
+' in: <s_german_text> the to be converted
+'
+' out: returns the converted string
+'
+' purpose: convert a text wird 7-bit encoding for Umlauts in Emails
+'
+' history: 07.11.2004 Channing - need this after all
+'
+'*****************************************************************************
+Public Function Convert_7Bit_Encoding_Umlauts(ByVal s_german_text As String) As String
+On Local Error GoTo Convert_7Bit_Encoding_Umlauts_Err
+
+Dim l_loop As Long
+Dim y_char As Byte
+Dim s As String
+  
+  s = s_german_text
+  
+  s = Replace_Str(s, cs_Sharp_s_2, "ß", vbBinaryCompare)
+  s = Replace_Str(s, cs_Small_u_2, "ü", vbBinaryCompare)
+  s = Replace_Str(s, cs_Capital_U_2, "Ü", vbBinaryCompare)
+  s = Replace_Str(s, cs_Small_o_2, "ö", vbBinaryCompare)
+  s = Replace_Str(s, cs_Capital_O_2, "Ö", vbBinaryCompare)
+  s = Replace_Str(s, cs_Small_a_2, "ä", vbBinaryCompare)
+  s = Replace_Str(s, cs_Capital_A_2, "Ä", vbBinaryCompare)
+  s = Replace_Str(s, cs_Capital_A_2, "Ä", vbBinaryCompare)
+  s = Replace_Str(s, cs_Paragraph, "§", vbBinaryCompare)
+    
+  Convert_7Bit_Encoding_Umlauts = s
+  
+Convert_7Bit_Encoding_Umlauts_Exit:
+  Exit Function
+
+Convert_7Bit_Encoding_Umlauts_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Convert_7Bit_Encoding_Umlauts", , , err.Number
+  Resume Convert_7Bit_Encoding_Umlauts_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Ordinality_Append>
+'
+' in: <l_number> the number to be examined
+'     <s_language> the language for which this will be done
+'
+' out: returns the append string to an ordinal number, as in "th" for "18th",
+'      does NOT return the number itself
+'
+' history: 31.12.1996 Channing - created
+'
+'*****************************************************************************
+Public Function Ordinality_Append(l_number As Long, ByVal s_language As String) As String
+On Local Error GoTo Ordinality_Append_Err
+  
+  If s_language = gcs_GERMAN Then
+    Ordinality_Append = "."
+  Else
+    Select Case l_number Mod 100
+    Case 11, 12, 13
+      Ordinality_Append = "th"
+    Case Else
+      Select Case l_number Mod 10
+      Case 1
+        Ordinality_Append = "st"
+      Case 2
+        Ordinality_Append = "nd"
+      Case 3
+        Ordinality_Append = "rd"
+      Case Else
+        Ordinality_Append = "th"
+      End Select
+    End Select
+  End If
+
+Ordinality_Append_Exit:
+  Exit Function
+
+Ordinality_Append_Err:
+  Simulation_Warning Error, "mstd_date: Ordinality_Append", , , err.Number
+  Resume Ordinality_Append_Exit
+    
+End Function
+
+Public Function Cvt_Text_List(v_text As Variant, v_german_text As Variant) As Text_List
+
+  If VarType(v_text) <> vbString Then
+    If IsNumeric(v_german_text) Then
+      Cvt_Text_List.text = Format_Number(v_text, gcs_ENGLISH)
+    Else
+      Cvt_Text_List.text = CStr(v_text)
+    End If
+  Else
+    Cvt_Text_List.text = Nz(v_text, "")
+  End If
+  If VarType(v_german_text) <> vbString Then
+    If IsNumeric(v_german_text) Then
+      Cvt_Text_List.text_german = Format_Number(v_german_text, gcs_GERMAN)
+    Else
+      Cvt_Text_List.text_german = CStr(v_german_text)
+    End If
+  Else
+    Cvt_Text_List.text_german = Nz(v_german_text, "")
+  End If
+
+End Function
+
+Public Function Empty_Text_List() As Text_List
+
+  Empty_Text_List.text = ""
+  Empty_Text_List.text_german = ""
+
+End Function
+
+'*****************************************************************************
+' name: <Get_Text>
+'
+' in: <l_text_id>
+'
+' out: a Text_List value,
+'
+' purpose:
+'
+' history:  11.07.2001 Channing - created
+'           10.10.2001 Alexis - added query for dl_times_used
+'
+'*****************************************************************************
+Public Function Get_Text(l_text_id As Long) As Text_List
+On Local Error GoTo Get_Text_Err
+
+Dim rs As DAO.Recordset
+
+  If l_text_id <= 0 Then
+    Simulation_Warning "Invalid text #" & l_text_id & " being used.", "mstd_string_and_text: Get_Text"
+    Get_Text = Empty_Text_List
+    Exit Function
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_text.dm_text, tkey_text.dm_text_german FROM tkey_text WHERE (((tkey_text.id_text)=" & l_text_id & "));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    If Not IsNull(rs!dm_text) Then
+      Get_Text.text = rs!dm_text
+    Else
+      Get_Text.text = ""
+      #If Not cb_SUPPRESS_MISSING_ENGLISH_TEXT_ERROR Then
+        Simulation_Warning "Empty english text in text #" & l_text_id & "", "mstd_string_and_text: Get_Text"
+      #End If
+    End If
+    If Not IsNull(rs!dm_text_german) Then
+      Get_Text.text_german = rs!dm_text_german
+    Else
+      Get_Text.text_german = ""
+      Simulation_Warning "Empty german text in text #" & l_text_id & "", "mstd_string_and_text: Get_Text"
+    End If
+  Else
+    Simulation_Warning "Unknown text #" & l_text_id & "", "mstd_string_and_text: Get_Text"
+    Get_Text = Empty_Text_List
+  End If
+  rs.Close
+  
+  #If cb_UPDATE_FIELD_TKEY_TEXT_DL_TIMES_USED Then
+    Sim_DB.Execute "UPDATE tkey_text SET dl_times_used=dl_times_used+1 WHERE id_text=" & l_text_id
+  #End If
+  
+Get_Text_Exit:
+  Exit Function
+
+Get_Text_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Get_Text", , , err.Number
+  Resume Get_Text_Exit
+
+End Function
+
+Public Function Capitalize(s_text As String) As String
+
+Dim s_capitalized_letter As String
+
+  If Not IsNull(s_text) Then
+    Capitalize = s_text
+    If Len(s_text) >= 1 Then
+      s_capitalized_letter = Left(s_text, 1)
+      If s_capitalized_letter Like "[a-z]" Or Value_In_Set(s_capitalized_letter, "ö", "ä", "ü") Then
+        s_capitalized_letter = UCase(s_capitalized_letter)
+        Capitalize = s_capitalized_letter & Right(s_text, Len(s_text) - 1)
+      End If
+    End If
+  End If
+
+End Function
+
+Public Function Uncapitalize(s_text As String) As String
+
+Dim s_uncapitalized_letter As String
+
+  If Not IsNull(s_text) Then
+    Uncapitalize = s_text
+    If Len(s_text) >= 1 Then
+      s_uncapitalized_letter = Left(s_text, 1)
+      If s_uncapitalized_letter Like "[a-z]" Then
+        s_uncapitalized_letter = LCase(s_uncapitalized_letter)
+        Uncapitalize = s_uncapitalized_letter & Right(s_text, Len(s_text) - 1)
+      End If
+    End If
+  End If
+
+End Function
+'*****************************************************************************
+' name: <Fractional_Part_Literal_Description>
+'
+' in: <d_fraction>
+'
+'     the following are optional:
+'     <d_result>
+'
+' out: a String value,
+'
+' purpose:
+'
+' history:  21.06.2002 Alexis - created
+'
+'*****************************************************************************
+Public Function Fractional_Part_Literal_Description(ByVal d_fraction As Double, Optional ByRef d_result As Double) As String
+On Local Error GoTo Fractional_Part_Literal_Description_Err
+  
+  Dim v_fractions As Variant
+  Dim i_fraction As Integer
+  Dim i_count As Integer
+  Dim d_best_fraction_err As Double
+  Dim d_curr_fraction_err As Double
+
+  Fractional_Part_Literal_Description = ""
+  d_fraction = Abs(Frac(d_fraction))
+  d_best_fraction_err = d_fraction
+  v_fractions = Array(2, 3, 4, 5, 6, 8, 10, 12)
+  
+  For i_fraction = LBound(v_fractions) To UBound(v_fractions)
+    For i_count = 1 To v_fractions(i_fraction) - 1
+      d_curr_fraction_err = Abs(d_fraction - i_count / v_fractions(i_fraction))
+      If d_curr_fraction_err < d_best_fraction_err Then
+        d_best_fraction_err = d_curr_fraction_err
+        Fractional_Part_Literal_Description = " " & i_count & "/" & v_fractions(i_fraction)
+        d_result = i_count / v_fractions(i_fraction)
+      End If
+    Next
+  Next
+
+Fractional_Part_Literal_Description_Exit:
+  Exit Function
+
+Fractional_Part_Literal_Description_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Fractional_Part_Literal_Description", , , err.Number
+  Resume Fractional_Part_Literal_Description_Exit
+End Function
+'*****************************************************************************
+' name: <Number_Description>
+'
+' in: <v_number>   the number to be reported
+'     <s_language> the language of the report
+'
+'     the following parameters are optional:
+'     <v_zero_word> if a specific word instead of "no"/"kein" is to be used for 0 then give it here
+'     <v_one_word>  if a specific word instead of "one"/"ein" is to be used for 1 then give it here
+'
+' out: the string to be used in a report that describes a number,
+'      uses a word if it is a whole number from 0 to 12,
+'      fractions up to twelfths are given like: "<whole number if greater 0> <dividend>/<divisor>",
+'      returns proper decimal point according to language (calls Format_Number)
+'
+' purpose: enable to create reports that appears less modern through use of words for numbers
+'
+' history: 26.09.1997 Channing - created
+'          29.09.1997 Channing - debugged
+'          30.09.1997 Channing - moved to mstd_string_and_text
+'          24.04.1998 Channing - changed zero/one word parameters (reduced to two parameters)
+'          21.06.2002 Alexis - makes use of Fractional_Part_Literal_Description
+'
+'*****************************************************************************
+Public Function Number_Description(v_number As Variant, s_language As String, Optional v_zero_word As Variant, Optional v_one_word As Variant) As String
+On Local Error GoTo Number_Description_Err
+
+Dim l_integral_part As Long
+Dim v_fractional_part As Single
+Dim s_fractional_description As String
+Dim s_integral_description As String
+Dim i_loop As Integer
+
+  If Not IsNumeric(v_number) Then
+    Simulation_Warning "Not a given a proper number given", "mstd_string_and_text: Number_Description"
+    Number_Description = gcs_REPORT_STR_GIVEN_WHEN_NOT_NUMBER
+    Exit Function
+  End If
+  
+  If IsMissing(v_zero_word) Or VarType(v_zero_word) <> vbString Then
+    If s_language = gcs_ENGLISH Then
+      v_zero_word = cs_DEFAULT_ZERO_WORD
+    ElseIf s_language = gcs_GERMAN Then
+      v_zero_word = cs_DEFAULT_ZERO_WORD_GERMAN
+    End If
+  End If
+  If IsMissing(v_one_word) Or VarType(v_one_word) <> vbString Then
+    If s_language = gcs_ENGLISH Then
+      v_one_word = cs_DEFAULT_ONE_WORD
+    ElseIf s_language = gcs_GERMAN Then
+      v_one_word = cs_DEFAULT_ONE_WORD_GERMAN
+    End If
+  End If
+  
+  Select Case v_number
+  Case Is < 0 'if number is negative then do not do anything special
+    Number_Description = Format_Number(v_number, s_language)
+    Exit Function
+      
+  Case 0
+    Number_Description = v_zero_word
+    Exit Function
+    
+  Case Else 'number is >0
+    
+    '-- description of fractional part of number --
+    Select Case VarType(v_number)
+    Case vbLong, vbInteger, vbByte 'if a whole number then do not use a fractional description
+      s_fractional_description = ""
+      
+    Case vbSingle
+      s_fractional_description = Fractional_Part_Literal_Description(Frac(v_number))
+            
+    Case Else
+      s_fractional_description = Fractional_Part_Literal_Description(Frac(v_number))
+            
+    End Select
+    
+    '-- description of whole part of number --
+    If s_fractional_description <> "" Then
+      If Fix(v_number) = 0 Then
+        s_integral_description = "" 'do not use an integral descripton if betweeen 0 and 1
+      Else
+        s_integral_description = LTrim(Str(Fix(v_number)))
+      End If
+    Else
+      Select Case Fix(v_number)
+      Case 1
+        s_integral_description = v_one_word
+      
+      Case 2
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "zwei"
+        Else 'otherwise assume English language
+          s_integral_description = "two"
+        End If
+        
+      Case 3
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "drei"
+        Else 'otherwise assume English language
+          s_integral_description = "three"
+        End If
+        
+      Case 4
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "vier"
+        Else 'otherwise assume English language
+          s_integral_description = "four"
+        End If
+        
+      Case 5
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "fünf"
+        Else 'otherwise assume English language
+          s_integral_description = "five"
+        End If
+        
+      Case 6
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "sechs"
+        Else 'otherwise assume English language
+          s_integral_description = "six"
+        End If
+        
+      Case 7
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "sieben"
+        Else 'otherwise assume English language
+          s_integral_description = "seven"
+        End If
+        
+      Case 8
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "acht"
+        Else 'otherwise assume English language
+          s_integral_description = "eight"
+        End If
+        
+      Case 9
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "neun"
+        Else 'otherwise assume English language
+          s_integral_description = "nine"
+        End If
+        
+      Case 10
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "zehn"
+        Else 'otherwise assume English language
+          s_integral_description = "ten"
+        End If
+        
+      Case 11
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "elf"
+        Else 'otherwise assume English language
+          s_integral_description = "eleven"
+        End If
+        
+      Case 12
+        If s_language = gcs_GERMAN Then
+          s_integral_description = "zwölf"
+        Else 'otherwise assume English language
+          s_integral_description = "twelve"
+        End If
+        
+      Case Else
+        s_integral_description = LTrim(Str(Fix(v_number)))
+        
+      End Select
+    End If
+    
+  End Select
+  
+  Number_Description = LTrim(s_integral_description & s_fractional_description)
+
+
+Number_Description_Exit:
+  Exit Function
+
+Number_Description_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Number_Description", , , err.Number
+  Number_Description = Format_Number(v_number, s_language) 'default value in case of error
+  Resume Number_Description_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Format_Number>
+'
+' in: <v_number> the number to be converted to a string and formatted
+'     <s_language> as either "german" or "english" as the language used
+'     <v_format> the parameter for the Visual Basic command <format>
+'
+' out: the function returns the string with the final text
+'
+' purpose: presented proper decimal points and thousands divider for each language
+'
+' history: 08.01.1997 Channing - created
+'          30.09.1997 Channing - moved to mstd_string_and_text
+'
+'*****************************************************************************
+Public Function Format_Number(v_number As Variant, s_language As String, Optional v_format As Variant) As String
+On Local Error GoTo Format_Number_Err
+
+  If Not IsNumeric(v_number) Then
+    Simulation_Warning "Not a given a proper number", "mstd_string_and_text_generation: Format_Number"
+    Format_Number = gcs_REPORT_STR_GIVEN_WHEN_NOT_NUMBER
+    Exit Function
+  End If
+  
+  If IsMissing(v_format) Then
+    Format_Number = Format(v_number)
+  ElseIf IsNull(v_format) Then
+    Format_Number = Format(v_number)
+  ElseIf VarType(v_format) <> vbString Then
+    Format_Number = Format(v_number)
+  Else
+    Format_Number = Format(v_number, v_format)
+  End If
+    
+  If s_language = gcs_ENGLISH Or s_language = "" Then
+    If Get_Locale_Info_Thousands_Separator() = cs_THOUSANDS_SEPARATOR_GERMAN Then
+      Format_Number = Replace_Str(Format_Number, cs_THOUSANDS_SEPARATOR_GERMAN, "$$$")
+    End If
+    If Get_Locale_Info_Decimal_Point() = cs_DECIMAL_POINT_GERMAN Then
+      Format_Number = Replace_Str(Format_Number, cs_DECIMAL_POINT_GERMAN, cs_DECIMAL_POINT)
+    End If
+    If Get_Locale_Info_Thousands_Separator() = cs_THOUSANDS_SEPARATOR_GERMAN Then
+      Format_Number = Replace_Str(Format_Number, "$$$", cs_THOUSANDS_SEPARATOR)
+    End If
+  ElseIf s_language = gcs_GERMAN Then
+    If Get_Locale_Info_Thousands_Separator() = cs_THOUSANDS_SEPARATOR Then
+      Format_Number = Replace_Str(Format_Number, cs_THOUSANDS_SEPARATOR, "$$$")
+    End If
+    If Get_Locale_Info_Decimal_Point() = cs_DECIMAL_POINT Then
+      Format_Number = Replace_Str(Format_Number, cs_DECIMAL_POINT, cs_DECIMAL_POINT_GERMAN)
+    End If
+    If Get_Locale_Info_Thousands_Separator() = cs_THOUSANDS_SEPARATOR Then
+      Format_Number = Replace_Str(Format_Number, "$$$", cs_THOUSANDS_SEPARATOR_GERMAN)
+    End If
+  End If
+  
+Format_Number_Exit:
+  Exit Function
+
+Format_Number_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Format_Number", , , err.Number
+  Resume Format_Number_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Concat_Sentences>
+'
+' in: <s_sentence1> the preceding sentence
+'     <s_sentence2> the following sentence
+'
+' out: the function returns the conctenated string with spaces between sentences
+'
+' purpose: make sure there always is space following the end of a sentence,
+'          as marked by one of the following characters: .;:,)!?'"
+'
+' history: ??.??.1997 Channing - created
+'          03.07.1998 Channing - corrected so that non-sentence strings are concatenated properly
+'          20.05.2003 Channing - added special case of right parenthesis
+'
+'*****************************************************************************
+Public Function Concat_Sentences(s_sentence1 As String, s_sentence2 As String) As String
+
+  Concat_Sentences = RTrim(Nz(s_sentence1, ""))
+  Select Case Right(Concat_Sentences, 1)
+  Case ".", ";", ":", ",", "!", "?", "'", """"
+    Concat_Sentences = Concat_Sentences & " " & LTrim(Nz(s_sentence2, ""))
+  Case ")"
+    If Value_In_Set(Left(LTrim(Nz(s_sentence2, "")), 1), ".", ";", ":", ",", ")", "!", "?", "'", """") Then
+      Concat_Sentences = Concat_Sentences & LTrim(Nz(s_sentence2, ""))
+    Else
+      Concat_Sentences = Concat_Sentences & " " & LTrim(Nz(s_sentence2, ""))
+    End If
+  Case Else
+    Concat_Sentences = Nz(s_sentence1, "") & Nz(s_sentence2, "")
+  End Select
+
+End Function
+'*****************************************************************************
+' name: <Levels_as_Text>
+'
+' in: <d_level_to_describe>    the number representing the level (usu. 1.00-5.99) to describe
+'     <txt_lower_description>  word for levels below medium level
+'     <txt_middle_description> word for the medium level (=3)
+'     <txt_upper_description>  word for levels above medium
+'     <txt_decreasing_word>    word to decrease level by one
+'     <txt_increasing_word>    word to decrease level by one
+'     <d_minimum_level>        no descriptions below this level, default=1
+'     <d_maximum_level>        no descriptions above this level, default=6
+'     <i_number_of_texts>      the number of texts (calculates medium level from this, min. and max.), default=5
+'
+' out: the function returns a text that describes the level
+'
+' purpose: replace plain numbers with words that describe something in a prosaic matter
+'          i.e. to avoid: "he has strength=4.73245" and instead have: "he is very strong"
+'          this function is the totally flexible, and scalable version
+'
+' history: ??.??.1997 Channing - created
+'          02.02.2001 Alexis - added security checks
+'
+'*****************************************************************************
+Public Function Levels_as_Text(ByVal d_level_to_describe As Double, txt_lower_description As Text_List, txt_middle_description As Text_List, txt_upper_description As Text_List, txt_decreasing_word As Text_List, txt_increasing_word As Text_List, Optional d_minimum_level As Double = ci_TEXT_LEVELS_STANDARD_MINIMUM, Optional d_maximum_level As Double = ci_TEXT_LEVELS_STANDARD_MAXIMUM, Optional i_number_of_texts As Integer = ci_STANDARD_NUMBER_OF_TEXT_LEVELS) As Text_List
+On Local Error GoTo Levels_as_Text_Err
+
+Dim d_relative_evaluation As Double
+Dim i_whole_level As Integer
+Dim i_loop As Integer
+
+  ' make security checks for too extreme measures
+  If d_level_to_describe > d_maximum_level Then d_level_to_describe = d_maximum_level
+  If d_level_to_describe < d_minimum_level Then d_level_to_describe = d_minimum_level
+
+  d_relative_evaluation = (d_level_to_describe - d_minimum_level) / (d_maximum_level - d_minimum_level) 'rescales to 0% - 100% scale
+  i_whole_level = Int(CSng(d_relative_evaluation) * CSng(i_number_of_texts)) + 1
+  
+  If i_whole_level < 1 Then 'make sure that the given number of possible text variations are not exceeded
+    i_whole_level = 1
+  ElseIf i_whole_level > i_number_of_texts Then
+    i_whole_level = i_number_of_texts
+  End If
+  
+  If (i_number_of_texts Mod 2) = 0 Then 'if even number of texts
+    If i_whole_level <= i_number_of_texts / 2 Then
+      Levels_as_Text = txt_lower_description
+      For i_loop = 1 To i_number_of_texts / 2 - i_whole_level 'add as many decreasive proverbia as necessary
+        Levels_as_Text.text = Trim(RTrim(Null_to_Empty_String(txt_decreasing_word.text)) & " " & Levels_as_Text.text)
+        Levels_as_Text.text_german = Trim(RTrim(Null_to_Empty_String(txt_decreasing_word.text_german)) & " " & Levels_as_Text.text_german)
+      Next
+    Else
+      Levels_as_Text = txt_upper_description
+      For i_loop = 1 To i_whole_level - (i_number_of_texts / 2 + 1) 'add as many increasive proverbia as necessary
+        Levels_as_Text.text = Trim(RTrim(Null_to_Empty_String(txt_increasing_word.text)) & " " & Levels_as_Text.text)
+        Levels_as_Text.text_german = Trim(RTrim(Null_to_Empty_String(txt_increasing_word.text_german)) & " " & Levels_as_Text.text_german)
+      Next
+    End If
+    
+  Else 'odd number of texts
+    If i_whole_level = (i_number_of_texts + 1) / 2 Then 'use middle word
+      Levels_as_Text = txt_middle_description
+    ElseIf i_whole_level <= i_number_of_texts / 2 Then
+      Levels_as_Text = txt_lower_description
+      For i_loop = 1 To (i_number_of_texts + 1) / 2 - i_whole_level - 1 'add as many decreasive proverbia as necessary
+        Levels_as_Text.text = Trim(RTrim(Null_to_Empty_String(txt_decreasing_word.text)) & " " & Levels_as_Text.text)
+        Levels_as_Text.text_german = Trim(RTrim(Null_to_Empty_String(txt_decreasing_word.text_german)) & " " & Levels_as_Text.text_german)
+      Next
+    Else
+      Levels_as_Text = txt_upper_description
+      For i_loop = 1 To i_whole_level - (i_number_of_texts + 1) / 2 - 1 'add as many increasive proverbia as necessary
+        Levels_as_Text.text = Trim(RTrim(Null_to_Empty_String(txt_increasing_word.text)) & " " & Levels_as_Text.text)
+        Levels_as_Text.text_german = Trim(RTrim(Null_to_Empty_String(txt_increasing_word.text_german)) & " " & Levels_as_Text.text_german)
+      Next
+    End If
+    
+  End If
+
+Levels_as_Text_Exit:
+  Exit Function
+
+Levels_as_Text_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Levels_as_Text", , , err.Number
+  Resume Levels_as_Text_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Levels_as_Text>
+'
+' in: <d_level_to_describe>    the number representing the level (usu. 1.00-5.99) to describe
+'     <i_standard_description_set>  word for levels below medium level
+'     <d_minimum_level>        no descriptions below this level, default=1
+'     <d_maximum_level>        no descriptions above this level, default=6
+'     <v_number_of_texts>      the number of texts (calculates medium level from this, min. and max.)
+'
+' out: the function returns a standard text that describes the level
+'
+' purpose: replace plain numbers with words that describe something in a prosaic matter
+'          i.e. to avoid: "he has strength=4.73245" and instead have: "he is very strong"
+'          this function uses standard texts as given the global constants
+'
+' history: ??.??.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Levels_as_Standard_Text(d_level_to_describe As Double, Optional i_standard_description_set As Integer = gci_TEXT_LEVELS_A_BIT_TO_A_LOT, Optional d_minimum_level As Double = ci_TEXT_LEVELS_STANDARD_MINIMUM, Optional d_maximum_level As Double = ci_TEXT_LEVELS_STANDARD_MAXIMUM, Optional v_number_of_texts As Variant) As Text_List
+  
+Dim txt_lower_description As Text_List
+Dim txt_middle_description As Text_List
+Dim txt_upper_description As Text_List
+Dim txt_decreasing_word As Text_List
+Dim txt_increasing_word As Text_List
+  
+  Select Case i_standard_description_set
+  
+  Case gci_TEXT_LEVELS_A_BIT_TO_A_LOT
+    txt_lower_description.text = "a bit"
+    txt_middle_description.text = "somewhat"
+    txt_upper_description.text = "a lot"
+    
+    txt_decreasing_word.text = "hardly"
+    txt_increasing_word.text = "quite"
+    
+    txt_lower_description.text_german = "ein bißchen"
+    txt_middle_description.text_german = "etwas"
+    txt_upper_description.text_german = "viel"
+    
+    txt_decreasing_word.text_german = "kaum"
+    txt_increasing_word.text_german = "sehr"
+    
+    If IsMissing(v_number_of_texts) Then v_number_of_texts = ci_STANDARD_NUMBER_OF_TEXT_LEVELS
+    
+  Case gci_TEXT_LEVELS_FEW_TO_MANY
+    txt_lower_description.text = "few"
+    txt_middle_description.text = "some"
+    txt_upper_description.text = "many"
+    
+    txt_decreasing_word.text = "very"
+    txt_increasing_word.text = "very"
+    
+    txt_lower_description.text_german = "wenig"
+    txt_middle_description.text_german = "etwas"
+    txt_upper_description.text_german = "viel"
+    
+    txt_decreasing_word.text_german = "sehr"
+    txt_increasing_word.text_german = "sehr"
+    
+    If IsMissing(v_number_of_texts) Then v_number_of_texts = ci_STANDARD_NUMBER_OF_TEXT_LEVELS
+    
+  Case gci_TEXT_LEVELS_SMALL_TO_LARGE
+    txt_lower_description.text = "small"
+    txt_middle_description.text = ""
+    txt_upper_description.text = "large"
+    
+    txt_decreasing_word.text = "very"
+    txt_increasing_word.text = "very"
+    
+    txt_lower_description.text_german = "klein"
+    txt_middle_description.text_german = ""
+    txt_upper_description.text_german = "groß"
+    
+    txt_decreasing_word.text_german = "sehr"
+    txt_increasing_word.text_german = "sehr"
+    
+    If IsMissing(v_number_of_texts) Then v_number_of_texts = 5
+    
+  Case gci_TEXT_LEVELS_BAD_TO_GOOD
+    txt_lower_description.text = "bad"
+    txt_middle_description.text = "medium"
+    txt_upper_description.text = "good"
+    
+    txt_decreasing_word.text = "quite"
+    txt_increasing_word.text = "quite"
+    
+    txt_lower_description.text_german = "schlecht"
+    txt_middle_description.text_german = "mittelmäßig"
+    txt_upper_description.text_german = "gut"
+    
+    txt_decreasing_word.text_german = "sehr"
+    txt_increasing_word.text_german = "sehr"
+    
+    If IsMissing(v_number_of_texts) Then v_number_of_texts = 5
+    
+  Case Else
+    Simulation_Warning "Unknown text level description set: " & i_standard_description_set & " given", "mstd_string_and_text: Levels_as_Standard_Text"
+    Levels_as_Standard_Text = Empty_Text_List
+    Exit Function
+    
+  End Select
+  
+  Levels_as_Standard_Text = Levels_as_Text(d_level_to_describe, txt_lower_description, txt_middle_description, txt_upper_description, txt_decreasing_word, txt_increasing_word, d_minimum_level, d_maximum_level, CInt(v_number_of_texts))
+
+
+End Function
+
+'*****************************************************************************
+' name: <Concat_Texts>
+'
+' in: <txt1>  the preceding text list
+'     <txt2>  the following text list
+'
+' the following are optional:
+'    <b_capitalize>    capitalize each text before concatenating
+'    <s_insert_string> insert this string between the texts (usually for spaces or CRs)
+'
+' out: the function returns the concatenated strings in the text lists
+'
+' purpose: avoid concatenating every entry in Text_List
+'
+' history: ??.??.1997 Channing - created
+'
+'*****************************************************************************
+Public Function Concat_Texts(txt1 As Text_List, txt2 As Text_List, Optional b_capitalize As Boolean = False, Optional s_insert_string As String = "") As Text_List
+
+  If b_capitalize Then
+    Concat_Texts.text = Concat_Sentences(Capitalize(txt1.text) & s_insert_string, Capitalize(txt2.text))
+    Concat_Texts.text_german = Concat_Sentences(Capitalize(txt1.text_german) & s_insert_string, Capitalize(txt2.text_german))
+  Else
+    Concat_Texts.text = Concat_Sentences(txt1.text & s_insert_string, txt2.text)
+    Concat_Texts.text_german = Concat_Sentences(txt1.text_german & s_insert_string, txt2.text_german)
+  End If
+  
+  
+End Function
+
+'*********************************************************************
+' name: Create_Enumeration
+'
+' in: <rs>              a record set containing the items
+'
+'     the following parameters are optional:
+'     <v_amount>         a number of maximum items displayed
+'     <b_use_as_percent> TRUE, if above number should be regarded as percent of total amount (0 <= v_amount <= 1)
+'     <s_name_field>     those two parameters describe from which fields the data is taken
+'     <v_number_field>   (If v_number_field is missing, every amount is assumed to be one)
+'     <v_gender_field>   a string, naming the field, where the gender can be read
+'     <v_case>           if another case then the accusative is needed for the list, place it here
+'     <b_use_alternative_description> if TRUE then the postfix gcs_GERMAN_POSTFIX is appended at appropriate postions in the code to s_name_field
+'
+' out: returns a text_list containing the first items as a proper enumeration
+'
+' purpose: returns a text_list containing the first items as a proper enumeration
+'
+' history:  27.04.1998 Alexis * created
+'           13.05.1998 Alexis * changed to use v_amount as percent, and to leave away the v_number_field at all
+'           17.05.1998 Alexis * changed location of adding of space between article and noun
+'           24.06.1998 Alexis * inserted v_case argument
+'
+'*********************************************************************
+Public Function Create_Enumeration(rs As DAO.Recordset, Optional v_amount, Optional b_use_as_percent As Boolean = False, _
+                                    Optional v_number_field, Optional s_name_field As String = "ds_item_name", _
+                                    Optional v_gender_field, Optional v_case, _
+                                    Optional ByVal b_use_alternative_description As Boolean = False) As Text_List
+On Local Error GoTo Create_Enumeration_Err
+
+Dim txt_print As Text_List
+Dim txt_add As Text_List
+Dim txt_prefix As Text_List
+Dim s_german_one_word As String
+
+Dim i_max_number As Integer
+Dim i_total_number As Integer
+Dim i As Integer
+Dim d_amount As Double
+
+  ' default, otherwise list of properties
+  txt_print = Cvt_Text_List("nothing", "nichts")
+  If (rs.EOF) Then GoTo Create_Enumeration_Exit
+  rs.MoveFirst
+
+  ' count items, set upper border and other defaults
+  i_total_number = 0
+  Do
+    i_total_number = i_total_number + 1
+    rs.MoveNext
+  Loop Until rs.EOF
+  If IsMissing(v_amount) Then i_max_number = i_total_number: v_amount = i_total_number: b_use_as_percent = False Else i_max_number = v_amount
+  If (i_max_number <= 0) Or (i_total_number <= 0) Then GoTo Create_Enumeration_Exit
+  txt_print = Empty_Text_List
+  rs.MoveFirst
+
+  ' set default value is needed
+  If IsMissing(v_case) Then v_case = gci_CASE_ACCUSATIVE
+
+  ' create the main list
+  i = 1
+  Do
+    ' get the amount of the items
+    If IsMissing(v_number_field) Then d_amount = 1 Else d_amount = rs(rs(v_number_field))
+    ' create single entry
+    If IsMissing(v_gender_field) Then
+      If IsMissing(v_number_field) Then s_german_one_word = "" Else s_german_one_word = "ein"
+    Else
+      s_german_one_word = Indefinite_Article(gcs_GERMAN, rs(v_gender_field), CInt(v_case))
+    End If
+    ' create word before the actual description
+    txt_prefix = Cvt_Text_List(Number_Description(d_amount, gcs_ENGLISH, "no", Indefinite_Article(gcs_ENGLISH, gci_GENDER_NEUTER, CInt(v_case), rs(s_name_field))) & " ", Number_Description(d_amount, gcs_GERMAN, "k" & s_german_one_word, s_german_one_word) & " ")
+    If IsMissing(v_number_field) And IsMissing(v_gender_field) Then txt_prefix = Empty_Text_List
+    ' create current description
+    txt_add = Cvt_Text_List(txt_prefix.text & rs(s_name_field), txt_prefix.text_german & rs(s_name_field & IIf(b_use_alternative_description, gcs_GERMAN_POSTFIX, "")))
+    ' add to record, regarding the current state
+    If i = 1 Then
+      ' first entry, insert nothing
+    ElseIf (i = i_max_number) And (i_max_number > 1) Then
+      ' the last word, and not the only one: insert an "and"
+      txt_print = Concat_Texts(txt_print, Cvt_Text_List(" and ", " und "))
+    Else  ' ok, at every else position insert a ","
+      txt_print = Concat_Texts(txt_print, Cvt_Text_List(", ", ", "))
+    End If
+    txt_print = Concat_Texts(txt_print, txt_add)
+    ' set to next record
+    i = i + 1
+    rs.MoveNext
+  Loop Until (rs.EOF) Or ((Not b_use_as_percent) And (i > i_max_number)) Or _
+                          (b_use_as_percent And (v_amount >= (i / i_total_number)))
+
+Create_Enumeration_Exit:
+  Create_Enumeration = txt_print
+  Exit Function
+
+Create_Enumeration_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Create_Enumeration", , , err.Number
+  Resume Create_Enumeration_Exit
+End Function
+
+'*****************************************************************************
+' name: <Create_Enumeration_from_POL>
+'
+' in: <pol_item> the possession list which should be enumerated
+'
+'     the following are optional:
+'     <b_amount_relevant> if TRUE, the unit amount will appear in the enumeration
+'                         default value is TRUE
+'
+' out: a Text_List value, which contains the enumeration
+'
+' purpose: to list the * of a possession list
+'
+' history:  20.08.1999 Björn - created
+'           02.04.2000 Channing - some reformatting
+'           03.10.2001 Channing - excepting describing food-item (#2) with weight
+'
+'*****************************************************************************
+Public Function Create_Enumeration_from_POL(pol_item As Possession_List, Optional b_amount_relevant As Boolean = True) As Text_List
+On Local Error GoTo Create_Enumeration_from_POL_Err
+
+Dim l As Long
+Dim txt As Text_List
+Dim rs_item As DAO.Recordset
+Dim s_separator As String
+
+  txt.text = ""
+  txt.text_german = ""
+
+  If pol_item.non_empty Then
+    For l = LBound(pol_item.slot) To UBound(pol_item.slot)
+      Set rs_item = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item = " & pol_item.slot(l).item, dbOpenSnapshot)
+      If l = UBound(pol_item.slot) And Not LBound(pol_item.slot) = UBound(pol_item.slot) Then
+        txt.text = txt.text & " and "
+        txt.text_german = txt.text_german & " und "
+      End If
+      If b_amount_relevant Then
+        If (rs_item!db_arms_good <> False Or rs_item!db_food_good <> False Or rs_item!db_manufactured_good <> False Or rs_item!db_raw_material <> False Or rs_item!db_luxury_good <> False Or rs_item!db_divisible <> False) And rs_item!ds_item_name = rs_item!ds_plural_name And rs_item!id_item <> gcl_ITEM_FOOD Then
+          txt.text = txt.text & Describe_Weight(rs_item!dn_weight * pol_item.slot(l).amount).text & " of "
+          txt.text_german = txt.text_german + Describe_Weight(rs_item!dn_weight * pol_item.slot(l).amount).text_german & " "
+        Else
+          txt.text = txt.text & Number_Description(Report_Round(pol_item.slot(l).amount, gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS), gcs_ENGLISH, "no", "one") & " "
+          txt.text_german = txt.text_german & Number_Description(Report_Round(pol_item.slot(l).amount, gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS), gcs_GERMAN, "k" & Indefinite_Article(gcs_GERMAN, rs_item!fi_name_gender_german, gci_CASE_NOMINATIVE), Indefinite_Article(gcs_GERMAN, rs_item!fi_name_gender_german, gci_CASE_NOMINATIVE)) & " "
+        End If
+      End If
+      If ((pol_item.slot(l).amount = 1) Or (Null_to_Empty_String(rs_item!ds_plural_name) = "") Or (rs_item!ds_item_name = rs_item!ds_plural_name)) Then
+        txt.text = txt.text & rs_item!ds_item_name
+      Else
+        txt.text = txt.text & rs_item!ds_plural_name
+      End If
+      If ((pol_item.slot(l).amount = 1) Or (Null_to_Empty_String(rs_item!ds_plural_name_german) = "") Or (rs_item!ds_item_name_german = rs_item!ds_plural_name_german)) Then
+        txt.text_german = txt.text_german & rs_item!ds_item_name_german
+      Else
+        txt.text_german = txt.text_german & rs_item!ds_plural_name_german
+      End If
+      If Not l = UBound(pol_item.slot) - 1 And Not l = UBound(pol_item.slot) Then
+        txt.text = txt.text & ", "
+        txt.text_german = txt.text_german & ", "
+      End If
+    Next l
+  End If
+  
+  Create_Enumeration_from_POL = txt
+
+Create_Enumeration_from_POL_Exit:
+  Exit Function
+
+Create_Enumeration_from_POL_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Create_Enumeration_from_POL", , , err.Number
+  Resume Create_Enumeration_from_POL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Is_Empty_Text_List>
+'
+' in: <txt> the text list being checked
+'
+' out: the function returns TRUE all strings are empty or null,
+'      FALSE if only one of them is not
+'
+' purpose: avoid checking every entry in a text list separately
+'
+' history: 16.05.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Is_Empty_Text_List(txt As Text_List) As Boolean
+
+  If Nz(txt.text, "") = "" And Nz(txt.text_german, "") = "" Then
+    Is_Empty_Text_List = True
+  Else
+    Is_Empty_Text_List = False
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Create_Text>
+'
+' in: <i_creation_origin> the circumstances under which this text was created, see global constants
+'
+'     the following are optional:
+'     <l_starting_id>     the lowest text id to be given
+'
+' out: a Long value, the id of a newly created, empty text,
+'      the first unused text id starting with l_starting_id will be used
+'
+' purpose: search for an unused text id and create a new record
+'
+' history: 16.05.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Create_Text(i_creation_origin As Integer, Optional ByVal l_starting_id As Long = -1) As Long
+
+Dim rs As DAO.Recordset
+
+  If l_starting_id < 0 Then
+    l_starting_id = QDLookup("dl_new_text_start_id", "tfix_creation_origin", "id_creation_origin=" & i_creation_origin, 0)
+  End If
+    
+  Set rs = Sim_DB.OpenRecordset("SELECT id_text, fi_creation_origin, db_template_text FROM tkey_text WHERE (tkey_text.id_text>=" & l_starting_id & ");", dbOpenDynaset, dbSeeChanges)
+  Create_Text = l_starting_id - 1
+  Do
+    Create_Text = Create_Text + 1
+    rs.FindFirst "[id_text]=" & Create_Text
+  Loop Until rs.NoMatch
+  rs.AddNew
+  rs!id_text = Create_Text
+  rs!db_template_text = False
+  rs!fi_creation_origin = i_creation_origin
+  rs.Update
+  
+End Function
+
+'*****************************************************************************
+' name: <Create_Text_with_Content>
+'
+' in: <i_creation_origin> the circumstances under which this text was created, see global constants
+'     <txt_content>       the actual text to be stored
+'
+'     the following are optional:
+'     <l_starting_id>     the lowest text id to be given
+'
+' out: a Long value, the id of a newly created, empty text,
+'      the first unused text id starting with l_starting_id will be used
+'
+' purpose: execute the Create_Text and Add_to_Text in a single function
+'
+' history:  19.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Create_Text_with_Content(i_creation_origin As Integer, txt_content As Text_List, Optional ByVal l_starting_id As Long = -1) As Long
+On Local Error GoTo Create_Text_with_Content_Err
+
+  If l_starting_id < 0 Then
+    l_starting_id = QDLookup("dl_new_text_start_id", "tfix_creation_origin", "id_creation_origin=" & i_creation_origin, 0)
+  End If
+  
+  Create_Text_with_Content = Create_Text(i_creation_origin, l_starting_id)
+  Add_to_Text Create_Text_with_Content, txt_content
+
+Create_Text_with_Content_Exit:
+  Exit Function
+
+Create_Text_with_Content_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Create_Text_with_Content", , , err.Number
+  Resume Create_Text_with_Content_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Add_to_Text>
+'
+' in: <l_text_id>       the id of the text to be increased
+'     <txt_to_be_added> the actual text to be added to the record stored in the table
+'
+'     optional:
+'     <b_use_concat_sentences_function> if TRUE, the Concat_Sentences-function will be used to apped the text,
+'                                       other the strings will be concatenated normally using the '&' operator
+'
+' out: returns TRUE if the text was found and added, FALSE if not
+'
+' purpose: search for an unused text id and create a new record
+'
+' history: 16.05.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Add_to_Text(l_text_id As Long, txt_to_be_added As Text_List, Optional b_use_concat_sentences_function As Boolean = True) As Boolean
+On Local Error GoTo Add_to_Text_Err
+
+Dim rs As DAO.Recordset
+Dim txt As Text_List
+
+  Set rs = Sim_DB.OpenRecordset("SELECT dm_text, dm_text_german FROM tkey_text WHERE (tkey_text.id_text=" & l_text_id & ");", dbOpenDynaset, dbSeeChanges)
+  If rs.EOF Then
+    Add_to_Text = False
+    Exit Function
+  End If
+  
+  rs.Edit
+  If b_use_concat_sentences_function Then 'use function that appends sentences properly
+    txt.text = Null_to_Empty_String(rs!dm_text)
+    txt.text_german = Null_to_Empty_String(rs!dm_text_german)
+    txt = Concat_Texts(txt, txt_to_be_added)
+    rs!dm_text = txt.text
+    rs!dm_text_german = txt.text_german
+  Else 'otherwise use simple concatenation
+    rs!dm_text = rs!dm_text & txt_to_be_added.text
+    rs!dm_text_german = rs!dm_text_german & txt_to_be_added.text_german
+  End If
+  rs.Update
+
+  Add_to_Text = True
+Add_to_Text_Exit:
+  Exit Function
+
+Add_to_Text_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Add_to_Text", , , err.Number
+  Resume Add_to_Text_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Choose_Text>
+'
+' in: <s_language> either english or german, used constants gcs_ENGLISH and gcs_GERMAN
+'     <txt>        the the text list variable from which a specific string is to be extracted
+'
+' out: a String value, the text string in given language
+'
+' purpose: used in language-specific routines
+'
+' history:  02.09.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Choose_Text(s_language As String, txt As Text_List) As String
+On Local Error GoTo Choose_Text_Err
+
+  Select Case Null_to_Empty_String(s_language)
+  Case "", gcs_ENGLISH
+    Choose_Text = txt.text
+  Case gcs_GERMAN
+    Choose_Text = txt.text_german
+  Case Else
+    Simulation_Warning "Unknown language " & s_language & " given for choosing text", "mstd_string_and_text: Choose_Text"
+  End Select
+  
+Choose_Text_Exit:
+  Exit Function
+
+Choose_Text_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Choose_Text", , , err.Number
+  Resume Choose_Text_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Left_Until_Str_Found>
+'
+' in: <s_being_truncated> the string being truncated to the right, e.g. a player order line
+'     <v_searching_for> a string or an array of strings being searched inside of s_being_truncated
+'
+' out: a String value, the resulting string without the part to the right of the searched character
+'
+' purpose: used in Replace_Order_Constants to extract order constants
+'
+' history:  02.09.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Left_Until_Str_Found(s_being_truncated As String, v_searching_for As Variant) As String
+On Local Error GoTo Left_Until_Str_Found_Err
+
+Dim l_pointer As Long
+Dim i As Integer
+
+  If IsArray(v_searching_for) Then
+    For i = LBound(v_searching_for) To UBound(v_searching_for)
+      If i = LBound(v_searching_for) Then
+        l_pointer = Null_to_Zero(InStr(1, s_being_truncated, CStr(v_searching_for(i))))
+      Else
+        l_pointer = Minimum(l_pointer, Null_to_Zero(InStr(1, s_being_truncated, CStr(v_searching_for(i)))))
+      End If
+    Next
+  Else
+    l_pointer = Null_to_Zero(InStr(1, s_being_truncated, CStr(v_searching_for)))
+  End If
+  If l_pointer > 0 Then
+    Left_Until_Str_Found = Left(s_being_truncated, l_pointer - 1)
+  Else
+    Left_Until_Str_Found = s_being_truncated
+  End If
+  
+Left_Until_Str_Found_Exit:
+  Exit Function
+
+Left_Until_Str_Found_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Left_Until_Str_Found", , , err.Number
+  Resume Left_Until_Str_Found_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Generate_Text_Table>
+'
+' in: <rs_data>     the recordset with the data to be presented, the field names will be used as caption
+'     <s_language>  the language it shall be presented in
+'
+'     the following are optional:
+'     <b_show_header_row>            if TRUE the a header row will be created using the field names as captions
+'     <b_right_align_numeric_fields> if TRUE then numeric fields will be put right-aligned into a column
+'     <b_suppress_number_formatting> if FALSE then numeric fields will be formatted for language, default is FALSE
+'
+' out: a String value, containg the complete table description in non-proportional font,
+'      to be added to a report memo field
+'
+' purpose: used for presenting data in spy-reports and for player accounting
+'
+' history:  02.09.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Generate_Text_Table(rs_data As DAO.Recordset, s_language As String, Optional b_show_header_row As Boolean = True, Optional b_right_align_numeric_fields As Boolean = True, Optional b_suppress_number_formatting As Boolean = False) As String
+On Local Error GoTo Generate_Text_Table_Err
+
+Dim i As Integer
+Dim i_columns As Integer              'the number of columns
+Dim i_column_widths() As Integer      'the widths of the columns
+Dim i_width_subtotal As Integer       'the width of a section, so that the page width is not exceeded
+Dim i_column_to_start_index As Integer 'points to the starting column of the current section to be printed out
+Dim i_column_to_end_index As Integer  'points to the ending column of the current section to be printed out
+Dim b_column_right_align() As Boolean 'if TRUE then the values in the column are numeric and will be right-aligned
+Dim b_first_row_done As Boolean       'used to mark that the first data record has already been done
+Dim v_value As Variant                'used to hold the field values
+
+  i_columns = rs_data.Fields.count
+  If i_columns <= 0 Then
+    Simulation_Warning "Recordset contains no fields", "mstd_string_and_text: Generate_Text_Table"
+    Exit Function
+  End If
+  
+  '-- use size of data (i.e. length of strings) to determine necessary width --
+  ReDim i_column_widths(0 To i_columns - 1)
+  ReDim b_column_right_align(0 To i_columns - 1)
+  If b_show_header_row Then 'get lengths of field names
+    For i = 0 To i_columns - 1 'go through all fields
+      i_column_widths(i) = Len(CStr(rs_data.Fields(i).name)) + ci_GENERATE_TEXT_TABLE_MIN_DIST_BETWEEN_COLS
+    Next
+  End If
+  b_first_row_done = False
+  rs_data.MoveFirst
+  While Not rs_data.EOF 'go through all records
+    For i = 0 To i_columns - 1 'go through all fields
+      v_value = rs_data.Fields(i).Value
+      If IsNull(v_value) Then
+        v_value = ""
+      ElseIf VarType(v_value) = vbBoolean Then
+        If s_language = gcs_GERMAN Then
+          If v_value <> False Then
+            v_value = cs_GENERATE_TEXT_TABLE_TRUE_WORD_GERMAN
+          Else
+            v_value = cs_GENERATE_TEXT_TABLE_FALSE_WORD_GERMAN
+          End If
+        End If
+      ElseIf IsNumeric(v_value) Then
+        If Not b_suppress_number_formatting Then v_value = Format_Number(v_value, s_language)
+        If Not b_first_row_done Then   'decision to right-align is based upon first row
+          If b_right_align_numeric_fields Then b_column_right_align(i) = True 'right align this field because it is numeric
+        End If
+      End If
+      i_column_widths(i) = Maximum(i_column_widths(i), Len(CStr(v_value)) + ci_GENERATE_TEXT_TABLE_MIN_DIST_BETWEEN_COLS)
+    Next
+    If Not b_first_row_done Then b_first_row_done = True
+    rs_data.MoveNext
+  Wend
+  
+  '-- print out --
+  Generate_Text_Table = ""
+  i_width_subtotal = 0
+  i_column_to_start_index = 0
+  i_column_to_end_index = 0
+  Do 'loop through each section of table to print out
+  
+    If i_column_to_start_index > 0 Then Generate_Text_Table = Generate_Text_Table & vbCrLf 'additional line between sections
+    
+    '-- get width of section of table to print so that page width is not exceeded --
+    i_width_subtotal = 0
+    i_column_to_end_index = i_columns - 1 'in case no premature exit of for loop
+    For i = i_column_to_start_index To i_columns - 1 'go through all fields
+      If i_width_subtotal + i_column_widths(i) <= gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH Then
+        i_width_subtotal = i_width_subtotal + i_column_widths(i) 'if there is room then add column
+      Else
+        i_column_to_end_index = i - 1 'else premature exit of for loop
+        Exit For
+      End If
+    Next
+    If i_column_to_end_index < i_column_to_start_index Then i_column_to_end_index = i_column_to_start_index
+    
+    '-- show header row --
+    If b_show_header_row Then
+      For i = i_column_to_start_index To i_column_to_end_index 'go through all fields
+        Generate_Text_Table = Generate_Text_Table & Fill_to_Right_with_Char(CStr(rs_data.Fields(i).name), " ", CLng(i_column_widths(i)))
+      Next
+      Generate_Text_Table = Generate_Text_Table & vbCrLf
+    End If
+    
+    '-- a horizontal rule to separate header from data --
+    Generate_Text_Table = Generate_Text_Table & Horizontal_Rule(i_width_subtotal / gci_REPORT_NONPROPORTIONAL_FONT_PAGE_WIDTH) & vbCrLf
+    
+    '-- show data --
+    rs_data.MoveFirst
+    While Not rs_data.EOF 'go through all records
+      For i = i_column_to_start_index To i_column_to_end_index 'go through all fields
+        v_value = rs_data.Fields(i).Value
+        If IsNull(v_value) Then
+          v_value = ""
+        ElseIf VarType(v_value) = vbBoolean Then
+          If s_language = gcs_GERMAN Then
+            If v_value <> False Then
+              v_value = cs_GENERATE_TEXT_TABLE_TRUE_WORD_GERMAN
+            Else
+              v_value = cs_GENERATE_TEXT_TABLE_FALSE_WORD_GERMAN
+            End If
+          End If
+        ElseIf IsNumeric(v_value) Then
+          If Not b_suppress_number_formatting Then v_value = Format_Number(v_value, s_language)
+        End If
+        If b_column_right_align(i) Then 'align to right
+          Generate_Text_Table = Generate_Text_Table & Fill_to_Left_with_Char(CStr(v_value), " ", CLng(i_column_widths(i) - ci_GENERATE_TEXT_TABLE_MIN_DIST_BETWEEN_COLS)) & String(ci_GENERATE_TEXT_TABLE_MIN_DIST_BETWEEN_COLS, " ")
+        Else 'align to left
+          Generate_Text_Table = Generate_Text_Table & Fill_to_Right_with_Char(CStr(v_value), " ", CLng(i_column_widths(i)))
+        End If
+        i_column_widths(i) = Maximum(i_column_widths(i), Len(CStr(Null_to_Empty_String(rs_data.Fields(i).Value))) + ci_GENERATE_TEXT_TABLE_MIN_DIST_BETWEEN_COLS)
+      Next
+      Generate_Text_Table = Generate_Text_Table & vbCrLf
+      rs_data.MoveNext
+    Wend
+    
+    '-- next column to start on --
+    i_column_to_start_index = i_column_to_end_index + 1
+    
+  Loop Until i_column_to_start_index > i_columns - 1
+  
+Generate_Text_Table_Exit:
+  Exit Function
+
+Generate_Text_Table_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Generate_Text_Table", , , err.Number
+  Resume Generate_Text_Table_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_to_Right_with_Char>
+'
+' in: <s_being_filled>      the string to add something to
+'     <s_char_to_fill_with> the characters to be appended to the right
+'     <l_length>            the total length of resulting string needed
+'
+' out: a String value, the expanded string
+'
+' purpose: used in presenting tables in non-proportional fonts,
+'          the strings are filled with spaces to fit the column widths
+'
+' history:  02.09.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Fill_to_Right_with_Char(s_being_filled As String, s_char_to_fill_with As String, l_length As Long) As String
+On Local Error GoTo Fill_to_Right_with_Char_Err
+
+  If Len(s_char_to_fill_with) <= 0 Then
+    Simulation_Warning "No char to fill with", "mstd_string_and_text: Fill_to_Right_with_Char"
+    Exit Function
+  End If
+  
+  Fill_to_Right_with_Char = s_being_filled & String(Maximum(0, l_length - Len(s_being_filled)), s_char_to_fill_with)
+  
+Fill_to_Right_with_Char_Exit:
+  Exit Function
+
+Fill_to_Right_with_Char_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Fill_to_Right_with_Char", , , err.Number
+  Resume Fill_to_Right_with_Char_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_to_Left_with_Char>
+'
+' in: <s_being_filled>      the string to add something to
+'     <s_char_to_fill_with> the characters to be appended to the left
+'     <l_length>            the total length of resulting string needed
+'
+' out: a String value, the expanded string
+'
+' purpose: used in presenting tables in non-proportional fonts,
+'          the strings are filled with spaces to fit the column widths;
+'          this function is used for right aligning numerical values
+'
+' history:  02.09.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Fill_to_Left_with_Char(s_being_filled As String, s_char_to_fill_with As String, l_length As Long) As String
+On Local Error GoTo Fill_to_Left_with_Char_Err
+
+  If Len(s_char_to_fill_with) <= 0 Then
+    Simulation_Warning "No char to fill with", "mstd_string_and_text: Fill_to_Left_with_Char"
+    Exit Function
+  End If
+  
+  Fill_to_Left_with_Char = String(Maximum(0, l_length - Len(s_being_filled)), s_char_to_fill_with) & s_being_filled
+  
+Fill_to_Left_with_Char_Exit:
+  Exit Function
+
+Fill_to_Left_with_Char_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Fill_to_Left_with_Char", , , err.Number
+  Resume Fill_to_Left_with_Char_Exit
+  
+End Function
+
+Public Function Cvt_Text_List_to_Variant(txt As Text_List) As Variant
+
+  Cvt_Text_List_to_Variant = Array(Null_to_Empty_String(txt.text), Null_to_Empty_String(txt.text_german))
+  
+End Function
+
+Public Function Cvt_Variant_to_Text_List(v_variant_text As Variant) As Text_List
+
+  If IsArray(v_variant_text) Then
+    Cvt_Variant_to_Text_List.text = Null_to_Empty_String(v_variant_text(0))
+    Cvt_Variant_to_Text_List.text_german = Null_to_Empty_String(v_variant_text(1))
+  Else
+    Cvt_Variant_to_Text_List.text = Null_to_Empty_String(v_variant_text)
+    Cvt_Variant_to_Text_List.text_german = Null_to_Empty_String(v_variant_text)
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Parse_Coordinate_String>
+'
+' in: <s_coordinates> a string containing numerical map-coordinates,
+'                     e.g. "1/103/78"
+'
+'     the following parameters are optional:
+'     <b_silent>      if set to TRUE work silent and don't give error messages
+'
+' out: a Game_Object value, the area equivalent to the given coordinates
+'
+' purpose: parse pre-processed player command input, also used for OpenArgs string for fmnu_generate_estates
+'
+' history:  03.04.1999 Channing - created
+'           10.08.2000 Alexis  - added b_silent
+'           25.05.2001 Channing - corrected use of Null_to_Zero()
+'
+'*****************************************************************************
+Public Function Parse_Coordinate_String(ByVal s_coordinates As String, Optional b_silent As Boolean = False) As Game_Object
+On Local Error GoTo Parse_Coordinate_String_Err
+
+Dim i_position1 As Integer
+Dim i_position2 As Integer
+Dim i_map As Integer
+Dim i_x_coordinate As Integer
+Dim i_y_coordinate As Integer
+Dim s_section As String
+
+  Parse_Coordinate_String = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+  
+  If Nz(s_coordinates, "") = "" Then
+    If Not b_silent Then Simulation_Warning "Empty or null string given for coordinates", "mstd_string_and_text: Parse_Coordinate_String"
+    Exit Function
+  End If
+    
+  'default values, to distinguish error from genuine '0'-coordinates
+  i_map = -1
+  i_x_coordinate = -1
+  i_y_coordinate = -1
+  
+  'cut out parentheses
+  s_coordinates = Replace_Str(s_coordinates, "(", "")
+  s_coordinates = Replace_Str(s_coordinates, ")", "")
+  
+  'count the number of delimiters
+  i_position1 = InStr(1, s_coordinates, gcs_MAP_COORDINATE_DELIMITER)
+  If i_position1 > 0 Then
+    i_position2 = InStr(i_position1 + 1, s_coordinates, gcs_MAP_COORDINATE_DELIMITER)
+    If i_position2 > 0 Then 'contains 2 or more delimiters
+      'get map id
+      s_section = Trim(Left(s_coordinates, i_position1 - 1))
+      If IsNumeric(s_section) Then
+        i_map = CInt(s_section)
+      End If
+      'get x-coordinate
+      s_section = Trim(Mid(s_coordinates, i_position1 + 1, i_position2 - i_position1 - 1))
+      If IsNumeric(s_section) Then
+        i_x_coordinate = CInt(s_section)
+      End If
+      'get y-coordinate
+      s_section = Trim(Mid(s_coordinates, i_position2 + 1))
+      If IsNumeric(s_section) Then
+        i_y_coordinate = CInt(s_section)
+      End If
+    Else 'contains only 1 delimiter, take default map
+      If gi_Players_Default_Map > 0 Then
+        i_map = gi_Players_Default_Map
+      ElseIf gi_Map_Editor_Map_Id > 0 Then
+        i_map = gi_Map_Editor_Map_Id
+      Else
+        If Not b_silent Then Simulation_Warning "Unable to determine a default map for given coordinate string '" & s_coordinates & "' because all default map variables set to 0. Unable to convert into coordinates", "mstd_string_and_text: Parse_Coordinate_String"
+        Exit Function
+      End If
+      'get x-coordinate
+      s_section = Trim(Left(s_coordinates, i_position1 - 1))
+      If IsNumeric(s_section) Then
+        i_x_coordinate = CInt(s_section)
+      End If
+      'get y-coordinate
+      s_section = Trim(Mid(s_coordinates, i_position1 + 1))
+      If IsNumeric(s_section) Then
+        i_y_coordinate = CInt(s_section)
+      End If
+    End If
+  Else 'contains no delimiter
+    If Not b_silent Then Simulation_Warning "Given coordinate string '" & s_coordinates & "' contains no " & gcs_MAP_COORDINATE_DELIMITER & "'-delimiter. Unable to convert into coordinates", "mstd_string_and_text: Parse_Coordinate_String"
+    Exit Function
+  End If
+  
+  If i_map >= 0 And i_x_coordinate >= 0 And i_y_coordinate >= 0 Then
+    Parse_Coordinate_String = Cvt_Gobject(gci_AREA, i_map, i_x_coordinate, i_y_coordinate)
+  Else
+    Parse_Coordinate_String.type = gci_NO_GAME_OBJECT
+    If Not b_silent Then Simulation_Warning "Unable to parse given coordinate string '" & s_coordinates & "' into coordinates", "mstd_string_and_text: Parse_Coordinate_String"
+  End If
+  
+Parse_Coordinate_String_Exit:
+  Exit Function
+
+Parse_Coordinate_String_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Parse_Coordinate_String", , , err.Number
+  Resume Parse_Coordinate_String_Exit
+End Function
+'*****************************************************************************
+' name: <Remove_Umlauts>
+'
+' in: <s_string>      like a game object name (or whatever a player has given as input)
+'
+' the following are optional:
+'     <b_replace_umlauts_with_e> if TRUE, german umlauts will be replaced with an additional 'e'-character,
+'                                i.e. "ä" with "ae",
+'                                the default value is FALSE
+'
+' out: a String value, without any special characters
+'
+' purpose: removes and replaces chars like äáàâ by a and üúùû by u and so on
+'          also converts to upper chars
+'
+' history:  16.04.1999 Alexis - created
+'           25.04.1999 Channing - added optional replacement of umlauts with 'e'
+'           28.04.1999 Alexis - changed to "ÆA" & s_char_e
+'
+'*****************************************************************************
+Public Function Remove_Umlauts(ByVal s_string As String, Optional b_replace_umlauts_with_e As Boolean = False) As String
+On Local Error GoTo Remove_Umlauts_Err
+
+Dim v_chars As Variant
+Dim i As Integer
+Dim s_char_e As String
+  
+  If b_replace_umlauts_with_e Then
+    s_char_e = "E"
+  Else
+    s_char_e = ""
+  End If
+  
+  s_string = UCase(s_string)
+  v_chars = Array("ÄA" & s_char_e, "ÁA", "ÀA", "ÂA", "ÃA", "ÅA", "ÆA" & s_char_e, _
+                  "ÖO" & s_char_e, "ÓO", "ÒO", "ÔO", "ÕO", "ØO", _
+                  "ÜU" & s_char_e, "ÚU", "ÙU", "ÛU", _
+                  "ËE", "ÉE", "ÈE", "ÊE", _
+                  "ÏI", "ÍI", "ÌI", "ÎI", _
+                  "¢C", "ÇC", _
+                  "ÐD", _
+                  "ÑN", _
+                  "¥Y", "ÝY", "ŸY", _
+                  "ßSS", _
+                  "¡!", "¿?", _
+                  "£L")
+  
+  For i = LBound(v_chars) To UBound(v_chars)
+    s_string = Replace_Str(s_string, Left$(v_chars(i), 1), Mid$(v_chars(i), 2))
+  Next
+
+  Remove_Umlauts = s_string
+  
+Remove_Umlauts_Exit:
+  Exit Function
+
+Remove_Umlauts_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Remove_Umlauts", , , err.Number
+  Resume Remove_Umlauts_Exit
+End Function
+
+'*****************************************************************************
+' name: <Keyword_Equal>
+'
+' in: <v_keyword1> the first keyword given (game object name or player input)
+'     <v_keyword2> the second keyword given (game object name or player input)
+'
+' out: a Boolean value, TRUE if the keywords are considered equal, FALSE if not
+'
+' purpose: compare a string received from player input with a the names of game world
+'          objects inside the database
+'
+' history:  25.04.1999 Channing - created
+'           04.05.1999 Alexis - inserted handling for Null-values
+'
+'*****************************************************************************
+Public Function Keyword_Equal(v_keyword1 As Variant, v_keyword2 As Variant) As Boolean
+On Local Error GoTo Keyword_Equal_Err
+
+  Dim s_keyword1 As String
+  Dim s_keyword2 As String
+  
+  s_keyword1 = CStr(Null_to_Empty_String(v_keyword1))
+  s_keyword2 = CStr(Null_to_Empty_String(v_keyword2))
+
+  Keyword_Equal = (Remove_Umlauts(s_keyword1, True) = Remove_Umlauts(s_keyword2, True)) _
+    Or (Remove_Umlauts(s_keyword1, False) = Remove_Umlauts(s_keyword2, False))
+  
+Keyword_Equal_Exit:
+  Exit Function
+
+Keyword_Equal_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Keyword_Equal", , , err.Number
+  Resume Keyword_Equal_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Count_Template_Insertions>
+'
+' in: <s_template_text> a template text
+'
+' out: a Integer value, the number of different (numbered) insertions in the template text,
+'      returns 0 if none were found (note: "<#R" templates are NOT counted)
+'
+' purpose: count the number of insertions for a template text
+'
+' history:  25.04.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Count_Template_Insertions(s_template_text As String) As Integer
+On Local Error GoTo Count_Template_Insertions_Err
+
+Dim i As Integer
+
+  i = 0
+  Do While InStr(1, s_template_text, cs_TEMPLATE_LEFT_MARKER & (i + 1)) > 0
+    i = i + 1
+  Loop
+  Count_Template_Insertions = i
+  
+Count_Template_Insertions_Exit:
+  Exit Function
+
+Count_Template_Insertions_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Count_Template_Insertions", , , err.Number
+  Resume Count_Template_Insertions_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Create_Coordinate_String>
+'
+' in: <gob_area> the area to be described
+'
+'     the following are optional:
+'     <b_with_map> whether to include the map with the coordinates or not
+'
+' out: a String value, show the coordinates of the area
+'
+' purpose: used for purely numerical presentation of area coordinates,
+'          for a more verbose presentation use Name_Of()
+'
+' history:  25.05.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Create_Coordinate_String(gob_area As Game_Object, Optional b_with_map As Boolean = True) As String
+On Local Error GoTo Create_Coordinate_String_Err
+
+  If b_with_map Then
+    Create_Coordinate_String = gob_area.id & gcs_MAP_COORDINATE_DELIMITER
+  Else
+    Create_Coordinate_String = ""
+  End If
+  Create_Coordinate_String = Create_Coordinate_String & gob_area.id2 & gcs_MAP_COORDINATE_DELIMITER & gob_area.id3
+  
+Create_Coordinate_String_Exit:
+  Exit Function
+
+Create_Coordinate_String_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Create_Coordinate_String", , , err.Number
+  Resume Create_Coordinate_String_Exit
+
+End Function
+'*****************************************************************************
+' name: <Empty_Name_List>
+'
+' out: an empty Name_List value
+'
+' history:  27.06.1999 Alexis - created
+'           28.06.2001 Nan - added nl.l_amount() feature and nl.non_empty
+'
+'*****************************************************************************
+Public Function Empty_Name_List() As Name_List
+On Local Error GoTo Empty_Name_List_Err
+
+  Empty_Name_List.non_empty = False
+
+Empty_Name_List_Exit:
+  Exit Function
+
+Empty_Name_List_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Empty_Name_List", , , err.Number
+  Resume Empty_Name_List_Exit
+
+End Function
+'*****************************************************************************
+' name: <Add_Name_To_List>
+'
+' in: <nl>         a name list
+'     <txt_name>   a name or whatever
+'     <Optional l_amount> amount of name
+'
+' purpose: used to create a text list with a correct enumeration of gobs
+'
+' history:  27.06.1999 Alexis - created
+'           31.03.2000 Alexis - debugged
+'           13.06.2001 Nan - changed text_list to array()
+'           28.07.2001 Nan - added nl.l_amount() feature
+'*****************************************************************************
+Public Function Add_Name_To_List(nl As Name_List, txt_name As Text_List, Optional l_amount As Long = 1) As Name_List
+On Local Error GoTo Add_Name_To_List_Err
+ 
+Dim l_index As Long
+ 
+If nl.non_empty Then
+  l_index = UBound(nl.txt_list) + 1
+Else
+  l_index = 0
+End If
+If (Not Is_Empty_Text_List(txt_name)) And (l_amount > 0) Then
+  ReDim Preserve nl.txt_list(0 To l_index)
+  ReDim Preserve nl.l_amount(0 To l_index)
+  nl.txt_list(l_index).text = txt_name.text
+  nl.txt_list(l_index).text_german = txt_name.text_german
+  nl.l_amount(l_index) = l_amount
+  nl.non_empty = True
+  Add_Name_To_List = nl
+Else
+  Add_Name_To_List = nl
+  Simulation_Warning "Empty text list given for adding to name list.", "mstd_string_and_text: Add_Name_To_List"
+  Exit Function
+End If
+
+Add_Name_To_List_Exit:
+Exit Function
+
+Add_Name_To_List_Err:
+Simulation_Warning Error, "mstd_string_and_text: Add_Name_To_List", , , err.Number
+Resume Add_Name_To_List_Exit
+End Function
+
+
+
+Public Function Cvt_GOL_To_Name_List(gol As Game_Object_List) As Name_List
+On Local Error GoTo Cvt_GOL_To_Name_List_Err
+  
+Dim i As Integer
+  
+  Cvt_GOL_To_Name_List = Empty_Name_List
+  
+  If gol.non_empty Then
+    For i = LBound(gol.member) To UBound(gol.member)
+      Add_Name_To_List Cvt_GOL_To_Name_List, Name_Of(gol.member(i))
+    Next
+  End If
+  
+Cvt_GOL_To_Name_List_Exit:
+  Exit Function
+
+Cvt_GOL_To_Name_List_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Cvt_GOL_To_Name_List", , , err.Number
+  Resume Cvt_GOL_To_Name_List_Exit
+End Function
+
+'*****************************************************************************
+' name: <Fancy_Time_String>
+'
+' in: <d_days>               amount of time in days
+'
+'     the following are optional:
+'     <i_case_descripton>    the grammatical case to use
+'     <b_days_as_work_days>  if True, then one day as given above equals a work-day (=10h),
+'                            otherwise it is a standard day (=24h);
+'                            the default value is False
+'     <b_singular_time_unit> RETURNS True if the text contain a single time unit (1 minute, 1 hour etc.)
+'                            False otherwise (needed for text generation)
+'
+' out: a Text_List value, containing a nice description of the amount of time
+'
+' history:  27.06.1999 Alexis - created
+'           28.06.1999 Alexis - debugged
+'           06.09.1999 Alexis - extended
+'           01.10.2001 Channing - extended
+'           26.09.2002 Channing - debugged plural form in english
+'
+'*****************************************************************************
+Public Function Fancy_Time_String(ByVal d_days As Double, Optional i_case_descripton As Integer = gci_CASE_ACCUSATIVE, Optional b_days_as_work_days As Boolean = False, Optional ByRef b_singular_time_unit As Boolean) As Text_List
+On Local Error GoTo Fancy_Time_String_Err
+  
+  If b_days_as_work_days Then
+    d_days = d_days * gcn_WORKING_HOURS / gcn_HOURS_PER_DAY 'rescale to 24h-days
+  End If
+  If d_days >= 1 Then
+    b_singular_time_unit = (Int(d_days) = 1)
+    Fancy_Time_String = Cvt_Text_List(Number_Description(Int(d_days), gcs_ENGLISH) & " " & Pluralize(Int(d_days), "day", gcs_ENGLISH), _
+                             Number_Description(Int(d_days), gcs_GERMAN, , Indefinite_Article(gcs_GERMAN, gci_GENDER_MALE, i_case_descripton)) & " " & Pluralize(Int(d_days), "Tag", gcs_GERMAN))
+  ElseIf d_days * gcn_HOURS_PER_DAY >= 1 Then
+    b_singular_time_unit = (Int(d_days * gcn_HOURS_PER_DAY) = 1)
+    Fancy_Time_String = Cvt_Text_List(Number_Description(Int(d_days * gcn_HOURS_PER_DAY), gcs_ENGLISH) & " " & Pluralize(Int(d_days * gcn_HOURS_PER_DAY), "hour", gcs_ENGLISH), _
+                             Number_Description(Int(d_days * gcn_HOURS_PER_DAY), gcs_GERMAN, , Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case_descripton)) & " " & Pluralize(Int(d_days * gcn_HOURS_PER_DAY), "Stunde", gcs_GERMAN, , "n"))
+  ElseIf d_days * gcn_MINUTES_PER_DAY >= 1 Then
+    b_singular_time_unit = (Int(d_days * gcn_MINUTES_PER_DAY) = 1)
+    Fancy_Time_String = Cvt_Text_List(Number_Description(Int(d_days * gcn_MINUTES_PER_DAY), gcs_ENGLISH) & " " & Pluralize(Int(d_days * gcn_MINUTES_PER_DAY), "minute", gcs_ENGLISH), _
+                             Number_Description(Int(d_days * gcn_MINUTES_PER_DAY), gcs_GERMAN, "k" & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case_descripton), Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case_descripton)) & " " & Pluralize(Int(d_days * gcn_MINUTES_PER_DAY), "Minute", gcs_GERMAN, , "n"))
+  Else
+    b_singular_time_unit = (Int(d_days * gcn_SECONDS_PER_DAY) = 1)
+    Fancy_Time_String = Cvt_Text_List(Number_Description(Int(d_days * gcn_SECONDS_PER_DAY), gcs_ENGLISH) & " " & Pluralize(Int(d_days * gcn_SECONDS_PER_DAY), "second", gcs_ENGLISH), _
+                             Number_Description(Int(d_days * gcn_SECONDS_PER_DAY), gcs_GERMAN, "k" & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case_descripton), Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case_descripton)) & " " & Pluralize(Int(d_days * gcn_MINUTES_PER_DAY), "Sekunde", gcs_GERMAN, , "n"))
+  End If
+
+Fancy_Time_String_Exit:
+  Exit Function
+
+Fancy_Time_String_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Fancy_Time_String", , , err.Number
+  Resume Fancy_Time_String_Exit
+End Function
+
+'*****************************************************************************
+' name: <Minutes_To_Time_Description>
+'
+' in: <d_minutes> the number of minutes
+'
+' the following are optional:
+'     <i_case>    the grammatical case, default is Dative
+
+' out: a Text_List value, the rough time description
+'
+' purpose: to describe an approximate time description for reports
+'
+' history:  30.08.1999 Björn - created
+'           07.04.2001 Björn - added "report" description
+'           03.10.2001 Channing - more random 'about' words
+'
+'*****************************************************************************
+Public Function Minutes_To_Time_Description(d_minutes As Double, Optional i_case As Integer = gci_CASE_DATIVE) As Text_List
+On Local Error GoTo Minutes_To_Time_Description_Err
+
+Dim l_years As Long
+Dim l_months As Long
+Dim l_days As Long
+Dim l_hours As Long
+Dim l_ten_minutes As Long
+Dim l_five_minutes As Long
+Dim l_two_minutes As Long
+Dim l_min As Long
+Dim l_seconds As Long
+Dim i_statement As Integer
+Dim b_started As Boolean
+Dim s_about_word As String
+Dim s_about_word_german As String
+
+  s_about_word = Random_Select(Rnd, "about", "approximately", "close to")
+  s_about_word_german = Random_Select(Rnd, "ungefähr", "etwa", "circa")
+   Select Case d_minutes
+     Case Is > gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * gcn_MONTHS_PER_YEAR * cn_MINUTES_TO_TIME_DESCRIPTION_ONLY_YEARS
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * gcn_MONTHS_PER_YEAR)), gcs_ENGLISH) & " years", s_about_word_german & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * gcn_MONTHS_PER_YEAR)), gcs_GERMAN) & " Jahre")
+     Case Is > gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * gcn_MONTHS_PER_YEAR * cn_MINUTES_TO_TIME_DESCRIPTION_ONLY_HALF_YEARS
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * gcn_MONTHS_PER_YEAR) * cn_MINUTES_TO_TIME_DESCRIPTION_HALF_YEAR_FACTOR) / cn_MINUTES_TO_TIME_DESCRIPTION_HALF_YEAR_FACTOR, gcs_ENGLISH) & " years", s_about_word_german & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * gcn_MONTHS_PER_YEAR) * cn_MINUTES_TO_TIME_DESCRIPTION_HALF_YEAR_FACTOR) / cn_MINUTES_TO_TIME_DESCRIPTION_HALF_YEAR_FACTOR, gcs_GERMAN) & " Jahre")
+     Case Is > gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * gcn_MONTHS_PER_YEAR * cn_MINUTES_TO_TIME_DESCRIPTION_ONLY_QUARTER_YEARS
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * gcn_MONTHS_PER_YEAR) * cn_MINUTES_TO_TIME_DESCRIPTION_QUARTER_YEAR_FACTOR) / cn_MINUTES_TO_TIME_DESCRIPTION_QUARTER_YEAR_FACTOR, gcs_ENGLISH) & " years", s_about_word_german & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * gcn_MONTHS_PER_YEAR) * cn_MINUTES_TO_TIME_DESCRIPTION_QUARTER_YEAR_FACTOR) / cn_MINUTES_TO_TIME_DESCRIPTION_QUARTER_YEAR_FACTOR, gcs_GERMAN) & " Jahre")
+     Case Is > gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH * cn_MINUTES_TO_TIME_DESCRIPTION_ONLY_MONTH
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH)), gcs_ENGLISH) & " months", s_about_word_german & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_MONTH)), gcs_GERMAN) & " Monate")
+     Case Is > gcn_MINUTES_PER_DAY * gcn_DAYS_PER_WEEK * cn_MINUTES_TO_TIME_DESCRIPTION_WEEKS
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_WEEK)), gcs_ENGLISH) & " weeks", s_about_word_german & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY * gcn_DAYS_PER_WEEK)), gcs_GERMAN) & " Wochen")
+     Case Is > gcn_MINUTES_PER_DAY * cn_MINUTES_TO_TIME_DESCRIPTION_DAYS
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " " & Number_Description(Round(d_minutes / gcn_MINUTES_PER_DAY), gcs_ENGLISH) & " days", s_about_word_german & " " & Number_Description(Round(d_minutes / (gcn_MINUTES_PER_DAY)), gcs_GERMAN) & " Tage")
+     Case Is > gcn_MINUTES_PER_DAY * cn_MINUTES_TO_TIME_DESCRIPTION_HALF_DAYS
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " " & Number_Description(Round(d_minutes / gcn_MINUTES_PER_DAY * cn_MINUTES_TO_TIME_DESCRIPTION_HALF_DAY_FACTOR) / cn_MINUTES_TO_TIME_DESCRIPTION_HALF_DAY_FACTOR, gcs_ENGLISH) & " days", s_about_word_german & " " & Number_Description(Round(d_minutes / gcn_MINUTES_PER_DAY * cn_MINUTES_TO_TIME_DESCRIPTION_HALF_DAY_FACTOR) / cn_MINUTES_TO_TIME_DESCRIPTION_HALF_DAY_FACTOR, gcs_GERMAN) & " Tage")
+     Case Is > gcn_MINUTES_PER_HOUR * cn_MINUTES_TO_TIME_DESCRIPTION_ONE_DAY
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " one day", s_about_word_german & " " & Indefinite_Article(gcs_GERMAN, gci_GENDER_MALE, i_case))
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE, gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = Minutes_To_Time_Description.text_german & " Tag"
+         Case gci_CASE_GENITIVE
+           Minutes_To_Time_Description.text_german = Minutes_To_Time_Description.text_german & " Tages"
+       End Select
+     Case Is > gcn_MINUTES_PER_HOUR * cn_MINUTES_TO_TIME_DESCRIPTION_MORE_THAN_HALF_DAY
+       Minutes_To_Time_Description = Cvt_Text_List("more than a half day", "mehr als " & Indefinite_Article(gcs_GERMAN, gci_GENDER_MALE, i_case) & " halben")
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE, gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = Minutes_To_Time_Description.text_german & " Tag"
+         Case gci_CASE_GENITIVE
+           Minutes_To_Time_Description.text_german = Minutes_To_Time_Description.text_german & " Tages"
+       End Select
+     Case Is > gcn_MINUTES_PER_HOUR * cn_MINUTES_TO_TIME_DESCRIPTION_HALF_DAY
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " a half day", s_about_word_german & " " & Indefinite_Article(gcs_GERMAN, gci_GENDER_MALE, i_case) & " halben")
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE, gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = Minutes_To_Time_Description.text_german & " Tag"
+         Case gci_CASE_GENITIVE
+           Minutes_To_Time_Description.text_german = Minutes_To_Time_Description.text_german & " Tages"
+       End Select
+     Case Is > gcn_MINUTES_PER_HOUR * cn_MINUTES_TO_TIME_DESCRIPTION_SOME_HOURS
+       Minutes_To_Time_Description.text = "some hours"
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE
+           Minutes_To_Time_Description.text_german = "einige Stunden"
+         Case gci_CASE_GENITIVE
+           Minutes_To_Time_Description.text_german = "einiger Stunden"
+         Case gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = "einigen Stunden"
+       End Select
+     Case Is > gcn_MINUTES_PER_HOUR * cn_MINUTES_TO_TIME_DESCRIPTION_FEW_HOURS
+       Minutes_To_Time_Description.text = "few hours"
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE
+           Minutes_To_Time_Description.text_german = "wenige Stunden"
+         Case gci_CASE_GENITIVE
+           Minutes_To_Time_Description.text_german = "weniger Stunden"
+         Case gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = "wenigen Stunden"
+       End Select
+     Case Is > cn_MINUTES_TO_TIME_DESCRIPTION_TWO_HOURS
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " two hours", s_about_word_german & " zwei Stunden")
+     Case Is > cn_MINUTE_TO_TIME_DESCRIPTION_MORE_THAN_ONE_HOUR
+       Minutes_To_Time_Description = Cvt_Text_List("more than one hour", "mehr als " & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case) & " Stunde")
+     Case Is > cn_MINUTE_TO_TIME_DESCRIPTION_ONE_HOUR
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " one hour", s_about_word_german & " " & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case) & " Stunde")
+     Case Is > cn_MINUTE_TO_TIME_DESCRIPTION_THREE_QUARTER_HOUR
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " three quarters of an hour", s_about_word_german & " " & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case) & " Dreiviertelstunde")
+     Case Is > cn_MINUTE_TO_TIME_DESCRIPTION_HALF_AN_HOUR
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " half an hour", s_about_word_german & " " & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case))
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE
+           Minutes_To_Time_Description.text_german = Minutes_To_Time_Description.text_german & " halbe Stunde"
+         Case gci_CASE_GENITIVE, gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = Minutes_To_Time_Description.text_german & " halben Stunde"
+       End Select
+     Case Is > cn_MINUTES_TO_TIME_DESCRIPTION_QUARTER_HOUR
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " a quarter of an hour", s_about_word_german & " " & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case) & " Viertelstunde")
+     Case Is > cn_MINUTES_TO_TIME_DESCRIPTION_SOME_MINUTES
+       Minutes_To_Time_Description.text = "some minutes"
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE
+           Minutes_To_Time_Description.text_german = "einige Minuten"
+         Case gci_CASE_GENITIVE
+           Minutes_To_Time_Description.text_german = "einiger Minuten"
+         Case gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = "einigen Minuten"
+       End Select
+     Case Is > cn_MINUTES_TO_TIME_DESCRIPTION_FEW_MINUTES
+       Minutes_To_Time_Description.text = "few minutes"
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE
+           Minutes_To_Time_Description.text_german = "wenige Minuten"
+         Case gci_CASE_GENITIVE
+           Minutes_To_Time_Description.text_german = "weniger Minuten"
+         Case gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = "wenigen Minuten"
+       End Select
+     Case Is > cn_MINUTES_TO_TIME_DESCRIPTION_ONE_MINUTES / gcn_SECONDS_PER_MINUTE
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " one minute", s_about_word_german & " " & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case) & " Minute")
+     Case Is > cn_MINUTES_TO_TIME_DESCRIPTION_LESS_THAN_ONE_MINUTES * gcn_SECONDS_PER_MINUTE
+       Minutes_To_Time_Description = Cvt_Text_List("less than one minute", "weniger als " & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case) & " Minute")
+     Case Is > cn_MINUTES_TO_TIME_DESCRIPTION_SOME_SECONDS / gcn_SECONDS_PER_MINUTE
+       Minutes_To_Time_Description.text = "some seconds"
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE
+           Minutes_To_Time_Description.text_german = "einige Sekunden"
+         Case gci_CASE_GENITIVE
+           Minutes_To_Time_Description.text_german = "einiger Sekunden"
+         Case gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = "einigen Sekunden"
+       End Select
+     Case Is > cn_MINUTES_TO_TIME_DESCRIPTION_FEW_SECONDS / gcn_SECONDS_PER_MINUTE
+       Minutes_To_Time_Description.text = "few seconds"
+       Select Case i_case
+         Case gci_CASE_NOMINATIVE, gci_CASE_ACCUSATIVE
+           Minutes_To_Time_Description.text_german = "wenige Sekunden"
+         Case gci_CASE_GENITIVE
+           Minutes_To_Time_Description.text_german = "weniger Sekunden"
+         Case gci_CASE_DATIVE
+           Minutes_To_Time_Description.text_german = "wenigen Sekunden"
+       End Select
+     Case Is > cn_MINUTES_TO_TIME_DESCRIPTION_ONE_SECOND / gcn_SECONDS_PER_MINUTE
+       Minutes_To_Time_Description = Cvt_Text_List(s_about_word & " one second", s_about_word_german & " " & Indefinite_Article(gcs_GERMAN, gci_GENDER_FEMALE, i_case) & "Sekunde")
+     Case Else
+       Minutes_To_Time_Description = Cvt_Text_List("a split second", "Sekundenbruchteile")
+  End Select
+
+Minutes_To_Time_Description_Exit:
+  Exit Function
+
+Minutes_To_Time_Description_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Minutes_To_Time_Description", , , err.Number
+  Resume Minutes_To_Time_Description_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Create_Enumeration_From_Variant>
+'
+' in: <v_list>
+'
+'     the following are optional:
+'     <v_amount>
+'     <b_list_is_id_list>
+'     <i_gob_type>
+'     <b_plural>
+'     <b_or>
+'
+' out: a Text_List value, an enumeration of game objects
+'
+' purpose: usually used for enumerations of items
+'
+' history:  22.09.1999 Björn - created
+'
+'*****************************************************************************
+Public Function Create_Enumeration_From_Variant(v_list As Variant, Optional v_amount As Variant = cd_EMPTY_ARRAY, Optional b_list_is_id_list As Boolean = False, Optional i_gob_type As Integer = gci_ITEM, Optional b_plural As Boolean = False, Optional b_or As Boolean = False) As Text_List
+On Local Error GoTo Create_Enumeration_From_Variant_Err
+
+Dim l As Long
+Dim pol As Possession_List
+Dim txt As Text_List
+Dim b_amount As Boolean
+Dim rs_item As DAO.Recordset
+
+  If IsArray(v_amount) Then
+    If IsArray(v_list) And (UBound(v_list) - LBound(v_list)) <> (UBound(v_amount) - LBound(v_amount)) Then
+      Simulation_Warning "v_list and v_amount have not same size in", "mstd_string_and_text: Create_Enumeration_From_Variant"
+      Exit Function
+    End If
+  End If
+  If Not IsArray(v_amount) Then
+    If v_amount = cd_EMPTY_ARRAY Then
+      b_amount = False
+    Else
+      b_amount = True
+    End If
+  Else
+    b_amount = True
+  End If
+  
+  ' a real list is created
+  If IsArray(v_list) Then
+    ' ids are given
+    If b_list_is_id_list Then
+      ' the amount is relevant
+      If b_amount Then
+        ' go through the array
+        For l = LBound(v_list) To UBound(v_list)
+          ' "and", "or" or "comma"
+          If l = UBound(v_list) And l > LBound(v_list) Then
+            If b_or Then
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & " or "
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & " oder "
+            Else
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & " and "
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & " und "
+            End If
+          ElseIf l < UBound(v_list) And l > LBound(v_list) Then
+            Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & ", "
+            Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & ", "
+          End If
+          ' now the words
+          If v_amount(l) = 0 Then
+            If i_gob_type = gci_ITEM Then
+              Select Case Check_Item_Name(CLng(v_list(l)), gcs_GERMAN)
+                Case gci_NO_PLURAL
+                  Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & "k" & Indefinite_Article(gcs_GERMAN, Get_Gramatical_Gender(Cvt_Gobject(i_gob_type, v_list(l)), gcs_GERMAN), gci_CASE_ACCUSATIVE) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text_german
+                Case gci_PLURAL_SAME_AS_SINGULAR
+                  Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & "k" & Indefinite_Article(gcs_GERMAN, Get_Gramatical_Gender(Cvt_Gobject(i_gob_type, v_list(l)), gcs_GERMAN), gci_CASE_ACCUSATIVE) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text_german
+                Case gci_PLURAL_DIFFERENT_TO_SINGULAR
+                  Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & "keine " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True).text_german
+                End Select
+              If Check_Item_Name(CLng(v_list(l)), gcs_ENGLISH) = gci_NO_PLURAL Then
+                Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & "no " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text
+              Else
+                Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & "no " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True).text
+              End If
+            Else
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & "kein " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & "kein " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text_german
+            End If
+          Else
+            ' gobs are items
+            If i_gob_type = gci_ITEM Then
+              Set rs_item = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item = " & v_list(l), dbOpenSnapshot)
+              ' if a good then describe_weight is used
+              If (CBool(rs_item!db_mineral) Or CBool(rs_item!db_arms_good) Or CBool(rs_item!db_food_good) Or CBool(rs_item!db_manufactured_good) Or CBool(rs_item!db_raw_material) Or CBool(rs_item!db_luxury_good)) And (rs_item!ds_item_name = rs_item!ds_plural_name) And v_amount(l) <> 0 Then
+                Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text + Describe_Weight(rs_item!dn_weight * v_amount(l)).text & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text
+                Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german + Describe_Weight(rs_item!dn_weight * v_amount(l)).text_german & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text_german
+              Else
+              ' else check if amount is one
+                If v_amount(l) = 1 Then
+                  Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text + Number_Description(v_amount(l), gcs_ENGLISH, "", "one") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text
+                  Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german + Number_Description(v_amount(l), gcs_GERMAN, "", Indefinite_Article(gcs_GERMAN, rs_item!fi_name_gender_german, gci_CASE_ACCUSATIVE)) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text_german
+                Else
+                  Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text + Number_Description(v_amount(l), gcs_ENGLISH, "", "one") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True).text
+                  Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german + Number_Description(v_amount(l), gcs_GERMAN, "", Indefinite_Article(gcs_GERMAN, rs_item!fi_name_gender_german, gci_CASE_ACCUSATIVE)) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True).text_german
+                End If
+              End If
+            ' gobs are not items
+            Else
+              'check if amount is one
+              If v_amount(l) = 1 Then
+                Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text + Number_Description(v_amount(l), gcs_ENGLISH, "no", "one") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text
+                Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german + Number_Description(v_amount(l), gcs_GERMAN, "kein", Indefinite_Article(gcs_GERMAN, Get_Gramatical_Gender(Cvt_Gobject(i_gob_type, v_list(l)), gcs_GERMAN), gci_CASE_ACCUSATIVE)) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text_german
+              Else
+                Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text + Number_Description(v_amount(l), gcs_ENGLISH, "no", "one") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True).text
+                Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german + Number_Description(v_amount(l), gcs_GERMAN, "kein", "ein") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True).text_german
+              End If
+            End If
+          End If
+        Next
+      ' amount is not relevant
+      Else
+        For l = LBound(v_list) To UBound(v_list)
+        ' "and", "or" or comma
+          If l = UBound(v_list) And l > LBound(v_list) Then
+            If b_or Then
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & " or "
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & " oder "
+            Else
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & " and "
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & " und "
+            End If
+          ElseIf l < UBound(v_list) And l > LBound(v_list) Then
+            Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & ", "
+            Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & ", "
+          End If
+          If Not b_plural Then
+            Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text + Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text
+            Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german + Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text_german
+          Else
+            txt = Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True)
+            If Null_to_Empty_String(txt.text) = "" Then
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text + Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german + Name_Of(Cvt_Gobject(i_gob_type, v_list(l))).text_german
+            Else
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text + Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True).text
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german + Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True).text_german
+            End If
+          End If
+        Next
+      End If
+    Else
+      For l = LBound(v_list) To UBound(v_list)
+        If l = UBound(v_list) And l > LBound(v_list) Then
+          ' "and", "or" or comma
+          If b_or Then
+            Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & " or "
+            Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & " oder "
+          Else
+            Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & " and "
+            Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & " und "
+          End If
+        ElseIf l < UBound(v_list) And l > LBound(v_list) Then
+          Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & ", "
+          Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & ", "
+        End If
+        ' the words
+        Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & v_list(l)
+        Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & v_list(l)
+      Next l
+    End If
+  Else
+    ' ids are given
+    If b_list_is_id_list Then
+      ' the amount is relevant
+      If b_amount Then
+        ' go through the array
+        ' now the words
+        If v_amount = 0 Then
+          If i_gob_type = gci_ITEM Then
+            Select Case Check_Item_Name(CLng(v_list), gcs_GERMAN)
+              Case gci_NO_PLURAL
+                Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & "k" & Indefinite_Article(gcs_GERMAN, Get_Gramatical_Gender(Cvt_Gobject(i_gob_type, v_list), gcs_GERMAN), gci_CASE_ACCUSATIVE) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text_german
+              Case gci_PLURAL_SAME_AS_SINGULAR
+                Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & "k" & Indefinite_Article(gcs_GERMAN, Get_Gramatical_Gender(Cvt_Gobject(i_gob_type, v_list), gcs_GERMAN), gci_CASE_ACCUSATIVE) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text_german
+              Case gci_PLURAL_DIFFERENT_TO_SINGULAR
+                Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & "keine " & Name_Of(Cvt_Gobject(i_gob_type, v_list(l)), True).text_german
+              End Select
+            If Check_Item_Name(CLng(v_list(l)), gcs_ENGLISH) = gci_NO_PLURAL Then
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & "no " & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text
+            Else
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & "no " & Name_Of(Cvt_Gobject(i_gob_type, v_list), True).text
+            End If
+          Else
+            Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & "kein " & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text
+            Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & "kein " & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text_german
+          End If
+        Else
+          ' gobs are items
+          If i_gob_type = gci_ITEM Then
+            Set rs_item = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item = " & v_list, dbOpenSnapshot)
+            ' if a good then describe_weight is used
+            If (rs_item!db_arms_good Or rs_item!db_food_good Or rs_item!db_manufactured_good Or rs_item!db_raw_material Or rs_item!db_luxury_good) And (rs_item!ds_item_name = rs_item!ds_plural_name) And v_amount(l) <> 0 Then
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & Describe_Weight(rs_item!dn_weight * v_amount).text & " "
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & Describe_Weight(rs_item!dn_weight * v_amount).text_german & " "
+            Else
+              ' else check if amount is one
+              If v_amount = 1 Then
+                Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & Number_Description(v_amount, gcs_ENGLISH, "", "one") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text
+                Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & Number_Description(v_amount, gcs_GERMAN, "", Indefinite_Article(gcs_GERMAN, rs_item!fi_name_gender_german, gci_CASE_ACCUSATIVE)) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text_german
+              Else
+                Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & Number_Description(v_amount, gcs_ENGLISH, "", "one") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list), True).text
+                Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & Number_Description(v_amount, gcs_GERMAN, "", Indefinite_Article(gcs_GERMAN, rs_item!fi_name_gender_german, gci_CASE_ACCUSATIVE)) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list), True).text_german
+              End If
+            End If
+            ' gobs are not items
+          Else
+            'check if amount is one
+            If v_amount = 1 Then
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & Number_Description(v_amount, gcs_ENGLISH, "no", "one") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & Number_Description(v_amount, gcs_GERMAN, "kein", Indefinite_Article(gcs_GERMAN, Get_Gramatical_Gender(Cvt_Gobject(i_gob_type, v_list(l)), gcs_GERMAN), gci_CASE_ACCUSATIVE)) & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text_german
+            Else
+              Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & Number_Description(v_amount, gcs_ENGLISH, "no", "one") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list), True).text
+              Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & Number_Description(v_amount, gcs_GERMAN, "kein", "ein") & " " & Name_Of(Cvt_Gobject(i_gob_type, v_list), True).text_german
+            End If
+          End If
+        End If
+      End If
+      ' amount is not relevant
+      If Not b_plural Then
+        Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text
+        Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text_german
+      Else
+        txt = Name_Of(Cvt_Gobject(i_gob_type, v_list), True)
+        If Null_to_Empty_String(txt.text) = "" Then
+          Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & Name_Of(Cvt_Gobject(i_gob_type, v_list)).text
+          Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german + Name_Of(Cvt_Gobject(i_gob_type, v_list)).text_german
+        Else
+          Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & Name_Of(Cvt_Gobject(i_gob_type, v_list), True).text
+          Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & Name_Of(Cvt_Gobject(i_gob_type, v_list), True).text_german
+        End If
+      End If
+    Else
+      ' the words
+      Create_Enumeration_From_Variant.text = Create_Enumeration_From_Variant.text & v_list
+      Create_Enumeration_From_Variant.text_german = Create_Enumeration_From_Variant.text_german & v_list
+    End If
+  End If
+  
+Create_Enumeration_From_Variant_Exit:
+  Exit Function
+
+Create_Enumeration_From_Variant_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Create_Enumeration_From_Variant", , , err.Number
+  Resume Create_Enumeration_From_Variant_Exit
+
+End Function
+'*****************************************************************************
+' name: <Translate_from_German_into_English>
+'
+' in: <s_key_word_german>  the original german word or text
+'
+'     the following are optional:
+'     <b_success>   whether or not the translation was successful
+'     <b_interactively_translate> if a translation is missing in table
+'                                 it will be filled with result from user prompt
+'     <b_word_by_word> translate each word individually, default is FALSE
+'
+' out: a String value, the translation of the given string,
+'      if the translation was successful, otherwise the string is simply copied
+'
+' purpose: automatic translation of key words
+'
+' history:  05.01.2000 Channing - created
+'           29.08.2003 Channing - added word by word translation option
+'
+'*****************************************************************************
+Public Function Translate_from_German_into_English(ByVal s_key_word_german, Optional ByRef b_success As Boolean, Optional b_interactively_translate As Boolean = False, Optional b_word_by_word As Boolean = False) As String
+On Local Error GoTo Translate_from_German_into_English_Err
+
+Dim rs As DAO.Recordset
+Dim v_words_array As Variant
+Dim l As Long
+Dim b_word_success As Boolean
+
+  Translate_from_German_into_English = ""
+  b_success = False
+
+  '-- translate each word individually --
+  If b_word_by_word And InStr(1, s_key_word_german, " ") > 0 Then
+    b_success = True 'different default
+    v_words_array = Split(s_key_word_german, " ")
+    If IsArray(v_words_array) Then
+      For l = LBound(v_words_array) To UBound(v_words_array)
+        Translate_from_German_into_English = Translate_from_German_into_English & Translate_from_German_into_English(v_words_array(l), b_word_success, b_interactively_translate, False)
+        If Not b_word_success Then
+          b_success = False
+        End If
+        If l < UBound(v_words_array) Then 'reappend space if not last word
+          Translate_from_German_into_English = Translate_from_German_into_English & " "
+        End If
+      Next
+    End If
+    Exit Function
+  End If
+  
+  s_key_word_german = Replace_Str(s_key_word_german, "'", "''")
+
+  Set rs = Sim_DB.OpenRecordset("SELECT id_key_word, ds_key_word_translation_german FROM tfix_key_word_translation", IIf(b_interactively_translate, dbOpenDynaset, dbOpenSnapshot))
+  rs.FindFirst "[ds_key_word_translation_german]='" & s_key_word_german & "'"
+  If rs.NoMatch Then
+    rs.FindFirst "[ds_key_word_translation_german] LIKE '*" & s_key_word_german & "*'"
+    If rs.NoMatch Then
+      If b_interactively_translate Then
+        Translate_from_German_into_English = Null_to_Empty_String(InputBox("Enter translation for '" & s_key_word_german & "'.", gcs_PROGRAMNAME))
+        If Translate_from_German_into_English <> "" Then
+          b_success = True
+          rs.AddNew
+          rs!id_key_word = Translate_from_German_into_English
+          rs!ds_key_word_translation_german = s_key_word_german
+          rs.Update
+          GoTo Translate_from_German_into_English_Exit
+        End If
+      End If
+      'simply copy if unsuccessful and no interactive translation
+      b_success = False
+      Translate_from_German_into_English = Replace_Str(s_key_word_german, "''", "'")
+      GoTo Translate_from_German_into_English_Exit
+    End If
+  End If
+  
+  'search was successful
+  b_success = True
+  Translate_from_German_into_English = rs!id_key_word
+
+Translate_from_German_into_English_Exit:
+  rs.Close
+  Exit Function
+
+Translate_from_German_into_English_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Translate_from_German_into_English", , , err.Number
+  Resume Translate_from_German_into_English_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Translate_from_English_into_German>
+'
+' in: <s_key_word_english>  the original english word or text
+'
+'     the following are optional:
+'     <b_success>   whether or not the translation was successful
+'     <b_interactively_translate> if a translation is missing in table
+'                                 it will be filled with result from user prompt
+'     <b_word_by_word> translate each word individually, default is FALSE
+'
+' out: a String value, the translation of the given string,
+'      if the translation was successful, otherwise the string is simply copied
+'
+' purpose: automatic translation of key words
+'
+' history:  05.01.2000 Channing - created
+'           29.08.2003 Channing - added word by word translation option
+'
+'*****************************************************************************
+Public Function Translate_from_English_into_German(ByVal s_key_word_english, Optional ByRef b_success As Boolean, Optional b_interactively_translate As Boolean = False, Optional b_word_by_word As Boolean = False) As String
+On Local Error GoTo Translate_from_English_into_German_Err
+
+Dim rs As DAO.Recordset
+Dim v_words_array As Variant
+Dim l As Long
+Dim b_word_success As Boolean
+
+  Translate_from_English_into_German = ""
+  b_success = False
+  
+  '-- translate each word individually --
+  If b_word_by_word And InStr(1, s_key_word_english, " ") > 0 Then
+    b_success = True 'different default
+    v_words_array = Split(s_key_word_english, " ")
+    If IsArray(v_words_array) Then
+      For l = LBound(v_words_array) To UBound(v_words_array)
+        Translate_from_English_into_German = Translate_from_English_into_German & Translate_from_English_into_German(v_words_array(l), b_word_success, b_interactively_translate, False)
+        If Not b_word_success Then
+          b_success = False
+        End If
+        If l < UBound(v_words_array) Then 'reappend space if not last word
+          Translate_from_English_into_German = Translate_from_English_into_German & " "
+        End If
+      Next
+    End If
+    Exit Function
+  End If
+  
+  s_key_word_english = Replace_Str(s_key_word_english, "'", "''")
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT id_key_word, ds_key_word_translation_german  FROM tfix_key_word_translation", IIf(b_interactively_translate, dbOpenDynaset, dbOpenSnapshot))
+  rs.FindFirst "[id_key_word]='" & s_key_word_english & "'"
+  If rs.NoMatch Then
+    rs.FindFirst "[id_key_word] LIKE '*" & s_key_word_english & "*'"
+    If rs.NoMatch Then
+      If b_interactively_translate Then
+        Translate_from_English_into_German = Null_to_Empty_String(InputBox("Enter translation for '" & s_key_word_english & "'.", gcs_PROGRAMNAME))
+        If Translate_from_English_into_German <> "" Then
+          b_success = True
+          rs.AddNew
+          rs!id_key_word = s_key_word_english
+          rs!ds_key_word_translation_german = Translate_from_English_into_German
+          rs.Update
+          GoTo Translate_from_English_into_German_Exit
+        End If
+      End If
+      'simply copy if unsuccessful and no interactive translation
+      b_success = False
+      Translate_from_English_into_German = Replace_Str(s_key_word_english, "''", "'")
+      GoTo Translate_from_English_into_German_Exit
+    End If
+  End If
+  
+  'search was successful
+  b_success = True
+  Translate_from_English_into_German = rs!ds_key_word_translation_german
+
+Translate_from_English_into_German_Exit:
+  rs.Close
+  Exit Function
+
+Translate_from_English_into_German_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Translate_from_English_into_German", , , err.Number
+  Resume Translate_from_English_into_German_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Translate>
+'
+' in: <txt_original> text list variable with one empty and one non-empty text
+'
+'     the following are optional:
+'     <b_success>   whether or not the translation was successful
+'     <b_word_by_word> translate each word individually, default is FALSE
+'
+' out: a Text_List value, the empty text is filled with the translation of the given text,
+'      if the translation was successful, otherwise the text is simply copied
+'
+' purpose: automatic translation of key words
+'
+' history:  05.01.2000 Channing - created
+'           03.08.2000 Alexis - debugged translation from english to german
+'           29.08.2003 Channing - added word by word translation option
+'
+'*****************************************************************************
+Public Function Translate(txt_original As Text_List, Optional ByRef b_success As Boolean, Optional b_word_by_word As Boolean = False) As Text_List
+On Local Error GoTo Translate_Err
+
+  b_success = False
+  Translate = txt_original
+  If Null_to_Zero(Translate.text_german) <> "" And Null_to_Zero(Translate.text) = "" Then
+    Translate.text = Translate_from_German_into_English(Translate.text_german, b_success, , b_word_by_word)
+  ElseIf Null_to_Zero(Translate.text) <> "" And Null_to_Zero(Translate.text_german) = "" Then
+    Translate.text_german = Translate_from_English_into_German(Translate.text, b_success, , b_word_by_word)
+  End If
+  
+Translate_Exit:
+  Exit Function
+
+Translate_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Translate", , , err.Number
+  Resume Translate_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Text_List_Insert_CR>
+'
+' in: <txt>               the Text_List-variable being edited
+'
+' the following are optional:
+'     <i_number_of_CRs> the number of times the CR will be appended
+'
+' purpose: append carriage returns (CRs) at the end of a paragraph
+'
+' history:  05.04.2000 Alexis - created
+'           17.04.2000 Channing - added multiple insertion of CRs
+'
+'*****************************************************************************
+Public Sub Text_List_Insert_CR(ByRef txt As Text_List, Optional i_number_of_CRs As Integer = 1)
+On Local Error GoTo Text_List_Insert_CR_Err
+
+Dim i As Integer
+
+  For i = 1 To i_number_of_CRs
+    txt = Concat_Texts(txt, Cvt_Text_List(vbCrLf, vbCrLf))
+  Next
+  
+Text_List_Insert_CR_Exit:
+  Exit Sub
+
+Text_List_Insert_CR_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Text_List_Insert_CR", , , err.Number
+  Resume Text_List_Insert_CR_Exit
+End Sub
+
+
+'*****************************************************************************
+' name: <Text_List_Insert_Str>
+'
+' in: <txt>               the Text_List-variable being edited
+'     <s_string>          the string to append to the Text_List-variable
+'
+' the following are optional:
+'     <i_number_of_times> the number of times the above string will be appended
+'
+' purpose: append strings (e.g. spaces) at the end of a Text_List
+'
+' history:  05.11.2000 Channing - created
+'
+'*****************************************************************************
+Public Sub Text_List_Insert_Str(txt As Text_List, s_string As String, Optional i_number_of_times As Integer = 1)
+On Local Error GoTo Text_List_Insert_Str_Err
+
+Dim i As Integer
+
+  For i = 1 To i_number_of_times
+    txt = Concat_Texts(txt, Cvt_Text_List(s_string, s_string))
+  Next
+  
+Text_List_Insert_Str_Exit:
+  Exit Sub
+
+Text_List_Insert_Str_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Text_List_Insert_Str", , , err.Number
+  Resume Text_List_Insert_Str_Exit
+End Sub
+
+Public Function Capitalize_Words(s_text As String) As String
+
+  Capitalize_Words = StrConv(s_text, vbProperCase)
+
+End Function
+
+'*****************************************************************************
+' name: <Create_Standard_String>
+'
+' in: <v>   some (string ?)  value
+'
+' out: a String value, which has no "surprises"
+'
+' purpose: creates a string type, trimmed, no double spaces, all upper case.
+'
+' history:  12.06.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Create_Standard_String(ByVal v As Variant) As String
+On Local Error GoTo Create_Standard_String_Err
+
+  Dim i As Integer
+  Dim s As String
+
+  ' first convert to string
+  v = Null_to_Empty_String(v)
+  s = CStr(v)
+
+  s = Trim$(s)  ' trim
+  
+  i = InStr(s, "  ")  ' remove double spaces
+  Do Until (i = 0)
+    s = Left$(s, i) & Mid$(s, i + 2)
+    i = InStr(s, "  ")
+  Loop
+
+  Create_Standard_String = UCase$(s)
+
+Create_Standard_String_Exit:
+  Exit Function
+
+Create_Standard_String_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Create_Standard_String", , , err.Number
+  Resume Create_Standard_String_Exit
+End Function
+
+'*****************************************************************************
+' name: <Create_Enumeration_From_GOL>
+'
+' in: <gol> a game object list
+'
+' out: a Text_List value, with the enumerated gol members
+'
+' purpose: to create an enumeration from a person list
+'
+' history:  16.07.2000 Björn - created
+'           19.05.2003 Channing - optimized redimensioning of arrays
+'
+'*****************************************************************************
+Public Function Create_Enumeration_From_GOL(gol As Game_Object_List) As Text_List
+On Local Error GoTo Create_Enumeration_From_GOL_Err
+Dim v() As Variant
+Dim v2() As Variant
+Dim txt As Text_List
+Dim l As Long
+
+  If gol.non_empty Then
+    ReDim v(LBound(gol.member) To UBound(gol.member))
+    ReDim v2(LBound(gol.member) To UBound(gol.member))
+    For l = LBound(gol.member) To UBound(gol.member)
+      txt = Name_Of(gol.member(l))
+      v(l) = txt.text
+      v2(l) = txt.text_german
+    Next l
+    Create_Enumeration_From_GOL.text = Create_Enumeration_From_Variant(v).text
+    Create_Enumeration_From_GOL.text_german = Create_Enumeration_From_Variant(v2).text_german
+  Else
+    Create_Enumeration_From_GOL = Empty_Text_List
+  End If
+  
+Create_Enumeration_From_GOL_Exit:
+  Exit Function
+
+Create_Enumeration_From_GOL_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Create_Enumeration_From_GOL", , , err.Number
+  Resume Create_Enumeration_From_GOL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Levenstein_Metric>
+'
+' in: <s1>  one string being compared with
+'     <s2>  other string being compared
+'
+'     the following are optional:
+'     <i_maximum_error>        if set to a certain value, the algorithm stops prematurely
+'                              if this level can't be reached,
+'                              the return value never exceeds maximum-error + 1
+'
+' out: a positive Integer value, is the "editing-distance" between the two strings. 0 means the strings are equal.
+'
+' purpose: calculates how many editing steps would be needed to convert one string into the
+'          other.
+'          one editing step would consist of either:
+'            inserting one character,
+'            deleting one character,
+'            or replacing one character
+'
+' history:  14.08.2000 Alexis - created
+'           16.08.2000 Alexis - improved speed
+'           16.08.2000 Channing - explanation text corrected, changed max. error to integer
+'
+'*****************************************************************************
+Public Function Levenstein_Metric(s1 As String, s2 As String, Optional i_maximum_error As Integer = -1) As Integer
+On Local Error GoTo Levenstein_Metric_Err
+
+Dim i_dist() As Integer
+Dim i_len1 As Integer
+Dim i_len2 As Integer
+Dim i1 As Integer
+Dim i2 As Integer
+Dim i_curr_error_level As Integer
+
+  '*************** this function is not for use now! runtime needed is worse!
+  ' ************** (0.5 sec), remove usage of Remove_Umlauts in Char_Distance
+
+  s1 = UCase$(s1)
+  s2 = UCase$(s2)
+  i_len1 = Len(s1)
+  i_len2 = Len(s2)
+
+  ' check trivial cases
+  If i_len1 = 0 Then
+    Levenstein_Metric = i_len2
+    Exit Function
+  ElseIf i_len2 = 0 Then
+    Levenstein_Metric = i_len1
+    Exit Function
+  End If
+
+  ' initialize field
+  ReDim i_dist(1 To i_len2, 1 To i_len1)
+  i_dist(1, 1) = Abs(StrComp(Left$(s1, 1), Left$(s2, 1), vbBinaryCompare))
+  For i1 = 2 To i_len1
+    i_dist(1, i1) = i_dist(1, i1 - 1) + 1
+  Next
+      
+  ' run algorithm
+  For i2 = 2 To i_len2
+    i_dist(i2, 1) = i_dist(i2 - 1, 1) + 1
+    i_curr_error_level = i_dist(i2, 1)
+    For i1 = 2 To i_len1
+      i_dist(i2, i1) = Minimum(i_dist(i2, i1 - 1) + 1, _
+                               i_dist(i2 - 1, i1) + 1, _
+                               i_dist(i2 - 1, i1 - 1) + Abs(StrComp(Mid$(s1, i1, 1), Mid$(s2, i2, 1), vbBinaryCompare)))
+      If i_curr_error_level > i_dist(i2, i1) Then i_curr_error_level = i_dist(i2, i1)
+    Next
+    'abort prematurely if the maximum error distance hase been exceeded
+    If (i_curr_error_level > i_maximum_error) And (i_maximum_error >= 0) Then
+      Levenstein_Metric = i_curr_error_level 'i_dist(i2, i_len1)
+      GoTo Levenstein_Metric_Exit
+    End If
+  Next
+  
+  ' return value
+  Levenstein_Metric = i_dist(i_len2, i_len1)
+
+Levenstein_Metric_Exit:
+  Erase i_dist
+  Exit Function
+
+Levenstein_Metric_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Levenstein_Metric", , , err.Number
+  Resume Levenstein_Metric_Exit
+End Function
+
+'*****************************************************************************
+' name: <Output_Hyperlink>
+'
+' in: <s_hyperlink_data>  the raw data as stored in a hyperlink data field
+'
+' out: a String value, used for output to reports et al.
+'
+' purpose: remove the '#' characters from an Access-hyperlink string
+'
+' history:  10.03.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Output_Hyperlink(s_hyperlink_data As String) As String
+On Local Error GoTo Output_Hyperlink_Err
+
+  If Nz(s_hyperlink_data, "") = "" Then Exit Function
+  Output_Hyperlink = s_hyperlink_data
+  If Left(Output_Hyperlink, 1) = cs_HYPERLINK_INTERNAL_MARKER Then
+    Output_Hyperlink = Mid(Output_Hyperlink, 2)
+  End If
+  If Right(Output_Hyperlink, 1) = cs_HYPERLINK_INTERNAL_MARKER Then
+    Output_Hyperlink = Left(Output_Hyperlink, Len(Output_Hyperlink) - 1)
+  End If
+  
+Output_Hyperlink_Exit:
+  Exit Function
+
+Output_Hyperlink_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Output_Hyperlink", , , err.Number
+  Resume Output_Hyperlink_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Input_Hyperlink>
+'
+' in: <s_hyperlink> a raw URL (i.e. as given a by a player)
+'
+' out: a String value, a formatted Access-hyperlink string
+'
+' purpose: format a URL string for storage in an Access-hyperlink field,
+'          notably adding delimiting '#'-chars
+'
+' history:  10.03.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Input_Hyperlink(s_hyperlink As String) As String
+On Local Error GoTo Input_Hyperlink_Err
+
+  Input_Hyperlink = Output_Hyperlink(s_hyperlink) 'copy & remove any delimiting '#' characters
+  
+  'get proper prefix
+  If InStr(Input_Hyperlink, cs_HYPERLINK_EMAIL_CHAR) > 0 Then
+    If Not Input_Hyperlink Like cs_HYPERLINK_EMAIL_PREFIX & "*" Then
+      Input_Hyperlink = cs_HYPERLINK_EMAIL_PREFIX & Input_Hyperlink
+    End If
+  Else
+    If Not (Input_Hyperlink Like cs_HYPERLINK_WWW_PREFIX & "*" Or Input_Hyperlink Like cs_HYPERLINK_FTP_PREFIX & "*") Then
+      Input_Hyperlink = cs_HYPERLINK_WWW_PREFIX & Input_Hyperlink
+    End If
+  End If
+  
+  'add '#' characters
+  If InStr(1, Input_Hyperlink, cs_HYPERLINK_INTERNAL_MARKER) > 0 Then
+    Input_Hyperlink = cs_HYPERLINK_INTERNAL_MARKER & Input_Hyperlink 'contains sub-address therefore only add '#' to the left
+  Else
+    Input_Hyperlink = cs_HYPERLINK_INTERNAL_MARKER & Input_Hyperlink & cs_HYPERLINK_INTERNAL_MARKER
+  End If
+  
+Input_Hyperlink_Exit:
+  Exit Function
+
+Input_Hyperlink_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Input_Hyperlink", , , err.Number
+  Resume Input_Hyperlink_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Split>
+'
+' in: <s_in>        the string to be parsed
+'
+'     the following are optional:
+'     <s_delim>     the delimiter-character
+'     <n_limit>     the maximum number of elements
+'     <b_compare>   the comparision (like in StrComp())
+'
+' out: a Variant value, a variant-array with each element containing one section of the string
+'
+' purpose: parse a string and split up into sections marked by a delimiter
+'
+' history:  27.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Split(ByVal s_in As String, Optional s_delim As String = " ", Optional n_limit As Long = -1, Optional b_compare As Integer = vbBinaryCompare) As Variant
+
+Dim n_c As Long, n_pos As Long, n_delimiter_length As Long
+Dim s_out() As String
+    
+  If s_delim <> "" Then
+    n_delimiter_length = Len(s_delim)
+    n_pos = InStr(1, s_in, s_delim, b_compare)
+    Do While n_pos
+      ReDim Preserve s_out(n_c)
+      s_out(n_c) = Left(s_in, n_pos - 1)
+      s_in = Mid(s_in, n_pos + n_delimiter_length)
+      n_c = n_c + 1
+      If n_limit <> -1 And n_c >= n_limit Then Exit Do
+      n_pos = InStr(1, s_in, s_delim, b_compare)
+    Loop
+  End If
+
+  ReDim Preserve s_out(n_c)
+  s_out(n_c) = s_in
+
+  Split = s_out
+    
+End Function
+
+Public Function RevInStr(s_string1 As String, s_string2 As String, Optional l_compare As Long = vbBinaryCompare) As Variant
+
+  If IsNull(s_string1) Or IsNull(s_string2) Then
+    RevInStr = Null
+  ElseIf s_string2 = "" Then
+    RevInStr = Len(s_string1)
+  Else
+    RevInStr = InStr(1, Mirror(s_string1), Mirror(s_string2), l_compare)
+    If RevInStr > 0 Then
+      RevInStr = Len(s_string1) - RevInStr - Len(s_string2) + 2
+    End If
+  End If
+  
+End Function
+
+Public Function Mirror(s As String) As String
+
+Dim l As Long
+
+  For l = Len(s) To 1 Step -1
+    Mirror = Mirror & Mid(s, l, 1)
+  Next
+  
+End Function
+
+'*****************************************************************************
+' name: <Number_To_Money_Description>
+'
+' in: <d_money_amount>    the amount of money to be described
+'     <s_language>        the language
+'
+'     the following are optional:
+'     <i_case>            the case, DEFAULT is accusative
+'
+' out: a String value, the money's description
+'
+' purpose: to descpribe money spent in texts
+'
+' NOTE: Since there are no global constants for the money name in different german cases, this function
+'       has to be updated if the money name is changed !!!
+'
+' history:  12.11.2000 Björn - created
+'           25.05.2001 Channing - corrected incorrect use of IsMissing
+'
+'*****************************************************************************
+Public Function Number_To_Money_Description(d_money_amount As Double, s_language As String, Optional i_case As Integer = gci_CASE_NOMINATIVE, Optional s_no_word As String = "", Optional s_one_word As String = "") As String
+On Local Error GoTo Number_To_Money_Description_Err
+
+  If Nz(s_no_word, "") = "" Then
+    Select Case s_language
+      Case gcs_GERMAN
+        s_no_word = "k" & Indefinite_Article(s_language, Money_Gender_German, i_case)
+      Case gcs_ENGLISH
+        s_no_word = "no"
+    End Select
+  End If
+  If Nz(s_one_word, "") = "" Then
+    Select Case s_language
+      Case gcs_GERMAN
+        s_no_word = Indefinite_Article(s_language, Money_Gender_German, i_case)
+      Case gcs_ENGLISH
+        s_no_word = "no"
+    End Select
+  End If
+    
+  If s_language = gcs_ENGLISH Then
+    Number_To_Money_Description = Number_Description(d_money_amount, s_language, s_no_word, s_one_word) & " "
+    If d_money_amount <= 1 Then
+      Number_To_Money_Description = Number_To_Money_Description & Money_Name(gcs_ENGLISH, False)
+    Else
+      Number_To_Money_Description = Number_To_Money_Description & Money_Name(gcs_ENGLISH, True)
+    End If
+  Else
+    Number_To_Money_Description = Number_Description(d_money_amount, s_language, s_no_word, s_one_word) & " "
+     
+    If d_money_amount <= 1 Then
+      If i_case = gci_CASE_GENITIVE Then
+        Number_To_Money_Description = Number_To_Money_Description & Money_Name(gcs_GERMAN, False) & "s"
+      Else
+        Number_To_Money_Description = Number_To_Money_Description & Money_Name(gcs_GERMAN, False)
+      End If
+    Else
+      If i_case = gci_CASE_DATIVE Then
+        Number_To_Money_Description = Number_To_Money_Description & Money_Name(gcs_GERMAN, True) & "n"
+      Else
+        Number_To_Money_Description = Number_To_Money_Description & Money_Name(gcs_GERMAN, True)
+      End If
+    End If
+  End If
+          
+Number_To_Money_Description_Exit:
+  Exit Function
+
+Number_To_Money_Description_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Number_To_Money_Description", , , err.Number
+  Resume Number_To_Money_Description_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Describe_Length>
+'
+' in: <n_length_in_meters>      the length or distance in meters
+'
+' the following are optional:
+'     <s_no_length_word>        words used for 'no length'
+'     <s_no_length_word_german> words used in german for 'no length'
+'
+' out: a Text_List value, describing a distance
+'
+' purpose: give a textual description of a distance using the standard units
+'
+' history:  25.05.2001 Channing - corrected and added comment header
+'           01.10.2001 Channing - added parameters for no-length
+'
+'*****************************************************************************
+Public Function Describe_Length(n_length_in_meters As Single, Optional s_no_length_word As String = "no length", Optional s_no_length_word_german As String = "keine Länge") As Text_List
+On Local Error GoTo Describe_Length_Err
+
+  Select Case n_length_in_meters
+    Case 0
+      Describe_Length = Cvt_Text_List(s_no_length_word, s_no_length_word_german)
+    Case Is < cd_DESCRIBE_LENGTH_FINGER
+      Describe_Length = Cvt_Text_List("less than one " & gcs_LENGTH_CM, "weniger als einen " & gcs_LENGTH_CM_GERMAN)
+    Case cd_DESCRIBE_LENGTH_FINGER
+      Describe_Length = Cvt_Text_List("one " & gcs_LENGTH_CM, "einen " & gcs_LENGTH_CM_GERMAN)
+    Case Is < cd_DESCRIBE_LENGTH_FINGERS
+      Describe_Length = Cvt_Text_List(Number_Description(Int(Round(n_length_in_meters * gcn_CM_PER_METER)), gcs_ENGLISH, , "less than two") & " " & gcs_LENGTH_CM_PLURAL, Number_Description(Int(Round(n_length_in_meters * gcn_CM_PER_METER)), gcs_GERMAN, , "etwas mehr als einen") & " " & gcs_LENGTH_CM_GERMAN_PLURAL)
+    Case Is < cd_DESCRIBE_LENGTH_FEET_ONE_COMMA
+      Describe_Length = Cvt_Text_List(Number_Description(Round(n_length_in_meters * gcn_CM_PER_METER, cd_DESCRIBE_LENGTH_ROUND_EXACTNESS_FEET_ONE_COMMA), gcs_ENGLISH) & " " & gcs_LENGTH_CM_PLURAL, Number_Description(Round(n_length_in_meters * gcn_CM_PER_METER, cd_DESCRIBE_LENGTH_ROUND_EXACTNESS_FEET_ONE_COMMA), gcs_GERMAN) & " " & gcs_LENGTH_M_GERMAN_PLURAL)
+    Case Is < cd_DESCRIBE_LENGTH_FEET
+      Describe_Length = Cvt_Text_List(Number_Description(Round(n_length_in_meters, Int(Minimum(-Log10(CDbl(n_length_in_meters)) + cd_DESCRIBE_LENGTH_LOG_ADD, 0))), gcs_ENGLISH) & " " & gcs_LENGTH_M_PLURAL, Number_Description(Round(n_length_in_meters, Int(Minimum(-Log10(CDbl(n_length_in_meters)) + cd_DESCRIBE_LENGTH_LOG_ADD, 0))), gcs_GERMAN) & " " & gcs_LENGTH_CM_GERMAN_PLURAL)
+    Case Is < cd_DESCRIBE_LENGTH_MILE_ONE_COMMA
+      Describe_Length = Cvt_Text_List(Number_Description(Round(n_length_in_meters / gcn_METERS_PER_KM, cd_DESCRIBE_LENGTH_ROUND_EXACTNESS_FEET_ONE_COMMA), gcs_ENGLISH) & " " & gcs_LENGTH_KM_PLURAL, Number_Description(Round(n_length_in_meters / gcn_METERS_PER_KM, cd_DESCRIBE_LENGTH_ROUND_EXACTNESS_FEET_ONE_COMMA), gcs_GERMAN) & " " & gcs_LENGTH_KM_GERMAN_PLURAL)
+    Case Else
+      Describe_Length = Cvt_Text_List(Number_Description(Round(n_length_in_meters / gcn_METERS_PER_KM, Int(Minimum(-Log10(n_length_in_meters / gcn_METERS_PER_KM) + cd_DESCRIBE_LENGTH_LOG_ADD, 0))), gcs_ENGLISH) & " " & gcs_LENGTH_KM_PLURAL, Number_Description(Round(n_length_in_meters / gcn_METERS_PER_KM, Int(Minimum(-Log10(n_length_in_meters / gcn_METERS_PER_KM) + cd_DESCRIBE_LENGTH_LOG_ADD, 0))), gcs_GERMAN) & " " & gcs_LENGTH_KM_GERMAN_PLURAL)
+  End Select
+  
+Describe_Length_Exit:
+  Exit Function
+
+Describe_Length_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Describe_Length", , , err.Number
+  Resume Describe_Length_Exit
+
+End Function
+
+Private Function Name_List_Output_Init(ByRef s_output As String, nl As Name_List, s_language As String, ByRef l_amount_single_names As Long, ByRef b_counted() As Boolean) As Boolean
+
+  Dim l_counter As Long
+
+  s_output = ""
+  
+  'Exceptions
+  If Not (s_language = gcs_GERMAN Or s_language = gcs_ENGLISH) Then
+    Simulation_Warning "Unknown language given." & s_language, "mstd_string_and_text:  Name_List_Out_Put_Init"
+    Name_List_Output_Init = False
+    Exit Function
+  ElseIf Not (nl.non_empty) Then
+    Simulation_Warning "Empty name list given.", "mstd_string_and_text: Name_List_Out_Put_Init"
+    Name_List_Output_Init = False
+    Exit Function
+  End If
+  
+  ' 20.06.2002 - inserted by Alexis
+  Name_List_Output_Init = True
+  
+  ReDim b_counted(0 To UBound(nl.txt_list())) 'nl.i_list_count - 1 due to option base 0!!!
+  l_amount_single_names = UBound(nl.txt_list()) + 1 'Init
+
+  'Array Init()
+  For l_counter = LBound(nl.txt_list) To UBound(nl.txt_list) 'Init of two parallel arrays
+    If Null_to_Empty_String(Choose_Text(s_language, nl.txt_list(l_counter))) = "" Then 'Check whether txt_list is empty
+      b_counted(l_counter) = True
+      l_amount_single_names = l_amount_single_names - 1
+    Else
+      b_counted(l_counter) = False
+    End If 'if null to empty...
+  Next  'for l_counter = lbound...
+
+End Function
+
+'*****************************************************************************
+' name: <Name_List_Output>
+'
+' in: <nl> a name_list
+'     <s_language> gcs_german or gcs_english
+'
+' out: string with conjunctions and enumerations of the name_list
+'
+' purpose: To create a string out of nl.txt_list()
+'
+' history:  13.06.2001 Nan - created
+'           28.06.2001 Nan - applied new datastructure of name_list
+'           12.08.2001 Nan - debugged language error
+'           15.05.2002 Nan - created init()
+'
+'*****************************************************************************
+Public Function Name_List_Output(nl As Name_List, s_language As String) As String
+On Local Error GoTo Name_List_Output_Err
+
+Dim l_counter As Long 'Loop counter
+Dim l_counter2 As Long 'Additional loop counter
+Dim l_amount_single_names As Long    'Counter of final list
+Dim b_counted() As Boolean    'Parallel array to nl.txt_list() to mark an element if
+Dim s_conjunction As String
+        
+  If Not Name_List_Output_Init(Name_List_Output, nl, s_language, l_amount_single_names, b_counted()) Then Exit Function
+  
+  For l_counter = LBound(nl.txt_list) To UBound(nl.txt_list) - 1 'Comparison
+    If Not (b_counted(l_counter)) Then
+      For l_counter2 = l_counter + 1 To UBound(nl.txt_list)
+        If Not (b_counted(l_counter2) = True) Then
+          If s_language = gcs_GERMAN Then
+            If nl.txt_list(l_counter).text_german = nl.txt_list(l_counter2).text_german Then
+              nl.l_amount(l_counter) = nl.l_amount(l_counter) + nl.l_amount(l_counter2) 'amount of l_counter is increased
+              b_counted(l_counter2) = True 'l_counter2 is marked and will be hidden
+              l_amount_single_names = l_amount_single_names - 1
+            End If 'if nl.txt_list...
+          Else 'has to be gcs_english, see first line
+            If nl.txt_list(l_counter).text = nl.txt_list(l_counter2).text Then
+              nl.l_amount(l_counter) = nl.l_amount(l_counter) + nl.l_amount(l_counter2)
+              b_counted(l_counter2) = True
+              l_amount_single_names = l_amount_single_names - 1
+            End If 'if nl.txt_list...
+          End If 'if s_language...
+        End If 'if not b_counted...
+      Next 'for l_counter2
+    End If 'if not (b_counted(l_counter)
+  Next 'for l_counter
+  For l_counter = LBound(nl.txt_list) To UBound(nl.txt_list)
+    If Not b_counted(l_counter) Then  'In order to guarantee that only one name is shown
+      l_amount_single_names = l_amount_single_names - 1
+      If l_counter = LBound(nl.txt_list) Then
+        s_conjunction = "" 'construction chosen in order to prevent errors
+      Else
+        If l_amount_single_names = 0 Then
+          If Name_List_Output = "" Then
+            s_conjunction = ""
+          Else
+            If s_language = gcs_GERMAN Then
+              s_conjunction = " und "
+            Else
+              s_conjunction = " and "
+            End If 'if s_language = ...
+          End If 'if Name_List_Output = ""
+        Else
+          If ((l_counter > LBound(nl.txt_list)) And (l_counter < UBound(nl.txt_list)) And (l_amount_single_names > 0)) Then
+            s_conjunction = ", "
+          Else
+            Exit Function 'Should never happen!!!
+          End If '(l_counter = lbound(...
+        End If 'if (l_amount_single...
+      End If 'if ((l_counter = lbound...
+      If nl.l_amount(l_counter) > 1 Then s_conjunction = s_conjunction & Number_Description(nl.l_amount(l_counter), s_language, "") & " "
+      If s_language = gcs_GERMAN Then
+        Name_List_Output = Name_List_Output & s_conjunction & nl.txt_list(l_counter).text_german
+      Else
+        Name_List_Output = Name_List_Output & s_conjunction & nl.txt_list(l_counter).text
+      End If 'If s_language =
+    End If 'if not...
+  Next 'for l_counter
+  Erase b_counted()
+  If Name_List_Output = "" Then Simulation_Warning "Empty name list generated.", "mstd_string_and_text: Name_List_Output"
+    
+Name_List_Output_Exit:
+  Exit Function
+
+Name_List_Output_Err:
+  Simulation_Warning Error, "mstd_sting_and_text: Name_List_Output", , , err.Number
+  Resume Name_List_Output_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Name_List_Output_Text_List>
+'
+' in: <nl>
+'
+' out: a Text_List value
+'
+' purpose: to simplify code by returning txt_list instead of string.
+'
+' history:  16.05.2002 Nan - created
+'
+'*****************************************************************************
+Public Function Name_List_Output_Text_List(nl As Name_List) As Text_List
+On Local Error GoTo Name_List_Output_Text_List_Err
+
+Name_List_Output_Text_List = Cvt_Text_List(Name_List_Output(nl, gcs_ENGLISH), Name_List_Output(nl, gcs_GERMAN))
+
+Name_List_Output_Text_List_Exit:
+  Exit Function
+
+Name_List_Output_Text_List_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Name_List_Output_Text_List", , , err.Number
+  Resume Name_List_Output_Text_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Name_List_Amount_Total>
+'
+' in: <nl>
+'
+' out: a Long value, stating total amount of names (every name is counted according to l_amout)
+'
+' purpose: counts total amount of name_list. (sums name_list.l_amount())
+'
+' history:  16.05.2002 Nan - created
+'
+'*****************************************************************************
+Public Function Name_List_Amount_Total(nl As Name_List) As Long
+On Local Error GoTo Name_List_Amount_Total_Err
+
+Dim l_counter As Long
+
+Name_List_Amount_Total = 0
+If nl.non_empty Then
+  For l_counter = LBound(nl.l_amount()) To UBound(nl.l_amount())
+    Name_List_Amount_Total = Name_List_Amount_Total + nl.l_amount(l_counter)
+  Next
+End If
+
+Name_List_Amount_Total_Exit:
+  Exit Function
+
+Name_List_Amount_Total_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Name_List_Amount_Total", , , err.Number
+  Resume Name_List_Amount_Total_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Name_List_Count>
+'
+' in: <nl>  the name list whose length needs to be known
+'
+' out: a Long value, the number of entries in the name-list
+'
+' purpose: standardized method of counting the number of entries in a name-list
+'          replaces i_list_count
+'
+' history:  01.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Name_List_Count(nl As Name_List) As Long
+On Local Error GoTo Name_List_Count_Err
+
+  If nl.non_empty Then
+    Name_List_Count = UBound(nl.txt_list) - LBound(nl.txt_list)
+  Else
+    Name_List_Count = 0
+  End If
+  
+Name_List_Count_Exit:
+  Exit Function
+
+Name_List_Count_Err:
+  Simulation_Warning Error, "mstd_string_and_text: Name_List_Count", , , err.Number
+  Resume Name_List_Count_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <InStrBak>
+'
+' in: <str2srch>    String To Search
+'     <str2srch4>   String To Search For In str2srch
+'
+'     the following are optional:
+'     <iStart>      Starting Location
+'     <iCompare>    Type Of Search
+'
+' out: a Integer value,
+'
+' purpose: Backwards InStr (InStrRev), Based On InStrRev Syntax: InStrRev (string1, string2[, start[, compare]])
+'
+' history:  13.11.2002 Channing - copied from www.planet-source-code.com & reformatted
+'
+'*****************************************************************************
+Public Function InStrBak(ByVal str2srch As String, ByVal str2srch4 As String, Optional ByVal iStart As Integer = -1, Optional ByVal iCompare As Integer = vbBinaryCompare) As Integer
+On Local Error GoTo InStrBak_Err
+
+Dim intI As Integer, intJ As Integer
+  InStrBak = 0 ' Preload Failure Value
+  ' Use This Code Structure Since The Optional Value Of iStart Must Be A Constant
+  If iStart < 0 Then iStart = Len(str2srch)
+  ' Reversed For / Next Loop
+
+  For intI = iStart To 1 Step -1
+      ' InStr Returns <> 0 When Found
+      intJ = InStr(intI, str2srch, str2srch4, iCompare)
+
+      If intJ <> 0 Then
+        ' Found The String - Set The Value And Exit
+        InStrBak = intI
+        Exit Function
+      End If
+      
+  Next intI
+    
+InStrBak_Exit:
+  Exit Function
+
+InStrBak_Err:
+  Simulation_Warning Error, "mstd_string_and_text: InStrBak", , , err.Number
+  Resume InStrBak_Exit
+
+End Function
+
+Public Function Letter_Is_Vowel(s_letter As String)
+
+  Letter_Is_Vowel = Value_In_Set(Left(s_letter, 1), "a", "e", "i", "o", "u")
+  
+End Function
+
+Public Function Cvt_Number_to_Text_List(v_number As Variant, Optional v_zero_replacement, Optional v_zero_replacement_german) As Text_List
+
+  Cvt_Number_to_Text_List = Cvt_Text_List(v_number, v_number)
+  If Not IsMissing(v_zero_replacement) Then
+    If v_number = 0 Then
+      Cvt_Number_to_Text_List.text = v_zero_replacement
+    End If
+  End If
+  If Not IsMissing(v_zero_replacement_german) Then
+    If v_number = 0 Then
+      Cvt_Number_to_Text_List.text = v_zero_replacement_german
+    End If
+  End If
+  
+End Function
+
+Public Sub Capitalize_Text_List(ByRef txt As Text_List)
+
+txt.text = Capitalize(txt.text)
+txt.text_german = Capitalize(txt.text_german)
+
+End Sub
+
+Public Sub Text_List_Full_Stop(ByRef txt As Text_List)
+
+If Right(txt.text, 1) <> "." Then txt.text = txt.text & cs_FULL_STOP
+If Right(txt.text_german, 1) <> "." Then txt.text_german = txt.text_german & cs_FULL_STOP
+
+End Sub
+
+Public Sub Text_List_Comma(ByRef txt As Text_List)
+
+If Right(txt.text, 1) <> "," Then txt.text = txt.text & cs_COMMA
+If Right(txt.text_german, 1) <> "," Then txt.text_german = txt.text_german & cs_COMMA
+
+End Sub
+
+
+Public Function Text_List_And() As Text_List
+
+Text_List_And.text = "and"
+Text_List_And.text_german = "und"
+
+End Function
+
+Public Sub Text_List_Brackets(ByRef txt As Text_List)
+
+  txt.text = String_In_Brackets(txt.text)
+  txt.text_german = String_In_Brackets(txt.text_german)
+
+End Sub
+
+Public Sub Text_List_Crop(ByRef txt As Text_List, i_amount_crop As Integer, Optional b_crop_right As Boolean = gcb_TEXT_LIST_CROP_RIGHT)
+
+  Dim i_amount_eng As Integer, i_amount_ger As Integer
+  
+  i_amount_eng = Len(txt.text) - i_amount_crop
+  If i_amount_eng < 0 Then i_amount_eng = 0
+  
+  i_amount_ger = Len(txt.text_german) - i_amount_crop
+  If i_amount_ger < 0 Then i_amount_ger = 0
+  
+  If b_crop_right Then
+    txt.text = Left(txt.text, i_amount_eng)
+    txt.text_german = Left(txt.text_german, i_amount_ger)
+  Else
+    txt.text = Right(txt.text, i_amount_eng)
+    txt.text_german = Right(txt.text_german, i_amount_ger)
+  End If
+
+End Sub
+
+Public Function Number_Description_Text_List(v_number As Variant, i_gender As Integer, i_case As Integer, Optional s_following_word As String = "", Optional b_indefinite_article As Boolean = True) As Text_List
+
+  If b_indefinite_article Then
+    Number_Description_Text_List.text = Number_Description(v_number, gcs_ENGLISH, cs_TEXT_ZERO, Indefinite_Article(gcs_ENGLISH, gci_GENDER_MALE, gci_CASE_NOMINATIVE, s_following_word))
+    Number_Description_Text_List.text_german = Number_Description(v_number, gcs_GERMAN, cs_TEXT_ZERO_GERMAN, Indefinite_Article(gcs_GERMAN, i_gender, i_case))
+  Else
+    Number_Description_Text_List.text = Number_Description(v_number, gcs_ENGLISH, cs_TEXT_ZERO, Definite_Article(gcs_ENGLISH, gci_GENDER_MALE, gci_CASE_NOMINATIVE))
+    Number_Description_Text_List.text_german = Number_Description(v_number, gcs_GERMAN, cs_TEXT_ZERO_GERMAN, Definite_Article(gcs_GERMAN, i_gender, i_case))
+  End If
+
+End Function
+
+Public Function String_In_Brackets(s As String) As String
+
+  String_In_Brackets = cs_BRACKET_LEFT & s & cs_BRACKET_RIGHT
+
+End Function
+
+'*****************************************************************************
+' name: <Concat_Texts_Empty>
+'
+' in: <txt1>
+'     <txt2>
+'
+'     the following are optional:
+'     <b_capitalize>
+'     <s_insert_string>
+'
+' out: a Text_List value
+'
+' purpose: basically a shell function for concat_strings. but: if an empty string is handed over,
+'          it is a considered as being non-existant and no insert_string will be entered.
+'
+' history:  17.05.2002 Nan - moved from mstd_description
+'
+'*****************************************************************************
+Public Function Concat_Texts_Empty(txt1 As Text_List, txt2 As Text_List, Optional b_capitalize As Boolean = False, Optional s_insert_string As String = "") As Text_List
+On Local Error GoTo Concat_Texts_Empty_Err
+
+If Is_Empty_Text_List(txt1) Then
+  If Is_Empty_Text_List(txt2) Then
+    Concat_Texts_Empty = Empty_Text_List()
+  Else
+    Concat_Texts_Empty = txt2
+  End If
+Else
+  If Is_Empty_Text_List(txt2) Then
+    Concat_Texts_Empty = txt1
+  Else
+    Concat_Texts_Empty = Concat_Texts(txt1, txt2, b_capitalize, s_insert_string)
+  End If
+End If
+
+Concat_Texts_Empty_Exit:
+  Exit Function
+
+Concat_Texts_Empty_Err:
+  Simulation_Warning Error, "Nan_Usefuls: Concat_Texts_Empty", , , err.Number
+  Resume Concat_Texts_Empty_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Adjective_Postfix_Text_List>
+'
+' in: <i_gender>
+'     <i_case>
+'
+'     the following are optional:
+'     <b_singular>
+'     <b_preceding_definite_article>
+'     <b_definite_description>
+'
+' out: a Text_List value, being the postfix of an article
+'
+' purpose: to create postfixes as text_list
+'
+' history:  17.05.2002 Nan - moved from mstd_description()
+'
+'*****************************************************************************
+Public Function Adjective_Postfix_Text_List(i_gender As Integer, i_case As Integer, Optional b_singular As Boolean = True, Optional b_preceding_definite_article As Boolean = True, Optional b_definite_description As Boolean = True) As Text_List
+On Local Error GoTo Adjective_Postfix_Text_List_Err
+
+Dim s As String
+Dim s_german As String
+
+If Not b_singular Then s = cs_PLURAL_S
+s_german = Adjective_Postfix_German(i_gender, i_case, b_singular, b_preceding_definite_article, b_definite_description)
+Adjective_Postfix_Text_List = Cvt_Text_List(s, s_german)
+
+Adjective_Postfix_Text_List_Exit:
+  Exit Function
+
+Adjective_Postfix_Text_List_Err:
+  Simulation_Warning Error, "Nan_Usefuls: Adjective_Postfix_Text_List", , , err.Number
+  Resume Adjective_Postfix_Text_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Article_Text_List>
+'
+' in: <i_gender>
+'     <i_case>
+'
+'     the following are optional:
+'     <b_use_indefinite_article>
+'     <s_following_word>
+'     <b_singular>
+'     <b_use_articles>
+'
+' out: a Text_List value, stating appropriate articles
+'
+' purpose: to simplify using articles by having 1 standard article function.
+'
+' history:  17.05.2002 Nan - moved from mstd_description
+'
+'*****************************************************************************
+Public Function Article_Text_List(i_gender As Integer, i_case As Integer, _
+                                  Optional b_use_indefinite_article As Boolean = False, Optional s_following_word As String = "", Optional b_singular As Boolean = True, Optional b_use_articles As Boolean = True) As Text_List
+On Local Error GoTo Article_Text_List_Err
+If b_use_articles Then
+  If b_use_indefinite_article Then
+    Article_Text_List.text = Indefinite_Article(gcs_ENGLISH, i_gender, i_case, s_following_word)
+    Article_Text_List.text_german = Indefinite_Article(gcs_GERMAN, i_gender, i_case)
+  Else
+    Article_Text_List.text = Definite_Article(gcs_ENGLISH, i_gender, i_case, b_singular)
+    Article_Text_List.text_german = Definite_Article(gcs_GERMAN, i_gender, i_case, b_singular)
+  End If
+Else
+  Article_Text_List = Empty_Text_List()
+End If
+
+Article_Text_List_Exit:
+  Exit Function
+
+Article_Text_List_Err:
+  Simulation_Warning Error, "Nan_Usefuls: Article_Text_List", , , err.Number
+  Resume Article_Text_List_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Ordinality_Text_List>
+'
+' in: <i_position>
+'
+' out: a Text_List value, stating the ordinality
+'
+' purpose: to have a text_list instead of a string return
+'
+' history:  17.05.2002 Nan - checked and moved from msim_chart
+'
+'*****************************************************************************
+Public Function Ordinality_Text_List(i_position As Integer) As Text_List
+On Local Error GoTo Ordinality_Text_List_Err
+
+Ordinality_Text_List = Cvt_Text_List(i_position & Ordinality_Append(CLng(i_position), gcs_ENGLISH), i_position & Ordinality_Append(CLng(i_position), gcs_GERMAN))
+
+Ordinality_Text_List_Exit:
+  Exit Function
+
+Ordinality_Text_List_Err:
+  Simulation_Warning Error, "Nan_Usefuls: Ordinality_Text_List", , , err.Number
+  Resume Ordinality_Text_List_Exit
+
+End Function
+

@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_people_x_character_class"
+Attribute VB_Base = "0{8B86AA11-DABD-4D4E-A7BE-B8215D7E0C5B}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+ Me.Parent!lst_people_x_character_class.Requery
+End Sub

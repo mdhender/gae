@@ -1,0 +1,263 @@
+Attribute VB_Name = "mod_windows_registry"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_windows_registry
+'
+' PURPOSE: for handling the windows registry
+'
+' HISTORY: 01.01.2002 Channing - created
+'
+' note: could also use SaveSetting() and GetSetting()
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- Mysticora Registry Settings --
+Public Const gcs_KEYNAME_MYSTICORA_SIM_ENGINE = "SOFTWARE\CJGames\Mysticora Simulation Engine\1.0" 'under HKEY_LOCAL_MACHINE
+Public Const gcs_VALUENAME_MYSTICORA_INSTALL = "Install Directory" 'where the install directory of the simulation engine is located
+
+'-- values for hKey parameter --
+Public Const gcl_HKEY_CLASSES_ROOT = &H80000000
+Public Const gcl_HKEY_CURRENT_USER = &H80000001
+Public Const gcl_HKEY_LOCAL_MACHINE = &H80000002
+Public Const gcl_HKEY_USERS = &H80000003
+
+Private Declare Function RegDeleteKey Lib "advapi32.dll" Alias "RegDeleteKeyA" _
+    (ByVal hKey As Long, ByVal lpSubKey As String) As Long
+
+Private Const KEY_READ = &H20019  ' ((READ_CONTROL Or KEY_QUERY_VALUE Or
+                          ' KEY_ENUMERATE_SUB_KEYS Or KEY_NOTIFY) And (Not
+                          ' SYNCHRONIZE))
+
+Private Const REG_SZ = 1
+Private Const REG_EXPAND_SZ = 2
+Private Const REG_BINARY = 3
+Private Const REG_DWORD = 4
+Private Const REG_MULTI_SZ = 7
+Private Const ERROR_MORE_DATA = 234
+
+Private Const KEY_WRITE = &H20006  '((STANDARD_RIGHTS_WRITE Or KEY_SET_VALUE Or
+                           ' KEY_CREATE_SUB_KEY) And (Not SYNCHRONIZE))
+
+Private Const REG_OPENED_EXISTING_KEY = &H2
+
+Private Declare Function RegOpenKeyEx Lib "advapi32.dll" Alias "RegOpenKeyExA" _
+    (ByVal hKey As Long, ByVal lpSubKey As String, ByVal ulOptions As Long, _
+    ByVal samDesired As Long, phkResult As Long) As Long
+    
+Private Declare Function RegCloseKey Lib "advapi32.dll" (ByVal hKey As Long) As _
+    Long
+Private Declare Function RegQueryValueEx Lib "advapi32.dll" Alias _
+    "RegQueryValueExA" (ByVal hKey As Long, ByVal lpValueName As String, _
+    ByVal lpReserved As Long, lpType As Long, lpData As Any, _
+    lpcbData As Long) As Long
+    
+Private Declare Sub CopyMemory Lib "kernel32" Alias "RtlMoveMemory" (dest As _
+    Any, source As Any, ByVal numBytes As Long)
+    
+Private Declare Function RegSetValueEx Lib "advapi32.dll" Alias _
+    "RegSetValueExA" (ByVal hKey As Long, ByVal lpValueName As String, _
+    ByVal Reserved As Long, ByVal dwType As Long, lpData As Any, _
+    ByVal cbData As Long) As Long
+
+Private Declare Function RegDeleteValue Lib "advapi32.dll" Alias _
+    "RegDeleteValueA" (ByVal hKey As Long, ByVal lpValueName As String) As Long
+
+Private Declare Function RegCreateKeyEx Lib "advapi32.dll" Alias _
+    "RegCreateKeyExA" (ByVal hKey As Long, ByVal lpSubKey As String, _
+    ByVal Reserved As Long, ByVal lpClass As Long, ByVal dwOptions As Long, _
+    ByVal samDesired As Long, ByVal lpSecurityAttributes As Long, _
+    phkResult As Long, lpdwDisposition As Long) As Long
+        
+Public Function Register_Mysticora_Directory(s_directory As String) As Boolean
+'return True if successfully installed
+ 
+  If CreateRegistryKey(gcl_HKEY_LOCAL_MACHINE, gcs_KEYNAME_MYSTICORA_SIM_ENGINE) = False Then '=successfully installed
+    If SetRegistryValue(gcl_HKEY_LOCAL_MACHINE, gcs_KEYNAME_MYSTICORA_SIM_ENGINE, gcs_VALUENAME_MYSTICORA_INSTALL, s_directory) Then
+      Register_Mysticora_Directory = True
+    Else
+      Register_Mysticora_Directory = False
+    End If
+  Else
+    Register_Mysticora_Directory = True
+  End If
+
+End Function
+
+' Return True if a Registry key exists
+
+Public Function CheckRegistryKey(ByVal hKey As Long, ByVal KeyName As String) As Boolean
+    Dim handle As Long
+    ' Try to open the key
+    If RegOpenKeyEx(hKey, KeyName, 0, KEY_READ, handle) = 0 Then
+        ' The key exists
+        CheckRegistryKey = True
+        ' Close it before exiting
+        RegCloseKey handle
+    End If
+End Function
+    
+' Create a registry key, then close it
+' Returns True if the key already existed, False if it was created <== IMPORTANT!!!
+
+Public Function CreateRegistryKey(ByVal hKey As Long, ByVal KeyName As String) As Boolean
+    Dim handle As Long, disposition As Long
+    
+    If RegCreateKeyEx(hKey, KeyName, 0, 0, 0, 0, 0, handle, disposition) Then
+        err.Raise 1001, , "Unable to create the registry key"
+    Else
+        ' Return True if the key already existed.
+        CreateRegistryKey = (disposition = REG_OPENED_EXISTING_KEY)
+        ' Close the key.
+        RegCloseKey handle
+    End If
+End Function
+
+' Read a Registry value
+'
+' Use KeyName = "" for the default value
+' If the value isn't there, it returns the DefaultValue
+' argument, or Empty if the argument has been omitted
+'
+' Supports DWORD, REG_SZ, REG_EXPAND_SZ, REG_BINARY and REG_MULTI_SZ
+' REG_MULTI_SZ values are returned as a null-delimited stream of strings
+' (VB6 users can use SPlit to convert to an array of string)
+
+Public Function GetRegistryValue(ByVal hKey As Long, ByVal KeyName As String, _
+    ByVal ValueName As String, Optional DefaultValue As Variant) As Variant
+    
+Dim handle As Long
+Dim resLong As Long
+Dim resString As String
+Dim resBinary() As Byte
+Dim length As Long
+Dim retVal As Long
+Dim valueType As Long
+    
+    ' Prepare the default result
+    GetRegistryValue = IIf(IsMissing(DefaultValue), Empty, DefaultValue)
+    
+    ' Open the key, exit if not found.
+    If RegOpenKeyEx(hKey, KeyName, 0, KEY_READ, handle) Then
+        Exit Function
+    End If
+    
+    ' prepare a 1K receiving resBinary
+    length = 1024
+    ReDim resBinary(0 To length - 1) As Byte
+    
+    ' read the registry key
+    retVal = RegQueryValueEx(handle, ValueName, 0, valueType, resBinary(0), _
+        length)
+    ' if resBinary was too small, try again
+    If retVal = ERROR_MORE_DATA Then
+        ' enlarge the resBinary, and read the value again
+        ReDim resBinary(0 To length - 1) As Byte
+        retVal = RegQueryValueEx(handle, ValueName, 0, valueType, resBinary(0), _
+            length)
+    End If
+    
+    ' return a value corresponding to the value type
+    Select Case valueType
+        Case REG_DWORD
+            CopyMemory resLong, resBinary(0), 4
+            GetRegistryValue = resLong
+        Case REG_SZ, REG_EXPAND_SZ
+            ' copy everything but the trailing null char
+            resString = Space$(length - 1)
+            CopyMemory ByVal resString, resBinary(0), length - 1
+            GetRegistryValue = resString
+        Case REG_BINARY
+            ' resize the result resBinary
+            If length <> UBound(resBinary) + 1 Then
+                ReDim Preserve resBinary(0 To length - 1) As Byte
+            End If
+            GetRegistryValue = resBinary()
+        Case REG_MULTI_SZ
+            ' copy everything but the 2 trailing null chars
+            resString = Space$(length - 2)
+            CopyMemory ByVal resString, resBinary(0), length - 2
+            GetRegistryValue = resString
+        Case Else
+            RegCloseKey handle
+            err.Raise 1001, , "Unsupported value type"
+    End Select
+    
+    ' close the registry key
+    RegCloseKey handle
+End Function
+
+' Write or Create a Registry value
+' returns True if successful
+'
+' Use KeyName = "" for the default value
+'
+' Value can be an integer value (REG_DWORD), a string (REG_SZ)
+' or an array of binary (REG_BINARY). Raises an error otherwise.
+
+Public Function SetRegistryValue(ByVal hKey As Long, ByVal KeyName As String, _
+    ByVal ValueName As String, Value As Variant) As Boolean
+    
+Dim handle As Long
+Dim lngValue As Long
+Dim strValue As String
+Dim binValue() As Byte
+Dim length As Long
+Dim retVal As Long
+    
+    ' Open the key, exit if not found
+    If RegOpenKeyEx(hKey, KeyName, 0, KEY_WRITE, handle) Then
+        Exit Function
+    End If
+
+    ' three cases, according to the data type in Value
+    Select Case VarType(Value)
+        Case vbInteger, vbLong
+            lngValue = Value
+            retVal = RegSetValueEx(handle, ValueName, 0, REG_DWORD, lngValue, 4)
+        Case vbString
+            strValue = Value
+            retVal = RegSetValueEx(handle, ValueName, 0, REG_SZ, ByVal strValue, _
+                Len(strValue))
+        Case vbArray + vbByte
+            binValue = Value
+            length = UBound(binValue) - LBound(binValue) + 1
+            retVal = RegSetValueEx(handle, ValueName, 0, REG_BINARY, _
+                binValue(LBound(binValue)), length)
+        Case Else
+            RegCloseKey handle
+            err.Raise 1001, , "Unsupported value type"
+    End Select
+    
+    ' Close the key and signal success
+    RegCloseKey handle
+    ' signal success if the value was written correctly
+    SetRegistryValue = (retVal = 0)
+End Function
+
+' Delete a registry value
+'
+' Return True if successful, False if the value hasn't been found
+
+Public Function DeleteRegistryValue(ByVal hKey As Long, ByVal KeyName As String, _
+    ByVal ValueName As String) As Boolean
+    Dim handle As Long
+    
+    ' Open the key, exit if not found
+    If RegOpenKeyEx(hKey, KeyName, 0, KEY_WRITE, handle) Then Exit Function
+    
+    ' Delete the value (returns 0 if success)
+    DeleteRegistryValue = (RegDeleteValue(handle, ValueName) = 0)
+    ' Close the handle
+    RegCloseKey handle
+End Function
+
+' Delete a registry key
+'
+' Under Windows NT it doesn't work if the key contains subkeys
+
+Sub DeleteRegistryKey(ByVal hKey As Long, ByVal KeyName As String)
+    RegDeleteKey hKey, KeyName
+End Sub
+

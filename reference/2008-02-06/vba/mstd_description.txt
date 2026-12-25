@@ -1,0 +1,4055 @@
+Attribute VB_Name = "mstd_description"
+'------------------------------------------------------------------------
+'
+' MODULE:   mstd_description
+'
+' PURPOSE:  routines for describing game objects and gols
+'
+' HISTORY:  16.07.2001 Nan - created
+'           17.08.2001 Nan - added various functions from other functions
+'           07.10.2001 Nan - implemented into program
+'           17.10.2001 Nan - added Estate_Description_Long
+'           28.02.2002 Nan - l_appearance_picture implemented
+'           23.10.2002 Nan - changed data structure
+'           06.08.2003 Nan - added Description_Of_Final() and implemented b_plural.
+'
+' STANDARD PARAMETER NAMES:
+'     <gob_to_recognize>/<gol_to_recognize> Gob/GOL to be described
+'     <gob_recognizing> Person giving the description. If not available use cvt_text_list(gci_no_group,0).
+'
+'     the following are optional:
+'     <i_case> default value is gci_case_nominative, needed for german grammar
+'     <b_use_indefinite_article> default value is false, determines what article (direct/indirect) is used
+'     <b_use_article> default value is true, determines whether articles are used at all or not, overrides b_use_indefinite_article if false
+'     <d_arcane_lore_skill_level> default value is cd_default_arcane_lore_skill_level, if not available when calling functions from mstd_description, it is looked up.
+'     <b_consider_hiddenness> default value true, if false, gob_to_recognize is always recognized.
+'     <l_appearance_picture> returns id of appearance picture if available
+'     <l_coat_of_arms_picture> returns id of coat of arms picture if available
+'     The following parameters allow control of the description. They also return the result of the operation.
+'     <b_state_name> default value false, if true, name and id are always part of the description
+'     <b_recognize_gob> returns whether gob was recognized or not. left-over from recognize_being.
+'     <i_gender> returns gender of described gob/gol
+'     <b_plural> returns whether described object requires plural verbs.
+
+'
+'
+'     for description_of...long two further parameters are available:
+'     <b_state_armour> Flag in order to give description of armour or not
+'     <b_state_coat_of_arms> Flag in order to give description of coat of arms or not
+
+'
+' REMARKS:
+'     The module contains some routines from the former version of description_of. These are marked with _old.
+'     This does not mean that they are redundant! They are part of the code. Actually it was only difficult to
+'     find appropriate names for them.
+'
+'------------------------------------------------------------------------
+
+Option Compare Database
+Option Explicit
+
+'This module only, helps storing different amounts
+Private Type Size
+  total As Long
+  characters As Long
+  soldiers As Long
+  slaves As Long
+End Type
+
+'All Grammar Parameters
+Private Type Grammar
+  case As Integer
+  gender As Integer
+  use_indefinite_article As Boolean
+  use_article As Boolean
+  plural As Boolean
+End Type
+
+'All Flags
+Private Type Description_Flags
+  state_armour As Boolean
+  state_coat_of_arms As Boolean
+  state_name As Boolean
+  Recognize_Gob As Boolean
+End Type
+
+'All Picture Data
+Private Type Pictures
+  Coat_Of_Arms As Long
+  appearance As Long
+End Type
+
+'General Type holding all Description Parameters
+Private Type Description_Parameters
+  gram As Grammar
+  arcane_lore_skill As Double
+  flags As Description_Flags
+  pic As Pictures
+End Type
+
+Private Type Description_Data_Gob
+  param As Description_Parameters
+  to_recognize As Game_Object
+  recognizing As Game_Object
+End Type
+
+Private Type Gol_Flags
+  monster_leader As Boolean
+  leader_seen As Boolean
+  characters_only As Boolean
+End Type
+
+Private Type Gol_Parameters
+  Class As Integer
+  id_leading_character As Long
+  min_amount_sub_group As Long
+  min_amount_soldier_group As Long
+  min_amount_characters As Long
+  accuracy As Double
+  prestige_sd As Double
+  flags As Gol_Flags
+End Type
+
+Private Type Description_Data_Gol
+  param As Description_Parameters
+  to_recognize As Game_Object_List
+  recognizing As Game_Object
+  siz As Size
+  gol_param As Gol_Parameters
+End Type
+
+Global Const gcy_DESCRIPTION_RETURN_ERROR As Byte = 0
+Global Const gcy_DESCRIPTION_RETURN_INCOGNITO As Byte = 1
+Global Const gcy_DESCRIPTION_RETURN_ANONYMOUS As Byte = 2
+Global Const gcy_DESCRIPTION_RETURN_NAME As Byte = 3
+
+'Description_Of() Default Skill Levels
+Const cd_DEFAULT_ARCANE_LORE_LEVEL As Double = 0
+Const cd_NO_ARCANE_LORE_LEVEL As Double = -1
+Const cd_DEFAULT_PERCEPTION_LEVEL As Double = 0
+Const cd_DEFAULT_CONSTRUCTION_LEVEL As Double = 0
+Const cd_DEFAULT_TACTICS_SKILL_LEVEL As Single = 0
+Const cd_DUNGEON_PERCEPTION As Double = 1
+
+'GOL_Classification()
+Const cn_GROUP_CLASS_VARIATION  As Single = 0.2 'For Random_Variation()
+Const cd_VISIBLE_IN_SUB_GROUP_VARIATION As Double = 0.1 'For Random_Variation
+Const cd_GROUP_LIMIT_BASE As Double = 3.16227766016838  '(ci_GROUP_LIMIT_BASE ^ci_..._GROUP)
+Const ci_GROUP_LIMIT_FACTOR As Integer = 10
+  'Classifications of GOL sizes
+  Const ci_SMALL_GROUP As Integer = 0
+  Const ci_MEDIUM_GROUP As Integer = 1
+  Const ci_LARGE_GROUP As Integer = 2
+  Const ci_XL_GROUP As Integer = 3
+  Const ci_XXL_GROUP As Integer = 4
+
+'Description_Of_GOL_Long_Individuals_Check()
+Const ci_EXTREME_PRESTIGE As Integer = 50 'always recognized if perceived -> can still be overlooked in too large groups.
+Const cn_PRESTIGE_VARIATION As Single = 0.1 'Random_Variation()
+  'Chances depending on size of group, prestige and leadership
+  Const cn_LEADER_HIGH_PRESTIGE_XL As Single = 0.1
+  Const cn_LEADER_HIGH_PRESTIGE_XXL As Single = 0.01
+  Const cn_LEADER_LOW_PRESTIGE_LARGE As Single = 0.5
+  Const cn_LEADER_LOW_PRESTIGE_XL As Single = 0.05
+  Const cn_NON_LEADER_HIGH_PRESTIGE_LARGE As Single = 0.5
+  Const cn_NON_LEADER_HIGH_PRESTIGE_XL As Single = 0.05
+  Const cn_NON_LEADER_LOW_PRESTIGE_MEDIUM As Single = 0.05
+  Const cn_NON_LEADER_LOW_PRESTIGE_LARGE As Single = 0.01
+  
+'Description_Of_GOL_Long_Soldiers & _Characters
+Const cn_MIN_RATIO_VISIBLE_IN_SUB_GROUP As Single = 0.2 'minimum ratio within a sub_group
+Const cn_MIN_RATIO_VISIBLE_IN_GROUP As Single = 0.1275 'minimum ratio within the total_group
+Const cn_SUB_GROUP_VERY_SMALL_REST As Single = 0.05
+Const cn_SUB_GROUP_SMALL_REST As Single = 0.25 'Needed for deciding what to do about the rest
+  
+'Report_Numbers()
+Const ci_DESCRIPTION_REPORT_ROUND_ACCURACY As Integer = 1 'How many digits are correct in report_round()
+
+'GOB_Description_Anonymous()
+Const ci_CHARACTER_NEGLECT_AGE_MINIMUM As Integer = 2
+Const ci_CHARACTER_NEGLECT_AGE_MAXIMUM As Integer = 4
+
+'Building_Description_Incognito()
+Const cn_BUILDING_LARGE As Single = 900
+Const cn_BUILDING_BIG As Single = 400
+Const cn_BUILDING_MEDIUM As Single = 100
+Const cn_BUILDING_SMALL As Single = 49
+Const ci_BUILDING_LEVEL_TINY As Integer = 1
+Const ci_BUILDING_LEVEL_SMALL As Integer = 2
+Const ci_BUILDING_LEVEL_BIG As Integer = 4
+Const ci_BUILDING_LEVEL_LARGE As Integer = 5
+ 
+'Character_Profession_Description()
+Const cd_TEST_SKILL_LEVEL_MAGIC_PROFESSION As Double = 4
+
+'Estate_Description_Anonymous()
+Const cl_HUGE_ESTATE As Long = 5000 'Borderlevels
+Const cl_BIG_ESTATE As Long = 1000
+Const cl_MEDIUM_ESTATE As Long = 300
+Const cl_SMALL_ESTATE As Long = 100
+Const cd_LEVEL_HUGE_ESTATE As Double = 5 'Constants for Levels_as_Standard_Text
+Const cd_LEVEL_BIG_ESTATE As Double = 4
+Const cd_LEVEL_MANOR As Double = 4
+Const cd_LEVEL_SMALL_MANOR = 2
+
+'Estate_Description_Long()
+Const cn_VILLAGES_IN_ESTATE_VARIATION As Single = 0.2
+  
+'GOL_Description_Anonymous()
+Const ci_ID_NON_EXISTANT As Integer = -1
+Const cn_MIN_RATIO_VISIBLE_AS_WHOLE_GROUP As Single = 0.5
+Const cn_MIN_RATIO_VISIBLE_AS_MAINLY As Single = 0.75
+Const cn_MIN_RATIO_VISIBLE_AS_FULLY As Single = 0.9
+
+'GOL_Description
+Const cd_RATIO_MONSTER_GROUP As Double = 0.5
+
+'Soldier_Unit_Description()
+Const cn_TACTICS_SKILL_PROB_SOLDIER_UNIT_TYPE As Single = 3 'd_test_skill_level for recognizing soldier type
+Const cn_TACTICS_SKILL_PROB_SOLDIER_UNIT_CATEGORY As Single = 2 'd_test_skill_level for recognizing soldier category
+
+'String constants
+Const cs_SPACE As String = " "
+Const cs_FULL_STOP As String = "."
+Const cs_MINUS As String = "-"
+Const cs_COMMA As String = ","
+Const cs_SLASH As String = "/"
+Const cs_BRACKET_LEFT As String = "("
+Const cs_BRACKET_RIGHT As String = ")"
+Const cs_PLURAL_S As String = "s"
+Const cs_TEXT_OF As String = "of"
+Const cs_TEXT_AND As String = "and"
+Const cs_TEXT_AND_GERMAN As String = "und"
+Const cs_TEXT_OF_GERMAN As String = "von"
+Const cs_TEXT_WITH As String = "with"
+Const cs_TEXT_WITH_GERMAN As String = "mit"
+Const cs_TEXT_ZERO As String = "no"
+Const cs_TEXT_ZERO_GERMAN As String = "keine"
+Const cs_TEXT_SLAVES As String = "slaves"
+Const cs_TEXT_SLAVES_GERMAN As String = "Sklaven"
+Const cs_TEXT_SOLDIER As String = "soldiers"
+Const cs_TEXT_SOLDIER_GERMAN As String = "Soldaten"
+Const cs_TEXT_FEMALE As String = "female"
+Const cs_TEXT_FEMALE_GERMAN As String = "weiblich"
+Const cs_TEXT_FEMALE_NOUN As String = "woman"
+Const cs_TEXT_FEMALE_NOUN_GERMAN As String = "Frau"
+Const cs_TEXT_MALE_NOUN As String = "man"
+Const cs_TEXT_MALE_NOUN_GERMAN As String = "Mann"
+Const cs_TEXT_HUMANS As String = "humans"
+Const cs_TEXT_HUMANS_GERMAN As String = "Menschen"
+Const cs_TEXT_DUNGEON_NOT_SEEN As String = "cave"
+Const cs_TEXT_DUNGEON_NOT_SEEN_GERMAN As String = "Höhle"
+Const cs_TEXT_STRANGE1 As String = "strange"
+Const cs_TEXT_STRANGE2 As String = "unknown"
+Const cs_TEXT_STRANGE3 As String = "odd"
+Const cs_TEXT_STRANGE_GERMAN1 As String = "seltsam"
+Const cs_TEXT_STRANGE_GERMAN2 As String = "unbekannt"
+Const cs_TEXT_STRANGE_GERMAN3 As String = "sonderbar"
+Const cs_TEXT_TRAVELLER1 As String = "traveller"
+Const cs_TEXT_TRAVELLER2 As String = "human being"
+Const cs_TEXT_TRAVELLER3 As String = "person"
+Const cs_TEXT_TRAVELLER_GERMAN1 As String = "Reisende"
+Const cs_TEXT_TRAVELLER_GERMAN2 As String = "Mensch"
+Const cs_TEXT_CREATURE1 As String = "creature"
+Const cs_TEXT_CREATURE2 As String = "being"
+Const cs_TEXT_CREATURE3 As String = "monster"
+Const cs_TEXT_CREATURE_GERMAN1 As String = "Lebewesen"
+Const cs_TEXT_CREATURE_GERMAN2 As String = "Wesen"
+Const cs_TEXT_CREATURE_GERMAN3 As String = "Monster"
+Const cs_TEXT_STRANGE_RACE1 As String = "of strange origin"
+Const cs_TEXT_STRANGE_RACE2 As String = "of an odd nature"
+Const cs_TEXT_STRANGE_RACE3 As String = "of an unfamiliar origin"
+Const cs_TEXT_STRANGE_RACE_GERMAN1 As String = "seltsamer Herkunft"
+Const cs_TEXT_STRANGE_RACE_GERMAN2 As String = "unbekannter Natur"
+Const cs_TEXT_STRANGE_RACE_GERMAN3 As String = "sonderbarer Herkunft"
+Const cs_TEXT_BUILDING As String = "building"
+Const cs_TEXT_BUILDING_GERMAN As String = "Gebäude"
+Const cs_TEXT_SPECIAL_SITE As String = "place"
+Const cs_TEXT_SPECIAL_SITE_GERMAN As String = "Ort"
+Const cs_TEXT_GROUP As String = "group"
+Const cs_TEXT_GROUP_GERMAN = "Gruppe"
+'Building_Description
+Const cs_TEXT_BUILDING_INHABITATED As String = "inhabitated"
+Const cs_TEXT_BUILDING_INHABITATED_GERMAN As String = "bewohnt"
+Const cs_TEXT_BUILDING_NOT_INHABITATED As String = "empty"
+Const cs_TEXT_BUILDING_NOT_INHABITATED_GERMAN As String = "unbewohnt"
+Const cs_TEXT_BUILDING_FORTIFIED As String = "fortified"
+Const cs_TEXT_BUILDING_FORTIFIED_GERMAN As String = "befestigt"
+'Estate_Description
+Const cs_ESTATE As String = "estate"
+Const cs_ESTATE_GERMAN As String = "Landgut"
+Const cs_MANOR As String = "manor"
+Const cs_MANOR_GERMAN As String = "Anwesen"
+
+'Templates
+Const cl_TEXT_WITH_MEMBERS As Long = 9814
+Const cl_TEXT_WITH_MEMBER As Long = 9815
+'Group_Description_Long_Individuals()
+Const cl_TEXT_LEADER_NOT_SEEN As Long = 9800
+Const cl_TEXT_LEADER_PERCEIVED As Long = 9801
+Const cl_TEXT_FURTHER_INDIVIDUALS_PERCEIVED As Long = 9802
+Const cl_TEXT_FURTHER_INDIVIDUAL_PERCEIVED As Long = 9803
+Const cl_TEXT_ONLY_FURTHER_INDIVIDUALS_PERCEIVED As Long = 9804
+Const cl_TEXT_ONLY_FURTHER_INDIVIDUAL_PERCEIVED As Long = 9805
+'Group_Description_Anonymous()
+Const cl_TEXT_GROUP_MAINLY As Long = "9822"
+Const cl_TEXT_GROUP_MAJORITY As Long = "9821"
+Const cl_TEXT_GROUP_WITH As Long = "9823"
+Const cl_TEXT_GROUP_MEMBERS As Long = "9824"
+'Group_Description_Long_Characters()
+Const cl_TEXT_CONNECTING_INDIVIDUAL_GENERAL As Long = 9806
+Const cl_TEXT_CONNECTING_MONSTER As Long = 9807
+Const cl_TEXT_CHARACTER_REST_FINAL As Long = 9808
+Const cl_TEXT_CHARACTER_ONE_FINAL As Long = 9809
+Const cl_TEXT_NOTHING_SPECIAL1 As Long = 9830
+Const cl_TEXT_NOTHING_SPECIAL2 As Long = 9831
+'Group_Description_Long_Soldiers() Templates
+Const cl_TEXT_SOLDIER_FIRST_WORDS As Long = 9810
+Const cl_TEXT_SOLDIER_ONE_TYPE_FIRST_WORDS As Long = 9811
+Const cl_TEXT_SOLDIER_UNIT_SMALL_REST_FINAL As Long = 9812
+Const cl_TEXT_SOLDIER_UNIT_BIG_REST_FINAL As Long = 9813
+'Group_Description_Long()
+Const cl_TEXT_THERE_ARE_SOLDIERS_AND_SLAVES As Long = 9816
+Const cl_TEXT_THERE_ARE_SLAVES As Long = 9817
+Const cl_TEXT_THERE_ARE_SOLDIERS As Long = 9818
+Const cl_TEXT_COMPOSED_ONLY_SLAVES As Long = 9819
+Const cl_TEXT_COMPOSED_ONLY_SOLDIERS As Long = 9820
+'Default_Description_Of()
+Const cl_TEXT_DESCRIPTION_OF_GOBS_APPEARANCE1 As Long = 1306        ' name, #id
+Const cl_TEXT_DESCRIPTION_OF_GOBS_APPEARANCE2 As Long = 1307
+Const cl_TEXT_DESCRIPTION_OF_GOBS_APPEARANCE3 As Long = 1308
+Const cl_TEXT_DESCRIPTION_GOB_WITHOUT_APPEARANCE1 As Long = 1309    ' name, #id
+Const cl_TEXT_DESCRIPTION_GOB_WITHOUT_APPEARANCE2 As Long = 1310
+Const cl_TEXT_DEFAULT_DESCRIPTION_BUILDING As Long = 1311          ' #name gender, name, condition, #inhabitat: 1=yes, 2=no
+'Character_Description_Long()
+Const cl_TEXT_APPEARANCE1 As Long = 9832
+Const cl_TEXT_APPEARANCE2 As Long = 9833
+Const cl_TEXT_APPEARANCE3 As Long = 9834
+'Estate_Description_Long()
+Const cl_TEXT_VILLAGE As Long = 9852
+Const cl_TEXT_HABITATED_BY_DOING As Long = 9853
+Const cl_TEXT_HABITATED_BY As Long = 9854
+'Gob_Description_Long()
+Const cl_TEXT_DESCRIPTION_INTRO As Long = 9828
+'Coat_Of_Arms()
+Const cl_TEXT_COAT_OF_ARMS_FURTHERMORE As Long = 9855
+Const cl_TEXT_COAT_OF_ARMS As Long = 1305
+
+'*****************************************************************************
+' name: <Create_Description_Parameters>
+'
+' in: <d_arcane_lore_skill>
+'
+'     the following are optional:
+'     <i_case>
+'     <i_gender>
+'     <b_use_article>
+'     <b_use_indefinite_article>
+'     <b_consider_hiddeness>
+'     <b_state_name>
+'     <b_state_coat_of_arms>
+'     <b_state_armour>
+'     <l_appearance_picture>
+'     <l_coat_of_arms>
+'
+' out: a Description_Parameters value,
+'
+' purpose: to create and set datatype
+'          datatype holds all description parameters and eases handling.
+'
+' history:  23.10.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Create_Description_Parameters(d_arcane_lore_skill As Double, _
+                                                Optional i_case As Integer, Optional i_gender As Integer, Optional b_use_article As Boolean, Optional b_use_indefinite_article As Boolean, _
+                                                Optional b_recognize_gob As Boolean, Optional b_state_name As Boolean, Optional b_state_coat_of_arms As Boolean, Optional b_state_armour As Boolean, _
+                                                Optional l_appearance_picture As Long, Optional l_coat_of_arms As Long) As Description_Parameters
+On Local Error GoTo Create_Description_Parameters_Err
+  
+  Set_Picture Create_Description_Parameters.pic, l_appearance_picture, l_coat_of_arms
+  Set_Description_Flags Create_Description_Parameters.flags, b_recognize_gob, b_state_name, b_state_coat_of_arms, b_state_armour
+  Set_Grammar Create_Description_Parameters.gram, i_case, i_gender, b_use_article, b_use_indefinite_article
+  Create_Description_Parameters.arcane_lore_skill = d_arcane_lore_skill
+  
+Create_Description_Parameters_Exit:
+  Exit Function
+
+Create_Description_Parameters_Err:
+  Simulation_Warning Error, "mstd_description: Create_Description_Parameters", , , err.Number
+  Resume Create_Description_Parameters_Exit
+
+End Function
+
+'Setting function for picture datatype
+Private Sub Set_Picture(ByRef pic_temp As Pictures, l_appearance_picture As Long, l_coat_of_arms As Long)
+
+  pic_temp.appearance = l_appearance_picture
+  pic_temp.Coat_Of_Arms = l_coat_of_arms
+
+End Sub
+
+'Setting function for Description_Flags datatype
+Private Sub Set_Description_Flags(ByRef defl_temp As Description_Flags, b_recognize_gob As Boolean, b_state_name As Boolean, b_state_coat_of_arms As Boolean, b_state_armour As Boolean)
+
+  defl_temp.state_armour = b_state_armour
+  defl_temp.state_coat_of_arms = b_state_coat_of_arms
+  defl_temp.state_name = b_state_name
+  defl_temp.Recognize_Gob = b_recognize_gob
+   
+End Sub
+
+'Setting function for Grammar datatype
+Private Sub Set_Grammar(ByRef gram_temp As Grammar, i_case As Integer, i_gender As Integer, b_use_article As Boolean, b_use_indefinite_article As Boolean)
+
+  gram_temp.case = i_case
+  gram_temp.gender = i_gender
+  gram_temp.use_article = b_use_article
+  gram_temp.use_indefinite_article = b_use_indefinite_article
+  gram_temp.plural = False
+
+End Sub
+
+Private Function Create_Description_Data_Gob(gob_to_recognize As Game_Object, gob_recognizing As Game_Object, depa_param As Description_Parameters) As Description_Data_Gob
+
+  Create_Description_Data_Gob.recognizing = gob_recognizing
+  Create_Description_Data_Gob.to_recognize = gob_to_recognize
+  Create_Description_Data_Gob.param = depa_param
+
+End Function
+
+Private Function Create_Description_Data_Gol(gol_to_recognize As Game_Object_List, gob_recognizing As Game_Object, depa_param As Description_Parameters) As Description_Data_Gol
+
+  Create_Description_Data_Gol.recognizing = gob_recognizing
+  Create_Description_Data_Gol.to_recognize = gol_to_recognize
+  Create_Description_Data_Gol.param = depa_param
+  Create_Description_Data_Gol.siz = GOL_Size(Create_Description_Data_Gol.to_recognize)
+  'Adaptation of amount of slaves and prisoners to d_report_accuracy
+  
+  Create_Description_Data_Gol.gol_param.Class = GOL_Classification(Create_Description_Data_Gol.siz.total)
+  Create_Description_Data_Gol.gol_param.accuracy = Report_Accuracy(Create_Description_Data_Gol.siz.total, Create_Description_Data_Gol.recognizing)
+  Create_Description_Data_Gol.gol_param.min_amount_sub_group = CLng(cn_MIN_RATIO_VISIBLE_IN_GROUP * Create_Description_Data_Gol.siz.total)
+  Create_Description_Data_Gol.gol_param.min_amount_soldier_group = Create_Description_Data_Gol.gol_param.min_amount_sub_group
+  Create_Description_Data_Gol.gol_param.min_amount_characters = Create_Description_Data_Gol.gol_param.min_amount_sub_group
+  Create_Description_Data_Gol.gol_param.id_leading_character = ci_ID_NON_EXISTANT
+  '### DIESE ZEILE KOMPILIERBAR MACHEN (Channing) !!! ###
+  'If Create_Description_Data_Gol.siz.slaves < Create_Description_Data_Gol.min_amount_sub_group Then Create_Description_Data_Gol.siz.slaves = 0 Else Create_Description_Data_Gol.siz.slaves = CLng(.accuracy * Create_Description_Data_Gol.siz.slaves)
+  
+  Create_Description_Data_Gol.gol_param.flags.characters_only = False
+  Create_Description_Data_Gol.gol_param.flags.leader_seen = False
+  Create_Description_Data_Gol.gol_param.flags.monster_leader = False
+
+End Function
+
+Private Function Description_Of_Init(ByRef dgob_data As Description_Data_Gob, gob_to_recognize As Game_Object, gob_recognizing As Game_Object, _
+                                      d_arcane_lore_skill As Double, _
+                                      Optional i_case As Integer, Optional i_gender As Integer, Optional b_use_article As Boolean = False, Optional b_use_indefinite_article As Boolean, _
+                                      Optional b_recognize_gob As Boolean, Optional b_state_name As Boolean, Optional b_state_coat_of_arms As Boolean, Optional b_state_armour As Boolean, _
+                                      Optional l_appearance_picture As Long, Optional l_coat_of_arms As Long) As Boolean
+On Local Error GoTo Description_Of_Init_Err
+
+  Dim depa_temp As Description_Parameters
+  
+  'Init
+  Description_Of_Init = True
+  
+  'Check of gob_to_recognize
+  If Not GOB_Exists(gob_to_recognize) Then
+    Simulation_Warning "Improper Game_Object (gob_to_recognize) given. ID: " & gob_to_recognize.id & " Type: " & gob_to_recognize.type, "Mstd_Description: Description_Of_Init"
+    Description_Of_Init = False
+  End If
+
+  depa_temp = Create_Description_Parameters(Arcane_Lore_Skill_Level_Lookup(gob_recognizing, d_arcane_lore_skill), i_case, i_gender, b_use_article, b_use_indefinite_article, b_recognize_gob, b_state_name, b_state_coat_of_arms, b_state_armour, 0, 0)
+  dgob_data = Create_Description_Data_Gob(gob_to_recognize, gob_recognizing, depa_temp)
+
+Description_Of_Init_Exit:
+  Exit Function
+
+Description_Of_Init_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_Init", , , err.Number
+  Resume Description_Of_Init_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Description_Of>
+'
+' in: <gob_to_recognize>
+'     <gob_recognizing>
+'
+'     the following are optional:
+'     <i_case>                      default value is gci_case_nominative
+'     <b_use_indefinite_article>    default value is False
+'     <b_use_article>               default value is True
+'     <d_arcane_lore_skill_level>   default value is cd_default_arcane_lore_skill_level
+'     <b_recognize_gob>             RETURNS whether gob was recognized or not.
+'     <i_gender>                    RETURNS gender of gob
+'     <b_consider_hiddenness>
+'     <b_plural>                    RETURNS whether group consists of more than one individual (use singular or plural)
+'
+' out: a Text_List value
+'
+' purpose: to give a short description of game objects
+'
+' history:  01.10.2001 Nan - created
+'           06.08.2003 Nan - added Description_Of_Final()
+'
+'*****************************************************************************
+Public Function Description_Of(gob_to_recognize As Game_Object, gob_recognizing As Game_Object, _
+                              Optional i_case As Integer = gci_CASE_NOMINATIVE, Optional b_use_indefinite_article As Boolean = False, Optional b_use_article As Boolean = True, _
+                              Optional d_arcane_lore_skill_level As Double = cd_NO_ARCANE_LORE_LEVEL, _
+                              Optional ByRef b_recognize_gob As Boolean = False, Optional ByRef b_state_name As Boolean = False, _
+                              Optional ByRef i_gender As Integer, _
+                              Optional ByRef b_plural As Boolean = False _
+                              ) As Text_List
+On Local Error GoTo Description_Of_Err
+
+  Dim dgob_data As Description_Data_Gob
+  
+  'Init
+  If Not (Description_Of_Init(dgob_data, gob_to_recognize, gob_recognizing, d_arcane_lore_skill_level, i_case, i_gender, b_use_article, b_use_indefinite_article, b_recognize_gob, b_state_name)) Then Exit Function
+
+  Description_Of = Description_Of_Dgob(dgob_data)
+  
+  Description_Of_Final dgob_data, b_recognize_gob, b_state_name, i_gender, b_plural
+
+Description_Of_Exit:
+  Exit Function
+
+Description_Of_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of", , , err.Number
+  Resume Description_Of_Exit
+  
+End Function
+
+Private Sub Description_Of_Final(dgob_data As Description_Data_Gob, ByRef b_recognize_gob As Boolean, ByRef b_state_name As Boolean, ByRef i_gender As Integer, ByRef b_plural As Boolean)
+
+'Safe Return Values
+With dgob_data.param.flags
+  b_recognize_gob = .Recognize_Gob
+  b_state_name = .state_name
+End With
+
+'Safe Return Values
+With dgob_data.param.gram
+  i_gender = .gender
+  b_plural = .plural
+End With
+
+End Sub
+
+'*****************************************************************************
+' name: <Description_Of_Dgob>
+'
+' in: <dgob_data> all possible description parameters
+'
+' out: a Text_List value, describing gob
+'
+' purpose: to describe gobs. subfunction to description_of()
+'
+' history:  20.01.2003 Nan - created
+'
+'*****************************************************************************
+Private Function Description_Of_Dgob(dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Description_Of_Dgob_Err
+
+  'Viewer has special relationship to gob or flag set
+  If dgob_data.param.flags.state_name Or Special_Relationship(dgob_data.to_recognize, dgob_data.recognizing) Then 'Viewer is related to viewer in some way. He knows his name.
+    dgob_data.param.flags.state_name = True
+    Description_Of_Dgob = GOB_Description_Name(dgob_data) 'Name is description
+  Else
+    'Gob recognized
+    If dgob_data.param.flags.Recognize_Gob Or Recognize_Gob(dgob_data.to_recognize, dgob_data.recognizing) Then
+      dgob_data.param.flags.Recognize_Gob = True
+      Description_Of_Dgob = GOB_Description_Anonymous(dgob_data)
+    Else 'Description of an incognito gob is given
+      Description_Of_Dgob = GOB_Description_Incognito(dgob_data)
+    End If
+  End If
+
+Description_Of_Dgob_Exit:
+  Exit Function
+
+Description_Of_Dgob_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_Dgob", , , err.Number
+  Resume Description_Of_Dgob_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Description_Of_Long>
+'
+' in: <gob_to_recognize>
+'     <gob_recognizing>
+'
+'     the following are optional:
+'     <i_case>                    default value is gci_case_nominative
+'     <b_use_indefinite_article>  flag determining whether indirect articles are used or not.default value is false
+'     <b_use_article>             flag determining whether articles are used in description or not. default value is true
+'     <d_arcane_lore_skill_level> default value is cd_NO_arcane_lore_level
+'     <b_state_armour>            flag in order to give description of armour or not. default value is true.
+'     <b_state_coat_of_arms>      flag in order to give description of coat of arms or not. default value is true.
+'     <b_gob_recognized>          RETURNS whether gob was recognized or not.
+'     <i_gender>                  RETURNS gender of gob
+'     <b_state_name>              flag determining whether name is stated automatically or not. default value is false
+'     <l_appearance_picture>      RETURNS id of appearance picture
+'     <l_coat_of_arms_picture>    RETURNS id of coat of arms
+'
+' out: a Text_List value
+'
+' purpose: To decribe a gob. Result is longer and more precise than that of Description_Of()
+'
+' history:  01.10.2001 Nan - created
+'           28.02.2002 Nan - added l_appearance_picture, l_coat_of_arms_picture
+'           06.08.2003 Nan - added Description_Of_Final()
+'
+'*****************************************************************************
+Public Function Description_Of_Long(gob_to_recognize As Game_Object, gob_recognizing As Game_Object, _
+                                    Optional i_case As Integer = gci_CASE_NOMINATIVE, Optional b_use_indefinite_article As Boolean = False, Optional b_use_article As Boolean = True, _
+                                    Optional d_arcane_lore_skill_level As Double = cd_NO_ARCANE_LORE_LEVEL, _
+                                    Optional b_state_armour As Boolean = True, Optional b_state_coat_of_arms As Boolean = True, _
+                                    Optional ByRef b_gob_recognized As Boolean, Optional ByRef i_gender As Integer, _
+                                    Optional b_state_name As Boolean = False, _
+                                    Optional ByRef l_appearance_picture As Long = 0, Optional ByRef l_coat_of_arms_picture As Long = 0) As Text_List
+
+On Local Error GoTo Description_Of_Long_Err
+
+  Dim dgob_data As Description_Data_Gob
+  
+  If Not Description_Of_Init(dgob_data, gob_to_recognize, gob_recognizing, d_arcane_lore_skill_level, i_case, i_gender, b_use_article, b_use_indefinite_article, b_gob_recognized, b_state_name, b_state_coat_of_arms, b_state_armour, l_appearance_picture, l_coat_of_arms_picture) Then Exit Function
+  
+  'Text Description
+  Select Case dgob_data.to_recognize.type
+    Case gci_CHARACTER
+      Description_Of_Long = Character_Description_Long(dgob_data)
+    Case gci_ESTATE
+      Description_Of_Long = Estate_Description_Long(dgob_data)
+    Case gci_GROUP
+      Description_Of_Long = Group_Description_Long(dgob_data)
+    Case gci_BUILDING
+      Description_Of_Long = Building_Description_Long(dgob_data)
+    Case gci_DUNGEON
+      Description_Of_Long = Dungeon_Description_Long(dgob_data)
+    Case gci_HABITATION
+      Description_Of_Long = Habitation_Description_Long(dgob_data)
+    Case Else
+      Simulation_Warning "Please check why description of gob type doesnt exist: " & Gobject_Type_Name(dgob_data.to_recognize.type), "Mstd_Description: Description_Of_Long()"
+      Description_Of_Long = Description_Of_Long_Old_Functions(gob_to_recognize, gob_recognizing, i_case, b_use_indefinite_article, b_use_article, d_arcane_lore_skill_level, b_state_coat_of_arms, b_gob_recognized, i_gender, b_state_name, l_appearance_picture, l_coat_of_arms_picture)
+  End Select
+  
+  'Safe Return Values
+  Description_Of_Final dgob_data, b_gob_recognized, b_state_name, i_gender, False ' b_plural -removed by Channing 08.08.2003
+  
+Description_Of_Long_Exit:
+  Exit Function
+
+Description_Of_Long_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_Long", , , err.Number
+  Resume Description_Of_Long_Exit
+
+End Function
+
+Private Function Description_Of_GOL_Init(dgol_data As Description_Data_Gol, gol As Game_Object_List, gob_recognizing As Game_Object, ByRef txt As Text_List, i_case As Integer, b_use_indefinite_article As Boolean, b_use_article As Boolean, ByRef d_arcane_lore_skill_level As Double, _
+                                          i_gender As Integer, _
+                                          b_state_name As Boolean, b_gob_recognized As Boolean, _
+                                          Optional b_state_coat_of_arms As Boolean, Optional b_state_armour As Boolean) As Boolean
+On Local Error GoTo Description_Of_GOL_Init_Err
+                                                                                   
+  Dim depa_param As Description_Parameters
+                                                                                   
+  'Init
+  Description_Of_GOL_Init = True
+  txt = Empty_Text_List
+  
+  'Empty Gol?
+  If Not gol.non_empty Then
+    Simulation_Warning "Improper Game_Object_List given: GOL empty.", "Mstd_Description: Description_Of_GOL_Init"
+    Description_Of_GOL_Init = False
+    Exit Function
+  End If
+
+  'Single Gob?
+  If UBound(gol.member) = 0 Then
+    txt = Description_Of(gol.member(0), gob_recognizing, i_case, b_use_indefinite_article, b_use_article, d_arcane_lore_skill_level)
+    Description_Of_GOL_Init = False
+    Exit Function
+  End If
+  
+  'Normal Case
+  depa_param = Create_Description_Parameters(d_arcane_lore_skill_level, i_case, i_gender, b_use_article, b_use_indefinite_article, b_gob_recognized, b_state_name, b_state_coat_of_arms, b_state_armour)
+  dgol_data = Create_Description_Data_Gol(Cvt_And_Check_GOL_Person_List(gol), gob_recognizing, depa_param)
+
+Description_Of_GOL_Init_Exit:
+  Exit Function
+
+Description_Of_GOL_Init_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Init", , , err.Number
+  Resume Description_Of_GOL_Init_Exit
+
+End Function
+
+Private Function Cvt_And_Check_GOL_Person_List(gol_old As Game_Object_List) As Game_Object_List
+  
+  Dim l_x As Long
+    
+  Cvt_And_Check_GOL_Person_List = Cvt_GObject_List_to_Person_List(gol_old)
+  
+  'Difference?
+  If UBound(gol_old.member) > UBound(Cvt_And_Check_GOL_Person_List.member) Then
+    'If so find gob and report it.
+    For l_x = LBound(gol_old.member) To UBound(gol_old.member)
+      Select Case gol_old.member(l_x).type
+        Case gci_CHARACTER, gci_GROUP, gci_SOLDIER_UNIT
+        Case Else
+          Simulation_Warning "Please add functionality for GOLs containing: " & gol_old.member(l_x).type & ".", "Mstd_Description: Description_Of_GOL_Init"
+      End Select
+    Next
+  End If
+    
+End Function
+
+Private Function Arcane_Lore_Skill_Level_Lookup(gob_recognizing As Game_Object, d_arcane_lore_skill_level As Double) As Double
+  
+  'Lookup of Arcane Lore Skill Level if missing (= default value)
+  If d_arcane_lore_skill_level = cd_NO_ARCANE_LORE_LEVEL Then
+    Select Case gob_recognizing.type 'Possible to add further d_arcane_lore_skill_levels for other types
+      Case gci_CHARACTER, gci_GROUP
+        d_arcane_lore_skill_level = Eff_Skill_Level_GOB(gob_recognizing, gci_SKILL_ARCANE_LORE)
+      Case Else
+        d_arcane_lore_skill_level = cd_DEFAULT_ARCANE_LORE_LEVEL
+    End Select
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Description_Of_GOL>
+'
+' in: <gol_to_recognize>
+'     <gob_recognizing>
+'
+'     the following are optional:
+'     <i_case>
+'     <b_use_indefinite_article>
+'     <b_use_article>
+'     <d_arcane_lore_skill_level>
+'     <i_gender> returns gender of gob
+'     <b_state_name> flag, if set, name is given in description, and returns whether name WAS given in description
+'     <b_recognize_gob> -"- for anonymous description
+'
+' out: a Text_List value
+'
+' purpose: to describe a given GOL
+'
+' possibilites: write function determining when gol was recognized or not.
+'
+' history:  05.10.2001 Nan - created
+'           23.10.2002 nan - changed data structure and divisioned function in 2 parts.
+'
+'*****************************************************************************
+Public Function Description_Of_GOL(gol_to_recognize As Game_Object_List, gob_recognizing As Game_Object, _
+                                  Optional i_case As Integer = gci_CASE_NOMINATIVE, Optional b_use_indefinite_article As Boolean = False, Optional b_use_article As Boolean = True, _
+                                  Optional d_arcane_lore_skill_level As Double = cd_NO_ARCANE_LORE_LEVEL, _
+                                  Optional ByRef i_gender As Integer, _
+                                  Optional ByRef b_state_name As Boolean = False, Optional ByRef b_gob_recognized As Boolean = False) As Text_List
+On Local Error GoTo Description_Of_GOL_Err
+                              
+  Dim dgol_data As Description_Data_Gol
+                                
+  If Not Description_Of_GOL_Init(dgol_data, gol_to_recognize, gob_recognizing, Description_Of_GOL, i_case, b_use_indefinite_article, b_use_article, d_arcane_lore_skill_level, i_gender, b_state_name, b_gob_recognized) Then Exit Function
+  
+  Description_Of_GOL = Description_Of_Gol_Dgol(dgol_data)
+  
+Description_Of_GOL_Exit:
+    Exit Function
+  
+Description_Of_GOL_Err:
+    Simulation_Warning Error, "mstd_description: Description_Of_GOL", , , err.Number
+    Resume Description_Of_GOL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Description_Of_Gol_Dgol>
+'
+' in: <dgol_data>
+'
+' out: a Text_List value,
+'
+' purpose: if Dgol_Data already exists no new creation is needed. For inner module calls only.
+'
+' history:  23.10.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Description_Of_Gol_Dgol(dgol_data As Description_Data_Gol) As Text_List
+On Local Error GoTo Description_Of_Gol_Dgol_Err
+
+  If dgol_data.param.flags.Recognize_Gob Or Recognize_GOL(dgol_data.to_recognize, dgol_data.recognizing) Then
+    dgol_data.param.flags.Recognize_Gob = True
+    Description_Of_Gol_Dgol = GOL_Description_Anonymous(dgol_data)
+  Else
+    'Description_Of_Gol_Dgol = GOL_Description_Incognito(dgol_data)
+  End If
+
+Description_Of_Gol_Dgol_Exit:
+  Exit Function
+
+Description_Of_Gol_Dgol_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_Gol_Dgol", , , err.Number
+  Resume Description_Of_Gol_Dgol_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Description_Of_GOL_Long>
+'
+' in: <gol_to_recognize>
+'     <gob_recognizing>
+'     <txt_name_group> used when Description_Of_GOL_Long is called from Group_Descripton_Long() in order to hand over possible name of group.
+'                      If Description_Of_GOL_Long is called by other module it should be set to empty_text_list()!!!
+'
+'     the following are optional:
+'     <i_case>
+'     <b_use_indefinite_article>
+'     <b_use_article>
+'     <d_arcane_lore_skill_level>
+'     <b_state_armour> optional values determining whether armour/coat of arms is added to description.
+'     <b_state_coat_of_arms> -"-
+'     <b_state_name> flag: 1) shall name be returned and 2) was name returned?
+'     <b_recognize_gob> flag: -"- for anonymous description
+'     <i_gender> returns gender of gob, default value is gci_gender_female due to "die Gruppe..."
+'
+' out: a Text_List value
+'
+' purpose: to describe a GOL, parallel function to Description_Of_Long()
+'
+' history:  05.10.2001 Nan - created
+'           23.10.2002 Nan - altered datastructure
+'
+'*****************************************************************************
+Public Function Description_Of_GOL_Long(gol_to_recognize As Game_Object_List, gob_recognizing As Game_Object, txt_name_group As Text_List, _
+                              Optional i_case As Integer = gci_CASE_NOMINATIVE, Optional b_use_indefinite_article As Boolean = False, Optional b_use_article As Boolean = True, _
+                              Optional d_arcane_lore_skill_level As Double = cd_NO_ARCANE_LORE_LEVEL, _
+                              Optional b_state_armour As Boolean = True, Optional b_state_coat_of_arms As Boolean = True, _
+                              Optional b_state_name As Boolean = False, Optional b_recognize_gob As Boolean = False, _
+                              Optional ByRef i_gender As Integer = gci_GENDER_FEMALE _
+                              ) As Text_List
+On Local Error GoTo Description_Of_GOL_Long_Err
+  
+  Dim dgol_data As Description_Data_Gol
+  
+  'Init & Break
+  If Not Description_Of_GOL_Init(dgol_data, gol_to_recognize, gob_recognizing, Description_Of_GOL_Long, i_case, _
+                                  b_use_indefinite_article, b_use_article, d_arcane_lore_skill_level, i_gender, _
+                                  b_state_name, b_recognize_gob, b_state_coat_of_arms, b_state_armour) Then Exit Function
+  
+  Description_Of_GOL_Long = Description_Of_GOL_Long_Dgol(dgol_data)
+  
+Description_Of_GOL_Long_Exit:
+  Exit Function
+
+Description_Of_GOL_Long_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long", , , err.Number
+  Resume Description_Of_GOL_Long_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Description_Of_GOL_Long_Dgol>
+'
+' in: <dgol_data>
+'
+' out: a Text_List value,
+'
+' purpose: main function. used for calls within mstd_description.
+'
+' history:  24.10.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Description_Of_GOL_Long_Dgol(ByRef dgol_data As Description_Data_Gol) As Text_List
+On Local Error GoTo Description_Of_GOL_Long_Dgol_Err
+
+  Dim txt_name_group As Text_List
+  
+  'Generate descriptions for soldiers and characters
+  Description_Of_GOL_Long_Dgol = Gol_Sub_Group_Description(dgol_data)
+  
+  'Generate description of the makeup of the group: entirely soldiers, for the most part soldiers etc...
+  Gol_Sub_Group_Makeup dgol_data, Description_Of_GOL_Long_Dgol
+  
+  'Generate amount of gol member statement
+  Description_Of_GOL_Long_Dgol = Concat_Texts(GOL_Member_Amounts(dgol_data), Description_Of_GOL_Long_Dgol)
+  
+  'Finalize
+  If Is_Empty_Text_List(txt_name_group) Then txt_name_group = Cvt_Text_List(cs_TEXT_GROUP, cs_TEXT_GROUP_GERMAN)
+  'Article
+  If Not Left(txt_name_group.text_german, 3) = "ein" Then txt_name_group = Concat_Texts(Article_Text_List(gci_GENDER_FEMALE, gci_CASE_NOMINATIVE, dgol_data.param.gram.use_indefinite_article, txt_name_group.text), txt_name_group, , cs_SPACE)
+  txt_name_group = Cvt_Text_List(Capitalize(txt_name_group.text), Capitalize(txt_name_group.text_german))
+  Description_Of_GOL_Long_Dgol = Concat_Texts(txt_name_group, Description_Of_GOL_Long_Dgol, False, cs_SPACE)
+
+Description_Of_GOL_Long_Dgol_Exit:
+  Exit Function
+
+Description_Of_GOL_Long_Dgol_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Dgol", , , err.Number
+  Resume Description_Of_GOL_Long_Dgol_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Gol_Sub_Group_Description>
+'
+' in: <dgol_data>
+'
+' out: a Text_List value, describing the sub groups of a gol (characters and soldiers)
+'
+' purpose: s.a.
+'
+' history:  24.10.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Gol_Sub_Group_Description(ByRef dgol_data As Description_Data_Gol) As Text_List
+On Local Error GoTo Gol_Sub_Group_Description_Err
+  
+  Dim txt_characters As Text_List, txt_soldiers As Text_List
+    
+  'Description of characters in gol
+  txt_characters = Description_Of_GOL_Long_Characters(dgol_data)
+  
+  'Description of soldiers in gol
+  txt_soldiers = Description_Of_GOL_Long_Soldiers(dgol_data)
+  
+  'Creating output
+  Gol_Sub_Group_Description = Concat_Texts_Empty(txt_characters, txt_soldiers, , cs_SPACE)
+  
+  'Recalculation of perceived sizes
+  dgol_data.siz.total = dgol_data.siz.characters + dgol_data.siz.soldiers + dgol_data.siz.slaves
+  
+Gol_Sub_Group_Description_Exit:
+  Exit Function
+
+Gol_Sub_Group_Description_Err:
+  Simulation_Warning Error, "mstd_description: Gol_Sub_Group_Description", , , err.Number
+  Resume Gol_Sub_Group_Description_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Gol_Sub_Group_Makeup>
+'
+' in: <dgol_data>
+'     <txt_report>
+'
+' out: a Boolean value, stating success/error
+'
+' purpose: to figure out makeup of the group and give a description about it.
+'
+' history:  24.10.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Gol_Sub_Group_Makeup(ByRef dgol_data As Description_Data_Gol, ByRef txt_report As Text_List) As Boolean
+On Local Error GoTo Gol_Sub_Group_Makeup_Err
+
+  Gol_Sub_Group_Makeup = True
+  
+  If (dgol_data.siz.slaves <> dgol_data.siz.total) And (dgol_data.siz.soldiers <> dgol_data.siz.total) Then 'Group not made of entirely of slaves XOR soldiers
+    If (dgol_data.siz.slaves > 0) Then 'There are slaves.
+      If (dgol_data.siz.soldiers > 0) Then 'There are soldiers.
+        txt_report = Concat_Texts(Fill_Template_Text_List(Get_Text(cl_TEXT_THERE_ARE_SOLDIERS_AND_SLAVES), _
+                                Array(Number_Description(dgol_data.siz.soldiers, gcs_ENGLISH), Number_Description(dgol_data.siz.slaves, gcs_ENGLISH)), _
+                                Array(Number_Description(dgol_data.siz.soldiers, gcs_GERMAN), Number_Description(dgol_data.siz.slaves, gcs_GERMAN))), txt_report)
+      Else 'No soldiers
+        txt_report = Concat_Texts(Fill_Template_Text_List(Get_Text(cl_TEXT_THERE_ARE_SLAVES), Number_Description(dgol_data.siz.slaves, gcs_ENGLISH), Number_Description(dgol_data.siz.slaves, gcs_GERMAN)), txt_report)
+      End If
+    Else 'No slaves.
+      If (dgol_data.siz.soldiers <> 0) Then 'There are soldiers.
+        txt_report = Concat_Texts(Fill_Template_Text_List(Get_Text(cl_TEXT_THERE_ARE_SOLDIERS), Number_Description(dgol_data.siz.soldiers, gcs_ENGLISH), Number_Description(dgol_data.siz.soldiers, gcs_GERMAN)), txt_report)
+      Else 'No soldiers
+        dgol_data.gol_param.flags.characters_only = True
+      End If
+    End If
+  Else
+    If (dgol_data.siz.slaves = dgol_data.siz.total) And (dgol_data.siz.total <> 0) Then 'Group made up entirely of slaves.
+      txt_report = Concat_Texts(Get_Text(cl_TEXT_COMPOSED_ONLY_SLAVES), txt_report)
+    ElseIf (dgol_data.siz.total <> 0) Then 'Group made up entirely of soldiers.
+      txt_report = Concat_Texts(Get_Text(cl_TEXT_COMPOSED_ONLY_SOLDIERS), txt_report)
+    Else
+      Gol_Sub_Group_Makeup = False
+      Simulation_Warning "Should never happen. Empty group given", "mstd_description: txt_report" 'Should never happen
+      Exit Function
+    End If
+  End If
+
+Gol_Sub_Group_Makeup_Exit:
+  Exit Function
+
+Gol_Sub_Group_Makeup_Err:
+  Simulation_Warning Error, "mstd_description: Gol_Sub_Group_Makeup", , , err.Number
+  Resume Gol_Sub_Group_Makeup_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GOL_Member_Amounts>
+'
+' in: <dgol_data>
+'
+' out: a Text_List value,
+'
+' purpose: generates text on member amounts depending on dgol_data.
+'
+' history:  24.10.2002 Nan - created
+'
+'*****************************************************************************
+Private Function GOL_Member_Amounts(dgol_data As Description_Data_Gol) As Text_List
+On Local Error GoTo GOL_Member_Amounts_Err
+
+  'First sentence 2nd part
+  If dgol_data.gol_param.flags.characters_only Then
+  'Only one description is given
+    If (dgol_data.siz.total > 1) Then
+      'Plural or singular: Member/s
+      GOL_Member_Amounts = Fill_Template_Text_List(Get_Text(cl_TEXT_WITH_MEMBERS), Number_Description(dgol_data.siz.total, gcs_ENGLISH), Number_Description(dgol_data.siz.total, gcs_GERMAN))
+    Else
+      GOL_Member_Amounts = Fill_Template_Text_List(Get_Text(cl_TEXT_WITH_MEMBER), Number_Description(dgol_data.siz.total, gcs_ENGLISH), Indefinite_Article(gcs_GERMAN, gci_GENDER_NEUTER, gci_CASE_DATIVE))
+    End If
+  Else
+  'More than one different description is given
+    If (dgol_data.siz.total > 1) Then
+    'Plural or singular: Member/s
+      GOL_Member_Amounts = Fill_Template_Text_List(Get_Text(cl_TEXT_WITH_MEMBERS), Number_Description(dgol_data.siz.total, gcs_ENGLISH), Number_Description(dgol_data.siz.total, gcs_GERMAN), False)
+    Else
+      GOL_Member_Amounts = Fill_Template_Text_List(Get_Text(cl_TEXT_WITH_MEMBER), Number_Description(dgol_data.siz.total, gcs_ENGLISH), Number_Description(dgol_data.siz.total, gcs_GERMAN), False)
+    End If
+  End If
+
+GOL_Member_Amounts_Exit:
+  Exit Function
+
+GOL_Member_Amounts_Err:
+  Simulation_Warning Error, "mstd_description: GOL_Member_Amounts", , , err.Number
+  Resume GOL_Member_Amounts_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Add_GOB_Description_to_Report>
+'
+' in: <l_report_id>               the id of the report being added to
+'     <gob_to_recognize>                       the game object being desribed
+'     <gob_recognizing>          the game_object receiving the description
+'
+'     the following are optional:
+'     <n_arcane_lore_level>       the arcane lore level of the viewer, needed for Recognize_Being()
+'                                 the default value is 1
+'     <b_in_text>                 decides wether there are CRs to be set after each sentence. In an normal
+'                                 text it would be considered not so nice, in an table it would be nice.
+'                                 enter TRUE to avoid ouputting too many CRs
+'     <b_returned_default>        RETURNS true, if no real data is returned but only some dummy texts
+'     <b_consider_hiddeness>      if TRUE, then less information will be given if the GOB is considered hidden
+'                                 (see Consider_GOB_Hidden())
+'                                 the default value is TRUE
+'     <b_include_current_status>  if TRUE, obvious information about the current status
+'                                 of the game-object will be included (i.e. for characters: serious wounds, armor worn)
+'                                 the default value is TRUE
+'     <b_include_coat_of_arms>    if TRUE, the coat of arms emblazoned by the game-object will be given, unless hiding
+'                                 (i.e. for characters: unless the character is traveling incognito)
+'                                 the default value is TRUE
+'     <b_include_community_link>  if TRUE, a player-defined hyperlink will be included at the end of the text
+'                                 the default value is TRUE
+'     <l_template_text_id>        a template text with a single template can be given here,
+'                                 this text will be filled by the appearance text and then appended to the report
+'                                 leave empty if not desired
+'     <b_include_multimedia>      if TRUE, any multimedia files (currently only graphics) will be added to the report
+'                                 the default value is TRUE
+'     <v_picture_caption>         a caption for any picture added to the report can be included here
+'                                 use Cvt_Text_List_to_Variant(txt As Text_List) to convert any Text-List for this parameter
+'     <b_state_name>              if TRUE, Special_Relationship() is not run and name is always part of the description; default value is false
+'
+' out: --
+'
+' purpose: a standardized method of multimedia output to a player report,
+'          this way additional information can easily be added
+'          NOTE: this is only a shell-function to Add_GOB_Description_to_Report_RS()
+'
+' history:  27.02.2001 Channing - created
+'           11.10.2001 Nan - moved from mst_game_object_appearance to mstd_description and changed structure to gob and gob_recognizing
+'           12.10.2001 Channing - cases of game-objects without appearance picture
+'
+'*****************************************************************************
+Public Sub Add_GOB_Description_to_Report(l_report_id As Long, gob_to_recognize As Game_Object, gob_recognizing As Game_Object, Optional n_arcane_lore_level As Single = cd_NO_ARCANE_LORE_LEVEL, Optional b_in_text As Boolean = True, Optional ByRef b_returned_default As Boolean, Optional b_consider_hiddeness As Boolean = True, Optional b_include_current_status As Boolean = True, Optional b_include_coat_of_arms As Boolean = True, Optional b_include_community_link As Boolean = True, Optional l_template_text_id As Long = 0, Optional b_include_multimedia As Boolean = True, Optional v_picture_caption As Variant, Optional b_state_name As Boolean = False)
+On Local Error GoTo Add_GOB_Description_to_Report_Err
+
+Dim rs As DAO.Recordset
+
+  Select Case gob_to_recognize.type
+  Case gci_CHARACTER, gci_HABITATION, gci_ITEM, gci_BUILDING, gci_DUNGEON
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_appearance_text, fi_appearance_picture FROM tkey_" & Gobject_Type_Name(gob_to_recognize.type) & " WHERE id_" & Gobject_Type_Name(gob_to_recognize.type) & "=" & gob_to_recognize.id, dbOpenSnapshot)
+  Case Else
+    Set rs = Sim_DB.OpenRecordset("SELECT 0 AS fi_appearance_text, 0 AS fi_appearance_picture FROM tkey_" & Gobject_Type_Name(gob_to_recognize.type) & " WHERE id_" & Gobject_Type_Name(gob_to_recognize.type) & "=" & gob_to_recognize.id, dbOpenSnapshot)
+  End Select
+  
+  Add_GOB_Description_to_Report_RS l_report_id, rs, gob_to_recognize, gob_recognizing, n_arcane_lore_level, b_in_text, b_returned_default, b_consider_hiddeness, b_include_current_status, b_include_coat_of_arms, b_include_community_link, l_template_text_id, b_include_multimedia, , b_state_name
+  
+Add_GOB_Description_to_Report_Exit:
+  Exit Sub
+
+Add_GOB_Description_to_Report_Err:
+  Simulation_Warning Error, "mstd_description: Add_GOB_Description_to_Report", , , err.Number
+  Resume Add_GOB_Description_to_Report_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Add_GOB_Description_to_Report_RS>
+'
+' in: <l_report_id>               the id of the report being added to
+'     <rs_to_recognize>                    the recordset of the game object being described, must have fi_appearance_text and fi_appearance_picture
+'     <gob_to_recognize>                       the gameobject being described
+'     <gob_recognizing>          the gameobject receiving the description
+'
+'     the following are optional:
+'     <n_arcane_lore_level>       the arcane lore level of the viewer, needed for Description_Of()
+'                                 the default value is 1
+'     <b_in_text>                 decides wether there are CRs to be set after each sentence. In an normal
+'                                 text it would be considered not so nice, in an table it would be nice.
+'                                 enter TRUE to avoid ouputting too many CRs
+'     <b_returned_default>        RETURNS true, if no real data is returned but only some dummy texts
+'     <b_consider_hiddeness>      if TRUE, then less information will be given if the GOB is considered hidden
+'                                 (see Consider_GOB_Hidden())
+'                                 the default value is TRUE
+'     <b_include_current_status>  if TRUE, obvious information about the current status
+'                                 of the game-object will be included (i.e. for characters: serious wounds, armor worn)
+'                                 the default value is TRUE
+'     <b_include_coat_of_arms>    if TRUE, the coat of arms emblazoned by the game-object will be given, unless hiding
+'                                 (i.e. for characters: unless the character is traveling incognito)
+'                                 the default value is TRUE
+'     <b_include_community_link>  if TRUE, a player-defined hyperlink will be included at the end of the text
+'                                 the default value is TRUE
+'     <l_template_text_id>        a template text with a single template can be given here,
+'                                 this text will be filled by the appearance text and then appended to the report
+'                                 leave empty if not desired
+'     <b_include_multimedia>      if TRUE, any multimedia files (currently only graphics) will be added to the report
+'                                 the default value is TRUE
+'     <v_picture_caption>         a caption for any picture added to the report can be included here
+'                                 use Cvt_Text_List_to_Variant(txt As Text_List) to convert any Text-List for this parameter
+'     <b_state_name>              if TRUE, Special_Relationship() is not run and name is always part of the description
+'                                 Default value is FALSE.
+'
+' out: --
+'
+' purpose: a standardized method of multimedia output to a player report,
+'          this way additional information can easily be added
+'
+' history:  27.02.2001 Channing - created
+'           11.10.2001 Nan - moved from mstd_game_object_appearance to mstd_description and changed structure to gob and gob_recognizing
+'           18.03.2002 Nan - added l_appearance_picture and l_coat_of_arms_picture
+'
+'*****************************************************************************
+Public Sub Add_GOB_Description_to_Report_RS(l_report_id As Long, rs_to_recognize As DAO.Recordset, gob_to_recognize As Game_Object, gob_recognizing As Game_Object, _
+                                            Optional n_arcane_lore_level As Single = cd_NO_ARCANE_LORE_LEVEL, Optional b_in_text As Boolean = True, _
+                                            Optional ByRef b_returned_default As Boolean, Optional b_consider_hiddeness As Boolean = True, _
+                                            Optional b_include_current_status As Boolean = True, Optional b_include_coat_of_arms As Boolean = True, _
+                                            Optional b_include_community_link As Boolean = True, Optional l_template_text_id As Long = 0, _
+                                            Optional b_include_multimedia As Boolean = True, Optional v_picture_caption As Variant, Optional b_state_name As Boolean = False)
+
+Dim txt As Text_List, txt_caption As Text_List
+Dim b_caption_missing As Boolean
+Dim l_appearance_picture As Long, l_coat_of_arms_picture As Long
+
+  txt = Add_GOB_Description_to_Report_Text(gob_to_recognize, gob_recognizing, n_arcane_lore_level, b_consider_hiddeness, b_include_coat_of_arms, l_template_text_id, b_state_name, l_appearance_picture, l_coat_of_arms_picture)
+  Add_Text_to_Report l_report_id, txt
+  If b_include_multimedia Then
+    If IsEmpty(v_picture_caption) Or IsMissing(v_picture_caption) Then
+      txt_caption = Empty_Text_List()
+      b_caption_missing = True
+    Else
+      txt_caption = Concat_Texts(Empty_Text_List, Cvt_Variant_to_Text_List(v_picture_caption), , " ")
+      b_caption_missing = False
+    End If
+    If l_appearance_picture > 0 Then Add_Picture_to_Report l_report_id, l_appearance_picture, txt_caption, False, b_caption_missing
+    If l_coat_of_arms_picture > 0 And b_include_coat_of_arms Then Add_Picture_to_Report l_report_id, l_coat_of_arms_picture, Empty_Text_List, False, True
+  End If
+  
+End Sub
+
+'*****************************************************************************
+' name: <Add_GOB_Description_to_Report_Text>
+'
+' in: <gob_to_recognize>
+'     <gob_recognizing>
+'
+'     the following are optional:
+'     <n_arcane_lore_level>
+'     <b_consider_hiddeness>
+'     <b_include_coat_of_arms>
+'     <l_template_text_id>
+'     <b_state_name>
+'     <l_appearance_picture>
+'     <l_coat_of_arms_picture>
+'
+' out: a Text_List value,
+'
+' purpose: created in order to seperate specific functions from Add_GOB_Description_To_Report_RS().
+'          needed for calling Add_GOB... when no report id is available.
+'
+' history:  11.10.2001 Nan - created
+'
+'*****************************************************************************
+Public Function Add_GOB_Description_to_Report_Text(gob_to_recognize As Game_Object, gob_recognizing As Game_Object, _
+                                                  Optional n_arcane_lore_level As Single = cd_NO_ARCANE_LORE_LEVEL, Optional b_consider_hiddeness As Boolean = True, Optional b_include_coat_of_arms As Boolean = True, _
+                                                  Optional l_template_text_id As Long = 0, Optional b_state_name As Boolean = False, _
+                                                  Optional ByRef l_appearance_picture As Long, Optional ByRef l_coat_of_arms_picture As Long) As Text_List
+On Local Error GoTo Add_GOB_Description_to_Report_Text_Err
+
+  Add_GOB_Description_to_Report_Text = Description_Of_Long(gob_to_recognize, gob_recognizing, , , , CDbl(n_arcane_lore_level), , b_include_coat_of_arms, Not b_consider_hiddeness, , b_state_name, l_appearance_picture, l_coat_of_arms_picture)
+  If l_template_text_id > 0 Then
+    Add_GOB_Description_to_Report_Text = Fill_Template_Text_List(Get_Text(l_template_text_id), Add_GOB_Description_to_Report_Text.text, Add_GOB_Description_to_Report_Text.text_german)
+  End If
+    
+  ' 21.06.2002 - Alexis: security check
+  '-nan-look-here-
+  If (Right$(Trim$(Add_GOB_Description_to_Report_Text.text_german), 1) <> ".") Or _
+     (Right$(Trim$(Add_GOB_Description_to_Report_Text.text_german), 1) <> ".") Then
+    Simulation_Warning "output is not a sentence, output cleared", "mstd_description: Add_GOB_Description_to_Report_Text"
+    Add_GOB_Description_to_Report_Text = Empty_Text_List
+  End If
+  
+Add_GOB_Description_to_Report_Text_Exit:
+  Exit Function
+
+Add_GOB_Description_to_Report_Text_Err:
+  Simulation_Warning Error, "mstd_description: Add_GOB_Description_to_Report_Text", , , err.Number
+  Resume Add_GOB_Description_to_Report_Text_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GOB_Description_Name>
+'
+' in: <dgob_data> as description_data_gob
+'
+' out: a Text_List value, describing a gob by stating name and id
+'
+' purpose: to describe a gob, stating name and id
+'          normally used in Description_Of() if there is Special_Relationship between gob_to_recognize and gob_recognizing
+'
+' history:  01.10.2001 Nan - created
+'           23.10.2002 nan - changed to new data structure
+'
+'*****************************************************************************
+Public Function GOB_Description_Name(ByRef dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo GOB_Description_Name_Err
+
+  'Find name
+  GOB_Description_Name = Name_Of(dgob_data.to_recognize, , True, dgob_data.param.gram.gender, , , , dgob_data.param.gram.case, dgob_data.param.gram.use_indefinite_article)
+
+  'Give report name with ID
+  GOB_Description_Name = Concat_Texts(GOB_Description_Name, Cvt_Text_List(Report_ID_Format(dgob_data.to_recognize.id, gcs_ENGLISH), Report_ID_Format(dgob_data.to_recognize.id, gcs_GERMAN)), , cs_SPACE)
+
+GOB_Description_Name_Exit:
+  Exit Function
+
+GOB_Description_Name_Err:
+  Simulation_Warning Error, "mstd_description: GOB_Description_Name", , , err.Number
+  Resume GOB_Description_Name_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <GOB_Description_Anonymous>
+'
+' in: <depa_description>
+'
+' out: a Text_List value, describing a gob by its appearance
+'
+' purpose: to describe a gob, that is not known personally (by name/failed special_relationship) but that was recognized (recognize_gob).
+'
+' history:  01.10.2001 Nan - created
+'
+'*****************************************************************************
+Public Function GOB_Description_Anonymous(ByRef dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo GOB_Description_Anonymous_Err
+
+  'Calc
+  Select Case dgob_data.to_recognize.type
+    
+    Case gci_BUILDING
+      GOB_Description_Anonymous = Building_Description_Anonymous(dgob_data)
+    
+    Case gci_CHARACTER
+      GOB_Description_Anonymous = Character_Description_Anonymous(dgob_data)
+      
+    Case gci_DUNGEON
+      GOB_Description_Anonymous = Name_Of(dgob_data.to_recognize, , , dgob_data.param.gram.gender)
+      
+    Case gci_ESTATE
+      GOB_Description_Anonymous = Estate_Description_Anonymous(dgob_data)
+  
+    Case gci_GROUP
+      GOB_Description_Anonymous = Group_Description_Anonymous(dgob_data)
+    
+    Case gci_HABITATION
+      GOB_Description_Anonymous = Habitation_Description_Anonymous(dgob_data)
+      
+    Case gci_SOLDIER_UNIT
+      GOB_Description_Anonymous = Soldier_Unit_Description(dgob_data)
+      dgob_data.param.gram.plural = True
+    
+    Case Else
+      Simulation_Warning "Please add functionality for gob-type " & Gobject_Type_Name(dgob_data.to_recognize.type), "Mstd_Description: GOB_Description_Anonymous"
+  
+  End Select
+
+GOB_Description_Anonymous_Exit:
+  Exit Function
+
+GOB_Description_Anonymous_Err:
+  Simulation_Warning Error, "mstd_description: GOB_Description_Anonymous", , , err.Number
+  Resume GOB_Description_Anonymous_Exit
+
+End Function
+
+'Init of GOB_Description
+
+Private Sub GOB_Description_Incognito_Init(txt As Text_List, txt2 As Text_List)
+
+txt = Empty_Text_List()
+txt2 = Empty_Text_List()
+
+End Sub
+
+
+'*****************************************************************************
+' name: <GOB_Description_Incognito>
+'
+' in: <gob_to_recognize>
+'     <gob_recognizing>
+'
+'     the following are optional:
+'     <i_case>
+'     <b_use_indefinite_article>
+'     <b_use_article>
+'     <d_arcane_lore_skill_level>
+'     <i_gender> returns gender of gob
+'
+' out: a Text_List value, stating that somebody or something was met. But viewing gob failed recognizing_gob() so its only very rudimentary.
+'
+' purpose: to give a very rudimentary description of a gob.
+'
+' history:  01.10.2001 Nan - created
+'
+'*****************************************************************************
+Private Function GOB_Description_Incognito(ByRef dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo GOB_Description_Incognito_Err
+
+Dim txt As Text_List
+Dim b_building_is_special_site As Boolean
+
+    'Init
+    GOB_Description_Incognito_Init txt, GOB_Description_Incognito
+    
+    'Calc
+    Select Case dgob_data.to_recognize.type
+    
+      Case gci_CHARACTER
+        GOB_Description_Incognito = Character_Description_Incognito(dgob_data)
+        
+      Case gci_BUILDING
+        b_building_is_special_site = QDLookup("db_special_site", "tfix_building_type", "id_building_type=" & QDLookup("fi_building_type", "tkey_building", "id_building=" & dgob_data.to_recognize.id), False)
+        GOB_Description_Incognito = Concat_Texts(Building_Description_Incognito(dgob_data), Cvt_Text_List(IIf(b_building_is_special_site, cs_TEXT_SPECIAL_SITE, cs_TEXT_BUILDING), IIf(b_building_is_special_site, cs_TEXT_SPECIAL_SITE_GERMAN, cs_TEXT_BUILDING_GERMAN)), , cs_SPACE)
+      
+      Case gci_DUNGEON
+        GOB_Description_Incognito = Dungeon_Description_Incognito(dgob_data)
+        
+      Case gci_GROUP
+        GOB_Description_Incognito = Group_Description_Incognito(dgob_data)
+        
+      Case gci_HABITATION, gci_ESTATE
+        Simulation_Warning "Should not have happened as habitations and estates are described using GOB_Description_Anonymous.", "Mstd_Description: GOB_Description_Incognito"
+        
+      Case gci_SOLDIER_UNIT
+        Simulation_Warning "Should never happen. Soldier Units cannot travel incognito and should always be described using GOB_Description_Anonymous().", "mstd_description: GOB_Description_Incognito"
+        
+      Case Else
+        Simulation_Warning "Please add feature for " & Gobject_Type_Name(dgob_data.to_recognize.type) & ".", "mstd_description: GOB_Description_Incognito"
+    
+    End Select
+
+GOB_Description_Incognito_Exit:
+  Exit Function
+
+GOB_Description_Incognito_Err:
+  Simulation_Warning Error, "mstd_description: GOB_Description_Incognito", , , err.Number
+  Resume GOB_Description_Incognito_Exit
+
+End Function
+
+Private Function GOL_Description_Anonymous_Init(dgol_data As Description_Data_Gol, txt As Text_List) As Boolean
+
+  txt = Empty_Text_List()
+  GOL_Description_Anonymous_Init = True
+  dgol_data.param.gram.gender = gci_GENDER_MALE
+  
+End Function
+
+Private Function GOL_Description_Anonymous_Dgob(dgob_data As Description_Data_Gob, gol_group As Game_Object_List) As Text_List
+
+  Dim dgol_data As Description_Data_Gol
+        
+  dgol_data = Create_Description_Data_Gol(gol_group, dgol_data.recognizing, dgol_data.param)
+  GOL_Description_Anonymous_Dgob = GOL_Description_Anonymous(dgol_data)
+  dgob_data.param = dgol_data.param
+  
+End Function
+
+'*****************************************************************************
+' name: <GOL_Description_Anonymous>
+'
+' in: <gol_to_recognize>
+'     <gob_recognizing>
+'     <i_case>
+'     <b_use_indefinite_article>
+'     <b_use_article>
+'     <d_arcane_lore_skill_level>
+'     <i_gender> returns gender of gob
+'
+' out: a Text_List value
+'
+' purpose: to describe GOL
+'
+' history:  05.10.2001 Nan - created
+'
+'*****************************************************************************
+Private Function GOL_Description_Anonymous(dgol_data As Description_Data_Gol) As Text_List
+On Local Error GoTo GOL_Description_Anonymous_Err
+
+Dim l_amount As Long, l_amount_race As Long, l_amount_soldier_type As Long
+Dim l_id_race As Long, l_id_soldier_type As Long
+Dim d_percentage As Double
+
+  If Not GOL_Description_Anonymous_Init(dgol_data, GOL_Description_Anonymous) Then Exit Function
+  
+  'Calc
+  GOL_Soldier_Type_Check dgol_data, l_amount_soldier_type, l_id_soldier_type
+  GOL_Race_Check dgol_data, l_amount_race, l_id_race
+  
+  'Check wheter viewer is able to recognize race
+  If Not Race_Recognition_Check(l_id_race, dgol_data.param.arcane_lore_skill) Then l_amount_race = 0
+  'Humans are always treated with lower priority than other types of information
+  If l_id_race = gci_RACE_HUMAN And l_amount_soldier_type > 0 Then l_amount_race = 0
+  
+  'Recalculate group size
+  l_amount = GOL_Anonymous_Amount(dgol_data, l_amount_race, l_id_race, l_amount_soldier_type, l_id_soldier_type, GOL_Description_Anonymous)
+  dgol_data.param.gram.plural = (l_amount > 1)
+  
+  If Is_Empty_Text_List(GOL_Description_Anonymous) Then
+    GOL_Description_Anonymous = GOL_Description_Incognito(dgol_data)
+  End If
+
+GOL_Description_Anonymous_Exit:
+  Exit Function
+
+GOL_Description_Anonymous_Err:
+  Simulation_Warning Error, "mstd_description: GOL_Description_Anonymous", , , err.Number
+  Resume GOL_Description_Anonymous_Exit
+
+End Function
+
+Private Function GOL_Anonymous_Final(dgol_data As Description_Data_Gol, l_amount As Long) As Text_List
+
+  Dim d_percentage As Double
+  Dim txt_temp As Text_List
+  
+  d_percentage = l_amount / dgol_data.siz.total
+  l_amount = Report_Numbers(dgol_data.siz.total, dgol_data.recognizing)
+  Select Case d_percentage
+    Case Is > cn_MIN_RATIO_VISIBLE_AS_FULLY
+      GOL_Anonymous_Final = Number_Description_Text_List_Grammar(l_amount, dgol_data.param.gram, GOL_Anonymous_Final.text)
+    Case Is > cn_MIN_RATIO_VISIBLE_AS_WHOLE_GROUP
+      dgol_data.param.gram.gender = gci_GENDER_FEMALE
+      If d_percentage > cn_MIN_RATIO_VISIBLE_AS_MAINLY Then
+        txt_temp = Fill_Template_Text_List(Get_Text(cl_TEXT_GROUP_MAINLY))
+      Else
+        txt_temp = Fill_Template_Text_List(Get_Text(cl_TEXT_GROUP_MAJORITY))
+      End If
+      GOL_Anonymous_Final = Fill_Template_Text_List(txt_temp, Array(GOL_Anonymous_Final.text), Array(GOL_Anonymous_Final.text_german))
+      GOL_Anonymous_Final = Concat_Texts(GOL_Anonymous_Final, Fill_Template_Text_List(Get_Text(cl_TEXT_GROUP_MEMBERS), Number_Description(l_amount, gcs_ENGLISH), Number_Description(l_amount, gcs_GERMAN), False), False, cs_SPACE)
+      GOL_Anonymous_Final = Concat_Texts_Empty(Article_Text_List(gci_GENDER_FEMALE, dgol_data.param.gram.case, dgol_data.param.gram.use_indefinite_article, GOL_Anonymous_Final.text, True, dgol_data.param.gram.use_article), GOL_Anonymous_Final, , cs_SPACE)
+    Case Else
+      Simulation_Warning "d_Percentage should never fall below " & cn_MIN_RATIO_VISIBLE_AS_WHOLE_GROUP, "mstd_description: GOL_Anonymous_Final"
+  End Select
+
+End Function
+
+Private Function GOL_Anonymous_Amount(dgol_data As Description_Data_Gol, l_amount_race As Long, l_id_race As Long, l_amount_soldier_type As Long, l_id_soldier_type As Long, ByRef txt_report As Text_List) As Long
+
+  If (l_amount_race = 0) And (l_amount_soldier_type = 0) Then 'No special sub groups.
+    If dgol_data.siz.slaves >= dgol_data.gol_param.min_amount_sub_group Then
+      txt_report = Cvt_Text_List(cs_TEXT_SLAVES, cs_TEXT_SLAVES_GERMAN)
+      GOL_Anonymous_Amount = dgol_data.siz.slaves
+    Else
+      If dgol_data.siz.soldiers >= dgol_data.gol_param.min_amount_sub_group Then
+        txt_report = Cvt_Text_List(cs_TEXT_SOLDIER, cs_TEXT_SOLDIER_GERMAN)
+        GOL_Anonymous_Amount = dgol_data.siz.soldiers
+      End If
+    End If
+  Else 'Special sub groups
+    If l_amount_soldier_type > l_amount_race Then 'Soldier sub-type prevailing.
+      txt_report = GOL_Soldier_Type_Description(l_id_soldier_type, dgol_data.recognizing)
+      GOL_Anonymous_Amount = l_amount_soldier_type
+    Else 'Race is preferred over soldier units. Humans are already ruled out.
+        txt_report = GOL_Race_Description(l_id_race)
+        GOL_Anonymous_Amount = l_amount_race
+    End If
+  End If
+
+End Function
+
+'Init of GOL_Description_Incognito
+Private Function GOL_Description_Incognito_Init(dgol_data As Description_Data_Gol, txt As Text_List) As Boolean
+                                                
+  If dgol_data.siz.total = 0 Then dgol_data.siz.total = Report_Numbers(GObject_List_Person_Count(dgol_data.to_recognize), dgol_data.recognizing)
+  GOL_Description_Incognito_Init = False
+  txt = Empty_Text_List
+  GOL_Description_Incognito_Init = True
+  dgol_data.param.gram.gender = gci_GENDER_FEMALE
+
+End Function
+
+'*****************************************************************************
+' name: <GOL_Description_Incognito>
+'
+' in: <gol_to_recognize>
+'     <gob_recognizing>
+'     <i_case>
+'     <b_use_indefinite_article>
+'     <b_use_article>
+'     <d_arcane_lore_skill_level>
+'
+'     the following are optional:
+'     <l_GOL_members> amount of gol_members. used if gol_description_incognito is called from group_description_incognito to save calculation time.
+'
+' out: a Text_List value
+'
+' purpose: to describe gols
+'
+' history:  05.10.2001 Nan - created
+'
+'*****************************************************************************
+Private Function GOL_Description_Incognito(dgol_data As Description_Data_Gol) As Text_List
+                                            
+  On Local Error GoTo GOL_Description_Incognito_Err
+    
+  Dim s_german As String
+  
+  If Not GOL_Description_Incognito_Init(dgol_data, GOL_Description_Incognito) Then Exit Function
+  
+  GOL_Description_Incognito = Concat_Texts(Cvt_Text_List(cs_TEXT_GROUP, cs_TEXT_GROUP_GERMAN), Cvt_Text_List(cs_TEXT_OF, cs_TEXT_OF_GERMAN), , cs_SPACE)
+  GOL_Description_Incognito = Concat_Texts(GOL_Description_Incognito, Number_Description_Text_List(dgol_data.siz.total, gci_GENDER_FEMALE, dgol_data.param.gram.case, cs_TEXT_TRAVELLER1), , cs_SPACE)
+  If Is_Monster_GOL(dgol_data.to_recognize, dgol_data.siz.total) Then
+    s_german = Random_Select(Rnd, cs_TEXT_CREATURE_GERMAN1, cs_TEXT_CREATURE_GERMAN2, cs_TEXT_CREATURE_GERMAN3)
+    dgol_data.param.gram.gender = gci_GENDER_NEUTER
+    GOL_Description_Incognito = Concat_Texts(GOL_Description_Incognito, Cvt_Text_List(Random_Select(Rnd, cs_TEXT_CREATURE1, cs_TEXT_CREATURE2, cs_TEXT_CREATURE3) & cs_PLURAL_S, s_german & Noun_Postfix_German_Grammar(s_german, dgol_data.param.gram)), , cs_SPACE)
+  Else
+    s_german = Random_Select(Rnd, cs_TEXT_TRAVELLER_GERMAN1, cs_TEXT_TRAVELLER_GERMAN2)
+    dgol_data.param.gram.gender = gci_GENDER_MALE
+    GOL_Description_Incognito = Concat_Texts(GOL_Description_Incognito, Cvt_Text_List(Random_Select(Rnd, cs_TEXT_TRAVELLER1, cs_TEXT_TRAVELLER2, cs_TEXT_TRAVELLER3) & cs_PLURAL_S, s_german & Noun_Postfix_German_Grammar(s_german, dgol_data.param.gram)), , cs_SPACE)
+  End If
+  GOL_Description_Incognito = Concat_Texts_Empty(Article_Text_List_Grammar(dgol_data.param.gram, GOL_Description_Incognito.text), GOL_Description_Incognito, , cs_SPACE)
+                                          
+GOL_Description_Incognito_Exit:
+  Exit Function
+
+GOL_Description_Incognito_Err:
+  Simulation_Warning Error, "mstd_description: GOL_Description_Incognito", , , err.Number
+  Resume GOL_Description_Incognito_Exit
+
+End Function
+
+
+'Anonymous descriptions sorted by GOB-Type
+'=============================================================================
+
+Private Function Building_Description_Anonymous(ByRef dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Building_Description_Anonymous_Err
+
+  Dim d_construction_skill As Double
+  Dim rs_temp As DAO.Recordset
+  
+  'Init Construction_Skill
+  Select Case dgob_data.recognizing.type
+    Case gci_CHARACTER, gci_GROUP
+      d_construction_skill = Eff_Skill_Level_GOB(dgob_data.recognizing, gci_SKILL_CONSTRUCTION)
+    Case Else
+      d_construction_skill = cd_DEFAULT_CONSTRUCTION_LEVEL
+  End Select
+  'Init rs
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT tfix_building_type.dn_recognition_level, " & _
+                                    "tfix_building_type.ds_type_name_german, tfix_building_type.ds_type_name, tfix_building_type.fi_name_gender_german " & _
+                                    "FROM tfix_building_type RIGHT JOIN tkey_building ON tfix_building_type.id_building_type = tkey_building.fi_building_type " & _
+                                    "WHERE (((tkey_building.id_building)=" & dgob_data.to_recognize.id & "));", dbOpenSnapshot)
+  dgob_data.param.gram.gender = rs_temp!fi_name_gender_german
+  
+  If Unopposed_Skill_Test(d_construction_skill, rs_temp!dn_recognition_level) Then
+    Building_Description_Anonymous = Cvt_Text_List(rs_temp!ds_type_name, rs_temp!ds_type_name_german)
+    Building_Description_Anonymous = Concat_Texts_Empty(Article_Text_List_Grammar(dgob_data.param.gram, Building_Description_Anonymous.text), Building_Description_Anonymous, , cs_SPACE)
+  Else
+    Building_Description_Anonymous = GOB_Description_Incognito(dgob_data)
+  End If
+
+Building_Description_Anonymous_Exit:
+  Exit Function
+
+Building_Description_Anonymous_Err:
+  Simulation_Warning Error, "mstd_description: Building_Description_Anonymous", , , err.Number
+  Resume Building_Description_Anonymous_Exit
+
+End Function
+
+
+Private Function Character_Description_Anonymous(ByRef dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Character_Description_Anonymous_Err
+
+  Dim rs_character As DAO.Recordset
+  Dim b_race_recognized As Boolean
+  Dim txt_age As Text_List, txt_race As Text_List, txt_profession As Text_List
+  Dim d_age As Double
+    
+  'Init
+  Set rs_character = Sim_DB.OpenRecordset("SELECT tkey_character.fi_race, tkey_character.dd_age, tkey_character.fi_sex " & _
+                                          "FROM tkey_character " & _
+                                          "WHERE tkey_character.id_character = " & dgob_data.to_recognize.id & ";", dbOpenSnapshot)
+      
+  'Age text
+  d_age = Age_Phase(rs_character!dd_age, rs_character!fi_race, txt_age, rs_character!fi_sex, False)
+  If ci_CHARACTER_NEGLECT_AGE_MINIMUM <= d_age <= ci_CHARACTER_NEGLECT_AGE_MAXIMUM Then txt_age = Empty_Text_List() 'Age not of interest
+  rs_character.Close
+  
+  'Profession and race text
+  txt_profession = Character_Profession_Description(dgob_data)
+  txt_race = Character_Race_Description(dgob_data, b_race_recognized, Not Is_Empty_Text_List(txt_profession))
+    
+  'Final
+  Character_Description_Anonymous = Character_Text_Combination(dgob_data, b_race_recognized, txt_age, txt_race, txt_profession)
+    
+Character_Description_Anonymous_Exit:
+  Exit Function
+
+Character_Description_Anonymous_Err:
+  Simulation_Warning Error, "mstd_description: Character_Description_Anonymous", , , err.Number
+  Resume Character_Description_Anonymous_Exit
+
+End Function
+
+Private Function Estate_Description_Anonymous(ByRef dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Estate_Description_Anonymous_Err
+
+Dim d_size As Double
+  
+  'Init
+  d_size = Estate_Inhabitant_Totals(dgob_data.to_recognize.id)
+  dgob_data.param.gram.gender = gci_GENDER_NEUTER
+  
+  'Estate or just a manor?
+  If d_size > cl_MEDIUM_ESTATE Then
+    Estate_Description_Anonymous = Cvt_Text_List(cs_ESTATE, cs_ESTATE_GERMAN)
+  Else
+    Estate_Description_Anonymous = Cvt_Text_List(cs_MANOR, cs_MANOR_GERMAN)
+  End If
+  
+  'Adding of adjective
+  Select Case d_size
+    Case Is > cl_HUGE_ESTATE
+      Estate_Description_Anonymous = Concat_Texts(Concat_Texts(Levels_as_Standard_Text(cd_LEVEL_HUGE_ESTATE, gci_TEXT_LEVELS_SMALL_TO_LARGE), Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram)), Estate_Description_Anonymous, , cs_SPACE)
+    Case Is > cl_BIG_ESTATE
+      Estate_Description_Anonymous = Concat_Texts(Concat_Texts(Levels_as_Standard_Text(cd_LEVEL_BIG_ESTATE, gci_TEXT_LEVELS_SMALL_TO_LARGE), Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram)), Estate_Description_Anonymous, , cs_SPACE)
+    Case Is > cl_MEDIUM_ESTATE
+    
+    Case Is > cl_SMALL_ESTATE
+      Estate_Description_Anonymous = Concat_Texts(Concat_Texts(Levels_as_Standard_Text(cd_LEVEL_MANOR, gci_TEXT_LEVELS_SMALL_TO_LARGE), Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram)), Estate_Description_Anonymous, , cs_SPACE)
+    Case Else
+      Estate_Description_Anonymous = Concat_Texts(Concat_Texts(Levels_as_Standard_Text(cd_LEVEL_SMALL_MANOR, gci_TEXT_LEVELS_SMALL_TO_LARGE), Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram)), Estate_Description_Anonymous, , cs_SPACE)
+  End Select
+  
+  'Finalize
+  Estate_Description_Anonymous = Concat_Texts_Empty(Article_Text_List_Grammar(dgob_data.param.gram, Estate_Description_Anonymous.text), Estate_Description_Anonymous, , cs_SPACE)
+      
+Estate_Description_Anonymous_Exit:
+  Exit Function
+
+Estate_Description_Anonymous_Err:
+  Simulation_Warning Error, "mstd_description: Estate_Description_Anonymous", , , err.Number
+  Resume Estate_Description_Anonymous_Exit
+
+End Function
+
+Private Function Habitation_Description_Anonymous(dgob_data As Description_Data_Gob) As Text_List
+  
+  Habitation_Description_Anonymous = Habitation_Size_Description(dgob_data.to_recognize, dgob_data.param.gram.gender)
+  
+  Habitation_Description_Anonymous = Concat_Texts_Empty(Article_Text_List_Grammar(dgob_data.param.gram, Habitation_Description_Anonymous.text), Habitation_Description_Anonymous, , cs_SPACE)
+
+End Function
+
+Private Function Group_Description_Anonymous_Init(ByRef dgob_data As Description_Data_Gob, ByRef txt_group_description_anonymous As Text_List, _
+                                        ByRef gol_group As Game_Object_List _
+                                        ) As Boolean
+
+  Group_Description_Anonymous_Init = False
+  gol_group = Cvt_GObject_to_Person_List(dgob_data.to_recognize, , , , , , , False)
+  
+  If Not Special_Group(dgob_data, txt_group_description_anonymous, Count_Persons_In_GOL(gol_group)) Then
+    txt_group_description_anonymous = Empty_Text_List()
+    Group_Description_Anonymous_Init = True
+  End If
+
+End Function
+
+'Attention: Basically a shell function for GOL_Description_Anonymous()
+
+Private Function Group_Description_Anonymous(dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Group_Description_Anonymous_Err
+
+  Dim l_amount_group As Long
+  Dim gol_group As Game_Object_List
+  
+  'Init & break
+  If Not Group_Description_Anonymous_Init(dgob_data, Group_Description_Anonymous, gol_group) Then Exit Function
+  
+  Group_Description_Anonymous = GOL_Description_Anonymous_Dgob(dgob_data, gol_group)
+
+Group_Description_Anonymous_Exit:
+  Exit Function
+
+Group_Description_Anonymous_Err:
+  Simulation_Warning Error, "mstd_description: Group_Description_Anonymous", , , err.Number
+  Resume Group_Description_Anonymous_Exit
+
+End Function
+
+'Incognito Descriptions sorted by GOB-Type
+'=============================================================================
+
+Private Function Building_Description_Incognito_Init(dgob_data As Description_Data_Gob, ByRef txt1 As Text_List, ByRef txt2 As Text_List, ByRef txt3 As Text_List, ByRef rs_to_recognize As DAO.Recordset) As Boolean
+On Local Error GoTo Building_Description_Incognito_Init_Err
+
+  txt1 = Empty_Text_List()
+  txt2 = txt1
+  txt3 = txt1
+  Set rs_to_recognize = Sim_DB.OpenRecordset("SELECT tkey_building.db_inhabitated, tfix_building_type.fi_outer_ward_fortification_type, tfix_building_type.fi_inner_ward_fortification_type, tfix_building_type.fi_keep_fortification_type, tfix_building_type.dn_area_of_site, tkey_building.id_building " & _
+                                            "FROM tkey_building INNER JOIN tfix_building_type ON tkey_building.fi_building_type = tfix_building_type.id_building_type " & _
+                                            "WHERE (((tkey_building.id_building)=" & dgob_data.to_recognize.id & "));", dbOpenSnapshot)
+
+  If rs_to_recognize.EOF Then
+    Simulation_Warning "Improper GOB-ID given: " & dgob_data.to_recognize.id, "Mstd_Description: Building_Description_Incognito_Init"
+  Else
+    dgob_data.param.gram.gender = gci_GENDER_NEUTER
+  End If
+  Building_Description_Incognito_Init = Not rs_to_recognize.EOF
+
+Building_Description_Incognito_Init_Exit:
+  Exit Function
+
+Building_Description_Incognito_Init_Err:
+  Simulation_Warning Error, "mstd_description: Building_Description_Incognito_Init", , , err.Number
+  Resume Building_Description_Incognito_Init_Exit
+
+End Function
+
+Private Function Building_Description_Incognito(dgob_data As Description_Data_Gob, Optional b_describe_size As Boolean = True, Optional b_describe_fortification As Boolean = True, Optional b_describe_inhabited As Boolean = True) As Text_List
+On Local Error GoTo Building_Description_Incognito_Err
+
+  Dim s_temp As String
+  Dim rs_to_recognize As DAO.Recordset
+  Dim txt_fortification As Text_List
+  Dim txt_inhabited As Text_List
+  Dim txt_size As Text_List
+  
+  'Init & Break
+  If Not Building_Description_Incognito_Init(dgob_data, txt_fortification, txt_inhabited, txt_size, rs_to_recognize) Then Exit Function
+  
+  'Fortification-Description
+  If ((b_describe_fortification) And (Not (rs_to_recognize!fi_outer_ward_fortification_type = 0 And rs_to_recognize!fi_keep_fortification_type = 0 And rs_to_recognize!fi_inner_ward_fortification_type = 0))) Then
+    txt_fortification = Concat_Texts(Cvt_Text_List(cs_TEXT_BUILDING_FORTIFIED, cs_TEXT_BUILDING_FORTIFIED_GERMAN), Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram))
+  End If
+  
+  'Inhabited-Description
+  If (b_describe_inhabited) Then
+    If rs_to_recognize!db_inhabitated Then
+      txt_inhabited = Concat_Texts(Cvt_Text_List(cs_TEXT_BUILDING_INHABITATED, cs_TEXT_BUILDING_INHABITATED_GERMAN), Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram))
+    Else
+      txt_inhabited = Concat_Texts(Cvt_Text_List(cs_TEXT_BUILDING_NOT_INHABITATED, cs_TEXT_BUILDING_NOT_INHABITATED_GERMAN), Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram))
+    End If
+  End If
+  
+  'Size-Description
+  If b_describe_size Then
+    'Classification
+    Select Case rs_to_recognize!dn_area_of_site
+      Case Is > cn_BUILDING_LARGE
+        txt_size = Levels_as_Standard_Text(ci_BUILDING_LEVEL_LARGE, gci_TEXT_LEVELS_SMALL_TO_LARGE)
+      Case Is > cn_BUILDING_BIG
+        txt_size = Levels_as_Standard_Text(ci_BUILDING_LEVEL_BIG, gci_TEXT_LEVELS_SMALL_TO_LARGE)
+      Case Is > cn_BUILDING_MEDIUM
+        txt_size = Empty_Text_List()
+      Case Is > cn_BUILDING_SMALL
+        txt_size = Levels_as_Standard_Text(ci_BUILDING_LEVEL_SMALL, gci_TEXT_LEVELS_SMALL_TO_LARGE)
+      Case Else
+        txt_size = Levels_as_Standard_Text(ci_BUILDING_LEVEL_TINY, gci_TEXT_LEVELS_SMALL_TO_LARGE)
+    End Select
+    txt_size = Concat_Texts(txt_size, Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram))
+  End If
+  
+  'He picks max. 2 descriptions, consisting of size and if available txt_fortification. If txt_fortification is not available he tries to use txt_inhabitated.
+  If Not Is_Empty_Text_List(txt_fortification) Then txt_inhabited = txt_fortification
+  Building_Description_Incognito = Concat_Texts_Empty(txt_size, txt_inhabited, , cs_COMMA & cs_SPACE)
+  
+  'Adding of articles
+  Building_Description_Incognito = Concat_Texts_Empty(Article_Text_List_Grammar(dgob_data.param.gram, Building_Description_Incognito.text), Building_Description_Incognito, , cs_SPACE)
+
+Building_Description_Incognito_Exit:
+  Exit Function
+
+Building_Description_Incognito_Err:
+  Simulation_Warning Error, "mstd_description: Building_Description_Incognito", , , err.Number
+  Resume Building_Description_Incognito_Exit
+
+End Function
+
+Private Function Character_Description_Incognito(ByRef dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Character_Description_Incognito_Err
+
+  Dim txt As Text_List
+  Dim s_german As String
+  
+  If Is_Monster(dgob_data.to_recognize) Then
+    dgob_data.param.gram.gender = gci_GENDER_NEUTER
+    s_german = Random_Select(Rnd, cs_TEXT_CREATURE_GERMAN1, cs_TEXT_CREATURE_GERMAN2, cs_TEXT_CREATURE_GERMAN3)
+      Character_Description_Incognito = Cvt_Text_List(Random_Select(Rnd, cs_TEXT_STRANGE1, cs_TEXT_STRANGE2, cs_TEXT_STRANGE3) & cs_SPACE & Random_Select(Rnd, cs_TEXT_CREATURE1, cs_TEXT_CREATURE2, cs_TEXT_CREATURE3), _
+      Random_Select(Rnd, cs_TEXT_STRANGE_GERMAN1, cs_TEXT_STRANGE_GERMAN2, cs_TEXT_STRANGE_GERMAN3) & _
+      Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram).text_german & cs_SPACE & s_german & Noun_Postfix_German_Grammar(s_german, dgob_data.param.gram))
+  Else
+    If dgob_data.param.gram.gender = gci_GENDER_FEMALE Then
+      s_german = cs_TEXT_TRAVELLER_GERMAN1
+    Else
+      dgob_data.param.gram.gender = gci_GENDER_MALE
+      s_german = Random_Select(Rnd, cs_TEXT_TRAVELLER_GERMAN1, cs_TEXT_TRAVELLER_GERMAN2)
+    End If
+    Character_Description_Incognito = Cvt_Text_List(Random_Select(Rnd, cs_TEXT_STRANGE1, cs_TEXT_STRANGE2, cs_TEXT_STRANGE3) & cs_SPACE & Random_Select(Rnd, cs_TEXT_TRAVELLER1, cs_TEXT_TRAVELLER2, cs_TEXT_TRAVELLER3), Random_Select(Rnd, cs_TEXT_STRANGE_GERMAN1, cs_TEXT_STRANGE_GERMAN2, cs_TEXT_STRANGE_GERMAN3) & Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram).text_german & cs_SPACE & s_german & Noun_Postfix_German_Grammar(s_german, dgob_data.param.gram))
+  End If
+  txt = Levels_as_Standard_Text(QDLookup("dn_size", "tkey_character", "id_character = " & dgob_data.to_recognize.id), gci_TEXT_LEVELS_SMALL_TO_LARGE) 'Should never be empty!!!
+  If Not Is_Empty_Text_List(txt) Then txt = Concat_Texts(txt, Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram))
+  Character_Description_Incognito = Concat_Texts_Empty(txt, Character_Description_Incognito, , cs_COMMA & cs_SPACE)
+  Character_Description_Incognito = Concat_Texts_Empty(Article_Text_List_Grammar(dgob_data.param.gram, Character_Description_Incognito.text), Character_Description_Incognito, , cs_SPACE)
+
+Character_Description_Incognito_Exit:
+  Exit Function
+
+Character_Description_Incognito_Err:
+  Simulation_Warning Error, "mstd_description: Character_Description_Incognito", , , err.Number
+  Resume Character_Description_Incognito_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Dungeon_Description_Incognito>
+'
+' in: <gob_to_recognize>
+'     <i_case>
+'     <b_use_indefinite_article>
+'     <b_use_article>
+'     <i_gender>
+'
+' out: a Text_List value,
+'
+' purpose:
+'
+' history:  09.10.2001 Nan - created
+'
+'*****************************************************************************
+Private Function Dungeon_Description_Incognito(dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Dungeon_Description_Incognito_Err
+
+Dim rs_dungeon As DAO.Recordset
+
+Set rs_dungeon = Sim_DB.OpenRecordset("SELECT tfix_building_type.ds_type_name, tfix_building_type.ds_type_name_german, tfix_building_type.fi_name_gender_german " & _
+                                          "FROM tkey_dungeon LEFT JOIN tfix_building_type ON tkey_dungeon.fi_building_type = tfix_building_type.id_building_type " & _
+                                          "WHERE (((tkey_dungeon.id_dungeon)=" & dgob_data.to_recognize.id & ") AND NOT((tkey_dungeon.fi_building_type) = " & gci_BUILDING_TYPE_NO_BUILDING_TYPE & "));", dbOpenSnapshot)
+If rs_dungeon.EOF Then 'happens only if fi_building_type = gci_building_type_no_building
+  Dungeon_Description_Incognito = Cvt_Text_List(cs_TEXT_DUNGEON_NOT_SEEN, cs_TEXT_DUNGEON_NOT_SEEN_GERMAN)
+  dgob_data.param.gram.gender = gci_GENDER_FEMALE
+Else
+  Dungeon_Description_Incognito = Cvt_Text_List(rs_dungeon!ds_type_name, rs_dungeon!ds_type_name_german)
+  dgob_data.param.gram.gender = rs_dungeon!fi_name_gender_german
+End If
+Dungeon_Description_Incognito = Concat_Texts_Empty(Article_Text_List_Grammar(dgob_data.param.gram, Dungeon_Description_Incognito.text), Dungeon_Description_Incognito, , cs_SPACE)
+rs_dungeon.Close
+
+Dungeon_Description_Incognito_Exit:
+  Exit Function
+
+Dungeon_Description_Incognito_Err:
+  Simulation_Warning Error, "mstd_description: Dungeon_Description_Incognito", , , err.Number
+  Resume Dungeon_Description_Incognito_Exit
+
+End Function
+
+Private Function Group_Description_Incognito(dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Group_Description_Incognito_Err
+
+  Dim gol_group As Game_Object_List
+  Dim l_group_members As Long
+  Dim txt_temp As Text_List
+  Dim s_german As String
+  
+  gol_group = Cvt_GObject_to_Person_List(dgob_data.to_recognize)
+  l_group_members = Report_Numbers(GObject_List_Person_Count(gol_group), dgob_data.recognizing)
+  dgob_data.param.gram.plural = (l_group_members > 1)
+  
+  If Special_Group(dgob_data, txt_temp, l_group_members) Then
+    Group_Description_Incognito = txt_temp
+  Else
+    Group_Description_Incognito = GOL_Description_Incognito(Create_Description_Data_Gol(gol_group, dgob_data.recognizing, dgob_data.param))
+  End If
+  
+Group_Description_Incognito_Exit:
+  Exit Function
+
+Group_Description_Incognito_Err:
+  Simulation_Warning Error, "mstd_description: Group_Description_Incognito", , , err.Number
+  Resume Group_Description_Incognito_Exit
+
+End Function
+
+'Long Descriptions sorted by GOB-Type
+'=============================================================================
+
+'*****************************************************************************
+' name: <Character_Description_Long>
+'
+' in: <gob_to_recognize>
+'     <gob_recognizing>
+'
+'     the following are optional:
+'     <i_case> Needed for German article. E.g.: "Zauberin EvilPlaniraxa, <<eine>> erwachsene Frau"
+'
+' out: a Text_List value, giving a brief description of a character, by naming name, age, race, sex and clothing
+'
+' purpose: to describe characters
+'
+' history:  13.08.2001 Nan - created
+'           29.09.2001 Nan - implemented new functions, changed structure
+'           01.03.2002 Nan - added appearance picture
+'           18.03.2002 Nan - added coat of arms picture
+'
+'*****************************************************************************
+Public Function Character_Description_Long(dgob_data As Description_Data_Gob) As Text_List
+
+On Local Error GoTo Character_Description_Long_Err
+
+Dim txt_temp As Text_List
+Dim s_temp As String
+Dim rs_character As DAO.Recordset
+Dim b_name_known As Boolean, b_state_profession As Boolean
+
+  'Init & Break
+  If Not Character_Description_Long_Init(Character_Description_Long, dgob_data, rs_character, b_name_known, b_state_profession) Then Exit Function
+  
+  'Name if available
+  If dgob_data.param.flags.state_name Then
+    Character_Description_Long = GOB_Description_Name(dgob_data)
+    dgob_data.param.gram.case = gci_CASE_NOMINATIVE
+    If rs_character!db_use_title Then b_state_profession = False
+    dgob_data.param.gram.gender = Gender_Of(dgob_data.to_recognize.id)
+  End If
+  
+  'Profession, age and race
+  dgob_data.param.flags.Recognize_Gob = Recognize_Gob(dgob_data.to_recognize, dgob_data.recognizing) Or dgob_data.param.flags.Recognize_Gob
+  If dgob_data.param.flags.Recognize_Gob Then
+    If Rnd < 0.5 Then 'inserted by Channing (20.07.2003)
+      Character_Description_Long = Concat_Texts_Empty(Character_Description_Long, Concat_Texts(Character_Description_Incognito(dgob_data), Get_Text(Random_Select(Rnd, cl_TEXT_NOTHING_SPECIAL1, cl_TEXT_NOTHING_SPECIAL2)), , cs_SPACE), , cs_COMMA & cs_SPACE)
+    Else
+      Character_Description_Long = Concat_Texts_Empty(Character_Description_Long, Character_Description_Incognito(dgob_data), , cs_COMMA & cs_SPACE)
+    End If
+  Else
+    Character_Description_Long = Concat_Texts_Empty(Character_Description_Long, Character_Description_Anonymous(dgob_data), , cs_COMMA & cs_SPACE)
+  End If
+  
+  'Possibly: Enter an addititonal check whether armour worn is interesting.
+  If dgob_data.param.flags.state_armour Then Character_Description_Long = Concat_Texts(Character_Description_Long, Armor_Worn_Description(dgob_data.to_recognize.id, , , dgob_data.param.gram.case, True))
+  'Same for coat_of_arms
+  If dgob_data.param.flags.state_coat_of_arms Then Character_Description_Long = Concat_Texts_Empty(Character_Description_Long, Coat_Of_Arms(dgob_data.to_recognize, , dgob_data.param.pic.Coat_Of_Arms), , cs_COMMA & cs_SPACE)
+  
+  If dgob_data.param.flags.Recognize_Gob Then
+    'Appearance text if available
+    If rs_character!fi_appearance_text > 0 Then
+      txt_temp = Get_Text(rs_character!fi_appearance_text)
+      Character_Description_Long = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_APPEARANCE1, cl_TEXT_APPEARANCE2)), Array(Character_Description_Long.text, txt_temp.text), Array(Character_Description_Long.text_german, txt_temp.text_german))
+    End If
+    dgob_data.param.pic.appearance = rs_character!fi_appearance_picture
+  End If
+
+Character_Description_Long_Exit:
+  Exit Function
+
+Character_Description_Long_Err:
+  Simulation_Warning Error, "mstd_description: Character_Description_Long", , , err.Number
+  Resume Character_Description_Long_Exit
+
+End Function
+
+
+Private Function Character_Description_Long_Init(txt_description As Text_List, dgob_data As Description_Data_Gob, ByRef rs_temp As DAO.Recordset, ByRef b_name_known As Boolean, ByRef b_state_profession) As Boolean
+On Local Error GoTo Character_Description_Long_Init_Err
+
+  'Init 1: Default value
+  Character_Description_Long_Init = True
+  txt_description = Empty_Text_List
+  dgob_data.param.flags.state_name = Special_Relationship(dgob_data.to_recognize, dgob_data.recognizing) Or dgob_data.param.flags.state_name
+  b_state_profession = True
+  dgob_data.param.gram.gender = gci_GENDER_MALE
+  
+  'Break 1: Improper ID
+  If Not Is_Proper_Game_Object(dgob_data.to_recognize) Then
+    Simulation_Warning "Improper Character GOB: " & dgob_data.to_recognize.id & " given", "Mstd_Descritpion: Character_Description_Long_Init"
+    Character_Description_Long_Init = False
+  End If
+  
+  'Init 2: Recordset
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_character.id_character, tkey_character.fi_character_class, tkey_character.dd_body_age, tkey_character.fi_sex, tkey_character.fi_race, tkey_character.dn_class_level, tkey_character.cf_name_presented, tkey_character.cf_name_presented_german, tkey_character.dd_body_age, tkey_character.db_use_title, tkey_race.ds_race_name, tkey_race.ds_race_name_german, tkey_character.fi_appearance_text, tkey_character.fi_appearance_picture " & _
+                      "FROM tkey_race INNER JOIN tkey_character ON tkey_race.id_race = tkey_character.fi_race " & _
+                      "WHERE (((tkey_character.id_character)=" & dgob_data.to_recognize.id & "));", dbOpenSnapshot)
+                  
+  'Break 2: Empty Recordset
+  If rs_temp.EOF Then
+    Simulation_Warning "Character ID does not exist.", "Mstd_Description: Character_Description_Long_Init"
+    Character_Description_Long_Init = False
+  End If
+
+Character_Description_Long_Init_Exit:
+  Exit Function
+
+Character_Description_Long_Init_Err:
+  Simulation_Warning Error, "mstd_description: Character_Description_Long_Init", , , err.Number
+  Resume Character_Description_Long_Init_Exit
+
+End Function
+
+
+Private Function Building_Description_Long(dgob_data As Description_Data_Gob) As Text_List
+  
+  dgob_data.param.gram.case = gci_CASE_ACCUSATIVE
+  dgob_data.param.gram.use_article = True
+  dgob_data.param.gram.use_indefinite_article = True
+    
+  Building_Description_Long = Fill_Template_TXT_1(Get_Text(cl_TEXT_DESCRIPTION_INTRO), Building_Description_Anonymous(dgob_data))
+                                          
+End Function
+
+Private Function Habitation_Description_Long(dgob_data As Description_Data_Gob) As Text_List
+                                        
+  dgob_data.param.gram.case = gci_CASE_ACCUSATIVE
+  
+  If Special_Relationship(dgob_data.to_recognize, dgob_data.recognizing) Then
+    dgob_data.param.gram.use_article = True
+    dgob_data.param.gram.use_indefinite_article = False
+    Habitation_Description_Long = Fill_Template_TXT_1(Get_Text(cl_TEXT_DESCRIPTION_INTRO), GOB_Description_Name(dgob_data))
+  Else
+    dgob_data.param.gram.use_article = True
+    dgob_data.param.gram.use_indefinite_article = True
+    Habitation_Description_Long = Fill_Template_TXT_1(Get_Text(cl_TEXT_DESCRIPTION_INTRO), Habitation_Description_Anonymous(dgob_data))
+  End If
+                                          
+End Function
+
+Private Function Dungeon_Description_Long(dgob_data As Description_Data_Gob) As Text_List
+                                        
+  dgob_data.param.gram.case = gci_CASE_ACCUSATIVE
+  
+  If Special_Relationship(dgob_data.to_recognize, dgob_data.recognizing) Or Recognize_Gob(dgob_data.to_recognize, dgob_data.recognizing) Then
+    dgob_data.param.gram.use_article = True
+    dgob_data.param.gram.use_indefinite_article = False
+    Dungeon_Description_Long = Fill_Template_TXT_1(Get_Text(cl_TEXT_DESCRIPTION_INTRO), GOB_Description_Name(dgob_data))
+  Else
+    dgob_data.param.gram.use_article = True
+    dgob_data.param.gram.use_indefinite_article = True
+    Dungeon_Description_Long = Fill_Template_TXT_1(Get_Text(cl_TEXT_DESCRIPTION_INTRO), Dungeon_Description_Incognito(dgob_data))
+  End If
+                                          
+End Function
+
+Private Function Estate_Description_Long_Init(dgob_data As Description_Data_Gob, ByRef rs_estate As DAO.Recordset, ByRef l_amount_villages, ByRef txt_agriculture As Text_List, ByRef txt_race As Text_List, ByRef txt_description As Text_List) As Boolean
+
+  'Default values
+  Estate_Description_Long_Init = True
+  txt_race = Empty_Text_List()
+  txt_agriculture = txt_race
+  txt_description = txt_race
+  dgob_data.param.flags.Recognize_Gob = True
+  
+  'Init of recordset
+  Set rs_estate = Sim_DB.OpenRecordset("SELECT tfix_tillage_type.id_tillage_type, tfix_tillage_type.ds_tillage_type_name, tfix_tillage_type.ds_tillage_type_name_german, tkey_rural_pop_group.fi_race, tkey_estate.fi_appearance_text, tkey_estate.fi_ruler_residence, tkey_estate.dy_number_of_villages, tkey_estate.fi_appearance_picture " & _
+                                    "FROM (tkey_estate INNER JOIN tkey_rural_pop_group ON tkey_estate.id_estate = tkey_rural_pop_group.fi_estate) INNER JOIN tfix_tillage_type ON tkey_estate.fi_tillage_type = tfix_tillage_type.id_tillage_type " & _
+                                    "WHERE (((tkey_estate.id_estate)=" & dgob_data.to_recognize.id & "));", dbOpenSnapshot)
+  
+  'Calculation of perceiveda amount of villages
+  l_amount_villages = CLng(Random_Round(Random_Variation(cn_VILLAGES_IN_ESTATE_VARIATION, Rnd) * rs_estate!dy_number_of_villages, Rnd))
+  
+End Function
+
+Private Function Estate_Description_Long(dgob_data As Description_Data_Gob) As Text_List
+
+  Dim rs_estate As DAO.Recordset
+  Dim l_amount_villages As Long
+  Dim txt_agriculture As Text_List, txt_race As Text_List, txt_coat_of_arms As Text_List, txt_appearance As Text_List
+  
+  If Not Estate_Description_Long_Init(dgob_data, rs_estate, l_amount_villages, txt_agriculture, txt_race, Estate_Description_Long) Then Exit Function
+  
+  'A small manor
+  Estate_Description_Long = Estate_Description_Anonymous(dgob_data)
+  Capitalize_Text_List Estate_Description_Long
+  
+  'A small manor, Savigny #2001
+  Estate_Description_Long = Concat_Texts_Empty(Estate_Description_Long, GOB_Description_Name(dgob_data), , cs_COMMA & cs_SPACE)
+  
+  If rs_estate!fi_ruler_residence > 0 Or l_amount_villages > 0 Then
+    'A small manor, Savigny #2001, with
+    Estate_Description_Long = Concat_Texts(Estate_Description_Long, Cvt_Text_List(cs_TEXT_WITH, cs_TEXT_WITH_GERMAN), , cs_COMMA & cs_SPACE)
+    'A small manor, Savigny #2001, with a castle
+    If rs_estate!fi_ruler_residence > 0 Then
+      Estate_Description_Long = Concat_Texts_Empty(Estate_Description_Long, _
+        Description_Of(Cvt_Gobject(gci_BUILDING, rs_estate!fi_ruler_residence), dgob_data.recognizing, gci_CASE_DATIVE, True, True, dgob_data.param.arcane_lore_skill), , cs_SPACE)
+      'A small manor, Savigny #2001, with a castle and
+      If l_amount_villages > 0 Then Estate_Description_Long = Concat_Texts(Estate_Description_Long, Cvt_Text_List(cs_TEXT_AND, cs_TEXT_AND_GERMAN), , cs_SPACE)
+    End If
+    
+    If l_amount_villages > 0 Then
+      'A small manor, Savigny #2001, with (a castle and) twenty
+      Estate_Description_Long = Concat_Texts(Estate_Description_Long, Number_Description_Text_List(l_amount_villages, gci_GENDER_NEUTER, gci_CASE_DATIVE, "v"), , cs_SPACE)
+      'A small manor, Savigny #2001, with (a castle and) twenty village/s
+      Estate_Description_Long = Concat_Texts(Estate_Description_Long, Fill_Template_Text_List(Get_Text(cl_TEXT_VILLAGE), Array(l_amount_villages), Array(l_amount_villages)), , cs_SPACE)
+    End If
+  End If
+  
+  'Add population
+  If Race_Recognition_Check(rs_estate!fi_race, dgob_data.param.arcane_lore_skill) Then
+    txt_race = GOL_Race_Description(rs_estate!fi_race)
+    'txt_race = Cvt_Text_List(txt_race.text, txt_race.text_german & Noun_Postfix_German(txt_race.text_german, gci_GENDER_MALE, gci_CASE_DATIVE, False, False, False))
+  Else
+    If QDLookup("db_monster_type", "tkey_race", "id_race =" & rs_estate!fi_race) Then
+      txt_race = Cvt_Text_List(Random_Select(Rnd, cs_TEXT_CREATURE1, cs_TEXT_CREATURE2, cs_TEXT_CREATURE3), Random_Select(Rnd, cs_TEXT_CREATURE_GERMAN1, cs_TEXT_CREATURE_GERMAN2, cs_TEXT_CREATURE_GERMAN3))
+      'txt_race = Cvt_Text_List(txt_race.text & cs_PLURAL_S, txt_race.text_german & Noun_Postfix_German(txt_race.text_german, gci_GENDER_NEUTER, gci_CASE_DATIVE, False, False))
+    Else
+      txt_race = Cvt_Text_List(cs_TEXT_HUMANS, cs_TEXT_HUMANS_GERMAN)
+    End If
+  End If
+  
+  'A small manor, Savigny #2001, with a castle and twenty villages that is habitated by dwarfs who do farming
+  If rs_estate!id_tillage_type > 0 Then
+    txt_agriculture = Cvt_Text_List(rs_estate!ds_tillage_type_name, rs_estate!ds_tillage_type_name_german)
+    Estate_Description_Long = Fill_Template_Text_List(Get_Text(cl_TEXT_HABITATED_BY_DOING), Array(Estate_Description_Long.text, txt_race.text, txt_agriculture.text), Array(Estate_Description_Long.text_german, txt_race.text_german, txt_agriculture.text_german))
+  'A small manor, Savigny #2001, with a castle and twenty villages that is habitated by dwarfs
+  Else
+    Estate_Description_Long = Fill_Template_Text_List(Get_Text(cl_TEXT_HABITATED_BY), Array(Estate_Description_Long.text, txt_race.text), Array(Estate_Description_Long.text_german, txt_race.text_german))
+  End If
+   
+  'Appearance Text/Picture if available
+  If rs_estate!fi_appearance_text > 0 Then
+    txt_appearance = Get_Text(rs_estate!fi_appearance_text)
+    Estate_Description_Long = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DESCRIPTION_OF_GOBS_APPEARANCE1, cl_TEXT_DESCRIPTION_OF_GOBS_APPEARANCE2, cl_TEXT_DESCRIPTION_OF_GOBS_APPEARANCE3)), _
+                                                    Array(Estate_Description_Long.text & cs_COMMA, txt_appearance.text), Array(Estate_Description_Long.text_german & cs_COMMA, txt_appearance.text_german))
+    dgob_data.param.pic.appearance = rs_estate!fi_appearance_picture
+  Else
+    Text_List_Full_Stop Estate_Description_Long 'Puts a full stop at the end of the sentence.
+  End If
+
+End Function
+
+'Basically a shell function for Description_Of_GOL_Long adding additional data (group-name).
+Public Function Group_Description_Long(dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Group_Description_Long_Err
+
+  Dim gol_group As Game_Object_List
+  Dim txt_temp As Text_List
+  
+  'Init
+  gol_group = Cvt_GObject_to_Person_List(dgob_data.to_recognize, True, , True, True, True, True, True) 'Gol with slaves
+  txt_temp = Empty_Text_List()
+  
+  If Not Special_Group(dgob_data, Group_Description_Long, Count_Persons_In_GOL(gol_group)) Then
+    dgob_data.param.gram.plural = True
+    If Special_Relationship(dgob_data.to_recognize, dgob_data.recognizing) Or dgob_data.param.flags.state_name Then txt_temp = Name_Of(dgob_data.to_recognize, , , dgob_data.param.gram.gender)
+    'Nan_Check
+    Group_Description_Long = Description_Of_GOL_Long_Dgol(Create_Description_Data_Gol(gol_group, dgob_data.recognizing, dgob_data.param))
+    Coat_Of_Arms dgob_data.to_recognize, , dgob_data.param.pic.Coat_Of_Arms
+  End If
+
+Group_Description_Long_Exit:
+  Exit Function
+
+Group_Description_Long_Err:
+  Simulation_Warning Error, "mstd_description: Group_Description_Long", , , err.Number
+  Resume Group_Description_Long_Exit
+
+End Function
+
+Private Function Description_Of_GOL_Long_Individuals_Init(dgol_data As Description_Data_Gol, gol_characters As Game_Object_List, txt_leader As Text_List, txt_individual_description As Text_List, nl_description As Name_List) As Boolean
+
+On Local Error GoTo Description_Of_GOL_Long_Individuals_Init_Err
+
+  Description_Of_GOL_Long_Individuals_Init = True
+  
+  gol_characters = Characters_Of_GOL(dgol_data.to_recognize)
+  
+  'Break: Empty GOL
+  If Not gol_characters.non_empty Then Description_Of_GOL_Long_Individuals_Init = False 'No warning needed
+  
+  'Init
+  'Search Leader
+  dgol_data.gol_param.flags.leader_seen = False
+  If dgol_data.gol_param.id_leading_character = ci_ID_NON_EXISTANT Then
+    If Not gol_characters.first_gob_is_leader Then GObject_List_Get_Ad_Hoc_Leader gol_characters
+    dgol_data.gol_param.id_leading_character = gol_characters.member(0).id
+  End If
+  
+  txt_individual_description = Empty_Text_List()
+  nl_description = Empty_Name_List()
+  dgol_data.gol_param.prestige_sd = GOL_Prestige_Sd(dgol_data.to_recognize, dgol_data.siz.total)
+  dgol_data.gol_param.flags.monster_leader = Is_Monster(Cvt_Gobject(gci_CHARACTER, dgol_data.gol_param.id_leading_character))
+  If dgol_data.gol_param.flags.monster_leader Then
+    txt_leader = Empty_Text_List()
+  Else
+    txt_leader = Get_Text(cl_TEXT_LEADER_NOT_SEEN)
+  End If
+
+Description_Of_GOL_Long_Individuals_Init_Exit:
+  Exit Function
+
+Description_Of_GOL_Long_Individuals_Init_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Individuals_Init", , , err.Number
+  Resume Description_Of_GOL_Long_Individuals_Init_Exit
+
+End Function
+
+Private Function Description_Of_GOL_Long_Individuals(dgol_data As Description_Data_Gol, ByRef l_amount_described As Long) As Text_List
+                                        
+On Local Error GoTo Description_Of_GOL_Long_Individuals_Err
+
+Dim gol_characters As Game_Object_List
+Dim b_leader_seen As Boolean 'Flag to remember whether leader was described
+Dim l_counter As Long 'Loop Counter
+Dim txt_leader As Text_List 'Description of Leader
+Dim nl_description As Name_List 'Description of remaining characters that are perceived individually
+Dim gob_temp As Game_Object
+Dim d_group_prestige_sd As Double
+
+  'Init & Break
+  If Not Description_Of_GOL_Long_Individuals_Init(dgol_data, gol_characters, txt_leader, Description_Of_GOL_Long_Individuals, nl_description) Then Exit Function
+  
+  'Check and creation of strings
+  For l_counter = UBound(dgol_data.to_recognize.member()) To LBound(dgol_data.to_recognize.member()) Step -1 'Downward in order to prevent misorder
+    If Description_Of_GOL_Long_Individuals_Check(dgol_data, l_counter) Then
+    'Character is noticed
+      l_amount_described = l_amount_described + 1
+      If l_counter > 0 Or dgol_data.gol_param.flags.monster_leader Then 'Not leading character or monster group
+        Add_Name_To_List nl_description, Character_Description_Long(Create_Description_Data_Gob(Cvt_Gobject(gci_CHARACTER, dgol_data.to_recognize.member(l_counter).id), dgol_data.recognizing, dgol_data.param))
+      Else 'Leading character
+        dgol_data.gol_param.flags.leader_seen = True
+        txt_leader = Character_Description_Long(Create_Description_Data_Gob(Cvt_Gobject(gci_CHARACTER, dgol_data.to_recognize.member(l_counter).id), dgol_data.recognizing, dgol_data.param))
+        txt_leader = Fill_Template_Text_List(Get_Text(cl_TEXT_LEADER_PERCEIVED), txt_leader.text, txt_leader.text_german)
+      End If
+      gob_temp = dgol_data.to_recognize.member(l_counter)
+      Remove_GOB_from_GOL dgol_data.to_recognize, gob_temp, l_counter
+    End If
+  Next
+
+  'Putting the strings together
+  If nl_description.non_empty Then 'Further individuals
+    If b_leader_seen Then 'Leader described
+      If (l_amount_described > 2) Then 'More than two individuals, one being the leader
+        Description_Of_GOL_Long_Individuals = Concat_Texts(txt_leader, Fill_Template_Text_List(Get_Text(cl_TEXT_FURTHER_INDIVIDUALS_PERCEIVED), Name_List_Output(nl_description, gcs_ENGLISH), Name_List_Output(nl_description, gcs_GERMAN)))
+      Else 'One individual + leader
+        Description_Of_GOL_Long_Individuals = Concat_Texts(txt_leader, Fill_Template_Text_List(Get_Text(cl_TEXT_FURTHER_INDIVIDUAL_PERCEIVED), Name_List_Output(nl_description, gcs_ENGLISH), Name_List_Output(nl_description, gcs_GERMAN)))
+      End If
+    Else 'Leader not described
+      If l_amount_described > 1 Then 'More than one individual
+        Description_Of_GOL_Long_Individuals = Concat_Texts(txt_leader, Fill_Template_Text_List(Get_Text(cl_TEXT_ONLY_FURTHER_INDIVIDUALS_PERCEIVED), Name_List_Output(nl_description, gcs_ENGLISH), Name_List_Output(nl_description, gcs_GERMAN)))
+      Else 'One individual or less
+        Description_Of_GOL_Long_Individuals = Concat_Texts(txt_leader, Fill_Template_Text_List(Get_Text(cl_TEXT_ONLY_FURTHER_INDIVIDUAL_PERCEIVED), Name_List_Output(nl_description, gcs_ENGLISH), Name_List_Output(nl_description, gcs_GERMAN)))
+      End If
+    End If
+  Else 'No further individuals
+    Description_Of_GOL_Long_Individuals = txt_leader
+  End If
+  
+Description_Of_GOL_Long_Individuals_Exit:
+  Exit Function
+  
+Description_Of_GOL_Long_Individuals_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Individuals", , , err.Number
+  Resume Description_Of_GOL_Long_Individuals_Exit
+  
+End Function
+
+'Remainder of old Description_Of(). Should be redone if time is available.
+
+Private Function Default_Description_Old(gob_to_recognize As Game_Object, ByRef i_gender As Integer, b_state_name As Boolean) As Text_List
+On Local Error GoTo Default_Description_Old_Err
+
+  Dim rs As DAO.Recordset
+  Dim txt As Text_List
+  
+  Select Case gob_to_recognize.type
+    Case gci_BUILDING
+      Set rs = Sim_DB.OpenRecordset("SELECT tfix_building_type.fi_name_gender_german, tfix_building_type.ds_type_name, tfix_building_type.ds_type_name_german, tkey_building.dn_condition, tkey_building.db_inhabitated " & _
+                                    "FROM tfix_building_type INNER JOIN tkey_building ON tfix_building_type.id_building_type = tkey_building.fi_building_type " & _
+                                    "WHERE (((tkey_building.id_building)=" & gob_to_recognize.id & "));", dbOpenSnapshot)
+      If rs.EOF Then
+        i_gender = gci_GENDER_MALE
+      Else
+        txt = Levels_as_Standard_Text(rs!dn_condition, gci_TEXT_LEVELS_BAD_TO_GOOD, 0, 1)
+        Default_Description_Old = Fill_Template_Text_List(Get_Text(cl_TEXT_DEFAULT_DESCRIPTION_BUILDING), _
+                                            Array(rs!fi_name_gender_german, rs!ds_type_name, txt.text, IIf(rs!db_inhabitated, 1, 2)), _
+                                            Array(rs!fi_name_gender_german, rs!ds_type_name_german, txt.text_german, IIf(rs!db_inhabitated, 1, 2)))
+      End If
+      rs.Close
+    Case gci_HABITATION 'female german gender
+      i_gender = gci_GENDER_FEMALE 'use default-default text
+    Case gci_DUNGEON 'male german gender
+      i_gender = gci_GENDER_MALE 'use default-default text
+    Case gci_ESTATE 'netural german gender
+      i_gender = gci_GENDER_NEUTER 'use default-default text
+    Case Else
+      Simulation_Warning "Please add functionality for: " & Gobject_Type_Name(gob_to_recognize.type) & ".", "Mstd_Description: Default_Description_Old"
+  End Select
+  'default-default text
+  If Is_Empty_Text_List(Default_Description_Old) And i_gender > 0 Then
+    Default_Description_Old = Cvt_Text_List(Indefinite_Article(gcs_ENGLISH, gci_GENDER_NEUTER, gci_CASE_NOMINATIVE, Gobject_Type_Name(gob_to_recognize.type)) & " " & Gobject_Type_Name(gob_to_recognize.type), _
+                                         Indefinite_Article(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE) & " " & Gobject_Type_Name(gob_to_recognize.type))
+  End If
+    
+  If b_state_name Then Default_Description_Old = Concat_Texts(Name_Of(gob_to_recognize, , , , , , , , True), Default_Description_Old, , cs_COMMA & cs_SPACE)
+  
+Default_Description_Old_Exit:
+  Exit Function
+
+Default_Description_Old_Err:
+  Simulation_Warning Error, "mstd_description: Default_Description_Old", , , err.Number
+  Resume Default_Description_Old_Exit
+
+End Function
+
+'->Description_Of_Rs_Old: Init
+Private Sub Description_Of_RS_Old_Init(gob_to_recognize As Game_Object, ByRef txt_name As Text_List, ByRef txt_appearance As Text_List, ByRef txt_coat_of_arms As Text_List, ByRef rs As DAO.Recordset, ByRef b_anonymous_description As Boolean, ByRef i_gender As Integer)
+On Local Error GoTo Description_Of_RS_Old_Init_Err
+  
+  If gob_to_recognize.type = gci_HABITATION Then
+    Set rs = Sim_DB.OpenRecordset("SELECT id_" & Gobject_Type_Name(gob_to_recognize.type) & ",fi_appearance_text, fi_appearance_picture FROM tkey_" & Gobject_Type_Name(gob_to_recognize.type) & " WHERE id_" & Gobject_Type_Name(gob_to_recognize.type) & "=" & gob_to_recognize.id, dbOpenSnapshot)
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_appearance_text, fi_appearance_picture FROM tkey_" & Gobject_Type_Name(gob_to_recognize.type) & " WHERE id_" & Gobject_Type_Name(gob_to_recognize.type) & "=" & gob_to_recognize.id, dbOpenSnapshot)
+  End If
+  
+  'Default value
+  b_anonymous_description = True
+  txt_name = Empty_Text_List
+  txt_appearance = Empty_Text_List
+  txt_coat_of_arms = Empty_Text_List
+  Select Case gob_to_recognize.type 'Wouldnt know how to do it better
+    Case gci_HABITATION
+      i_gender = gci_GENDER_FEMALE
+    Case Else
+      i_gender = gci_GENDER_NEUTER
+  End Select
+
+Description_Of_RS_Old_Init_Exit:
+  Exit Sub
+
+Description_Of_RS_Old_Init_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_RS_Old_Init", , , err.Number
+  Resume Description_Of_RS_Old_Init_Exit
+
+End Sub
+
+'Remainder of old Description_Of(). Maybe should be redone if time is available.
+
+Private Function Description_Of_RS_Old(gob_to_recognize As Game_Object, gob_recognizing As Game_Object, _
+                                        i_case As Integer, b_use_indefinite_article As Boolean, b_use_article As Boolean, _
+                                        d_arcane_lore_skill_level As Double, b_state_coat_of_arms As Boolean, ByRef i_gender As Integer, b_state_name As Boolean) As Text_List
+
+On Local Error GoTo Description_Of_RS_Old_Err
+
+  Dim txt_name As Text_List, txt_appearance As Text_List, txt_coat_of_arms As Text_List
+  Dim rs As DAO.Recordset
+  Dim b_anonymous_description As Boolean
+  Dim dgob_data As Description_Data_Gob
+  
+  'Init
+  Description_Of_RS_Old_Init gob_to_recognize, txt_name, txt_appearance, txt_coat_of_arms, rs, b_anonymous_description, i_gender
+  dgob_data = Create_Description_Data_Gob(gob_to_recognize, gob_recognizing, Create_Description_Parameters(d_arcane_lore_skill_level, i_case, i_gender, b_use_article, b_use_indefinite_article, , b_state_name, b_state_coat_of_arms))
+  
+  'Find Description
+  If Special_Relationship(gob_to_recognize, gob_recognizing) Or b_state_name Then
+    txt_name = GOB_Description_Name(dgob_data)
+  End If
+  If rs!fi_appearance_text > 0 Then
+    b_anonymous_description = False
+    txt_appearance = Get_Text(rs!fi_appearance_text)
+  Else
+    If Is_Empty_Text_List(txt_name) Then
+      txt_appearance = GOB_Description_Anonymous(dgob_data)
+    End If
+  End If
+  'Coat of arms?
+  If b_state_coat_of_arms Then txt_coat_of_arms = Coat_Of_Arms(gob_to_recognize)
+  
+  'Output
+  Description_Of_RS_Old = RS_Old_Text_Combination(txt_name, txt_appearance, txt_coat_of_arms, b_anonymous_description, i_gender)
+
+Description_Of_RS_Old_Exit:
+  Exit Function
+
+Description_Of_RS_Old_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_RS_Old", , , err.Number
+  Resume Description_Of_RS_Old_Exit
+
+End Function
+
+'->Description_Of_RS_Old(): Produces output text.
+Private Function RS_Old_Text_Combination(txt_name As Text_List, txt_appearance As Text_List, txt_coat_of_arms As Text_List, b_anonymous_description As Boolean, i_gender As Integer) As Text_List
+
+If Is_Empty_Text_List(txt_name) Then
+  If b_anonymous_description Then 'In this case txt_appearance = gob_anonymous_description()
+    RS_Old_Text_Combination = txt_appearance
+    Text_List_Full_Stop RS_Old_Text_Combination
+  Else 'Here txt_appearance = get_text(rs!fi_text_appearance)
+    RS_Old_Text_Combination = txt_appearance
+  End If
+Else
+  If b_anonymous_description Then 'txt_appearance  =gob_anonymous_description()
+    RS_Old_Text_Combination = Concat_Texts_Empty(txt_name, txt_appearance, , cs_COMMA & cs_SPACE)
+    Text_List_Full_Stop RS_Old_Text_Combination
+  Else 'txt_appearance = get_text(rs!fi_text_appearance)
+    RS_Old_Text_Combination = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DESCRIPTION_OF_GOBS_APPEARANCE1, cl_TEXT_DESCRIPTION_OF_GOBS_APPEARANCE2, cl_TEXT_DESCRIPTION_OF_GOBS_APPEARANCE3)), _
+                                                  Array(txt_name.text, txt_appearance.text), Array(txt_name.text_german, txt_appearance.text_german))
+  End If
+End If
+If Not Is_Empty_Text_List(txt_coat_of_arms) Then RS_Old_Text_Combination = _
+  Fill_Template_Text_List(Get_Text(cl_TEXT_COAT_OF_ARMS_FURTHERMORE), Array(RS_Old_Text_Combination.text, i_gender, txt_coat_of_arms.text), Array(RS_Old_Text_Combination.text_german, i_gender, txt_coat_of_arms.text_german))
+
+Capitalize_Text_List RS_Old_Text_Combination
+
+End Function
+
+'Remainder of old Description_Of(). Should be reworked if time is available.
+Private Function Description_Of_Long_Old_Functions(gob_to_recognize As Game_Object, gob_recognizing As Game_Object, _
+                                                    i_case As Integer, b_use_indefinite_article As Boolean, b_use_article As Boolean, _
+                                                    d_arcane_lore_skill_level As Double, b_state_coat_of_arms As Boolean, _
+                                                    ByRef b_recognize_gob As Boolean, ByRef i_gender As Integer, b_state_name As Boolean, _
+                                                    ByRef l_appearance_picture As Long, ByRef l_coat_of_arms_picture As Long) As Text_List
+On Local Error GoTo Description_Of_Long_Old_Functions_Err
+  
+  Dim txt As Text_List
+  Dim rs As DAO.Recordset
+  
+  Description_Of_Long_Old_Functions = Empty_Text_List()
+  
+  b_recognize_gob = Recognize_Gob(gob_to_recognize, gob_recognizing)
+  If b_recognize_gob Then
+    Description_Of_Long_Old_Functions = Description_Of_RS_Old(gob_to_recognize, gob_recognizing, i_case, b_use_indefinite_article, b_use_article, d_arcane_lore_skill_level, b_state_coat_of_arms, i_gender, b_state_name)
+  Else
+    Description_Of_Long_Old_Functions = Default_Description_Old(gob_to_recognize, i_gender, b_state_name)
+  End If
+  
+  'Appearance Picture
+  Select Case gob_to_recognize.type
+    Case gci_HABITATION
+      l_appearance_picture = QDLookup("fi_appearance_picture", "tkey_habitation", "tkey_habitation.id_habitation = " & gob_to_recognize.id)
+    Case gci_BUILDING
+      l_appearance_picture = QDLookup("fi_appearance_picture", "tkey_building", "tkey_building.id_building = " & gob_to_recognize.id)
+  End Select
+  
+  Coat_Of_Arms gob_to_recognize, , l_coat_of_arms_picture
+
+Description_Of_Long_Old_Functions_Exit:
+  Exit Function
+
+Description_Of_Long_Old_Functions_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_Long_Old_Functions", , , err.Number
+  Resume Description_Of_Long_Old_Functions_Exit
+
+
+End Function
+
+Private Function Special_Relationship(gob_to_recognize As Game_Object, gob_recognizing As Game_Object) As Boolean
+On Local Error GoTo Special_Relationship_Err
+  
+  Dim s_sql As String
+  Dim gol_recognizing As Game_Object_List
+  
+  'Init
+  Special_Relationship = False
+  s_sql = ""
+  
+  'Game_position check
+  If Not (gob_recognizing.type = gci_NO_GAME_OBJECT) Then
+    Special_Relationship = Belongs_to_Same_Game_Position(gob_to_recognize, gob_recognizing)
+  End If
+  
+  If (Not Special_Relationship) Then
+    'Init 2
+    Select Case gob_recognizing.type
+      Case gci_CHARACTER
+        s_sql = cs_BRACKET_LEFT & gob_recognizing.id & cs_BRACKET_RIGHT
+      Case gci_GROUP
+        gol_recognizing = Cvt_GObject_to_Person_List(gob_recognizing, True, , False, False, False, True, False)
+        s_sql = GOL_Members_SQL(gol_recognizing)
+    End Select
+    
+    'What is to be recognized: Depending on that special_relationship is calculated.
+    Select Case gob_to_recognize.type
+      Case gci_CHARACTER
+        Special_Relationship = Special_Relationship_Character(gob_to_recognize, gob_recognizing, gol_recognizing, s_sql)
+      Case gci_HABITATION
+        Special_Relationship = Special_Relationship_Habitation(gob_to_recognize, gob_recognizing, s_sql)
+      Case gci_SOLDIER_UNIT
+        Special_Relationship = Special_Relationship_Soldier_Unit(gob_to_recognize, gob_recognizing, s_sql)
+    End Select
+  End If
+  
+Special_Relationship_Exit:
+  Exit Function
+
+Special_Relationship_Err:
+  Simulation_Warning Error, "mstd_description: Special_Relationship", , , err.Number
+  Resume Special_Relationship_Exit
+
+End Function
+
+Private Function Special_Relationship_Soldier_Unit(gob_to_recognize As Game_Object, gob_recognizing As Game_Object, s_sql As String) As Boolean
+  
+  Dim l_sql As Long
+  Dim rs_temp As DAO.Recordset
+  
+  Select Case gob_recognizing.type
+    'Same people?
+    Case gci_CHARACTER
+      Special_Relationship_Soldier_Unit = Null_to_Zero(QDLookup("tkey_soldier_unit", "fi_origin_people", "id_soldier_unit =" & gob_to_recognize.id) = QDLookup("tkey_character", "fi_people", "id_character = " & gob_recognizing.id))
+    Case gci_GROUP
+      If s_sql <> "" Then
+        l_sql = QDLookup("tkey_soldier_unit", "fi_origin_people", "id_soldier_unit =" & gob_to_recognize.id)
+        Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_character.fi_people " & _
+                                        "FROM tkey_character " & _
+                                        "WHERE ((tkey_character.id_character) IN " & s_sql & ") AND ((tkey_character.fi_people) = " & l_sql & "));", dbOpenSnapshot)
+        Special_Relationship_Soldier_Unit = Not rs_temp.EOF
+      End If
+    Case gci_HABITATION
+      'Not too impropable. Attacking soldiers e.g. But cannot find connection from habitation to people.
+    Case gci_BUILDING
+      'Same as for habitation
+  End Select
+
+End Function
+
+Private Function Special_Relationship_Habitation(gob_to_recognize As Game_Object, gob_recognizing As Game_Object, s_sql As String)
+
+  Dim rs_temp As DAO.Recordset
+  Dim l_sql As String
+
+  Select Case gob_recognizing.type
+    'Same origin?
+    Case gci_CHARACTER
+      Special_Relationship_Habitation = (Null_to_Zero(QDLookup("fi_origin_habitation", "tkey_character", "id_character = " & gob_recognizing.id)) = gob_to_recognize.id)
+      If Not Special_Relationship_Habitation Then Special_Relationship_Habitation = Null_to_Zero(QDLookup("fi_origin_region", "tkey_character", "id_character = " & gob_recognizing.id) = QDLookup("fi_region", "tkey_habitation", "id_habitation=" & gob_to_recognize.id))
+    Case gci_GROUP
+      s_sql = GOL_Members_SQL(Cvt_GObject_to_Person_List(gob_recognizing, , , False, False, False, False))
+      If s_sql <> "" Then
+        Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_character.id_character " & _
+                                          "FROM tkey_character " & _
+                                          "WHERE ((tkey_character.fi_origin_habitation) = " & gob_to_recognize.id & ") AND (tkey_character.id_character IN " & s_sql & ");", dbOpenSnapshot)
+        Special_Relationship_Habitation = Not rs_temp.EOF
+        If Not Special_Relationship_Habitation Then
+          l_sql = QDLookup("fi_region", "tkey_habitation", "id_habitation = " & gob_to_recognize.id)
+          Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_character.fi_origin_region " & _
+                        "FROM tkey_character " & _
+                        "WHERE ((tkey_character.id_character) IN " & s_sql & ") AND ((tkey_character.fi_origin_region)=" & l_sql & ");", dbOpenSnapshot)
+          Special_Relationship_Habitation = Not rs_temp.EOF
+        End If
+      End If
+  End Select
+
+End Function
+
+Private Function Special_Relationship_Character(gob_to_recognize As Game_Object, gob_recognizing As Game_Object, gol_recognizing As Game_Object_List, s_sql As String) As Boolean
+
+  Dim l_counter As Long
+  Dim rs_temp As DAO.Recordset
+
+  Select Case gob_recognizing.type
+    'Are_Relatives()
+    Case gci_CHARACTER
+      Special_Relationship_Character = Are_Relatives(gob_recognizing.id, gob_to_recognize.id)
+    Case gci_GROUP
+      l_counter = LBound(gol_recognizing.member)
+      While (Not Special_Relationship_Character) And (l_counter <= UBound(gol_recognizing.member))
+        Special_Relationship_Character = Are_Relatives(gol_recognizing.member(l_counter).id, gob_to_recognize.id)
+      Wend
+  End Select
+  
+  If (s_sql <> "") And (Not Special_Relationship_Character) Then
+    'Dislike?
+    Set rs_temp = Sim_DB.OpenRecordset("SELECT trel_character_dislike.fi_disliked_character " & _
+                                      "FROM trel_character_dislike " & _
+                                      "WHERE (((trel_character_dislike.fi_disliking_character) in " & s_sql & ") AND ((trel_character_dislike.fi_disliked_character) = " & gob_to_recognize.id & "));", dbOpenSnapshot)
+    Special_Relationship_Character = Not rs_temp.EOF
+  End If
+
+End Function
+
+Private Sub Recognize_GOB_Init(ByRef b_recognize_gob As Boolean, ByRef d_hiddeness As Double, ByRef d_perception As Double)
+
+b_recognize_gob = False
+d_hiddeness = 0
+d_perception = 0
+
+End Sub
+
+'*****************************************************************************
+' name: <Recognize_GOB>
+'
+' in: <gob_to_recognize>
+'     <gob_recognizing>
+'
+' out: a Boolean value, stating whether gob_to_recognize was recognized
+'
+' purpose: basically a skill check
+'
+' history:  03.10.2001 Nan - created
+'           06.04.2001 Nan - implemented n_intelligence * (1 + Eff_skill_level(stealth) * 0.3333)
+'
+'*****************************************************************************
+Public Function Recognize_Gob(gob_to_recognize As Game_Object, gob_recognizing As Game_Object) As Boolean
+On Local Error GoTo Recognize_GOB_Err
+
+Dim d_hiddeness As Double, d_perception As Double
+  
+  'Init
+  Recognize_GOB_Init Recognize_Gob, d_hiddeness, d_perception
+  
+  'Calc
+  Recognize_Gob = Not Consider_GOB_Hidden(gob_to_recognize)
+  If Not Recognize_Gob Then
+    Select Case gob_to_recognize.type 'Hiddeness
+      Case gci_CHARACTER 'Why differentiating?
+        d_hiddeness = Eff_Skill_Level(gob_to_recognize.id, gci_SKILL_STEALTH)
+      Case Else
+        d_hiddeness = Hiddeness_Of(gob_to_recognize)
+    End Select
+    d_perception = Perception_Of(gob_recognizing)
+    
+    'Check
+    Recognize_Gob = Opposed_Skill_Test(d_perception, d_hiddeness)
+    
+  End If
+
+Recognize_GOB_Exit:
+  Exit Function
+
+Recognize_GOB_Err:
+  Simulation_Warning Error, "mstd_description: Recognize_GOB", , , err.Number
+  Resume Recognize_GOB_Exit
+
+End Function
+
+'Twin function to recognize_gob()
+Private Function Recognize_GOL(gol As Game_Object_List, gob_recognizing As Game_Object) As Boolean
+On Local Error GoTo Recognize_GOL_Err
+
+  Dim d_perception As Double, d_hiddeness As Double
+  
+  Recognize_GOB_Init Recognize_GOL, d_hiddeness, d_perception
+  
+  d_hiddeness = Hiddeness_Of_GOL(gol)
+  d_perception = Perception_Of(gob_recognizing)
+  
+  Recognize_GOL = Opposed_Skill_Test(d_perception, d_hiddeness)
+
+Recognize_GOL_Exit:
+  Exit Function
+
+Recognize_GOL_Err:
+  Simulation_Warning Error, "mstd_description: Recognize_GOL", , , err.Number
+  Resume Recognize_GOL_Exit
+
+End Function
+
+'Produces description for a character class
+Private Function Profession_Class_Titulation(i_id_class As Integer, i_sex As Integer) As Text_List
+On Local Error GoTo Profession_Class_Titulation_Err
+  
+  Dim rs_temp As DAO.Recordset
+  
+  'Lookup of profession
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT tfix_profession_category.ds_profession_category_name, tfix_profession_category.ds_profession_category_name_german, tfix_profession_category.ds_profession_category_name_female_german " & _
+                                    "From tfix_profession_category " & _
+                                    "WHERE (((tfix_profession_category.id_profession_category)=" & i_id_class & "));", dbOpenSnapshot)
+  'Produce text
+  Profession_Class_Titulation.text = rs_temp!ds_profession_category_name
+  If i_sex = gci_GENDER_MALE Then
+    Profession_Class_Titulation.text_german = rs_temp!ds_profession_category_name_german
+  Else
+    Profession_Class_Titulation.text_german = rs_temp!ds_profession_category_name_female_german
+  End If
+
+Profession_Class_Titulation_Exit:
+  Exit Function
+
+Profession_Class_Titulation_Err:
+  Simulation_Warning Error, "mstd_description: Profession_Class_Titulation", , , err.Number
+  Resume Profession_Class_Titulation_Exit
+
+End Function
+
+'->Character_ProfessioN_Description(): Init
+Private Function Character_Profession_Description_Init(dgob_data As Description_Data_Gob, txt As Text_List, rs_to_recognize As DAO.Recordset) As Boolean
+On Local Error GoTo Character_Profession_Description_Init_Err
+  
+  'Init
+  txt = Empty_Text_List()
+  Character_Profession_Description_Init = True
+  
+  'Init of Recordset
+  Set rs_to_recognize = Sim_DB.OpenRecordset("SELECT tfix_profession_category.id_profession_category, ds_profession_category_name, ds_profession_category_name_german, " & _
+                                          "tkey_character.fi_character_class, tkey_character.db_traveling_incognito, tkey_character.fi_sex " & _
+                                          "FROM (tkey_character LEFT JOIN tfix_character_class ON tkey_character.fi_character_class = tfix_character_class.id_character_class) LEFT JOIN tfix_profession_category ON tfix_character_class.fi_profession_category = tfix_profession_category.id_profession_category " & _
+                                          "WHERE (((tkey_character.id_character)=" & dgob_data.to_recognize.id & ") and NOT(tfix_profession_category.id_profession_category = " & gci_PROFESSION_CATEGORY_NOT_A_PROFESSION_CATEGORY & "));", dbOpenSnapshot)
+  
+  'Breaks
+  If rs_to_recognize.EOF Then 'Character of gci_PROFESSION_CATEGORY_NOT_A_PROFESSION_CATEGORY
+    Character_Profession_Description_Init = False
+  Else
+    dgob_data.param.gram.gender = rs_to_recognize!fi_sex
+    If (rs_to_recognize!db_traveling_incognito) Then Character_Profession_Description_Init = False 'Profession not detectable as character travels incognito
+  End If
+
+Character_Profession_Description_Init_Exit:
+  Exit Function
+
+Character_Profession_Description_Init_Err:
+  Simulation_Warning Error, "mstd_description: Character_Profession_Description_Init", , , err.Number
+  Resume Character_Profession_Description_Init_Exit
+
+End Function
+
+
+'*****************************************************************************
+' name: <Character_Profession_Description>
+'
+' in: <dgob_data>
+'
+' out: a Text_List value, giving a description for the profession of a character
+'
+' purpose: to give profession description
+'
+' history:  11.11.2002 Nan - created
+'
+'*****************************************************************************
+
+Private Function Character_Profession_Description(dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Character_Profession_Description_Err
+
+  Dim rs_to_recognize As DAO.Recordset
+
+  'Init & Break
+  If (Not Character_Profession_Description_Init(dgob_data, Character_Profession_Description, rs_to_recognize)) Then Exit Function
+  
+  'Check whether gob to recognize and gob recognizing are of same profession
+  If dgob_data.recognizing.type = gci_CHARACTER Then
+      If rs_to_recognize!fi_character_class = QDLookup("fi_character_class", "tkey_character", "id_character = " & dgob_data.recognizing.id) Then _
+            Character_Profession_Description = Character_Class_Titulation(dgob_data.to_recognize.id, , , dgob_data.param.gram.gender)
+  End If
+  
+  If Is_Empty_Text_List(Character_Profession_Description) Then 'Case characters are not of same profession
+    'Selection of profession_category
+    Character_Profession_Description = Profession_Class_Titulation(rs_to_recognize!id_profession_category, dgob_data.param.gram.gender)
+    'Handles some sub types like "arcanist/scholar"
+    Character_Profession_Description_Special dgob_data, rs_to_recognize, Character_Profession_Description
+  End If
+  'Close rs
+  rs_to_recognize.Close
+
+Character_Profession_Description_Exit:
+  Exit Function
+
+Character_Profession_Description_Err:
+  Simulation_Warning Error, "mstd_description: Character_Profession_Description", , , err.Number
+  Resume Character_Profession_Description_Exit
+
+End Function
+
+'Character_Profession_Description(): Handles special professions like "arcanist/scholar" and makes a usable profession description out of it.
+Private Sub Character_Profession_Description_Special(dgob_data As Description_Data_Gob, rs_to_recognize As DAO.Recordset, ByRef txt_profession As Text_List)
+  
+  Dim v_profession As Variant, v_profession_german As Variant
+  Dim l_pointer As String
+  
+  Select Case rs_to_recognize!id_profession_category
+    Case gci_PROFESSION_CATEGORY_ARCANIST_SCHOLAR, gci_PROFESSION_CATEGORY_MERCHANT_SEAFARER
+      'Arcane_lore check whether magical profession can be differentiated
+      If rs_to_recognize!id_profession_category = gci_PROFESSION_CATEGORY_ARCANIST_SCHOLAR And (Unopposed_Skill_Test(dgob_data.param.arcane_lore_skill, cd_TEST_SKILL_LEVEL_MAGIC_PROFESSION)) Then
+        txt_profession = Character_Class_Titulation(dgob_data.to_recognize.id, , , dgob_data.param.gram.gender)
+      Else
+        v_profession = Split(rs_to_recognize!ds_profession_category_name, cs_SLASH)
+        v_profession_german = Split(rs_to_recognize!ds_profession_category_name_german, cs_SLASH)
+        'Choose between prefix and suffix.
+        If rs_to_recognize!fi_character_class = gci_CLASS_SCHOLAR Or rs_to_recognize!fi_character_class = gci_CLASS_CAPTAIN Then
+          l_pointer = 1
+        Else
+          l_pointer = 0
+        End If
+        txt_profession = Cvt_Text_List(CStr(v_profession(l_pointer)), CStr(v_profession_german(l_pointer)))
+      End If
+  End Select
+
+End Sub
+
+'->Character_Race_Description(): Initializes values
+Private Function Character_Race_Description_Init(dgob_data As Description_Data_Gob, txt As Text_List, ByRef b_race As Boolean, b_include_mutation As Boolean, rs_character As DAO.Recordset, rs_race As DAO.Recordset) As Boolean
+On Local Error GoTo Character_Race_Description_Init_Err
+  
+  Dim rs_recognizing As String
+  
+  'Init0
+  txt = Empty_Text_List()
+  b_include_mutation = False
+  Character_Race_Description_Init = True
+  txt = Empty_Text_List()
+  
+  'Init1 RS_Character
+  Set rs_character = Sim_DB.OpenRecordset("SELECT tkey_character.dn_size, tkey_character.fi_sex, tkey_character.fi_race " & _
+                                          "FROM tkey_character " & _
+                                          "WHERE (((tkey_character.id_character)=" & dgob_data.to_recognize.id & "));", dbOpenSnapshot)
+  'Init2 RS_Race
+  Set rs_race = Sim_DB.OpenRecordset("SELECT tkey_race.id_race, tkey_race.ds_race_name, tkey_race.ds_race_name_german, tkey_race.dn_recognition_level, tkey_race.db_monster_type, tkey_race.fi_name_gender_german " & _
+                                      "FROM tkey_race " & _
+                                      "WHERE ((tkey_race.id_race)=" & rs_character!fi_race & ");", dbOpenSnapshot)
+  'Init3 Sex
+  If rs_race!db_monster_type Then dgob_data.param.gram.gender = gci_GENDER_NEUTER Else dgob_data.param.gram.gender = rs_character!fi_sex
+  
+  'Init 4 Race Recognized?
+  If Character_Race_Description_Init Then
+    b_race = (rs_race!dn_recognition_level = 0) Or (Unopposed_Skill_Test(dgob_data.param.arcane_lore_skill, rs_race!dn_recognition_level))
+  End If
+  
+  'Breaks
+  If rs_race.EOF Then
+    Character_Race_Description_Init = False
+    Simulation_Warning "Unknown race #" & rs_character!fi_race & " given to be recognized", "mstd_description: Character_Race_Description_Init"
+  End If
+  If rs_character.EOF Then
+    Character_Race_Description_Init = False
+    Simulation_Warning "Unknown character #" & dgob_data.to_recognize.id & " given to be recognized", "mstd_description: Character_Race_Description_Init"
+  End If
+
+Character_Race_Description_Init_Exit:
+  Exit Function
+
+Character_Race_Description_Init_Err:
+  Simulation_Warning Error, "mstd_description: Character_Race_Description_Init", , , err.Number
+  Resume Character_Race_Description_Init_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Character_Race_Description>
+'
+' in: <dgob_data>
+'     <b_race_recognized>
+'     <b_profession_recognized>
+'
+' out: a Text_List value, giving a description for the race of a character
+'
+' purpose: to give race description
+'
+' history:  11.11.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Character_Race_Description(dgob_data As Description_Data_Gob, ByRef b_race_recognized As Boolean, b_profession_recognized As Boolean) As Text_List
+On Local Error GoTo Character_Race_Description_Err
+
+  Dim b_include_mutation As Boolean 'Flag
+  Dim rs_mutation As DAO.Recordset, rs_character As DAO.Recordset, rs_race As DAO.Recordset 'Rs
+  
+  'Init & Break
+  If (Not Character_Race_Description_Init(dgob_data, Character_Race_Description, b_race_recognized, b_include_mutation, rs_character, rs_race)) Then Exit Function
+
+  If b_race_recognized Then
+    'Mutation?
+    Character_Race_Mutation dgob_data, b_include_mutation, rs_mutation
+    'Putting the pieces together -> only if no ordinary human is seen
+    If ((Not (rs_character!fi_race = gci_RACE_HUMAN)) Or (b_include_mutation)) Then
+      Character_Race_Description_Text dgob_data, Character_Race_Description, b_profession_recognized, b_include_mutation, rs_character, rs_mutation, rs_race
+    End If
+    'Finals
+    rs_mutation.Close
+  End If
+  rs_character.Close
+  rs_race.Close
+
+Character_Race_Description_Exit:
+  Exit Function
+
+Character_Race_Description_Err:
+  Simulation_Warning Error, "mstd_description: Character_Race_Description", , , err.Number
+  Resume Character_Race_Description_Exit
+
+End Function
+
+'->Character_Race_Description. Handles mutations.
+Private Sub Character_Race_Mutation(dgob_data As Description_Data_Gob, ByRef b_include_mutation As Boolean, rs_mutation As DAO.Recordset)
+
+  Dim s_sql As String
+  
+  'Init of rs
+  s_sql = "SELECT tkey_mutation.dn_recognition_level, tkey_mutation.ds_mutation_name, tkey_mutation.ds_mutation_name_german, tkey_mutation.fi_name_gender_german " & _
+          "FROM tkey_mutation INNER JOIN trel_character_x_mutation ON tkey_mutation.id_mutation = trel_character_x_mutation.fi_mutation " & _
+          "WHERE (((tkey_mutation.db_unique))) AND (((trel_character_x_mutation.fi_character)=" & dgob_data.to_recognize.id & ")) AND ((NOT(trel_character_x_mutation.db_momentarily_ineffective)));"
+  Set rs_mutation = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  
+  'Mutation exists and is it recognized?
+  If Not rs_mutation.EOF Then
+    b_include_mutation = rs_mutation!dn_recognition_level = 0 Or Unopposed_Skill_Test(dgob_data.param.arcane_lore_skill, rs_mutation!dn_recognition_level)
+  End If
+
+End Sub
+
+'->Character_Race_Description. Handles text output.
+Private Function Character_Race_Description_Text(dgob_data As Description_Data_Gob, ByRef txt_race As Text_List, b_profession_recognized As Boolean, b_include_mutation As Boolean, _
+                                                  rs_character As DAO.Recordset, rs_mutation As DAO.Recordset, rs_race As DAO.Recordset)
+
+  Dim i_german_adjective_gender As Integer
+  
+  '-- Get gender adjective, needed for: ein weiblicher Ork.
+  If dgob_data.param.gram.use_indefinite_article Then
+    If ((b_include_mutation) And (rs_character!fi_race = gci_RACE_HUMAN)) Then
+      i_german_adjective_gender = rs_mutation!fi_name_gender_german
+    Else
+      i_german_adjective_gender = rs_race!fi_name_gender_german
+    End If
+  Else
+    i_german_adjective_gender = dgob_data.param.gram.gender
+  End If
+  'Gender string is generated
+  If dgob_data.param.gram.gender = gci_GENDER_FEMALE Then
+    txt_race.text = cs_TEXT_FEMALE & cs_SPACE
+    If Not b_profession_recognized Then 'E.g. "ein weiblicher Ork" but "eine Ork-Kriegerin"
+      txt_race.text_german = cs_TEXT_FEMALE_GERMAN & Adjective_Postfix_Text_List_Grammar(dgob_data.param.gram).text & cs_SPACE
+      dgob_data.param.gram.gender = i_german_adjective_gender
+    End If
+  End If
+  
+  'Gender and race string
+  If b_include_mutation Then
+    If rs_character!fi_race = gci_RACE_HUMAN Then 'if humans omit race name
+      txt_race = Concat_Texts(txt_race, Cvt_Text_List(rs_mutation!ds_mutation_name, rs_mutation!ds_mutation_name_german))
+    Else 'Non-human
+      txt_race = Concat_Texts(txt_race, Concat_Texts(Cvt_Text_List(rs_mutation!ds_mutation_name & cs_SPACE, rs_mutation!ds_mutation_name_german), Cvt_Text_List(rs_race!ds_race_name, LCase(rs_race!ds_race_name_german))))
+    End If
+  Else 'no unique mutation exists or not recognized
+    txt_race = Concat_Texts(txt_race, Cvt_Text_List(rs_race!ds_race_name, rs_race!ds_race_name_german))
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <GOL_Size>
+'
+' in: <gol_group>
+'
+' out: a Size value, stating size of gol, amount of characters, soldiers and slaves/prisoners in gol
+'
+' purpose: s.a.
+'
+' history:  11.11.2002 Nan - created
+'
+'*****************************************************************************
+Private Function GOL_Size(gol_group As Game_Object_List) As Size
+On Local Error GoTo GOL_Size_Err
+  
+  Dim l_size_prisoners As Long
+  
+  GOL_Size.total = GObject_List_Person_Count(gol_group, True, True) 'Total size of group including prisoners, slaves and soldiers
+  Remove_Prisoners_From_Gol gol_group 'Gol cleared of prisoners
+  l_size_prisoners = GOL_Size.total - GObject_List_Person_Count(gol_group, True, True) 'Size of group without prisoners
+  GOL_Size.characters = GObject_List_Person_Count(gol_group, False, False)
+  GOL_Size.slaves = GOL_Size.total - GObject_List_Person_Count(gol_group, False, True) + l_size_prisoners
+  GOL_Size.soldiers = GOL_Size.total - GOL_Size.characters - GOL_Size.slaves
+
+GOL_Size_Exit:
+  Exit Function
+
+GOL_Size_Err:
+  Simulation_Warning Error, "mstd_description: GOL_Size", , , err.Number
+  Resume GOL_Size_Exit
+
+End Function
+
+Private Function Special_Group(dgob_data As Description_Data_Gob, ByRef txt_return As Text_List, l_amount As Long) As Boolean
+  
+  Special_Group = False
+  
+  If l_amount = 0 Then 'Treasure/cache
+    txt_return = GOB_Description_Name(dgob_data)
+    Special_Group = True
+  End If
+  
+End Function
+
+Private Function Special_Group_Gol(dgol_data As Description_Data_Gol, ByRef txt_return As Text_List, l_amount As Long) As Boolean
+  
+  Special_Group_Gol = False
+  
+  If l_amount = 0 Then 'Treasure/cache
+    'Nan_Check: What to do about gols consisting of no gob?
+    'txt_return = GOl_Description_Name(dgol_data.to_recognize.member(0))
+    Special_Group_Gol = True
+  End If
+
+End Function
+
+Private Function GOL_Race_Check_Init(ByRef b_GOL_Race_Check As Boolean, dgol_data As Description_Data_Gol, gol_characters As Game_Object_List, gol_soldiers As Game_Object_List, ByRef rs_characters As DAO.Recordset, ByRef rs_soldiers As DAO.Recordset) As Boolean
+On Local Error GoTo GOL_Race_Check_Init_Err
+
+  Dim s_sql_characters As String, s_sql_soldiers As String
+  
+  'Default values
+  GOL_Race_Check_Init = True
+  b_GOL_Race_Check = False
+  
+  'Character data init
+  gol_characters = Characters_Of_GOL(dgol_data.to_recognize)
+  s_sql_characters = GOL_Members_SQL(gol_characters)
+  If Not gol_characters.non_empty Then s_sql_characters = String_In_Brackets(ci_ID_NON_EXISTANT)
+  Set rs_characters = Sim_DB.OpenRecordset("SELECT tkey_character.fi_race, Count(tkey_character.id_character) AS Amount " & _
+                                            "FROM tkey_character " & _
+                                            "WHERE (((tkey_character.id_character) In " & s_sql_characters & ")) " & _
+                                            "GROUP BY tkey_character.fi_race;", dbOpenSnapshot)
+  'Soldier data init
+  gol_soldiers = Soldiers_Of_GOL(dgol_data.to_recognize)
+  s_sql_soldiers = GOL_Members_SQL(gol_soldiers)
+  If Not gol_soldiers.non_empty Then s_sql_soldiers = String_In_Brackets(ci_ID_NON_EXISTANT)
+  Set rs_soldiers = Sim_DB.OpenRecordset("SELECT tkey_soldier_type.fi_race, Sum(tkey_soldier_unit.dl_amount) AS Amount " & _
+                                        "FROM tkey_soldier_unit INNER JOIN tkey_soldier_type ON tkey_soldier_unit.fi_soldier_type = tkey_soldier_type.id_soldier_type " & _
+                                        "WHERE (((tkey_soldier_unit.id_soldier_unit) In " & s_sql_soldiers & ")) " & _
+                                        "GROUP BY tkey_soldier_type.fi_race;", dbOpenSnapshot)
+  'Both empty -> break
+  If Not (gol_characters.non_empty Or gol_soldiers.non_empty) Then GOL_Race_Check_Init = False
+  
+GOL_Race_Check_Init_Exit:
+  Exit Function
+
+GOL_Race_Check_Init_Err:
+  Simulation_Warning Error, "mstd_description: GOL_Race_Check_Init", , , err.Number
+  Resume GOL_Race_Check_Init_Exit
+
+End Function
+
+Private Function GOL_Race_Check(dgol_data As Description_Data_Gol, ByRef l_amount As Long, ByRef l_race As Long) As Boolean
+  On Local Error GoTo GOL_Race_Check_Err
+  
+  Dim gol_characters As Game_Object_List, gol_soldiers As Game_Object_List
+  Dim rs_characters As DAO.Recordset, rs_soldiers As DAO.Recordset
+  
+  'Init & Break
+  If Not GOL_Race_Check_Init(GOL_Race_Check, dgol_data, gol_characters, gol_soldiers, rs_characters, rs_soldiers) Then Exit Function
+  
+  While Not (rs_characters.EOF And rs_soldiers.EOF) And Not (GOL_Race_Check)
+    If Not rs_characters.EOF Then 'Characters left
+      If Not rs_soldiers.EOF Then 'Soldiers left
+        If rs_characters!fi_race < rs_soldiers!fi_race Then 'Rs_Characters has smaller race id.
+          GOL_Race_Check_Return GOL_Race_Check, l_amount, dgol_data.gol_param.min_amount_sub_group, l_race, rs_characters 'moves rs!
+        ElseIf rs_characters!fi_race = rs_soldiers!fi_race Then 'Rs_Characters and Rs_Soldiers have same race id. Amounts are added.
+          If rs_characters!amount + rs_soldiers!amount >= dgol_data.gol_param.min_amount_sub_group Then 'Enough.
+            GOL_Race_Check = True
+            l_amount = rs_characters!amount + rs_soldiers!amount
+            l_race = rs_characters!fi_race
+          Else 'Not enough. Both RSs are moved to next position
+            rs_characters.MoveNext
+            rs_soldiers.MoveNext
+          End If
+        Else 'Rs_Soldiers has smaller race id.
+          GOL_Race_Check_Return GOL_Race_Check, l_amount, dgol_data.gol_param.min_amount_sub_group, l_race, rs_soldiers
+        End If
+      Else 'Characters left but no soldiers.
+        GOL_Race_Check_Return GOL_Race_Check, l_amount, dgol_data.gol_param.min_amount_sub_group, l_race, rs_characters
+      End If
+    Else 'No characters left but soldiers.
+      GOL_Race_Check_Return GOL_Race_Check, l_amount, dgol_data.gol_param.min_amount_sub_group, l_race, rs_soldiers
+    End If
+  Wend
+
+GOL_Race_Check_Exit:
+  Exit Function
+
+GOL_Race_Check_Err:
+  Simulation_Warning Error, "mstd_description: GOL_Race_Check", , , err.Number
+  Resume GOL_Race_Check_Exit
+
+End Function
+
+Private Sub GOL_Race_Check_Return(ByRef b_GOL_Race_Check As Boolean, ByRef l_amount As Long, l_minimum_amount As Long, ByRef l_race As Long, rs As DAO.Recordset)
+
+If rs!amount >= l_minimum_amount Then
+  b_GOL_Race_Check = True
+  l_amount = rs!amount
+  l_race = rs!fi_race
+Else
+  rs.MoveNext
+End If
+
+End Sub
+
+Private Function Race_Recognition_Check(l_id_race As Long, d_arcane_lore_skill_level As Double) As Boolean
+
+Dim d_difficulty As Double
+
+d_difficulty = QDLookup("dn_recognition_level", "tkey_race", "tkey_race.id_race = " & l_id_race)
+If d_difficulty = 0 Then
+  Race_Recognition_Check = True
+Else
+  Race_Recognition_Check = (Random_Roll() <= Unopposed_Skill_Test_Prob(d_arcane_lore_skill_level, d_difficulty))
+End If
+
+End Function
+
+Private Function GOL_Race_Description(l_id_race As Long) As Text_List
+
+Dim rs As DAO.Recordset
+
+Set rs = Sim_DB.OpenRecordset("SELECT tkey_race.ds_race_name_plural_german, tkey_race.ds_race_name_plural " & _
+                              "FROM tkey_race " & _
+                              "WHERE (((tkey_race.id_race)=" & l_id_race & "));", dbOpenSnapshot)
+If rs.EOF Then
+  Simulation_Warning "ID-Race " & l_id_race & " is non-existant.", "mstd_description: GOL_Race_Description"
+Else
+  GOL_Race_Description = Cvt_Text_List(rs!ds_race_name_plural, rs!ds_race_name_plural_german)
+End If
+rs.Close
+
+End Function
+
+Private Function Description_Of_GOL_Long_Characters_Init(dgol_data As Description_Data_Gol, gol_characters As Game_Object_List, ByRef l_amount_described As Long, ByRef s_sql_id As String, ByRef s_sql_race As String, ByRef txt_description As Text_List) As Boolean
+On Local Error GoTo Description_Of_GOL_Long_Characters_Init_Err
+
+  Dim l_temp As Long
+
+  Description_Of_GOL_Long_Characters_Init = True
+  
+  'Default
+  l_amount_described = 0
+  gol_characters = Characters_Of_GOL(dgol_data.to_recognize)
+  If gol_characters.non_empty Then
+    s_sql_race = ""
+    s_sql_id = ""
+    dgol_data.siz.characters = Count_Persons_In_GOL(gol_characters)
+    l_temp = CLng(dgol_data.siz.characters * cn_MIN_RATIO_VISIBLE_IN_SUB_GROUP)
+    If l_temp > dgol_data.gol_param.min_amount_characters Then dgol_data.gol_param.min_amount_characters = l_temp
+  Else
+    Description_Of_GOL_Long_Characters_Init = False
+  End If
+
+Description_Of_GOL_Long_Characters_Init_Exit:
+  Exit Function
+
+Description_Of_GOL_Long_Characters_Init_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Characters_Init", , , err.Number
+  Resume Description_Of_GOL_Long_Characters_Init_Exit
+
+End Function
+
+'individual descriptions + race + profession + rest
+
+Private Function Description_Of_GOL_Long_Characters(dgol_data As Description_Data_Gol) As Text_List
+On Local Error GoTo Description_Of_GOL_Long_Characters_Err
+
+  Dim gol_characters As Game_Object_List
+  Dim b_monster_leader As Boolean
+  Dim l_amount_described As Long
+  Dim s_sql_id As String, s_sql_race As String
+  Dim nl_characters As Name_List
+  Dim txt_description As Text_List
+
+  If Not Description_Of_GOL_Long_Characters_Init(dgol_data, gol_characters, l_amount_described, s_sql_id, s_sql_race, txt_description) Then Exit Function
+  
+  'Describe Individuums
+  Description_Of_GOL_Long_Characters = Description_Of_GOL_Long_Individuals(dgol_data, l_amount_described)
+  
+  If gol_characters.non_empty Then
+    s_sql_id = GOL_Members_SQL(gol_characters)
+    'Racial Profiling
+    Description_Of_GOL_Long_Characters_Race dgol_data, nl_characters, s_sql_id, s_sql_race, l_amount_described
+    'Professional Profiling
+    Description_Of_GOL_Long_Characters_Profession nl_characters, s_sql_id, s_sql_race, dgol_data.gol_param.accuracy, dgol_data.gol_param.min_amount_characters, l_amount_described
+  End If
+  
+  'Finishing up
+  Recount_Characters_In_GOL dgol_data, l_amount_described, txt_description 'Recount values.
+  
+  If Not Is_Empty_Text_List(txt_description) Then Add_Name_To_List nl_characters, txt_description
+  If nl_characters.non_empty Then
+    If dgol_data.gol_param.flags.monster_leader Then
+      txt_description = Get_Text(cl_TEXT_CONNECTING_MONSTER)
+    Else
+      txt_description = Get_Text(cl_TEXT_CONNECTING_INDIVIDUAL_GENERAL)
+    End If
+    Description_Of_GOL_Long_Characters = Concat_Texts(Description_Of_GOL_Long_Characters, Fill_Template_Text_List(txt_description, Name_List_Output(nl_characters, gcs_ENGLISH), Name_List_Output(nl_characters, gcs_GERMAN)))
+  End If
+  
+Description_Of_GOL_Long_Characters_Exit:
+  Exit Function
+
+Description_Of_GOL_Long_Characters_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Characters", , , err.Number
+  Resume Description_Of_GOL_Long_Characters_Exit
+
+End Function
+
+Private Sub Recount_Characters_In_GOL(ByRef dgol_data As Description_Data_Gol, l_amount_described As Long, ByRef txt_description As Text_List)
+
+  Dim l_temp As Long
+  Dim d_ratio_remaining As Double
+
+  l_temp = CLng(dgol_data.siz.characters * dgol_data.gol_param.accuracy)
+  Select Case l_temp - l_amount_described
+    Case Is > 1
+      d_ratio_remaining = CDbl((l_temp - l_amount_described) / l_temp)
+      If d_ratio_remaining < cn_SUB_GROUP_VERY_SMALL_REST Then
+        dgol_data.siz.characters = l_amount_described
+      Else
+        dgol_data.siz.characters = l_temp
+        txt_description = Get_Text(cl_TEXT_CHARACTER_REST_FINAL)
+      End If
+    Case 1
+      txt_description = Get_Text(cl_TEXT_CHARACTER_ONE_FINAL)
+      dgol_data.siz.characters = l_temp
+    Case Else 'More characters described than originally intended.
+      dgol_data.siz.characters = l_amount_described
+  End Select
+
+End Sub
+
+Private Sub Description_Of_GOL_Long_Characters_Race(dgol_data As Description_Data_Gol, ByRef nl_characters As Name_List, s_sql_id As String, ByRef s_sql_race As String, ByRef l_amount_described As Long)
+On Local Error GoTo Description_Of_GOL_Long_Characters_Race_Err
+
+  Dim rs_characters As DAO.Recordset
+  Dim l_temp As Long
+  Dim b_flag As Boolean
+  
+  'Init rs
+  Set rs_characters = Sim_DB.OpenRecordset("SELECT Count(tkey_character.id_character) AS amount, tkey_race.id_race, tkey_race.ds_race_name, tkey_race.ds_race_name_german, tkey_race.ds_race_name_plural, tkey_race.ds_race_name_plural_german " & _
+                                          "FROM tkey_character INNER JOIN tkey_race ON tkey_character.fi_race = tkey_race.id_race " & _
+                                          "WHERE (((tkey_character.id_character) In " & s_sql_id & ")) " & _
+                                          "GOL BY tkey_race.id_race, tkey_race.ds_race_name, tkey_race.ds_race_name_german, tkey_race.ds_race_name_plural, tkey_race.ds_race_name_plural_german " & _
+                                          "HAVING (((tkey_race.id_race) <> " & gci_RACE_HUMAN & ")) " & _
+                                          "ORDER BY Count(tkey_character.id_character) DESC;", dbOpenSnapshot)
+  
+  'Run through rs
+  While Min_Amount_Exceeded(rs_characters, dgol_data.gol_param.min_amount_characters)
+    'Race recognized?
+    If Race_Recognition_Check(rs_characters!id_race, dgol_data.param.arcane_lore_skill) Then
+      Race_Recognition_Success dgol_data, rs_characters, l_amount_described, nl_characters
+    Else
+      SQL_Add_On s_sql_race, rs_characters!id_race 'store unrecognized race
+    End If
+    rs_characters.MoveNext
+  Wend
+  
+  'Add remainder of unrecognized races to s_sql_race
+  While Not rs_characters.EOF
+    SQL_Add_On s_sql_race, rs_characters!id_race
+    rs_characters.MoveNext
+  Wend
+  
+  'Final
+  SQL_Add_On s_sql_race, gci_RACE_HUMAN
+  rs_characters.Close
+
+
+Description_Of_GOL_Long_Characters_Race_Exit:
+  Exit Sub
+
+Description_Of_GOL_Long_Characters_Race_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Characters_Race", , , err.Number
+  Resume Description_Of_GOL_Long_Characters_Race_Exit
+
+End Sub
+
+Private Sub Race_Recognition_Success(dgol_data As Description_Data_Gol, rs_characters, ByRef l_amount_described As Long, nl_characters As Name_List)
+
+  Dim l_temp As Long
+  
+  l_temp = CLng(rs_characters!amount * dgol_data.gol_param.accuracy)
+  l_amount_described = l_temp + l_amount_described
+  If l_temp > 1 Then
+    Add_Name_To_List nl_characters, Cvt_Text_List(rs_characters!ds_race_name_plural, rs_characters!ds_race_name_german_plural), l_temp
+  ElseIf l_temp = 1 Then
+    Add_Name_To_List nl_characters, Cvt_Text_List(rs_characters!ds_race_name, rs_characters!ds_race_name_german), l_temp
+  Else
+    Simulation_Warning "Please check, why amount = " & rs_characters!amount & "?", "Mstd_Description: Description_Of_GOL_Long_Characters_Race"
+  End If
+  
+End Sub
+
+Private Sub Description_Of_GOL_Long_Characters_Profession(nl_characters As Name_List, s_sql_id As String, s_sql_race As String, d_report_accuracy As Double, l_minimum_amount As Long, ByRef l_amount_described As Long)
+On Local Error GoTo Description_Of_GOL_Long_Characters_Profession_Err
+
+  Dim rs_characters As DAO.Recordset
+  Dim l_temp As Long
+  
+  Set rs_characters = Sim_DB.OpenRecordset("SELECT Count(tkey_character.id_character) AS amount, tfix_profession_category.ds_profession_category_name, tfix_profession_category.ds_profession_category_name_german " & _
+                                          "FROM ((tkey_character INNER JOIN tkey_race ON tkey_character.fi_race = tkey_race.id_race) INNER JOIN tfix_character_class ON tkey_character.fi_character_class = tfix_character_class.id_character_class) INNER JOIN tfix_profession_category ON tfix_character_class.fi_profession_category = tfix_profession_category.id_profession_category " & _
+                                          "WHERE (((tkey_character.id_character) In " & s_sql_id & ") and ((tkey_race.id_race) In (" & s_sql_race & ")) and (Not((tfix_profession_category.id_profession_category) In (" & gci_PROFESSION_CATEGORY_NOT_A_PROFESSION_CATEGORY & ")))) " & _
+                                          "GOL BY tfix_profession_category.ds_profession_category_name, tfix_profession_category.ds_profession_category_name_german " & _
+                                          "ORDER BY Count(tkey_character.id_character) DESC;", dbOpenSnapshot)
+  
+  While Not rs_characters.EOF And rs_characters!amount > l_minimum_amount
+    l_temp = CLng(rs_characters!amount * d_report_accuracy)
+    l_amount_described = l_amount_described + l_temp
+    Add_Name_To_List nl_characters, Cvt_Text_List(rs_characters!ds_profession_category_name, rs_characters!ds_profession_category_name_german), l_temp
+    rs_characters.MoveNext
+  Wend
+  
+  rs_characters.Close
+
+Description_Of_GOL_Long_Characters_Profession_Exit:
+  Exit Sub
+
+Description_Of_GOL_Long_Characters_Profession_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Characters_Profession", , , err.Number
+  Resume Description_Of_GOL_Long_Characters_Profession_Exit
+
+End Sub
+
+Private Function Description_Of_GOL_Long_Individuals_Check_Init(dgol_data As Description_Data_Gol, l_id As Long, ByRef rs_temp As DAO.Recordset, ByRef d_min_prestige As Double) As Boolean
+On Local Error GoTo Description_Of_GOL_Long_Individuals_Check_Init_Err
+
+  Description_Of_GOL_Long_Individuals_Check_Init = True
+  
+  'Minimum prestige needed to be seen - varies from character to character
+  d_min_prestige = CDbl(Random_Variation(dgol_data.gol_param.prestige_sd, cn_PRESTIGE_VARIATION))
+    
+  'Is Character recognized?
+  Description_Of_GOL_Long_Individuals_Check_Init = Recognize_Gob(Cvt_Gobject(gci_CHARACTER, l_id), dgol_data.recognizing)
+  
+  'Init 2: Setting up recordset
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_character.id_character, Abs(tkey_character.cf_prestige) AS cf_prestige " & _
+                      "FROM tkey_race INNER JOIN tkey_character ON tkey_race.id_race = tkey_character.fi_race " & _
+                      "WHERE (((tkey_character.id_character)=" & l_id & ") AND ( NOT (tkey_race.db_monster_type));", dbOpenSnapshot)
+  
+  'Break 3: Empty recordset -> character is a monster.
+  If rs_temp.EOF Then Description_Of_GOL_Long_Individuals_Check_Init = False
+
+Description_Of_GOL_Long_Individuals_Check_Init_Exit:
+  Exit Function
+
+Description_Of_GOL_Long_Individuals_Check_Init_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Individuals_Check_Init", , , err.Number
+  Resume Description_Of_GOL_Long_Individuals_Check_Init_Exit
+
+End Function
+
+Private Function Description_Of_GOL_Long_Individuals_Check(dgol_data As Description_Data_Gol, l_id As Long) As Boolean
+On Local Error GoTo Description_Of_GOL_Long_Individuals_Check_Err
+
+  Dim rs_temp As DAO.Recordset
+  Dim d_min_prestige As Double
+  
+  'Init and Break
+  If Not Description_Of_GOL_Long_Individuals_Check_Init(dgol_data, l_id, rs_temp, d_min_prestige) Then Exit Function
+  
+  If rs_temp!cf_prestige >= dgol_data.gol_param.prestige_sd Or rs_temp!cf_prestige > ci_EXTREME_PRESTIGE Then
+  'Exceptional prestige
+    If l_id = dgol_data.gol_param.id_leading_character Then
+      Description_Of_GOL_Long_Individuals_Check = Description_Of_Gol_Long_Individuals_Check_Class(dgol_data.gol_param.Class, ci_LARGE_GROUP, ci_XL_GROUP, ci_XXL_GROUP, cn_LEADER_HIGH_PRESTIGE_XL, cn_LEADER_HIGH_PRESTIGE_XXL)
+    Else
+    'Not Leader
+      Description_Of_GOL_Long_Individuals_Check = Description_Of_Gol_Long_Individuals_Check_Class(dgol_data.gol_param.Class, ci_MEDIUM_GROUP, ci_LARGE_GROUP, ci_XL_GROUP, cn_NON_LEADER_HIGH_PRESTIGE_LARGE, cn_NON_LEADER_HIGH_PRESTIGE_XL)
+    End If
+  Else
+  'Not exceptional prestige
+    If l_id = dgol_data.gol_param.id_leading_character Then
+    'Leader
+      Description_Of_GOL_Long_Individuals_Check = Description_Of_Gol_Long_Individuals_Check_Class(dgol_data.gol_param.Class, ci_MEDIUM_GROUP, ci_LARGE_GROUP, ci_XL_GROUP, cn_LEADER_LOW_PRESTIGE_LARGE, cn_LEADER_LOW_PRESTIGE_XL)
+    Else
+    'Not Leader
+      Description_Of_GOL_Long_Individuals_Check = Description_Of_Gol_Long_Individuals_Check_Class(dgol_data.gol_param.Class, ci_SMALL_GROUP, ci_MEDIUM_GROUP, ci_LARGE_GROUP, cn_NON_LEADER_LOW_PRESTIGE_MEDIUM, cn_NON_LEADER_LOW_PRESTIGE_LARGE)
+    End If
+  End If
+  rs_temp.Close
+
+Description_Of_GOL_Long_Individuals_Check_Exit:
+  Exit Function
+  
+Description_Of_GOL_Long_Individuals_Check_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Individuals_Check", , , err.Number
+  Resume Description_Of_GOL_Long_Individuals_Check_Exit
+
+End Function
+
+Private Function Description_Of_Gol_Long_Individuals_Check_Class(i_class As Integer, i_class_easy As Integer, i_class_medium As Integer, i_class_difficult As Integer, _
+                                                                  n_difficulty_medium As Single, n_difficulty_difficult As Single) As Boolean
+
+  'Init
+  Description_Of_Gol_Long_Individuals_Check_Class = False
+  
+  Select Case i_class
+    Case Is <= i_class_easy
+      Description_Of_Gol_Long_Individuals_Check_Class = True
+    Case Is <= i_class_medium
+      Description_Of_Gol_Long_Individuals_Check_Class = Random_Roll < n_difficulty_medium
+    Case Is <= i_class_difficult
+      Description_Of_Gol_Long_Individuals_Check_Class = Random_Roll < n_difficulty_difficult
+  End Select
+  
+End Function
+
+Private Function Description_Of_GOL_Long_Soldiers_Init(dgol_data As Description_Data_Gol, ByRef gol_soldiers As Game_Object_List, ByRef s_sql_type As String, ByRef nl_temp As Name_List, ByRef l_amount_described As Long) As Boolean
+On Local Error GoTo Description_Of_GOL_Long_Soldiers_Init_Err
+
+  Dim l_temp As Long
+  
+  'Break
+  gol_soldiers = Soldiers_Of_GOL(dgol_data.to_recognize)
+  If Not gol_soldiers.non_empty Then
+    Description_Of_GOL_Long_Soldiers_Init = False
+  Else
+    'Default values
+    Description_Of_GOL_Long_Soldiers_Init = True
+    s_sql_type = ""
+    nl_temp = Empty_Name_List
+    l_amount_described = 0
+    l_temp = CLng(dgol_data.siz.soldiers * Random_Variation(cd_VISIBLE_IN_SUB_GROUP_VARIATION, Rnd) * cn_MIN_RATIO_VISIBLE_IN_SUB_GROUP)
+    If l_temp > dgol_data.gol_param.min_amount_soldier_group Then dgol_data.gol_param.min_amount_soldier_group = l_temp
+  End If
+
+Description_Of_GOL_Long_Soldiers_Init_Exit:
+  Exit Function
+
+Description_Of_GOL_Long_Soldiers_Init_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Soldiers_Init", , , err.Number
+  Resume Description_Of_GOL_Long_Soldiers_Init_Exit
+
+End Function
+
+Private Sub Soldier_Type_Description(dgol_data As Description_Data_Gol, gol_soldiers As Game_Object_List, nl_temp As Name_List, ByRef l_amount_described As Long, ByRef s_sql_type As String, ByRef s_sql_id As String)
+
+  Dim rs_soldiers As DAO.Recordset
+  Dim l_temp As Long
+
+  'Recordset
+  Set rs_soldiers = Sim_DB.OpenRecordset("SELECT tkey_soldier_type.id_soldier_type, Sum(tkey_soldier_unit.dl_amount) AS amount, tkey_soldier_type.ds_soldier_type_name, tkey_soldier_type.ds_soldier_type_name_german " & _
+                                      "FROM tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type " & _
+                                      "WHERE (((tkey_soldier_unit.id_soldier_unit) In " & s_sql_id & ")) " & _
+                                      "GROUP BY tkey_soldier_type.id_soldier_type, tkey_soldier_type.ds_soldier_type_name, tkey_soldier_type.ds_soldier_type_name_german " & _
+                                      "ORDER BY Sum(tkey_soldier_unit.dl_amount) DESC;", dbOpenSnapshot)
+
+  'Check whether viewer is able to determine type of soldier unit or not.
+  s_sql_id = GOL_Members_SQL(gol_soldiers)
+  'Sorted recordset!
+  While Min_Amount_Exceeded(rs_soldiers, dgol_data.gol_param.min_amount_characters)
+    If Soldier_Type_Skill_Check(dgol_data.recognizing) Then
+      l_temp = CLng(rs_soldiers!amount * dgol_data.gol_param.accuracy)
+      Add_Name_To_List nl_temp, Cvt_Text_List(rs_soldiers!ds_soldier_type_name, rs_soldiers!ds_soldier_type_name_german), l_temp
+      l_amount_described = l_amount_described + l_temp
+    Else
+      SQL_Add_On s_sql_type, rs_soldiers!id_soldier_type
+    End If
+    rs_soldiers.MoveNext
+  Wend
+  
+  'The remainder
+  While Not rs_soldiers.EOF
+    SQL_Add_On s_sql_type, rs_soldiers!id_soldier_type
+    rs_soldiers.MoveNext
+  Wend
+  
+  'Final
+  rs_soldiers.Close
+
+End Sub
+
+Private Sub Soldier_Category_Description(dgol_data As Description_Data_Gol, nl_temp As Name_List, ByRef l_amount_described As Long, s_sql_type As String, s_sql_id As String)
+
+  Dim rs_soldiers As DAO.Recordset
+  Dim l_temp As Long
+  
+  'Init rs
+  Set rs_soldiers = Sim_DB.OpenRecordset("SELECT tfix_soldier_type_category.id_soldier_type_category, tfix_soldier_type_category.ds_category_name, tfix_soldier_type_category.ds_category_name_german, Sum(tkey_soldier_unit.dl_amount) AS amount " & _
+                                          "FROM (tkey_soldier_unit INNER JOIN tkey_soldier_type ON tkey_soldier_unit.fi_soldier_type = tkey_soldier_type.id_soldier_type) INNER JOIN tfix_soldier_type_category ON tkey_soldier_type.fi_soldier_type_category = tfix_soldier_type_category.id_soldier_type_category " & _
+                                          "WHERE (((tkey_soldier_unit.id_soldier_unit) In " & s_sql_id & ") AND ((tkey_soldier_type.id_soldier_type) In " & s_sql_type & ")) " & _
+                                          "GROUP BY tfix_soldier_type_category.id_soldier_type_category, tfix_soldier_type_category.ds_category_name, tfix_soldier_type_category.ds_category_name_german " & _
+                                          "ORDER BY Sum(tkey_soldier_unit.dl_amount) DESC;", dbOpenSnapshot)
+  'Check whether unit big enough and whether viewer recognizes unit category
+  While Min_Amount_Exceeded(rs_soldiers, dgol_data.gol_param.min_amount_soldier_group)
+    l_temp = CLng(rs_soldiers!amount * dgol_data.gol_param.accuracy)
+    Add_Name_To_List nl_temp, Cvt_Text_List(rs_soldiers!ds_category_name, rs_soldiers!ds_category_name_german), l_temp
+    l_amount_described = l_amount_described + l_temp
+    rs_soldiers.MoveNext
+  Wend
+
+  rs_soldiers.Close
+
+End Sub
+
+Private Function Description_Of_GOL_Long_Soldiers(dgol_data As Description_Data_Gol) As Text_List
+On Local Error GoTo Description_Of_GOL_Long_Soldiers_Err
+
+  Dim rs_soldiers As DAO.Recordset
+  Dim gol_soldiers As Game_Object_List
+  Dim nl_temp As Name_List
+  Dim s_sql_id As String, s_sql_type As String
+  Dim l_amount_described As Long, l_temp As Long
+  
+  'Init & Break
+  If Not Description_Of_GOL_Long_Soldiers_Init(dgol_data, gol_soldiers, s_sql_type, nl_temp, l_amount_described) Then Exit Function
+  
+  'Try to describe main parst of soldier gol
+  'First tries to describe type.
+  Soldier_Type_Description dgol_data, gol_soldiers, nl_temp, l_amount_described, s_sql_type, s_sql_id
+  'If type not recognized then category.
+  Soldier_Category_Description dgol_data, nl_temp, l_amount_described, s_sql_type, s_sql_id
+  
+  'Handles remainder of soldiers
+  Soldier_Remainder_Description dgol_data, Description_Of_GOL_Long_Soldiers, nl_temp, l_amount_described
+    
+  'Creates final text
+  Description_Of_GOL_Long_Soldiers_Final dgol_data, Description_Of_GOL_Long_Soldiers, nl_temp
+
+Description_Of_GOL_Long_Soldiers_Exit:
+  Exit Function
+
+Description_Of_GOL_Long_Soldiers_Err:
+  Simulation_Warning Error, "mstd_description: Description_Of_GOL_Long_Soldiers", , , err.Number
+  Resume Description_Of_GOL_Long_Soldiers_Exit
+
+End Function
+
+Private Sub Description_Of_GOL_Long_Soldiers_Final(ByRef dgol_data As Description_Data_Gol, ByRef txt_soldiers As Text_List, nl_soldiers As Name_List)
+
+  Dim l_temp As Long
+
+  If nl_soldiers.non_empty Then
+  'Units there to describe
+    If Name_List_Count(nl_soldiers) > 0 Then
+    'More than one unit
+      txt_soldiers = Fill_Template_Text_List(Get_Text(cl_TEXT_SOLDIER_FIRST_WORDS), Name_List_Output(nl_soldiers, gcs_ENGLISH), Name_List_Output(nl_soldiers, gcs_GERMAN))
+    Else
+    'One unit
+      l_temp = LBound(nl_soldiers.txt_list())
+      txt_soldiers = nl_soldiers.txt_list(l_temp)
+      txt_soldiers = Fill_Template_Text_List(Get_Text(cl_TEXT_SOLDIER_ONE_TYPE_FIRST_WORDS), txt_soldiers.text, txt_soldiers.text_german)
+    End If
+  Else
+  'No units there to describe
+    txt_soldiers = Empty_Text_List()
+  End If
+
+End Sub
+
+Private Sub Soldier_Remainder_Description(ByRef dgol_data As Description_Data_Gol, ByRef txt_soldiers As Text_List, ByRef nl_soldiers As Name_List, l_amount_described As Long)
+
+  If l_amount_described = 0 Then
+    txt_soldiers = Empty_Text_List()
+  Else
+    Select Case 1 - (l_amount_described / CLng(dgol_data.siz.soldiers * dgol_data.gol_param.accuracy))
+      'Existence of soldiers is neglected
+      Case Is < cn_SUB_GROUP_VERY_SMALL_REST
+        dgol_data.siz.soldiers = l_amount_described
+      '"Small rest"
+      Case Is < cn_SUB_GROUP_SMALL_REST
+        Add_Name_To_List nl_soldiers, Get_Text(cl_TEXT_SOLDIER_UNIT_SMALL_REST_FINAL)
+      '"Big Rest"
+      Case Else
+        Add_Name_To_List nl_soldiers, Get_Text(cl_TEXT_SOLDIER_UNIT_BIG_REST_FINAL)
+    End Select
+  End If
+
+End Sub
+
+Private Function GOL_Soldier_Type_Check_Init(ByRef b_group_soldiers_check As Boolean, dgol_data As Description_Data_Gol, ByRef rs_soldiers As DAO.Recordset, ByRef l_amount As Long) As Boolean
+
+  Dim s_sql As String
+  
+  GOL_Soldier_Type_Check_Init = dgol_data.to_recognize.non_empty
+  b_group_soldiers_check = False
+  s_sql = GOL_Members_SQL(Soldiers_Of_GOL(dgol_data.to_recognize))
+  GOL_Soldier_Type_Check_Init = False
+  If dgol_data.to_recognize.non_empty And s_sql <> "" Then
+    Set rs_soldiers = Sim_DB.OpenRecordset("SELECT tkey_soldier_type.id_soldier_type, Sum(tkey_soldier_unit.dl_amount) AS amount " & _
+                                        "FROM tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type " & _
+                                        "WHERE (((tkey_soldier_unit.id_soldier_unit) In " & s_sql & ")) " & _
+                                        "GROUP BY tkey_soldier_type.id_soldier_type " & _
+                                        "ORDER BY Sum(tkey_soldier_unit.dl_amount) DESC;", dbOpenSnapshot)
+    GOL_Soldier_Type_Check_Init = True
+  End If
+
+End Function
+
+Private Function GOL_Soldier_Type_Check(dgol_data As Description_Data_Gol, ByRef l_amount As Long, ByRef l_id_soldier_type As Long) As Boolean
+
+  Dim rs_soldiers As DAO.Recordset
+  
+  'Init & Break
+  If Not GOL_Soldier_Type_Check_Init(GOL_Soldier_Type_Check, dgol_data, rs_soldiers, l_amount) Then Exit Function
+  
+  If rs_soldiers!amount >= dgol_data.gol_param.min_amount_sub_group Then
+    GOL_Soldier_Type_Check = True
+    l_id_soldier_type = rs_soldiers!id_soldier_type
+    l_amount = rs_soldiers!amount
+  End If
+
+  rs_soldiers.Close
+
+End Function
+
+Private Function GOL_Soldier_Type_Description(l_id_soldier_type As Long, gob_recognizing As Game_Object) As Text_List
+
+  Dim rs As DAO.Recordset
+  
+  If Soldier_Type_Skill_Check(gob_recognizing) Then
+    Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_type.ds_soldier_type_name, tkey_soldier_type.ds_soldier_type_name_german " & _
+                                  "FROM tkey_soldier_type " & _
+                                  "WHERE (((tkey_soldier_type.id_soldier_type)=" & l_id_soldier_type & "));", dbOpenSnapshot)
+    GOL_Soldier_Type_Description = Cvt_Text_List(rs!ds_soldier_type_name, rs!ds_soldier_type_name_german)
+    rs.Close
+  Else
+    GOL_Soldier_Type_Description = Cvt_Text_List(cs_TEXT_SOLDIER, cs_TEXT_SOLDIER_GERMAN)
+  End If
+
+End Function
+
+Private Function Soldier_Type_Skill_Check(gob_recognizing As Game_Object) As Boolean
+
+  Dim d_tactics_skill As Double
+  
+  d_tactics_skill = cd_DEFAULT_TACTICS_SKILL_LEVEL
+  Select Case gob_recognizing.type
+    Case gci_SOLDIER_UNIT, gci_CHARACTER, gci_GROUP
+      d_tactics_skill = Eff_Skill_Level_GOB(gob_recognizing, gci_SKILL_TACTICS)
+  End Select
+  
+  Soldier_Type_Skill_Check = Unopposed_Skill_Test(d_tactics_skill, cn_TACTICS_SKILL_PROB_SOLDIER_UNIT_TYPE)
+
+End Function
+
+Private Sub Soldier_Unit_Description_Init(dgob_data As Description_Data_Gob, ByRef rs_to_recognize As DAO.Recordset, ByRef d_tactics_skill_level As Double)
+On Local Error GoTo Soldier_Unit_Description_Init_Err
+
+  Dim s_sql As String
+
+  'Gender
+  dgob_data.param.gram.gender = gci_GENDER_MALE
+  'Tactics skill
+  d_tactics_skill_level = cd_DEFAULT_TACTICS_SKILL_LEVEL
+  Select Case dgob_data.recognizing.type
+    Case gci_SOLDIER_UNIT, gci_CHARACTER, gci_GROUP
+      d_tactics_skill_level = Eff_Skill_Level_GOB(dgob_data.recognizing, gci_SKILL_TACTICS)
+  End Select
+  'Rs Init
+  s_sql = "SELECT tkey_soldier_type.ds_soldier_type_name, tkey_soldier_type.ds_soldier_type_name_german, tkey_soldier_unit.id_soldier_unit, tfix_soldier_type_category.ds_category_name, tfix_soldier_type_category.ds_category_name_german, " & _
+          "tkey_race.ds_race_name, tkey_race.ds_race_name_german, tkey_soldier_unit.id_soldier_unit, tkey_soldier_unit.dl_amount " & _
+          "FROM ((tkey_soldier_unit INNER JOIN tkey_soldier_type ON tkey_soldier_unit.fi_soldier_type = tkey_soldier_type.id_soldier_type) INNER JOIN tfix_soldier_type_category ON tkey_soldier_type.fi_soldier_type_category = tfix_soldier_type_category.id_soldier_type_category) INNER JOIN tkey_race ON tkey_soldier_type.fi_race = tkey_race.id_race " & _
+          "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & dgob_data.to_recognize.id & "));"
+  Set rs_to_recognize = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+
+Soldier_Unit_Description_Init_Exit:
+  Exit Sub
+
+Soldier_Unit_Description_Init_Err:
+  Simulation_Warning Error, "mstd_description: Soldier_Unit_Description_Init", , , err.Number
+  Resume Soldier_Unit_Description_Init_Exit
+
+End Sub
+
+Private Function Soldier_Unit_Description(dgob_data As Description_Data_Gob) As Text_List
+On Local Error GoTo Soldier_Unit_Description_Err
+
+  Dim d_tactics_skill As Double
+  Dim rs_to_recognize As DAO.Recordset
+  
+  'Init
+  Soldier_Unit_Description_Init dgob_data, rs_to_recognize, d_tactics_skill
+  
+  Select Case Random_Roll()
+    'Knows Soldier Unit Type
+    Case Is < Unopposed_Skill_Test_Prob(d_tactics_skill, cn_TACTICS_SKILL_PROB_SOLDIER_UNIT_TYPE)
+      Soldier_Unit_Description = Cvt_Text_List(rs_to_recognize!ds_soldier_type_name, rs_to_recognize!ds_soldier_type_name_german)
+    'Knows Soldier Unit Category
+    Case Is < Unopposed_Skill_Test_Prob(d_tactics_skill, cn_TACTICS_SKILL_PROB_SOLDIER_UNIT_CATEGORY)
+      Soldier_Unit_Description = Cvt_Text_List(rs_to_recognize!ds_category_name, rs_to_recognize!ds_category_name_german)
+    'Can only tell that the group consists of soldiers
+    Case Else
+      Soldier_Unit_Description = Cvt_Text_List(cs_TEXT_SOLDIER, cs_TEXT_SOLDIER_GERMAN)
+  End Select
+  
+  'Finalizing
+  Soldier_Unit_Description = Concat_Texts(Number_Description_Text_List_Grammar(Report_Numbers(rs_to_recognize!dl_amount, dgob_data.recognizing), dgob_data.param.gram, Soldier_Unit_Description.text), Soldier_Unit_Description, , cs_SPACE)
+
+Soldier_Unit_Description_Exit:
+  Exit Function
+
+Soldier_Unit_Description_Err:
+  Simulation_Warning Error, "mstd_description: Soldier_Unit_Description", , , err.Number
+  Resume Soldier_Unit_Description_Exit
+
+End Function
+
+
+Private Function Character_Text_Combination(dgob_data As Description_Data_Gob, b_race_recognized As Boolean, _
+                                            txt_age As Text_List, txt_race As Text_List, txt_profession As Text_List) As Text_List
+  Dim i_gender_temp As Integer
+  Dim s_german As String
+  Dim txt_temp As Text_List
+  
+    'Stores gender
+    i_gender_temp = dgob_data.param.gram.gender
+    
+  If Is_Empty_Text_List(txt_race) Then
+    If b_race_recognized Then 'Human
+      If Is_Empty_Text_List(txt_profession) Then
+        If dgob_data.param.gram.gender = gci_GENDER_FEMALE Then
+          txt_race = Cvt_Text_List(cs_TEXT_FEMALE_NOUN, cs_TEXT_FEMALE_NOUN_GERMAN)
+        Else
+          txt_race = Cvt_Text_List(cs_TEXT_MALE_NOUN, cs_TEXT_MALE_NOUN_GERMAN)
+        End If
+      End If
+    Else 'Non-Human
+      If Is_Monster(dgob_data.to_recognize) Then 'Monster
+        dgob_data.param.gram.gender = gci_GENDER_NEUTER
+        If Is_Empty_Text_List(txt_profession) Then 'Should normally be 1st case
+          s_german = Random_Select(Rnd, cs_TEXT_CREATURE_GERMAN1, cs_TEXT_CREATURE_GERMAN2, cs_TEXT_CREATURE_GERMAN3) & Noun_Postfix_German_Grammar(s_german, dgob_data.param.gram)
+          txt_profession = Cvt_Text_List(Random_Select(Rnd, cs_TEXT_CREATURE1, cs_TEXT_CREATURE2, cs_TEXT_CREATURE3), s_german)
+        End If
+        txt_profession = Concat_Texts(Cvt_Text_List(Random_Select(Rnd, cs_TEXT_STRANGE1, cs_TEXT_STRANGE2, cs_TEXT_STRANGE3), Random_Select(Rnd, cs_TEXT_STRANGE_GERMAN1, cs_TEXT_STRANGE_GERMAN2, cs_TEXT_STRANGE_GERMAN3) & Adjective_Postfix_German_Grammar(dgob_data.param.gram)), txt_profession, , cs_SPACE)
+      Else 'Human-like
+        dgob_data.param.gram.gender = gci_GENDER_MALE
+        If Is_Empty_Text_List(txt_profession) Then
+          s_german = Random_Select(Rnd, cs_TEXT_TRAVELLER_GERMAN1, cs_TEXT_TRAVELLER_GERMAN2)
+          txt_profession = Cvt_Text_List(Random_Select(Rnd, cs_TEXT_TRAVELLER1, cs_TEXT_TRAVELLER2, cs_TEXT_TRAVELLER3), s_german & Noun_Postfix_German_Grammar(s_german, dgob_data.param.gram))
+        End If
+        txt_profession = Concat_Texts(txt_profession, Cvt_Text_List(Random_Select(Rnd, cs_TEXT_STRANGE_RACE1, cs_TEXT_STRANGE_RACE2, cs_TEXT_STRANGE_RACE3), Random_Select(Rnd, cs_TEXT_STRANGE_RACE_GERMAN1, cs_TEXT_STRANGE_RACE_GERMAN2, cs_TEXT_STRANGE_RACE_GERMAN3)), , cs_SPACE)
+      End If
+    End If
+  End If
+  
+  dgob_data.param.gram.gender = i_gender_temp
+  
+  Character_Text_Combination = Concat_Texts_Empty(txt_race, txt_profession, , cs_MINUS)
+  Character_Text_Combination = Concat_Texts_Empty(txt_age, Character_Text_Combination, , cs_SPACE)
+  Character_Text_Combination = Concat_Texts_Empty(Article_Text_List_Grammar(dgob_data.param.gram, Character_Text_Combination.text), Character_Text_Combination, , cs_SPACE)
+
+End Function
+
+'*****************************************************************************
+' name: <GOL_Classification>
+'
+' in: <l_size>
+'
+' out: an Integer value, between ci_SMALL_GROUP and ci_XXL_GROUP
+'
+' purpose: Classification
+'
+' history:  27.07.2001 Nan - created & tested
+'
+'*****************************************************************************
+Private Function GOL_Classification(l_size As Long) As Integer
+On Local Error GoTo GOL_Classification_Err
+
+  Dim d_random As Double
+ 
+  d_random = Random_Variation(cn_GROUP_CLASS_VARIATION, Rnd) 'Varition
+  Select Case l_size 'Classification
+    Case Is <= d_random * (cd_GROUP_LIMIT_BASE ^ ci_SMALL_GROUP) * ci_GROUP_LIMIT_FACTOR
+      GOL_Classification = ci_SMALL_GROUP
+    Case Is <= d_random * (cd_GROUP_LIMIT_BASE ^ ci_MEDIUM_GROUP) * ci_GROUP_LIMIT_FACTOR
+      GOL_Classification = ci_MEDIUM_GROUP
+    Case Is <= d_random * (cd_GROUP_LIMIT_BASE ^ ci_LARGE_GROUP) * ci_GROUP_LIMIT_FACTOR
+      GOL_Classification = ci_LARGE_GROUP
+    Case Is <= d_random * (cd_GROUP_LIMIT_BASE ^ ci_XL_GROUP) * ci_GROUP_LIMIT_FACTOR
+      GOL_Classification = ci_XL_GROUP
+    Case Else
+      GOL_Classification = ci_XXL_GROUP
+  End Select
+
+GOL_Classification_Exit:
+  Exit Function
+  
+GOL_Classification_Err:
+  Simulation_Warning Error, "mstd_description: GOL_Classification", , , err.Number
+  Resume GOL_Classification_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Report_Accuracy>
+'
+' in: <i_group_class>
+'
+' out: a Double value
+'
+' purpose: ratio defining how character perceives group (exaggerates or underestimates)
+'
+' history:  27.07.2001 Nan - created & tested
+'
+'*****************************************************************************
+Private Function Report_Accuracy(l_GOL_Size As Long, gob_recognizing As Game_Object) As Double
+On Local Error GoTo Report_Accuracy_Err
+
+  Report_Accuracy = Report_Numbers(l_GOL_Size, gob_recognizing) / l_GOL_Size
+
+Report_Accuracy_Exit:
+  Exit Function
+
+Report_Accuracy_Err:
+  Simulation_Warning Error, "mstd_description: Report_Accuracy", , , err.Number
+  Resume Report_Accuracy_Exit
+End Function
+
+Private Function GOL_Prestige_Sd(gol As Game_Object_List, l_amount_total As Long) As Double
+On Local Error GoTo GOL_Prestige_Sd_Err
+
+  Dim l_counter As Long 'Loop counter
+  Dim l_prestige_1 As Long 'n * Sum (x^2)
+  Dim l_prestige_2 As Long '- (Sum (x))^2
+  Dim l_temp As Long 'temporary variable used to store prestige of single gob
+  
+  'Init
+  GOL_Prestige_Sd = 0
+  l_prestige_1 = 0
+  l_prestige_2 = 0
+  If l_amount_total > 1 Then
+    'Calculation of s^2 = (n Sum(x^2) - (Sum(x))^2) / n(n-1)
+    If gol.non_empty Then
+      For l_counter = LBound(gol.member) To UBound(gol.member)
+        l_temp = Abs(Prestige_Of(gol.member(l_counter)))
+        l_prestige_1 = l_prestige_1 + l_temp ^ 2 'Sum x^2
+        l_prestige_2 = l_prestige_2 + l_temp 'Sum x
+      Next
+    End If
+    GOL_Prestige_Sd = l_prestige_2 / l_amount_total 'Average Prestige
+    l_prestige_1 = l_amount_total * l_prestige_1 'n Sum(x^2)
+    l_prestige_2 = l_prestige_2 ^ 2 '(Sum x)^2
+    GOL_Prestige_Sd = CLng(GOL_Prestige_Sd + Sqr((l_prestige_1 - l_prestige_2) / (l_amount_total * (l_amount_total - 1)))) 'Average Prestige + SD
+  Else
+    GOL_Prestige_Sd = 0
+  End If
+
+GOL_Prestige_Sd_Exit:
+  Exit Function
+
+GOL_Prestige_Sd_Err:
+  Simulation_Warning Error, "mstd_description: GOL_Prestige_Sd", , , err.Number
+  Resume GOL_Prestige_Sd_Exit
+
+End Function
+
+'Utility functions
+'=======================================
+
+
+Private Function Min_Amount_Exceeded(rs As DAO.Recordset, l_minimum_amount) As Boolean
+
+  Min_Amount_Exceeded = Not rs.EOF
+  If Min_Amount_Exceeded Then Min_Amount_Exceeded = rs!amount > l_minimum_amount
+
+End Function
+
+Private Function Report_Round_Exactness_Bonus(gob_recognizing As Game_Object) As Long
+
+  Dim gol_recognizing As Game_Object_List
+  Dim l_counter As Long
+  
+  Report_Round_Exactness_Bonus = 0 'Bonus calc
+  Select Case gob_recognizing.type
+  
+    Case gci_CHARACTER
+      Report_Round_Exactness_Bonus = Character_Report_Exactness_Bonus(gob_recognizing.id)
+      
+    Case gci_GROUP
+      gol_recognizing = Cvt_GObject_to_Person_List(gob_recognizing, , , False, False, False, False, False)
+      For l_counter = LBound(gol_recognizing.member) To UBound(gol_recognizing.member)
+        Report_Round_Exactness_Bonus = Report_Round_Exactness_Bonus + Character_Report_Exactness_Bonus(gol_recognizing.member(l_counter).id)
+      Next
+      Report_Round_Exactness_Bonus = CInt(Report_Round_Exactness_Bonus / l_counter) 'Better rounding?
+      
+  End Select
+
+End Function
+
+Private Function Report_Numbers(l_amount, gob_recognizing As Game_Object) As Long
+
+Dim i_bonus As Integer
+
+  i_bonus = Report_Round_Exactness_Bonus(gob_recognizing)
+  Report_Numbers = Report_Round(l_amount, ci_DESCRIPTION_REPORT_ROUND_ACCURACY + i_bonus)
+
+End Function
+
+'Tested
+
+Private Sub SQL_Add_On(ByRef s_sql As String, s_add_on As String)
+    
+  'Init
+  If Left(s_sql, 1) = cs_BRACKET_LEFT Then s_sql = Right(s_sql, Len(s_sql) - 1)
+  If Right(s_sql, 1) = cs_BRACKET_RIGHT Then s_sql = Left(s_sql, Len(s_sql) - 1)
+  
+  'Check whether one string is empty.
+  If s_sql = "" Then
+    s_sql = s_add_on
+  ElseIf s_add_on <> "" Then
+    s_sql = s_sql & cs_COMMA & cs_SPACE & s_add_on
+  End If
+  
+  s_sql = String_In_Brackets(s_sql)
+
+End Sub
+
+
+Private Function Noun_Postfix_English(l_amount As Long) As String
+  
+  If l_amount > 1 Then
+    Noun_Postfix_English = cs_PLURAL_S
+  Else
+    Noun_Postfix_English = ""
+  End If
+
+End Function
+
+Private Function Noun_Postfix_German_Grammar(s_noun As String, gram As Grammar, Optional b_singular As Boolean = True) As String
+
+  Noun_Postfix_German_Grammar = Noun_Postfix_German(s_noun, gram.gender, gram.case, b_singular, gram.use_article, gram.use_indefinite_article)
+
+End Function
+
+Private Function Noun_Postfix_German(s_noun As String, i_gender As Integer, i_case As Integer, Optional b_singular As Boolean = True, Optional b_use_articles As Boolean = True, Optional b_use_indefinite_article As Boolean = False) As String
+   
+  Dim s_right As String
+  
+  s_right = Right(s_noun, 1)
+  Noun_Postfix_German = ""
+  
+  Select Case i_gender
+    Case gci_GENDER_MALE
+      If b_singular Then
+        Select Case s_right
+          Case "e"
+            If i_case = gci_CASE_NOMINATIVE Then
+              If b_use_indefinite_article Then Noun_Postfix_German = "r"
+            Else
+              Noun_Postfix_German = "n"
+            End If
+          Case "h"
+            If i_case <> gci_CASE_NOMINATIVE Then Noun_Postfix_German = "en"
+          Case Else
+            If i_case = gci_CASE_GENITIVE Then Noun_Postfix_German = "es"
+        End Select
+      Else
+        Select Case s_right
+          Case "e"
+            Noun_Postfix_German = "n"
+          Case "h"
+            Noun_Postfix_German = "en"
+          Case "n", "s"
+            Noun_Postfix_German = ""
+          Case Else
+            Noun_Postfix_German = "e"
+        End Select
+      End If
+    Case gci_GENDER_FEMALE
+      If Not b_singular Then
+        If s_right = "e" Then
+          Noun_Postfix_German = "n"
+        Else
+          Noun_Postfix_German = "en"
+        End If
+      End If
+    Case gci_GENDER_NEUTER
+      If b_singular And i_case = gci_CASE_GENITIVE Then Noun_Postfix_German = "s"
+    End Select
+  
+End Function
+
+Private Function Adjective_Postfix_German_Grammar(gram As Grammar) As String
+  
+  Adjective_Postfix_German_Grammar = Adjective_Postfix_German(gram.gender, gram.case, , Not gram.use_indefinite_article And gram.use_article, Not gram.use_indefinite_article And gram.use_article)
+
+End Function
+
+Private Function Adjective_Postfix_Text_List_Grammar(gram As Grammar) As Text_List
+
+  Adjective_Postfix_Text_List_Grammar = Adjective_Postfix_Text_List(gram.gender, gram.case, , Not gram.use_indefinite_article And gram.use_article, Not gram.use_indefinite_article And gram.use_article)
+
+End Function
+
+Private Function Article_Text_List_Grammar(gram As Grammar, s_following_word As String) As Text_List
+
+  Article_Text_List_Grammar = Article_Text_List(gram.gender, gram.case, gram.use_indefinite_article, s_following_word, , gram.use_article)
+
+End Function
+
+Private Function Number_Description_Text_List_Grammar(l_number As Long, gram_temp As Grammar, s_following_word As String) As Text_List
+
+  Number_Description_Text_List_Grammar = Number_Description_Text_List(l_number, gram_temp.gender, gram_temp.case, s_following_word)
+  
+End Function
+
+'TEST FUNCTIONS===============================================================
+
+Public Function Description_Of_Test(l_to_recognize As Long, i_type_to_recognize As Integer, l_recognizing As Long, i_type_recognizing As Integer, _
+                              Optional d_arcane_lore_skill_level As Double = cd_DEFAULT_ARCANE_LORE_LEVEL, _
+                              Optional i_case As Integer = gci_CASE_NOMINATIVE, Optional b_use_indefinite_article As Boolean = False, Optional b_use_article As Boolean = True, _
+                              Optional b_include_sub_groups As Boolean = True, Optional b_consider_hiddenness As Boolean = True, Optional b_include_status As Boolean = False) As Text_List
+  
+  Dim gob1 As Game_Object
+  Dim gob2 As Game_Object
+  
+  gob1 = Cvt_Gobject(i_type_to_recognize, l_to_recognize)
+  gob2 = Cvt_Gobject(i_type_recognizing, l_recognizing)
+  Description_Of_Test = Description_Of(gob1, gob2, i_case, b_use_indefinite_article, b_use_article, d_arcane_lore_skill_level)
+  Debug.Print Description_Of_Test.text
+  Debug.Print Description_Of_Test.text_german
+
+End Function
+
+
+
+Private Function Estate_Description_Long_Test(l_id As Long, l_id_recognizing As Long, i_type_recognizing As Integer) As Text_List
+
+'Estate_Description_Long_Test = Estate_Description_Long(Cvt_Gobject(gci_ESTATE, l_id), Cvt_Gobject(i_type_recognizing, l_id_recognizing), gci_CASE_NOMINATIVE, False, True, 1, True)
+Debug.Print Estate_Description_Long_Test.text
+Debug.Print Estate_Description_Long_Test.text_german
+
+End Function
+
+Public Function Description_Of_Long_Test(l_to_recognize As Long, i_type_to_recognize As Integer, l_recognizing As Long, i_type_recognizing As Integer, _
+                                          Optional d_arcane_lore_skill_level As Double = cd_DEFAULT_ARCANE_LORE_LEVEL, _
+                                          Optional i_case As Integer = gci_CASE_NOMINATIVE, Optional b_use_indefinite_article As Boolean = False, Optional b_use_article As Boolean = True, _
+                                          Optional b_state_armour As Boolean = True, Optional b_state_coat_of_arms As Boolean = True _
+                                          ) As Text_List
+
+Description_Of_Long_Test = Description_Of_Long(Cvt_Gobject(i_type_to_recognize, l_to_recognize), Cvt_Gobject(i_type_recognizing, l_recognizing), i_case, b_use_indefinite_article, b_use_article, d_arcane_lore_skill_level, b_state_armour, b_state_coat_of_arms)
+Debug.Print Description_Of_Long_Test.text
+Debug.Print Description_Of_Long_Test.text_german
+
+End Function
+
+
+
+Private Function Description_Of_GOL_Test(l_group_id As Long, l_recognizing As Long, i_type_recognizing As Integer) As Text_List
+
+Dim gol As Game_Object_List
+
+gol = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group_id))
+Description_Of_GOL_Test = Description_Of_GOL(gol, Cvt_Gobject(i_type_recognizing, l_recognizing))
+Debug.Print Description_Of_GOL_Test.text
+Debug.Print Description_Of_GOL_Test.text_german
+
+End Function

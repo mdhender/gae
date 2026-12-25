@@ -1,0 +1,54 @@
+Attribute VB_Name = "Report_rpt_map_total_view_roads"
+Attribute VB_Base = "0{4951B802-0E0B-4807-9DA9-2AD94D897067}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rs As DAO.Recordset
+Dim l_color As Long
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.dy_roads, tkey_area.id_x_coord, tkey_area.id_y_coord, tfix_terrain_type.fi_terrain_type_category " & _
+           "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+           "WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND ((tkey_area.id_x_coord)>0) AND ((tkey_area.id_y_coord)>0));", dbOpenSnapshot)
+  
+  'set scale to twips.
+  Me.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  
+  'draw map area by area
+  While Not rs.EOF
+    Select Case rs!fi_terrain_type_category
+    Case gci_LAND_TERRAIN
+      If rs!dy_roads <> 0 Then 'has a road
+        l_color = RGB(128, 64, 64)
+      Else 'no road, just plain land
+        l_color = RGB(0, 128, 0)
+      End If
+    Case gci_LAKE_TERRAIN
+      l_color = RGB(0, 0, 255)
+    Case gci_OCEAN_TERRAIN
+      l_color = RGB(0, 255, 255)
+    Case gci_CELESTIAL_TERRAIN
+      l_color = RGB(255, 255, 128)
+    Case gci_UNDERWORLD_TERRAIN
+      l_color = RGB(0, 0, 0)
+    End Select
+    
+    Me.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH))-Step(gci_TOTAL_MAP_DOT_WIDTH, gci_TOTAL_MAP_DOT_WIDTH), l_color, BF
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid Me, False, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid Me, False
+  End If
+  
+End Sub

@@ -1,0 +1,174 @@
+Attribute VB_Name = "Form_fdlg_faith"
+Attribute VB_Base = "0{1D4CC07B-07B3-43CB-95DB-9C3694635CD0}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub cmd_close_Click()
+On Local Error GoTo Err_close_Click
+
+    DoCmd.Close
+
+Exit_close_Click:
+  Exit Sub
+
+Err_close_Click:
+  Warning Error, "fdlg_faith: cmd_close_Click"
+  Resume Exit_close_Click
+    
+End Sub
+
+
+
+Private Sub cmd_del_favored_race_Click()
+On Local Error GoTo cmd_del_favored_race_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked race?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_favored_race_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_faith_favored_race.* FROM trel_faith_favored_race WHERE trel_faith_favored_race.fi_faith=" & Me!id_faith _
+    & " And trel_faith_favored_race.fi_favored_race=" & Me!lst_favored_race & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_favored_race
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_favored_race_Click_Exit:
+  Exit Sub
+cmd_del_favored_race_Click_err:
+  Warning Error, "fdlg_faith: cmd_del_favored_race_Click"
+  Resume cmd_del_favored_race_Click_Exit
+  
+End Sub
+
+Private Sub cmd_del_secondary_god_Click()
+On Local Error GoTo cmd_del_secondary_god_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE the relation to the marked charater?", 292, gcs_PROGRAMNAME)
+  If i_answer <> gci_ID_YES Then GoTo cmd_del_secondary_god_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_faith_secondary_god.* FROM trel_faith_secondary_god WHERE trel_faith_secondary_god.fi_faith=" & Me!id_faith _
+    & " And trel_faith_secondary_god.fi_character=" & Me!lst_character & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_character
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_secondary_god_Click_Exit:
+  Exit Sub
+cmd_del_secondary_god_Click_err:
+  Warning Error, "fdlg_faith: cmd_del_secondary_god_Click"
+  Resume cmd_del_secondary_god_Click_Exit
+End Sub
+
+Private Sub cmd_new_favored_race_Click()
+On Local Error GoTo cmd_new_favored_race_Click_Err
+    
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_faith_favored_race")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_faith = Me!id_faith
+  rs!fi_favored_race = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_favored_race
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_favored_race_Click_Exit:
+  Exit Sub
+cmd_new_favored_race_Click_Err:
+  Warning Error, "fdlg_faith: cmd_new_favored_race_Click"
+  Resume cmd_new_favored_race_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_secondary_god_Click()
+On Local Error GoTo cmd_new_secondary_god_Click_Err
+    
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_faith_secondary_god")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_faith = Me!id_faith
+  rs!fi_character = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_character
+
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_new_secondary_god_Click_Exit:
+  Exit Sub
+cmd_new_secondary_god_Click_Err:
+  Warning Error, "fdlg_faith: cmd_new_secondary_god_Click"
+  Resume cmd_new_secondary_god_Click_Exit
+
+End Sub
+
+Private Sub Form_Current()
+Dim ctl As Control
+
+  Set ctl = lst_favored_race
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = lst_character
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub
+
+

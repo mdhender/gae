@@ -1,0 +1,95 @@
+Attribute VB_Name = "mstd_karmic_effects"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_karmic_effects
+'
+' PURPOSE: contains routines for handling the effects of karmic signs
+'
+' HISTORY: 29.08.1998 Channing - created
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- added to karmic sign indicator if numerological number of a character has a karmic effect --
+Const cd_NUMEROLOGICAL_BONUS_TO_KARMIC_SIGN = 0.25
+
+Public Function Get_Numerological_Number(s_name As String) As Integer
+
+Dim i As Integer
+Dim i_number As Integer
+
+  i_number = 0
+  For i = 1 To Len(s_name)
+    If Mid(s_name, i, 1) Like "[A-Z]" Then
+      i_number = i_number + Asc(UCase(Mid(s_name, i, 1))) - 64
+    End If
+  Next
+  Get_Numerological_Number = i_number
+  
+  While i_number > 9 And i_number <> gci_UNLUCKY_NUMBER And i_number <> gci_LUCKY_NUMBER
+    i_number = 0
+    For i = 1 To Len(LTrim(Str(Get_Numerological_Number)))
+      i_number = i_number + Val(Mid(LTrim(Str(Get_Numerological_Number)), i, 1))
+    Next
+    Get_Numerological_Number = i_number
+  Wend
+
+End Function
+
+Public Function Karmic_Indicator(l_character As Long, i_karmic_sign As Integer) As Double
+
+Dim rs As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim i_numerological_number As Integer
+
+  If l_character <= 0 Then
+    Simulation_Warning "Invalid character #" & l_character & " given", "mstd_karmic_effect: Karmic_Indicator"
+    Karmic_Indicator = 0
+    Exit Function
+  End If
+  If i_karmic_sign <= 0 Then
+    Simulation_Warning "Invalid karmic sign #" & i_karmic_sign & " given", "mstd_karmic_effect: Karmic_Indicator"
+    Karmic_Indicator = 0
+    Exit Function
+  End If
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_character_x_karmic_sign.* FROM trel_character_x_karmic_sign WHERE " & _
+    "(trel_character_x_karmic_sign.fi_character)=" & l_character & " And (trel_character_x_karmic_sign.fi_karmic_sign)=" & i_karmic_sign & _
+    " And (trel_character_x_karmic_sign.db_momentarily_ineffective)=False;", dbOpenSnapshot)
+  If rs.EOF Then
+    Karmic_Indicator = 0
+  Else
+    Karmic_Indicator = 1
+  End If
+  rs.Close
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tfix_karmic_sign.* FROM tfix_karmic_sign WHERE (tfix_karmic_sign.id_karmic_sign)=" & i_karmic_sign & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Unknown karmic sign #" & i_karmic_sign & " given", "mstd_karmic_effects: Karmic_Indicator"
+    Exit Function
+  End If
+  Set rs_character = Sim_DB.OpenRecordset("SELECT tkey_character.cf_numerological_number, tkey_character.dn_willpower FROM tkey_character WHERE (tkey_character.id_character)=" & l_character & ";", dbOpenSnapshot)
+  If rs_character.EOF Then
+    Simulation_Warning "Unknown character #" & l_character & " given", "mstd_karmic_effect: Karmic_Indicator"
+    Karmic_Indicator = 0
+  End If
+  
+  '-- add bonus due to numerological number --
+  i_numerological_number = Null_to_Zero(rs_character!cf_numerological_number)
+  If i_numerological_number <> 0 Then
+    If i_numerological_number = rs!di_numerological_number Or _
+      i_numerological_number = rs!di_numerological_number2 Then
+      Karmic_Indicator = Karmic_Indicator + cd_NUMEROLOGICAL_BONUS_TO_KARMIC_SIGN
+    End If
+  End If
+  
+  '-- multiply with factor due to karmic resist attribute --
+  Karmic_Indicator = Karmic_Indicator * Sqr(Attribute_Effect_Factor(rs_character!dn_willpower))
+  
+  rs_character.Close
+  rs.Close
+  
+End Function

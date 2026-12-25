@@ -1,0 +1,39 @@
+Attribute VB_Name = "Report_rpt_player_building"
+Attribute VB_Base = "0{1F81F391-3737-4277-941B-02AE7511C45A}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Report_Close()
+
+  gci_Report_Page_Count = Me.Pages
+
+End Sub
+
+Private Sub Report_NoData(Cancel As Integer)
+
+Dim ctl As Control
+
+  For Each ctl In Me.Detail.Controls
+    ctl.Visible = False
+  Next
+  Me!lbl_building_id_bottom.Visible = False
+  Me!txt_id_building_bottom.Visible = False
+  Me!lbl_no_buildings.Visible = True
+  
+End Sub
+
+Private Sub Report_Open(Cancel As Integer)
+
+  If gl_Position_Being_Played > 0 Then
+    If Not CBool(QDLookup("db_sort_objects_by_id", "tkey_Mystic_Realms_position", "id_position=" & gl_Position_Being_Played, False)) Then
+      Me.GroupLevel(0).ControlSource = "ds_building_name"
+    End If
+  End If
+  
+End Sub
+

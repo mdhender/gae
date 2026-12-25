@@ -1,0 +1,43 @@
+Attribute VB_Name = "Report_rpt_player_event"
+Attribute VB_Base = "0{6588318A-2E94-4521-A6F7-8072414E34B0}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Report_Close()
+
+  gci_Report_Page_Count = Me.Pages
+  
+End Sub
+
+Private Sub Report_NoData(Cancel As Integer)
+
+Dim ctl As Control
+
+  For Each ctl In Me.Detail.Controls
+    ctl.Visible = False
+  Next
+  Me.GroupHeader0.Visible = False
+  Me!lbl_report2.Visible = False
+  Me!txt_id_report_bottom.Visible = False
+  Me!txt_report_type_page_bottom.Visible = False
+  Me!lbl_no_events.Visible = True
+  
+End Sub
+
+Private Sub Report_Open(Cancel As Integer)
+
+  If gl_Position_Being_Played > 0 Then
+    If Not CBool(QDLookup("db_group_events_by_object", "tkey_Mystic_Realms_position", "id_position=" & gl_Position_Being_Played, False)) Then
+      Me.GroupHeader0.Visible = False
+      Me.GroupFooter0.Visible = False
+      Me.GroupLevel(0).ControlSource = "dl_module_day"
+      Me!txt_report_type_page_bottom.Visible = False
+    End If
+  End If
+  
+End Sub

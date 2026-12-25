@@ -1,0 +1,766 @@
+Attribute VB_Name = "msim_main"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_main
+'
+' PURPOSE:  the main simulation routines,
+'           this executes a master process, which is a series of simulation cycles
+'
+' HISTORY: 29.07.1996 Channing - created
+'          11.11.1996 Daniel   - profession, account, conversion factor
+'          21.12.1996 Daniel   - simulation constants
+'          07.01.1997 Channing - corrected HECTARS PER SQUARE KM constant
+'          18.01.1997 Daniel   - sim const
+'          11.05.1997 Channing - new global types introduced
+'          19.07.1997 Channing - moved global types, variables and constants to separate modules
+'          29.08.1998 Channing - moved game status functions to mstd_current_game_status
+'          29.08.1998 Channing - moved other standard functions to appropriate modules
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const ci_SIMULATION_PROGRESSBAR_START = 1
+Const ci_SIMULATION_PROGRESSBAR_END = 7
+
+Const cn_SECONDS_BETWEEN_SENDING_EMAILS = 1 'when sending out all emails at once then pause for 1 second between for other processes to catch up
+
+Dim t_simulation_start As Date
+
+'*****************************************************************************
+' name: <Master_Process>
+'
+' in: <i_game> as the game number,
+'     <i_days> as the number of days to simulate,
+'     <b_debug_output> if TRUE the routine will output simulation warnings to the debug window,
+'     <b_generate_random_seed> if TRUE then a new random seed number will be generated (set to False to faithfully resimulate a game day)
+'     <b_stop_between_days> if TRUE then execution will be halten between game days with a messagebox
+'     <b_do_events_between_sub_processes> if TRUE, then DoEvents will occasionally be executed
+'                                         (e.g. for screen refresh)
+'     <b_stop_on_errors> if TRUE, simulation will be halted if an error occurs (simulation-warning only, not simulation-remark)
+'     <b_suppress_gm_task_warning> if TRUE, simulation will not be halted despite unfinished GM tasks
+'     <b_shutdown_if_successful> if TRUE the computer will be shut down several minutes after the simulation has
+'                                successfully finished
+'     <b_receive_email_at_start> if TRUE e-mails will be received at the start of each game world day
+'     <b_send_email_if_successful> if TRUE e-mails (i.e. turns) will automatically be sent out if the simulation
+'                                  is sucessful
+'                                  WARNING: use this option only if you are pretty certain that the simulation will run smoothly!!!
+'     <b_autosimulation> if TRUE then all interactive messagboxes with not appear (i.e. appropriate options are rendered useless)
+'                        furthermore result of simulation will be stored in [tdta_autosimulation]
+'
+' out: TRUE if simulation was successful, FALSE if simulation was finished prematurely due to error
+'
+' purpose: this is the main routine for a single work day in the game company
+'
+' history: 21.11.1996 Channing - created
+'          28.11.1996 Channing - random seed generation and randomization
+'          11.02.2000 Channing - renamed to Master_Process from Simulation_Main
+'          21.08.2003 Channing - corrected module for last message
+'
+'*****************************************************************************
+Public Function Master_Process(i_game As Integer, i_days As Integer, b_debug_output As Boolean, b_generate_random_seed As Boolean, _
+                               Optional b_stop_between_days As Boolean = False, Optional b_do_events_between_sub_processes As Boolean = True, _
+                               Optional b_stop_on_errors As Boolean = False, Optional b_suppress_gm_task_warning As Boolean = False, _
+                               Optional b_shutdown_if_successful As Boolean = False, Optional b_receive_email_at_start As Boolean = False, _
+                               Optional b_send_email_if_successful As Boolean = True, Optional b_autosimulation As Boolean = False) As Boolean
+On Error GoTo Master_Process_Err 'purposely NOT local so to catch any subroutines without error handling
+    
+Dim rs_current_game As DAO.Recordset
+Dim i_main_loop_count As Integer
+Dim b_simulation_cycle_successful As Boolean
+Dim s_backup_path As String
+  
+  '-- set results until routine has been finished --
+  Master_Process = False
+  b_simulation_cycle_successful = False
+  
+  If i_days <= 0 Then
+    Warning "Number of days to simulate must be at least 1. Could not continue Master Process", "msim_main: Master_Process"
+    Exit Function
+  End If
+  
+  '-- set global variables --
+  gi_Game = i_game
+  gb_Debug_Output = b_debug_output
+  gb_Stop_on_Errors = b_stop_on_errors
+  
+  '-- check if game record exists --
+  Set rs_current_game = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_game WHERE id_game=" & i_game, dbOpenDynaset)
+  If rs_current_game.EOF Then
+    Warning "Could not find game #" & i_game & ". Could not continue Master Process", "msim_main: Master_Process"
+    GoTo Master_Process_Exit
+  End If
+  
+  If rs_current_game!fi_simulation_status <> gci_SIMULATION_STATUS_NO_SIMULATION_RUNNING Then
+    Warning "Game #" & i_game & " already being simulated. Could not continue Master Process", "msim_main: Master_Process"
+    GoTo Master_Process_Exit
+  End If
+  
+  t_simulation_start = Now
+  Set_Game_Simulation_Status Current_Game, gci_SIMULATION_STATUS_SIMULATION_RUNNING
+  
+  Directory_Games_Root Current_Scenario, , True 'enforce setting of internal static variable
+  Magic_Factor_By_Scenario Current_Scenario, 0, , , True 'enforce setting of internal static variable
+  gl_Module_Date = Maximum(rs_current_game!dl_current_module_date, 1) + IIf(rs_current_game!db_current_module_date_updated, 1, 0) 'set temporarily so that Simulation_Warnings can be called
+  i_main_loop_count = 0
+  
+  '--- go through each simulation day to be done ---
+  Do
+    i_main_loop_count = i_main_loop_count + 1
+    b_simulation_cycle_successful = False
+    
+    If GM_Task_Warning(i_game, b_suppress_gm_task_warning) Then
+      Exit Do
+    End If
+    If b_receive_email_at_start Then 'check for any incoming e-mails before simulating the game world day
+      Receive_All_Mail True
+    End If
+    
+    b_simulation_cycle_successful = Simulation_Cycle_Main(rs_current_game, i_main_loop_count, b_generate_random_seed Or (i_main_loop_count > 1), b_do_events_between_sub_processes)  'generate random seeds on all loops following the first one
+    
+    If b_simulation_cycle_successful Then
+    
+      'record that module day has been completed/updated
+      If rs_current_game!db_current_module_date_updated = False Then
+        rs_current_game.Edit
+        rs_current_game!db_current_module_date_updated = True
+        rs_current_game.Update
+      End If
+      
+      '-- backup to Current_Day --
+      s_backup_path = Directory_DB_Backup_Current_Day(Current_Game())
+      If Backup_All_DBs(s_backup_path) Then
+        Simulation_Remark "Copied databases to: " & s_backup_path, "msim_main: Master_Process"
+      Else
+        Simulation_Warning "Database backup to " & s_backup_path & " failed", "msim_main: Master_Process"
+      End If
+      
+      'advance module date by 1 so that messages are correct
+      gl_Module_Date = gl_Module_Date + 1
+      
+      If b_stop_between_days And i_main_loop_count < i_days And Not b_autosimulation Then
+        'refresh simulation panel (if open)
+        On Error Resume Next
+        Forms("fmnu_simulation_control_panel").Refresh
+        On Local Error GoTo Master_Process_Err
+        
+        'press yes to continue
+        If MsgBox("Simulation of day #" & i_main_loop_count & " (game date: " & gl_Module_Date & ") was successful." & vbCrLf & _
+                  "Continue?", vbYesNo) = vbNo Then
+          Exit Do
+        End If
+      End If
+      
+    End If
+    
+  Loop Until i_main_loop_count >= i_days Or Not b_simulation_cycle_successful
+  '--- finished all simulation days ---
+  
+  Set rs_current_game = Nothing
+  
+  If b_stop_on_errors Then
+    gb_Stop_on_Errors = False
+  End If
+  
+  If b_simulation_cycle_successful And b_send_email_if_successful Then
+    Send_All_Mail True
+    Update_All_Game_Move_News i_game 'report on web-site that moves were sent
+  End If
+  
+  If b_simulation_cycle_successful Then
+    'report master process successfully completed
+    Master_Process = True
+    gl_Module_Date = gl_Module_Date - 1 'just so that module date log table is correct
+    Simulation_Remark "Simulation cycle " & i_main_loop_count & " finished sucessfully.", "msim_main: Master_Process", , , True
+    gl_Module_Date = gl_Module_Date + 1 'just so that module date log table is correct
+  Else
+    gl_Module_Date = gl_Module_Date - 1 'just so that module date log table is correct
+    Simulation_Warning "Master process failed because simulation cycle " & i_main_loop_count & " was unsuccessful", "msim_main: Master_Process"
+    gl_Module_Date = gl_Module_Date + 1 'just so that module date log table is correct
+    Master_Process = False
+  End If
+  
+  Set_Game_Simulation_Status Current_Game, gci_SIMULATION_STATUS_NO_SIMULATION_RUNNING
+  
+  If b_autosimulation Then
+    Autosimulation_Finish b_simulation_cycle_successful
+  End If
+  
+  Pause_Seconds 5 'to make sure that other processes catch up
+  
+  If b_simulation_cycle_successful And b_shutdown_if_successful Then
+    'shutdown computer after displaying a message for 3 minutes
+    Shutdown_Computer "This computer is about to shut down because a Mysticora simulation run has been finished.", 180
+  End If
+  
+Master_Process_Exit:
+  Set rs_current_game = Nothing
+  Exit Function
+
+Master_Process_Err:
+  Set rs_current_game = Nothing
+  Simulation_Warning Error & " (may be from a subroutine of Master_Process!)", "msim_main: Master_Process", , , err.Number
+  Resume Next 'so as not to cancel subroutine execution
+
+End Function
+
+'*****************************************************************************
+' name: <Simulation_Cycle_Main>
+'
+' in: <rs_current_game>                   record of the current game (tkey_Mystic_Realms_game)
+'     <i_loop_count>                      equals the number of days to simulate
+'     <b_generate_random_seed>            a boolean variable that determines whether to generate a new random seed number
+'
+' the following are optional:
+'     <b_do_events_between_sub_processes> if TRUE, then DoEvents will occasionally be executed between steps
+'                                         (e.g. for screen refresh)
+'
+' out: TRUE if simulation was successful, FALSE if simulation was finished prematurely due to error
+'
+' purpose: this is the main routine for the simulation of single game world day
+'          and the processing of player moves and reports
+'
+' history: 11.02.2000 Channing - created
+'          25.09.2000 Alexis   - moved in here "Set_Game_Simulation_Status"
+'          02.08.2003 Channing - added backup at end of simulation
+'
+'*****************************************************************************
+Private Function Simulation_Cycle_Main(rs_current_game As DAO.Recordset, i_loop_count As Integer, b_generate_random_seed As Boolean, Optional b_do_events_between_sub_processes As Boolean = True) As Boolean
+On Local Error GoTo Simulation_Cycle_Main_Err
+
+Dim l_reports_generated As Long
+
+  '-- set results until routine has been finished --
+  Simulation_Cycle_Main = False
+  
+  '-- prepare simulation status window
+  If Form_Is_Loaded("fmnu_simulation_status") Then
+    DoCmd.Close acForm, "fmnu_simulation_status"
+  End If
+  DoCmd.OpenForm "fmnu_simulation_status"
+  Forms!fmnu_simulation_status!txt_simulation_cycle = i_loop_count
+  Forms!fmnu_simulation_status!txt_day = Current_Date(, False)
+  Forms!fmnu_simulation_status!txt_time_started = t_simulation_start
+  Update_Simulation_Status_Window 1, "preparating for simulation", , True
+
+  Simulation_Remark "Starting simulation cycle " & i_loop_count & " which will simulate module date #" & gl_Module_Date, "msim_main: Simulation_Cycle_Main", , , True
+  Pause_Seconds 2
+  
+  '---------------------- SUB-PROCESSES START ----------------------
+  If b_do_events_between_sub_processes Then DoEvents
+  
+  '-- #1 prepare simulation cycle --
+  If Not Simulation_Cycle_Preparation(rs_current_game, b_generate_random_seed) Then
+    Simulation_Warning "Preparation of simulation cycle " & i_loop_count & " failed", "msim_main: Simulation_Cycle_Main", , True
+    Exit Function
+  End If
+  
+  Update_Simulation_Status_Window 2, "compiling player moves"
+  If b_do_events_between_sub_processes Then DoEvents
+  
+  '-- #2 load and compile player moves --
+  Simulation_Remark "Compiling Moves (cycle " & i_loop_count & ")", "msim_main: Simulation_Cycle_Main", , True, True
+  Compile_Moves
+  
+  Update_Simulation_Status_Window 3, "beginning-of-day resets"
+  If b_do_events_between_sub_processes Then DoEvents
+  
+  '-- #3 beginning-of-day resets, e.g. --
+  Simulation_Remark "Beginning-of-day Resets (cycle " & i_loop_count & ")", "msim_main: Simulation_Cycle_Main", , True, True
+  Beginning_of_Simulation_Day_Resets
+  
+  Update_Simulation_Status_Window 4, "executing player orders"
+  If b_do_events_between_sub_processes Then DoEvents
+  
+  '-- #4 execute orders --
+  Simulation_Remark "Order Execution (cycle " & i_loop_count & ")", "msim_main: Simulation_Cycle_Main", , True, True
+  Execute_Orders_Main
+  
+  Update_Simulation_Status_Window 5, "end-of-day checks"
+  If b_do_events_between_sub_processes Then DoEvents
+  
+  '-- #5 end of simulation day checks --
+  Simulation_Remark "End-of-day checks (cycle " & i_loop_count & ")", "msim_main: Simulation_Cycle_Main", , True, True
+  End_of_Simulation_Day_Checks rs_current_game
+
+  Update_Simulation_Status_Window 6, "generating player reports"
+  If b_do_events_between_sub_processes Then DoEvents
+  
+  '-- #6 generate player reports --
+  Simulation_Remark "Generating Player Reports (cycle " & i_loop_count & ")", "msim_main: Simulation_Cycle_Main", , True, True
+  If Not Generate_All_Player_Reports(l_reports_generated) Then
+    Simulation_Warning "Generation of player reports in simulation cycle " & i_loop_count & " failed", "msim_main: Simulation_Cycle_Main", , True
+    Exit Function
+  End If
+  
+  Log_Move rs_current_game!id_game, gl_Module_Date, l_reports_generated
+  
+  Update_Simulation_Status_Window 7, "finished"
+  If b_do_events_between_sub_processes Then DoEvents
+  '----------------------- SUB-PROCESSES END -----------------------
+
+  '-- report simulation cycle successfully completed --
+  Simulation_Cycle_Main = True
+
+Simulation_Cycle_Main_Exit:
+  Exit Function
+
+Simulation_Cycle_Main_Err:
+  Simulation_Warning Error, "msim_main: Simulation_Cycle_Main", , , err.Number
+  Resume Simulation_Cycle_Main_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Simulation_Cycle_Preparation>
+'
+' in: <rs_current_game>         recordset with focus on record of current game
+'     <b_generate_random_seed>  whether to generate a new random seed or not
+'
+' out: a Boolean value, TRUE if sucessfully completed, FALSE if not
+'
+' purpose: prepare the main simulation cycle routine: load global date variables
+'
+' history:  13.02.2000 Channing - created
+'
+'*****************************************************************************
+Private Function Simulation_Cycle_Preparation(rs_current_game As DAO.Recordset, b_generate_random_seed As Boolean) As Boolean
+On Local Error GoTo Simulation_Cycle_Preparation_Err
+
+Dim s_backup_path As String
+
+  Simulation_Cycle_Preparation = False 'default value
+  
+  '-- if current day has been updated then advance module date by 1 --
+  If CBool(rs_current_game!db_current_module_date_updated) And rs_current_game!dl_current_module_date > 0 Then
+    rs_current_game.Edit
+    rs_current_game!dl_current_module_date = rs_current_game!dl_current_module_date + 1
+    rs_current_game!db_current_module_date_updated = False
+    rs_current_game.Update
+  
+  ElseIf rs_current_game!dl_current_module_date <= 1 Then 'if this is the very first day
+    Simulation_Remark "This is the very first day of game #" & rs_current_game!id_game, "msim_main: Simulation_Cycle_Preparation"
+    rs_current_game.Edit
+    rs_current_game!dl_current_module_date = 1
+    rs_current_game!db_current_module_date_updated = False
+    rs_current_game.Update
+  
+  End If
+    
+  'make backup copies of all relevant databases
+  s_backup_path = Directory_DB_Backup(Current_Game(), Current_Date() - 1)  'use current_date-1 because data is still at previous day
+  If Backup_All_DBs(s_backup_path) Then
+    Simulation_Remark "Copied databases to: " & s_backup_path, "msim_main: Simulation_Cycle_Preparation"
+  Else
+    Simulation_Warning "Halted simulation because database backup to " & s_backup_path & " failed", "msim_main: Simulation_Cycle_Preparation"
+    Exit Function
+  End If
+  
+  'copy all moves to backup directory
+  s_backup_path = Directory_DB_Backup_Moves(Current_Game(), Current_Date() - 1) 'use current_date-1 so that all backup files are at one place
+  Copy_All_Files Directory_Move_Files(Current_Scenario(), Current_Game(), False, True), s_backup_path
+  
+  'compress old backup directories
+  Simulation_Remark "Compressing old game day backup directories...", "msim_main: Simulation_Cycle_Preparation"
+  Compress_Old_Game_Backup_Directories Current_Game
+  
+  '-- using random seed to randomize --
+  If Nz(rs_current_game!dl_random_seed_used, 0) = 0 Or b_generate_random_seed Then
+    rs_current_game.Edit
+    rs_current_game!dl_random_seed_used = Int(Timer * 100)
+    rs_current_game.Update
+  End If
+  Random_Reset rs_current_game!dl_random_seed_used
+  Simulation_Remark "Random sequence was reset with seed number " & rs_current_game!dl_random_seed_used, "msim_main: Simulation_Cycle_Preparation"
+  Pause_Seconds 2
+
+  '-- recalc dates --
+  gl_Module_Date = rs_current_game!dl_current_module_date
+  gi_Module_Month = Get_Month(gl_Module_Date)
+
+  Simulation_Cycle_Preparation = True
+
+Simulation_Cycle_Preparation_Exit:
+  Exit Function
+
+Simulation_Cycle_Preparation_Err:
+  Simulation_Warning Error, "msim_main: Simulation_Cycle_Preparation", , , err.Number
+  Resume Simulation_Cycle_Preparation_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Update_Simulation_Status_Window>
+'
+' in: <i_step>              the current major stage of the simulation being run
+'
+'     the following are optional:
+'     <s_current_stage>     the description of this current stage
+'     <b_show_step_number>  whether to include the step number in the description
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.05.2001 Channing - created
+'
+'*****************************************************************************
+Public Sub Update_Simulation_Status_Window(i_step As Integer, Optional s_current_stage As String = "", Optional b_show_step_number As Boolean = True, Optional b_initialize As Boolean)
+On Local Error GoTo Update_Simulation_Status_Window_Err
+
+Dim frm As Form
+
+  If Not Form_Is_Loaded("fmnu_simulation_status") Then
+    DoCmd.OpenForm "fmnu_simulation_status"
+  End If
+  
+  Set frm = Forms!fmnu_simulation_status
+  
+  If b_initialize Then
+    frm!acx_progressbar.Min = ci_SIMULATION_PROGRESSBAR_START
+    frm!acx_progressbar.max = ci_SIMULATION_PROGRESSBAR_END
+    frm!acx_progressbar.Value = ci_SIMULATION_PROGRESSBAR_START
+  End If
+  
+  frm!txt_number_of_errors.Value = DCount("id_simulation_log_entry", "tdta_simulation_log", "db_error<>False AND CDbl(dt_time_stamp)>=" & Str(CDbl(t_simulation_start)))
+  frm!txt_elapsed_time.Value = Format(Now - t_simulation_start, "long time")
+  frm!acx_progressbar.Value = i_step
+  If s_current_stage <> "" Then
+    If b_show_step_number Then
+      frm!txt_current_stage.Value = s_current_stage & " (" & i_step & " of " & ci_SIMULATION_PROGRESSBAR_END & ")"
+    Else
+      frm!txt_current_stage.Value = s_current_stage
+    End If
+  End If
+  
+Update_Simulation_Status_Window_Exit:
+  Set frm = Nothing
+  Exit Sub
+
+Update_Simulation_Status_Window_Err:
+  Simulation_Warning Error, "msim_main: Update_Simulation_Status_Window", , , err.Number
+  Resume Update_Simulation_Status_Window_Exit
+
+End Sub
+
+Private Function GM_Task_Warning(i_game As Integer, b_suppress_gm_task_warning As Boolean) As Boolean
+'returns True when simulation shall be stopped, False to continue simulation
+
+Dim l_unfinished_gm_tasks As Long
+Dim s_message As String
+Dim s_email As String
+
+  GM_Task_Warning = False 'default
+  l_unfinished_gm_tasks = DCount("id_gamemaster_task", "tdta_gamemaster_task", "db_task_completed=" & False)
+  If l_unfinished_gm_tasks > 0 Then
+    s_message = "There " & IIf(l_unfinished_gm_tasks > 1, "are", "is") & " " & Trim(CStr(l_unfinished_gm_tasks)) & " uncompleted gamemaster task" & IIf(l_unfinished_gm_tasks > 1, "s", "")
+    If b_suppress_gm_task_warning Then 'if warning suppress then make simulation remark anyway
+      Simulation_Remark s_message & " which are being skipped.", "msim_main: GM_Task_Warning"
+    Else
+      s_email = Nz(DLookup("ds_gamemaster_email", "tkey_Mystic_Realms_game", "id_game=" & Current_Game()), "")
+      If s_email <> "" Then
+        Send_Email s_email, "Mysticora simulation halted", s_message & vbCrLf & "Simulation was halted.", , , , , False
+      End If
+      If MsgBox(s_message & "." & vbCrLf & "Continue anyway?", vbYesNo + vbDefaultButton2) = vbNo Then
+        DoCmd.OpenForm "fdlg_gamemaster_task", , , "fi_game=" & i_game & " AND db_task_completed=False"
+        GM_Task_Warning = True
+      Else
+        Simulation_Remark s_message & " which are being skipped.", "msim_main: GM_Task_Warning"
+      End If
+    End If
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Receive_All_Mail>
+'
+' in: <b_delete_spam> set to TRUE to automatically delete spam (there a small risk that
+'                     notifications about undeliverable email may be deleted too)
+'
+' out: --
+'
+' purpose: automatically receive all turn emails before a simulation run
+'
+' history:  29.10.2004 Channing - created
+'
+'*****************************************************************************
+Public Sub Receive_All_Mail(b_delete_spam As Boolean)
+On Local Error GoTo Receive_All_Mail_Err
+
+Dim l_emails_received As Long
+Dim db As DAO.Database
+
+  Receive_All_Incoming l_emails_received  'get all mails from mail-server
+  Create_All_Move_Files_Main              'go through all mails and extract the move files
+  Simulation_Remark "Retrieved " & l_emails_received & " e-mail(s)", "msim_main: Receive_All_Mail"
+  
+  If b_delete_spam Then
+    Set db = CurrentDb
+    db.Execute "DELETE tdta_message.id_message, tdta_message.ds_subject " & _
+      "FROM tdta_message WHERE (((tdta_message.id_message) IN (SELECT id_message " & _
+      "FROM tdta_message INNER JOIN tdta_incoming ON tdta_message.id_message = tdta_incoming.fi_message " & _
+      "WHERE (((tdta_message.cf_outgoing) = False) AND ((tdta_incoming.fi_incoming_status) = " & _
+      gci_INCOMING_STATUS_UNKNOWN_SENDER & ")))) AND ((tdta_message.ds_subject) Not Like '*fail*' AND " & _
+      "(tdta_message.ds_subject) Not Like '*return*'));", dbSeeChanges + dbFailOnError
+    Simulation_Remark "Deleted " & db.RecordsAffected & " SPAM e-mail(s)", "msim_main: Receive_All_Mail"
+    Simulation_Remark Delete_Unused_Attachment_Files(True), "msim_main: Receive_All_Mail" 'remove any unused attachment files too
+    Set db = Nothing
+  End If
+
+Receive_All_Mail_Exit:
+  Exit Sub
+
+Receive_All_Mail_Err:
+  Simulation_Warning Error, "msim_main: Receive_All_Mail", , , err.Number
+  Resume Receive_All_Mail_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Send_All_Mail>
+'
+' in: <b_release_emails_on_hold_for_game> set to TRUE to automatically release
+'                                         emails on hold for this game (normally
+'                                         all emails are on hold until a GM has
+'                                         checked if the simulation ran correctly
+'
+'     the following are optional:
+'     <i_game>                            a specific game can be set here (otherwise
+'                                         the current game is chosen)
+'
+' out: --
+'
+' purpose: automatically send out all turns created in a simulation run
+'
+' history:  29.10.2004 Channing - created
+'
+'*****************************************************************************
+Public Sub Send_All_Mail(b_release_emails_on_hold_for_game As Boolean, Optional ByVal i_game As Integer = 0)
+On Local Error GoTo Send_All_Mail_Err
+
+Dim l_emails_sent As Long
+
+  If b_release_emails_on_hold_for_game Then
+    If i_game = 0 Then i_game = Current_Game
+    If i_game > 0 Then
+      CurrentDb.Execute "UPDATE tdta_outgoing SET tdta_outgoing.fi_outgoing_status = " & gci_OUTGOING_STATUS_READY_TO_DELIVER & " " & _
+        "WHERE (((tdta_outgoing.fi_outgoing_status)=" & gci_OUTGOING_STATUS_ON_HOLD & ") AND " & _
+        "((tdta_outgoing.fi_game)=" & i_game & "));", dbSeeChanges + dbFailOnError
+    End If
+  End If
+  Send_All_Outgoing l_emails_sent, False, , cn_SECONDS_BETWEEN_SENDING_EMAILS
+  gl_Module_Date = gl_Module_Date - 1 'day has already been advanced, therefore need to reduce for this message
+  Simulation_Remark "Sent " & l_emails_sent & " e-mail(s)", "msim_main: Send_All_Mail"
+  gl_Module_Date = gl_Module_Date + 1
+
+Send_All_Mail_Exit:
+  Exit Sub
+
+Send_All_Mail_Err:
+  Simulation_Warning Error, "msim_main: Send_All_Mail", , , err.Number
+  Resume Send_All_Mail_Exit
+  
+End Sub
+
+Public Function Autosimulation(ByVal i_game As Integer) As Boolean
+
+Dim rs_autosimulation As DAO.Recordset
+Dim i_scenario_of_game As Integer
+Dim i_number_of_days As Integer
+Dim s_db_of_game As String
+Dim b_debug_output As Boolean
+Dim b_generate_random_seed As Boolean
+Dim b_do_events_between_sub_processes As Boolean
+Dim b_stop_on_errors As Boolean
+Dim b_suppress_gm_task_warning As Boolean
+Dim b_shutdown_if_successful As Boolean
+Dim b_receive_email_at_start As Boolean
+Dim b_send_email_if_successful As Boolean
+  
+  If i_game = 0 Then
+    i_game = Val(Command()) 'get number of game from Command()-function which holds command line parameter
+  End If
+  If i_game = 0 Then
+    i_game = Val(Nz(InputBox("Enter number of game to simulate:", "Mysticora Autosimulation"), "")) 'assume this routine was called manually
+  End If
+  If i_game > 0 Then
+    gi_Game = i_game
+    gl_Module_Date = Current_Date
+    
+    '-- check if current database is correct (i.e. not original db) and switch if necessary --
+    i_scenario_of_game = Nz(DLookup("fi_scenario", "trel_Mystic_Realms_module_in_scenario", "fi_game=" & i_game), 0)
+    If i_scenario_of_game = 0 Then
+      Simulation_Warning "Could not find scenario for game #" & i_game, "msim_main: Autosimulation"
+      Autosimulation = False
+      Exit Function
+    End If
+    
+    s_db_of_game = Nz(DLookup("ds_database_name", "tkey_Mystic_Realms_scenario", "id_scenario=" & i_scenario_of_game), "")
+    If s_db_of_game = "" Then
+      Simulation_Warning "Could not find database for scenario #" & i_scenario_of_game, "msim_main: Autosimulation"
+      Autosimulation = False
+      Exit Function
+    End If
+    
+    If s_db_of_game <> Nz(DLookup("ds_database_name", "tfix_database_parameters"), "") Then
+      Simulation_Remark "Switching to database '" & s_db_of_game & "'", "msim_main: Autosimulation"
+      If Not Switch_SQL_Server(s_db_of_game, , True) Then
+        Simulation_Warning "Could not switch to database '" & s_db_of_game & "'", "msim_main: Autosimulation"
+        Autosimulation = False
+        Exit Function
+      End If
+      gi_Scenario = i_scenario_of_game
+    End If
+    
+    '-- load parameters from tdta_autosimulation into variables --
+    Set rs_autosimulation = Sim_DB.OpenRecordset("SELECT * FROM tdta_autosimulation WHERE fi_game=" & i_game, dbOpenDynaset)
+    If rs_autosimulation.EOF Then
+      Simulation_Warning "Could not find autosimulation-record for game #" & i_game, "msim_main: Autosimulation"
+      Autosimulation = False
+      Set rs_autosimulation = Nothing
+      Exit Function
+    End If
+    b_debug_output = rs_autosimulation!db_debug_output
+    b_generate_random_seed = rs_autosimulation!db_generate_random_seed
+    b_do_events_between_sub_processes = rs_autosimulation!db_do_events_between_sub_processes
+    b_stop_on_errors = rs_autosimulation!db_stop_on_errors
+    b_suppress_gm_task_warning = rs_autosimulation!db_suppress_gm_task_warning
+    b_shutdown_if_successful = rs_autosimulation!db_shutdown_if_successful
+    b_receive_email_at_start = rs_autosimulation!db_receive_email_at_start
+    b_send_email_if_successful = rs_autosimulation!db_send_email_if_successful
+
+    rs_autosimulation.Edit
+    rs_autosimulation!dt_last_simulation_start = Now
+    rs_autosimulation.Update
+    rs_autosimulation.Close
+    Set rs_autosimulation = Nothing
+    
+    i_number_of_days = DLookup("dl_simulation_cycle", "tkey_Mystic_Realms_game", "id_game=" & i_game)
+    
+    '-- simulation run --
+    Autosimulation = Master_Process(i_game, i_number_of_days, _
+                                      b_debug_output, _
+                                      b_generate_random_seed, _
+                                      False, _
+                                      b_do_events_between_sub_processes, _
+                                      b_stop_on_errors, _
+                                      b_suppress_gm_task_warning, _
+                                      b_shutdown_if_successful, _
+                                      b_receive_email_at_start, _
+                                      b_send_email_if_successful, _
+                                      True)
+    
+  Else
+    Autosimulation = False
+  End If
+  
+End Function
+
+Public Sub Autosimulation_Finish(b_simulation_sucessful As Boolean)
+
+Dim rs_autosimulation As DAO.Recordset
+Dim t_simulation_end As Date
+Dim s_message As String
+Dim s_email As String
+
+  Set rs_autosimulation = Sim_DB.OpenRecordset("SELECT * FROM tdta_autosimulation WHERE fi_game=" & Current_Game(), dbOpenDynaset)
+  If Not rs_autosimulation.EOF Then
+    '--- send messages ---
+    t_simulation_end = Now
+    If b_simulation_sucessful Then
+      s_message = "Simulation of game " & Current_Game & " successful!"
+    Else
+      s_message = "Simulation of game " & Current_Game & " not successful!"
+    End If
+    s_message = s_message & " Duration: " & Format(CDate(t_simulation_end - CDate(rs_autosimulation!dt_last_simulation_start)), "hh:mm:ss")
+    If CBool(rs_autosimulation!db_send_SMS_to_GM_when_done) Then
+      Send_SMS_to_Gamemaster Current_Game(), s_message
+    End If
+    If CBool(rs_autosimulation!db_send_email_to_GM_when_done) Then
+      s_email = Nz(DLookup("ds_gamemaster_email", "tkey_Mystic_Realms_game", "id_game=" & Current_Game()), "")
+      If s_email <> "" Then
+        'append lastest simulation remarks and warnings
+        s_message = s_message & vbCrLf & "Finished: " & t_simulation_end
+        s_message = s_message & vbCrLf & "------------------------------"
+        s_message = s_message & vbCrLf & "latest simulation log entries:"
+        s_message = s_message & Latest_Simulation_Log_Entries(IIf(b_simulation_sucessful, 10, 40))
+        s_message = s_message & vbCrLf & "------------------------------"
+        Send_Email s_email, "Mysticora simulation GM notification", s_message, , , , , False
+      End If
+    End If
+    
+    '--- store results ---
+    rs_autosimulation.Edit
+    rs_autosimulation!dt_last_simulation_end = t_simulation_end
+    rs_autosimulation!dl_last_simulation_module_date = Current_Date - IIf(b_simulation_sucessful, 1, 0) 'subtract if successful because module date will have been advanced by 1 then
+    rs_autosimulation!db_last_simulation_successful = b_simulation_sucessful
+    rs_autosimulation.Update
+    rs_autosimulation.Close
+  End If
+  Set rs_autosimulation = Nothing
+  
+End Sub
+
+Private Function Latest_Simulation_Log_Entries(i_entries As Integer) As String
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT TOP " & i_entries & " * FROM tdta_simulation_log WHERE fi_game=" & Current_Game() & " ORDER BY dt_time_stamp DESC", dbOpenSnapshot)
+  Do While Not rs.EOF
+    Latest_Simulation_Log_Entries = Latest_Simulation_Log_Entries & vbCrLf & IIf(CBool(rs!db_error), "ERROR: ", "remark: ") & rs!ds_entry_text & " (day " & rs!dl_module_day & ")"
+    rs.MoveNext
+  Loop
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Public Function In_Autosimulation_Mode() As Boolean
+'in order to skip some things at startup
+
+  In_Autosimulation_Mode = (Command() <> "")
+  
+End Function
+
+'*****************************************************************************
+' name: <Log_Move>
+'
+' in: <i_game>
+'     <l_game_date>
+'     <l_reports_generated>
+'
+' out: --
+'
+' purpose: logs that a simulation day has been done (for publishing on web-site)
+'
+' history:  08.05.2005 Channing - created
+'
+'*****************************************************************************
+Private Sub Log_Move(i_game As Integer, l_game_date As Long, l_reports_generated As Long)
+On Local Error GoTo Log_Move_Err
+'Log simulation data to publish on web-site
+
+Dim rs_game_move_log As DAO.Recordset
+
+  Set rs_game_move_log = Sim_DB.OpenRecordset("SELECT * FROM tdta_Mystic_Realms_game_move_log WHERE fi_game=" & i_game & " AND dl_game_date=" & l_game_date, dbOpenDynaset)
+  If rs_game_move_log.EOF Then
+    rs_game_move_log.AddNew
+    rs_game_move_log!fi_game = i_game
+    rs_game_move_log!dl_game_date = l_game_date
+  Else
+    rs_game_move_log.Edit
+  End If
+  rs_game_move_log!dl_moves_sent_out = l_reports_generated
+  rs_game_move_log!dt_date = Now
+  rs_game_move_log.Update
+  rs_game_move_log.Close
+  Set rs_game_move_log = Nothing
+  
+Log_Move_Exit:
+  Exit Sub
+
+Log_Move_Err:
+  Simulation_Warning Error, "msim_main: Log_Move", , , err.Number
+  Resume Log_Move_Exit
+End Sub

@@ -1,0 +1,424 @@
+Attribute VB_Name = "mod_SQL_server_switch"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_SQL_server_switch
+'
+' PURPOSE: allows the switching of the data-holding SQL-server behind the linked tables
+'          note that the SQL-server IP-Adress is currently hard-coded
+'
+' HISTORY: 16.12.2001 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cs_SQL_SERVER_NAME = "10.0.0.2" 'Raw IP address is used to avoid NT Domain name resolution probs.
+
+Private Declare Function RegEnumKeyEx Lib "advapi32.dll" _
+Alias "RegEnumKeyExA" _
+  (ByVal hKey As Long, _
+   ByVal dwIndex As Long, _
+   ByVal lpName As String, _
+   lpcbName As Long, _
+   ByVal lpReserved As Long, _
+   ByVal lpClass As String, _
+   lpcbClass As Long, _
+   ByVal lpftLastWriteTime As String) As Long
+
+Private Declare Function RegOpenKeyEx Lib "advapi32.dll" _
+Alias "RegOpenKeyExA" _
+    (ByVal hKey As Long, _
+    ByVal lpSubKey As String, _
+    ByVal ulOptions As Long, _
+    ByVal samDesired As Long, phkResult As Long) As Long
+
+Private Declare Function SQLConfigDataSource Lib "odbccp32.dll" _
+    (ByVal hwndParent As Long, _
+    ByVal fRequest As Integer, _
+    ByVal lpszDriver As String, _
+    ByVal lpszAttributes As String) As Long
+
+Private Declare Function RegCloseKey Lib "advapi32.dll" _
+    (ByVal hKey As Long) As Long
+
+      Const HKEY_LOCAL_MACHINE = &H80000002
+
+      Const ERROR_SUCCESS = 0&
+      Const SYNCHRONIZE = &H100000
+      Const STANDARD_RIGHTS_READ = &H20000
+      Const STANDARD_RIGHTS_WRITE = &H20000
+      Const STANDARD_RIGHTS_EXECUTE = &H20000
+      Const STANDARD_RIGHTS_REQUIRED = &HF0000
+      Const STANDARD_RIGHTS_ALL = &H1F0000
+      Const KEY_QUERY_VALUE = &H1
+      Const KEY_SET_VALUE = &H2
+      Const KEY_CREATE_SUB_KEY = &H4
+      Const KEY_ENUMERATE_SUB_KEYS = &H8
+      Const KEY_NOTIFY = &H10
+      Const KEY_CREATE_LINK = &H20
+      Const KEY_READ = ((STANDARD_RIGHTS_READ Or _
+                        KEY_QUERY_VALUE Or _
+                        KEY_ENUMERATE_SUB_KEYS Or _
+                        KEY_NOTIFY) And _
+                        (Not SYNCHRONIZE))
+
+      Const REG_DWORD = 4
+      Const REG_BINARY = 3
+      Const REG_SZ = 1
+      
+      Const ODBC_ADD_SYS_DSN = 4
+
+Private Type UserRec
+   bMach(1 To 32) As Byte  ' 1st 32 bytes hold machine name
+   bUser(1 To 32) As Byte  ' 2nd 32 bytes hold user name
+End Type
+
+Public Function Switch_SQL_Server(s_new_database_name As String, Optional ByVal s_old_database_name As String = "", Optional b_suppress_msgbox As Boolean = False) As Boolean
+On Error GoTo Switch_SQL_Server_Err
+'if b_recreate_links=True then all links will be deleted and recreated
+'if old database name if left out, then it will be looked up in tfix_database_parameter
+
+Dim db As DAO.Database
+Dim tdf As TableDef
+Dim tdf_new As TableDef
+Dim fi As Field
+Dim i_tabledefs As Integer
+Dim i_relations As Integer
+Dim i_ptr As Integer
+Dim rel_old As Relation
+Dim rel_new As Relation
+Dim s_old_database_name_lookup As String
+Dim s_connect As String
+Dim s_connect_new As String
+Dim s_table_name As String
+Dim s_source_table As String
+Dim s_temp_name As String
+  
+  Set db = CurrentDb
+  If Check_If_Only_User() Then 'to make sure there is only one user logged on
+    If Check_System_DSN(s_new_database_name) Then 'check to make sure ODBC DSN is present
+    
+      'get old database name as stored in table
+      s_old_database_name_lookup = DLookup("ds_database_name", "tfix_database_parameters")
+      If s_old_database_name_lookup = "" Then 'otherwise lookup connection string
+        s_old_database_name_lookup = db.TableDefs("tfix_database_parameters").Connect
+        i_ptr = InStr(1, s_old_database_name_lookup, "DATABASE=") + Len("DATABASE=")
+        s_old_database_name_lookup = Mid(s_old_database_name_lookup, i_ptr, InStr(i_ptr, s_old_database_name_lookup, ";") - i_ptr)
+      End If
+      
+      If s_old_database_name = "" Then
+        s_old_database_name = s_old_database_name_lookup
+      Else
+        If s_old_database_name <> s_old_database_name_lookup Then
+          MsgBox "Current database is '" & s_old_database_name_lookup & "' which not equal to given name '" & s_old_database_name & "'." & vbCRLF & _
+            "The SQL-server switch was aborted.", vbOKOnly
+          GoTo Switch_SQL_Server_Exit
+        End If
+      End If
+      
+      If s_old_database_name = s_new_database_name Then
+        If MsgBox("The name of the new database is the same as the one you are currently using." & vbCRLF & _
+               "Execute the database switch anyway?", vbYesNo + vbDefaultButton2) = vbNo Then
+          GoTo Switch_SQL_Server_Exit
+        End If
+      End If
+      
+      For i_tabledefs = 0 To db.TableDefs.count - 1
+        Set tdf = db.TableDefs(i_tabledefs)
+        s_connect = tdf.Connect
+        If Len(s_connect) > 0 And Left$(tdf.name, 1) <> "~" Then
+          If Left$(s_connect, 4) = "ODBC" Then
+            If InStr(1, s_connect, s_old_database_name) > 0 Then
+              SysCmd acSysCmdSetStatus, "Relinking table '" & tdf.name & "' ..."
+              s_connect_new = Replace_Str(s_connect, s_old_database_name, s_new_database_name)
+              If s_new_database_name Like "*" & gcs_ORIG_DATABASE_KEYWORD & "*" Then
+                s_connect_new = Replace_Str(s_connect_new, "for games", "for authors")
+              Else
+                s_connect_new = Replace_Str(s_connect_new, "for authors", "for games")
+              End If
+              
+              s_table_name = tdf.name
+              s_temp_name = s_table_name & "$"
+              s_source_table = tdf.SourceTableName
+              Set tdf = db.CreateTableDef(s_temp_name, dbAttachSavePWD, s_source_table, s_connect_new)
+              db.TableDefs.Append tdf
+              
+              'duplicate relationships
+              For i_relations = 0 To db.Relations.count - 1
+                Set rel_old = db.Relations(i_relations)
+                If rel_old.Table = s_table_name Or rel_old.ForeignTable = s_table_name Then
+                  'copy relation
+                  Set rel_new = db.CreateRelation(rel_old.name, IIf(rel_old.Table = s_table_name, s_temp_name, rel_old.Table), _
+                                        IIf(rel_old.ForeignTable = s_table_name, s_temp_name, rel_old.ForeignTable), _
+                                        rel_old.Attributes)
+                  For Each fi In rel_old.Fields
+                    rel_new.Fields.Append rel_new.CreateField(fi.name)
+                    rel_new.Fields(fi.name).ForeignName = fi.ForeignName
+                  Next
+                  db.Relations.Delete rel_old.name 'delete old relation
+                  db.Relations.Append rel_new 'add new relation
+                End If
+              Next
+              db.Relations.Refresh
+              
+              DoCmd.DeleteObject acTable, s_table_name
+              tdf.name = s_table_name
+              db.TableDefs.Refresh
+              DoEvents
+                
+            End If
+          End If
+        End If
+      Next
+      If Not b_suppress_msgbox Then
+        If s_new_database_name Like "*" & gcs_ORIG_DATABASE_KEYWORD & "*" Then
+          MsgBox "Switched to 'original' database: " & s_new_database_name & vbCRLF & "Do not use for gaming!"
+        Else
+          MsgBox "Switched to gaming database: " & s_new_database_name & vbCRLF & "Authors please use 'original' database instead!"
+        End If
+      End If
+      Switch_SQL_Server = True
+    End If
+  End If
+  
+Switch_SQL_Server_Exit:
+  db.TableDefs.Refresh
+  DoEvents
+  SysCmd acSysCmdClearStatus
+  Exit Function
+  
+Switch_SQL_Server_Err:
+  If err.Number = 63535 Then
+    Resume Next
+  End If
+  MsgBox err.description
+  SysCmd acSysCmdClearStatus
+  Resume
+  Exit Function
+  
+End Function
+  
+Private Function Check_System_DSN(s_database_name As String) As Boolean
+'Look for our System Data Source Name. Note that the database and system DSN are assumed to have the same name.
+'If we find it, then great!
+'If not, then let's create one on the fly.
+'Works only for SQL-Server connections.
+
+Dim lngKeyHandle As Long
+Dim lngResult As Long
+Dim lngCurIdx As Long
+Dim strValue As String
+Dim classValue As String
+Dim timeValue As String
+Dim lngValueLen As Long
+Dim classlngValueLen As Long
+Dim lngData As Long
+Dim lngDataLen As Long
+Dim strResult As String
+Dim strDescription As String
+Dim DSNfound As Long
+
+  SysCmd acSysCmdSetStatus, "Looking for System DSN/Database '" & s_database_name & "' ..."
+  
+  'Let's open the registry key that contains all of the
+  'System Data Source Names.
+  lngResult = RegOpenKeyEx(HKEY_LOCAL_MACHINE, _
+          "SOFTWARE\ODBC\ODBC.INI", _
+           0&, _
+           KEY_READ, _
+           lngKeyHandle)
+  
+  If lngResult <> ERROR_SUCCESS Then
+      MsgBox "ERROR:  Cannot open the registry key HKEY_LOCAL_MACHINE\SOFTWARE\ODBC\ODBC.INI." & vbCRLF & vbCRLF & _
+             "Please make sure that ODBC and the SQL Server ODBC drivers have been installed." & vbCRLF & _
+             "Contact call your MDTS System Administrator for more information."
+      SysCmd acSysCmdClearStatus
+      Check_System_DSN = False
+      Exit Function
+  End If
+  
+  ' Now that the key is open, Let's look among all of
+  ' the possible system data source names for the one
+  ' we want.
+  lngCurIdx = 0
+  DSNfound = False
+  
+  Do
+    lngValueLen = 512
+    classlngValueLen = 512
+    strValue = String(lngValueLen, 0)
+    classValue = String(classlngValueLen, 0)
+    timeValue = String(lngValueLen, 0)
+    lngDataLen = 512
+    lngResult = RegEnumKeyEx(lngKeyHandle, _
+                             lngCurIdx, _
+                             strValue, _
+                             lngValueLen, _
+                             0&, _
+                             classValue, _
+                             classlngValueLen, _
+                             timeValue)
+    lngCurIdx = lngCurIdx + 1
+    If lngResult = ERROR_SUCCESS Then
+      ' Is this our System Data Source Name?
+      If strValue = s_database_name Then
+        '  It is!  Let's assume everything is good and do nothing.
+        DSNfound = True
+        SysCmd acSysCmdClearStatus
+      End If
+    End If
+  Loop While lngResult = ERROR_SUCCESS And Not DSNfound
+  
+  Call RegCloseKey(lngKeyHandle)
+  
+  If Not DSNfound Then
+    '  Our System Data Source Name doesn't exist, so let's
+    '  try to create it on the fly.
+    SysCmd acSysCmdSetStatus, "Creating System DSN " & s_database_name & "..."
+    If s_database_name Like "*" & gcs_ORIG_DATABASE_KEYWORD & "*" Then
+      strDescription = "Mysticora Game Database"
+    Else
+      strDescription = "Mysticora Original Database"
+    End If
+    lngResult = SQLConfigDataSource(0, _
+                                    ODBC_ADD_SYS_DSN, _
+                                    "SQL Server", _
+                                    "DSN=" & s_database_name & Chr(0) & _
+                                    "Server=" & cs_SQL_SERVER_NAME & Chr(0) & _
+                                    "Database=" & s_database_name & Chr(0) & _
+                                    "UseProcForPrepare=Yes" & Chr(0) & _
+                                    "Description=" & strDescription & Chr(0) & Chr(0))
+    If lngResult = False Then
+      MsgBox "ERROR:  Could not create the System DSN '" & s_database_name & "'." & vbCRLF & vbCRLF & _
+             "Please make sure that the SQL Server ODBC drivers have been installed." & vbCRLF & _
+             "Contact your system administrator for more information."
+      SysCmd acSysCmdClearStatus
+      Check_System_DSN = False
+      Exit Function
+    End If
+  End If
+  
+  SysCmd acSysCmdClearStatus
+  Check_System_DSN = True
+
+End Function
+
+Private Function Check_If_Only_User() As Boolean
+
+Dim s_user_list As String
+
+  If Number_of_Current_Users(s_user_list, vbCRLF) > 1 Then
+    MsgBox "There are other users logged on to this database front-end." & vbCRLF & _
+          "You should not switch the SQL-Server unless you are the only person using this front-end." & vbCRLF & _
+          "These are all the people currently logged on:" & vbCRLF & s_user_list, vbOKOnly + vbExclamation
+    Check_If_Only_User = False
+  Else
+    Check_If_Only_User = True
+  End If
+  
+End Function
+
+Public Function Number_of_Current_Users(Optional ByRef s_user_list As String, Optional s_list_delimiter As String = ";") As Integer
+
+Dim iLDBFile As Integer, iStart As Integer
+Dim iLOF As Integer, i As Integer
+Dim sPath As String
+Dim sLogStr As String
+Dim sLogStr_prev As String
+Dim sMach As String, sUser As String
+Dim rUser As UserRec    ' Defined in General
+Dim dbCurrent As Database
+
+  Number_of_Current_Users = 0
+  
+  'Get Path of current database.  Should substitute this code
+  'for an attached table path in a multi-user environment.
+  Set dbCurrent = CurrentDb
+  sPath = dbCurrent.name
+  dbCurrent.Close
+
+  'Iterate thru dbCurrent.LDB file for login names.
+  sPath = Left(sPath, InStr(1, sPath, ".")) + "LDB"
+
+  ' Test for valid file, else Error
+  Dir sPath
+  iStart = 1
+  iLDBFile = FreeFile
+  
+  Open sPath For Binary Access Read Shared As iLDBFile
+  iLOF = LOF(iLDBFile)
+  Do While Not EOF(iLDBFile)
+    Get iLDBFile, , rUser
+    With rUser
+      i = 1
+      sMach = ""
+      While .bMach(i) <> 0
+        sMach = sMach & Chr(.bMach(i))
+        i = i + 1
+      Wend
+      i = 1
+      sUser = ""
+      While .bUser(i) <> 0
+        sUser = sUser & Chr(.bUser(i))
+        i = i + 1
+      Wend
+    End With
+    If sMach <> "" And sUser <> "" Then
+      sLogStr = sMach & " -- " & sUser
+      If sLogStr_prev <> sLogStr Then
+        If InStr(s_user_list, sLogStr) = 0 Then
+          s_user_list = s_user_list & sLogStr & s_list_delimiter
+        End If
+        Number_of_Current_Users = Number_of_Current_Users + 1
+      Else
+      End If
+      sLogStr_prev = sLogStr
+    End If
+    iStart = iStart + 64 'increment to next record offset
+  Loop
+  If Right(s_user_list, 1) = s_list_delimiter Then s_user_list = Left(s_user_list, Len(s_user_list) - 1)
+  Close iLDBFile
+  
+End Function
+
+Public Sub Linked_Tables_To_Shorten(Optional s_table_name As String = "")
+
+Const ci_MAX_INDEX_NAME_LENGTH = 64
+
+Dim db As DAO.Database
+Dim tdf As TableDef
+Dim ind As index
+Dim s_connect As String
+Dim i_length_table_name As Integer
+Dim i_index_length As Integer
+
+  Set db = CurrentDb
+  If s_table_name = "" Or InStr(s_table_name, "*") > 0 Then
+    For Each tdf In db.TableDefs
+      s_connect = tdf.Connect
+      If Len(s_connect) > 0 And Left(tdf.name, 1) <> "~" Then
+        If Left(s_connect, 4) = "ODBC" And (s_table_name = "" Or tdf.name Like s_table_name) Then
+          i_length_table_name = Len(tdf.name)
+          For Each ind In tdf.Indexes
+            If Left(ind.name, i_length_table_name + 1) = tdf.name & "_" Then
+              i_index_length = Len(ind.name)
+            Else
+              i_index_length = i_length_table_name + Len(ind.name) + 1
+            End If
+            If i_index_length > ci_MAX_INDEX_NAME_LENGTH Then
+              Debug.Print "Need to shorten index [" & ind.name & "] of table [" & tdf.name & "] by " & i_index_length - ci_MAX_INDEX_NAME_LENGTH & " characters."
+            End If
+          Next
+        End If
+      End If
+    Next
+  Else
+    Set tdf = db.TableDefs(s_table_name)
+    For Each ind In tdf.Indexes
+      If Len(ind.name) > ci_MAX_INDEX_NAME_LENGTH Then
+        Debug.Print "Need to shorten index [" & ind.name & "] by " & Len(ind.name) + Len(ind.name) - ci_MAX_INDEX_NAME_LENGTH & " characters."
+      End If
+    Next
+  End If
+  
+End Sub

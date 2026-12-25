@@ -1,0 +1,14 @@
+Attribute VB_Name = "Form_fsub_dungeon_level_trap"
+Attribute VB_Base = "0{A23527F7-7A57-419F-8BF9-3F9ED9249A2C}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_dungeon_level_trap.Requery
+End Sub
+

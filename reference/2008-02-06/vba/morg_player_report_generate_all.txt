@@ -1,0 +1,3260 @@
+Attribute VB_Name = "morg_player_report_generate_all"
+'------------------------------------------------------------------------
+'
+' MODULE: morg_player_report_generate_all_generate_all
+'
+' PURPOSE: contains the process to generate all player reports
+'
+' HISTORY: 10.04.2000 Channing - created
+'          29.08.2000 Alexis - makes use of QDLookup
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cl_QUICKRUN_MAX_ID = 100
+
+'-- startup location terrain knowledge --
+Const cn_GENERATE_SETUP_LOCATION_KNOWLEDGE_MAX_HIDDENESS = 1 'the maximum hiddenes objects may have to appear in the setup knowledge report
+Const cn_GENERATE_SETUP_LOCATION_KNOWLEDGE_MONSTER_RADIUS_PORTION = 0.5 'factor to standard radius within which monsters in lairs are revealed
+Const cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_IN_AREA_TEXT = " at map coordinates "
+Const cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_IN_AREA_TEXT_GERMAN = " bei Kartenkoordinaten "
+Const ci_GENERATE_SETUP_LOCATION_KNOWLEDGE_RUMORS_MAX = 8 'maximum number of rumors in setup report
+Const ci_GENERATE_SETUP_LOCATION_KNOWLEDGE_RUMORS_MAX_RND_VAR = 0.25 'maximum number of rumors
+Const ci_GENERATE_SETUP_LOCATION_KNOWLEDGE_OLDEST_RUMOR_RELATIVE_DATE = 90 'up to 90 day old rumors into setup report
+Const cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_RUMOR_PROB = 0.2 '20% of rumors appear in setup report
+Const cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_QUEST_PROB = 0.8 '80% of deeds appear in setup report
+
+'-- player welcome letter --
+Const cs_GENERATE_WELCOME_LETTER_SUBJECT_LINE = "Welcome to "
+Const cs_GENERATE_WELCOME_LETTER_SUBJECT_LINE_GERMAN = "Herzlich willkommen zu "
+
+Const cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS = 2.2 'the exactness of everything like attributes & skill levels, i.e. the 0-6+ standard scale
+Const ci_PLAYER_REPORT_AGE_EXACTNESS = 0 'the exactness of ages using Int-rounding
+Const ci_PLAYER_REPORT_WALL_LENGTH_EXACTNESS = 3 'the exactness of the length of habitation walls (number of digits)
+Const ci_PLAYER_REPORT_ITEM_CONDITION_EXACTNESS = 2 'the exactness of item conditions given
+Const ci_PLAYER_REPORT_WEALTH_EXACTNESS = 3 'the exactness of a character's own wealth (modify by mathematics?)
+Const ci_PLAYER_REPORT_CARRY_CAPACITY_DIGITS = 2 'replace with mathematical knowledge of owning character
+Const cd_PLAYER_REPORT_GROUP_MEMBER_HEALTH_DIGITS As Double = 0.602059991327962 'round health of group members is to quarters (i.e. multiples of 0.25)
+Const cs_PLAYER_REPORT_EXTREME_ADJECTIVE = "extremely"
+Const cs_PLAYER_REPORT_EXTREME_ADJECTIVE_GERMAN = "extrem"
+Const cn_PLAYER_REPORT_VULNERABILITY_FACTOR_EXACTNESS = 2
+Const cs_PLAYER_REPORT_SUBJECT_LINE_FOR_SETUP = "setup"
+Const cs_PLAYER_REPORT_SUBJECT_LINE_FOR_SETUP_GERMAN = "Aufstellung"
+
+'-- sending report --
+Const ci_MAILING_MODE_BBS = 1
+Const ci_MAILING_MODE_DISK_MAIL = 2
+Const ci_MAILING_MODE_EMAIL_WITH_ATTACHED_REPORT_FILE = 3
+Const ci_MAILING_MODE_EMAIL_WITH_EMBEDDED_REPORT_TEXT = 4
+Const ci_MAILING_MODE_FTP_ON_WEB_SERVER = 5
+Const ci_MAILING_MODE_PAPER_MAIL = 6
+Const ci_MAILING_MODE_PLAYER_DELIVERY_PICKUP = 7
+Const ci_MAILING_MODE_WWW_ON_WEB_SERVER = 8
+Const ci_FILE_FORMAT_NONE = 0
+Const ci_FILE_FORMAT_ASCII_TEXT = 1
+Const ci_FILE_FORMAT_RICH_TEXT_FORMAT = 2
+Const ci_FILE_FORMAT_HTML_2_0 = 3
+Const ci_FILE_FORMAT_SNAPSHOT = 4
+Const ci_FILE_FORMAT_MS_ACCESS_DATABASE = 5
+Const ci_FILE_FORMAT_ADOBE_ACROBAT_PDF = 6
+Const ci_FILE_FORMAT_MS_EXCEL = 7
+Const ci_FILE_FORMAT_HTML_CSS = 8
+Const ci_COMPRESSION_FORMAT_NONE = 0
+Const ci_COMPRESSION_FORMAT_PKZIP = 1
+Const ci_COMPRESSION_FORMAT_SELF_EXTRACTING = 2
+Const cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_BBS = "Place the report files of the following game position on the BBS: #"
+Const cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_DISK_MAIL = "Mail a diskette with the report files of the following game position: #"
+Const cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_FTP_ON_WEB_SERVER = "Copy the report files of the following game position onto the FTP-server: #"
+Const cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_PAPER_MAIL = "Print out and mail the report files of the following game position: #"
+Const cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_PLAYER_DELIVERY_PICKUP = "Hold the files of the following game position ready for pickup: #"
+Const cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_WWW_ON_WEB_SERVER = "Copy the report files of the following game position onto the WWW-server: #"
+Const cs_OUTPUT_TABLE_PREFIX = "tbl"
+Const cs_GENERATE_PLAYER_TURN_EMAIL_FORMAT_APPEND = " hh:mm" 'append time information format to date
+Const cs_GENERATE_PLAYER_TURN_EMAIL_DATE_TIME_ZONE = "(MEST)" 'time zone of simulation server
+
+'this file must exist for creating of self-extracting archives!
+Const cs_EXTRACT_ARCHIVE_STUB_FILE = "UnzipSfx.bin"
+
+'file names for account reports
+Const cs_FILE_NAME_ACCOUNT_REPORT = "Account"
+Const cs_FILE_NAME_ACCOUNT_REPORT_GERMAN = "Konto"
+Const cs_FILE_NAME_ACCOUNT_REPORT_DATE = "-yyyy-mm-dd"
+Const cs_FILE_EXTENSION_ACCOUNT_REPORT = ".txt"
+Const cs_FILE_EXPORT_INI = "export.ini"
+
+'-- texts --
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_INTRO = 390
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_MONSTER_REVELATION1 = 391
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_MONSTER_REVELATION2 = 392
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_MONSTER_REVELATION3 = 393
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_RUMORS = 394
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS = 395
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS_INFO = 396 'rewarder, location, what to bring
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS_INFO_PERSON = 397 '1="", 2="dead or alive"
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS_INFO_RACE = 398 '1="", 2="dead or alive"
+Const cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS_INFO_ITEM = 399
+Const cl_TEXT_GENERATE_PLAYER_TURN_EMAIL_SUBJECT = 517
+Const cl_TEXT_GENERATE_PLAYER_TURN_EMAIL_TEXT = 518
+Const cl_TEXT_GENERATE_PLAYER_TURN_EMAIL_TEXT_SETUP = 521
+Const cl_TEXT_GENERATE_PLAYER_TURN_GLOBAL_MESSAGE = 520
+Const cl_TEXT_GENERATE_PLAYER_TURN_PERSONAL_MESSAGE_FROM_GM = 527
+Const cl_TEXT_GENERATE_WELCOME_LETTER = 523
+Const cl_TEXT_REPLY_TO = 528
+
+'*****************************************************************************
+' name: <Generate_All_Player_Reports>
+'
+' in: --
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Generate_All_Player_Reports(ByRef l_reports_generated As Long) As Boolean
+On Local Error GoTo Generate_All_Player_Reports_Err
+
+Dim rs_position As DAO.Recordset
+Dim rs_account As DAO.Recordset
+Dim l_report_cycle 'number of game days between reports
+Dim l_move_cycle 'number of game days between moves
+Dim l_holiday_substitute_player As Long
+Dim d_report_size As Double
+Dim b_generate_report As Boolean
+
+  l_reports_generated = 0
+  Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE " & _
+    "(((tkey_Mystic_Realms_position.fi_game)=" & Current_Game() & ")) ORDER BY id_position;", dbOpenDynaset)
+  l_report_cycle = Null_to_Zero(QDLookup("dl_report_cycle", "tkey_Mystic_Realms_game", "id_game=" & gi_Game))
+  l_move_cycle = Null_to_Zero(QDLookup("dl_move_cycle", "tkey_Mystic_Realms_game", "id_game=" & gi_Game))
+  
+  'loop through all game positions and generate a report if applicable
+  While Not rs_position.EOF
+    'if position can be played
+    If CBool(rs_position!db_active) Then
+      'and if report not on hold (because waiting until next move)
+      If Not CBool(rs_position!db_next_report_on_hold) Then
+        'and if time to generate new report for player (disregard time if no reports ever sent out yet for player)
+        'conditions area:
+        'a) never sent out report yet, or:
+        'b) report cycle days have passed since last report AND since last move (-1 day)
+        '   the latter ensures that move & report stay synchronized - only used when report & move cycle are synchronous
+        If l_move_cycle = l_report_cycle Then
+          If rs_position!dl_number_of_moves_sent_in > 0 Then
+            b_generate_report = ((Current_Date() >= Maximum(rs_position!dl_last_report_game_date + l_report_cycle, rs_position!dl_last_move_game_date + l_report_cycle - 1)) Or rs_position!dl_number_of_reports_sent_out = 0)
+          Else
+            b_generate_report = ((Current_Date() >= rs_position!dl_last_report_game_date + l_report_cycle) Or rs_position!dl_number_of_reports_sent_out = 0)
+          End If
+        Else 'asynchronous moves & reports possible
+          b_generate_report = ((Current_Date() >= rs_position!dl_last_report_game_date + l_report_cycle) Or rs_position!dl_number_of_reports_sent_out = 0)
+        End If
+        If b_generate_report Then
+          Set rs_account = Sim_DB.OpenRecordset("SELECT * FROM tkey_Spielteilnehmer WHERE id_Spielteilnehmer=" & rs_position!fi_Spielteilnehmer, dbOpenSnapshot)
+          l_holiday_substitute_player = Holiday_Substitute_Player(rs_account, rs_position)
+          'and if account level is OK
+          If Check_Account_during_Report_Generation(rs_account, rs_position) Then
+            
+           '-- begin generate player report --
+            Simulation_Remark "Generating report for player position #" & rs_position!id_position & " ...", "morg_player_report_generate_all: Generate_All_Player_Reports"
+            If Generate_Player_Report(rs_position, l_holiday_substitute_player, d_report_size, True) Then 'this generates *all* the player's reports
+              Simulation_Remark "Finished generating report for player position #" & rs_position!id_position & ".", "morg_player_report_generate_all: Generate_All_Player_Reports"
+              l_reports_generated = l_reports_generated + 1
+            Else
+              Simulation_Warning "Error occured during generation of report for player position #" & rs_position!id_position & ".", "morg_player_report_generate_all: Generate_All_Player_Reports"
+            End If
+            '-- end generate player report --
+            
+          End If
+        End If
+      End If
+    End If
+    rs_position.MoveNext
+  Wend
+  
+  Generate_All_Player_Reports = True
+  
+Generate_All_Player_Reports_Exit:
+  Exit Function
+
+Generate_All_Player_Reports_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Generate_All_Player_Reports", , , err.Number
+  Resume Next 'go to next player
+
+End Function
+
+'*****************************************************************************
+' name: <Generate_Specific_Player_Report>
+'
+' in: <i_game>          the game id
+'     <l_position>      the position id
+'
+'     the following are optional:
+'     <b_user_msgbox>            if True then message-boxes will appear (for interactive use)
+'     <b_increment_turn_number>  whether to also increment the turn number or not,
+'                                usually, this is set to FALSE since this is not an original turn
+'                                but "just a resend"
+'     <v_latest_module_date>     the latest module date for event reports can be given here
+'                                if left away the current-module-date will be assumed
+'     <b_immediately_send_email> immediately send email with this report (no checking possible!)
+'
+' out: a Boolean value, True if the report was successfully generated
+'
+' purpose: generate anew a status report for a specific player
+'
+' history:  21.11.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Generate_Specific_Player_Report(i_game As Integer, l_position As Long, Optional b_user_msgbox As Boolean = False, Optional b_increment_turn_number As Boolean = False, Optional v_latest_module_date As Variant, Optional b_resend_welcome_letter As Boolean = False, Optional b_immediately_send_email As Boolean = False) As Boolean
+On Local Error GoTo Generate_Specific_Player_Report_Err
+
+Dim rs_position As DAO.Recordset
+Dim rs_account As DAO.Recordset
+Dim l_holiday_substitute_player As Long
+Dim d_report_size As Double
+
+  Generate_Specific_Player_Report = False 'default value
+  
+  'switch/set the game
+  If gi_Scenario <= 0 Then Get_Scenario
+  Reset_Current_Game_Settings True
+  gi_Game = i_game
+  gl_Module_Date = Current_Date(0, False, i_game)
+  
+  Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE " & _
+    "(((fi_game)=" & Current_Game() & ") AND ((id_position)=" & l_position & "));", dbOpenDynaset, dbSeeChanges)
+  If Not rs_position.EOF Then
+    Set rs_account = Sim_DB.OpenRecordset("SELECT * FROM tkey_Spielteilnehmer WHERE id_Spielteilnehmer=" & rs_position!fi_Spielteilnehmer, dbOpenSnapshot)
+    If Not rs_account.EOF Then
+      l_holiday_substitute_player = Holiday_Substitute_Player(rs_account, rs_position)
+    
+      If Generate_Player_Report(rs_position, l_holiday_substitute_player, d_report_size, b_increment_turn_number, v_latest_module_date, b_resend_welcome_letter) Then
+        If b_immediately_send_email And Value_In_Set(rs_position!fi_send_report_mode, ci_MAILING_MODE_EMAIL_WITH_ATTACHED_REPORT_FILE, ci_MAILING_MODE_EMAIL_WITH_EMBEDDED_REPORT_TEXT) Then
+          Send_Emails_of_Player l_position, b_user_msgbox
+        End If
+        If b_user_msgbox Then
+          MsgBox "Finished generating report for player position #" & rs_position!id_position & ".", vbOKOnly, gcs_PROGRAMNAME
+        Else
+          Simulation_Remark "Finished generating report for player position #" & rs_position!id_position & ".", "morg_player_report_generate_all: Generate_Specific_Player_Report"
+        End If
+        Generate_Specific_Player_Report = True
+      Else
+        If b_user_msgbox Then
+          Warning "Error occured during generation of report for player position #" & rs_position!id_position & ".", "morg_player_report_generate_all: Generate_Specific_Player_Report"
+        Else
+          Simulation_Warning "Error occured during generation of report for player position #" & rs_position!id_position & ".", "morg_player_report_generate_all: Generate_Specific_Player_Report"
+        End If
+     End If
+    Else
+      If b_user_msgbox Then
+        Warning "Could not find account for player position #" & rs_position!id_position & ".", "morg_player_report_generate_all: Generate_Specific_Player_Report"
+      Else
+        Simulation_Warning "Could not find account for player position #" & rs_position!id_position & ".", "morg_player_report_generate_all: Generate_Specific_Player_Report"
+      End If
+    End If
+  Else
+    If b_user_msgbox Then
+      Warning "Could not find player position #" & rs_position!id_position & " as part of game #" & i_game & ".", "morg_player_report_generate_all: Generate_Specific_Player_Report"
+    Else
+      Simulation_Warning "Could not find player position #" & rs_position!id_position & " as part of game #" & i_game & ".", "morg_player_report_generate_all: Generate_Specific_Player_Report"
+    End If
+  End If
+  
+Generate_Specific_Player_Report_Exit:
+  Exit Function
+
+Generate_Specific_Player_Report_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Generate_Specific_Player_Report", , , err.Number
+  Resume Generate_Specific_Player_Report_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Update_Position_Data>
+'
+' in: <rs_position>
+'
+'     the following are optional:
+'     <d_report_size>
+'
+' out: --
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Sub Update_Position_Data(rs_position As DAO.Recordset, Optional d_report_size As Double = -1)
+On Local Error GoTo Update_Position_Data_Err
+
+  If Nz(rs_position!dl_number_of_reports_sent_out, 0) = 0 Then
+    rs_position!dt_play_start_real_date = Now()
+    rs_position!dl_play_start_module_date = Current_Date()
+  End If
+  rs_position!dl_number_of_reports_sent_out = Nz(rs_position!dl_number_of_reports_sent_out, 0) + 1 'increment number of reports sent out
+  rs_position!dt_last_report_sendout_date = Date
+  rs_position!dl_last_report_game_date = Current_Date()
+  If d_report_size >= 0 Then rs_position!dd_last_report_size = d_report_size
+  If rs_position!db_hold_report_until_move_sent_in Then
+    rs_position!db_next_report_on_hold = True 'put next report on hold until a move was sent in
+  End If
+
+Update_Position_Data_Exit:
+  Exit Sub
+
+Update_Position_Data_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Update_Position_Data", , , err.Number
+  Resume Next 'try to set remaining parameters
+
+End Sub
+
+'*****************************************************************************
+' name: <Generate_Player_Report>
+'
+' in: <rs_player_position>
+'     <l_holiday_substitute_player>
+'     <d_report_size>
+'     <b_increment_turn_number>
+'
+'     the following are optional:
+'     <v_latest_module_date>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Generate_Player_Report(rs_player_position As DAO.Recordset, l_holiday_substitute_player As Long, ByRef d_report_size As Double, b_increment_turn_number As Boolean, Optional v_latest_module_date As Variant, Optional b_resend_welcome_letter As Boolean = False) As Boolean
+On Local Error GoTo Generate_Player_Report_Err
+
+  Generate_Player_Report = False 'default value
+  
+  '-- increment turn number --
+  If b_increment_turn_number Then
+    rs_player_position.Edit
+    rs_player_position!dl_current_turn_number = Nz(rs_player_position!dl_current_turn_number, 0) + 1 'increment number of reports sent out
+    rs_player_position.Update
+  End If
+  
+  '-- empty all report tables --
+  If Not Empty_All_Report_Tables Then Exit Function
+  
+  '-- generate starting terrain knowledge & welcome letter (if this is the very first report) --
+  If rs_player_position!dl_number_of_reports_sent_out = 0 Then
+    Generate_Setup_Location_Knowledge_Report rs_player_position
+  End If
+  
+  '-- generate welcome letter (if this is the very first report) --
+  If rs_player_position!dl_number_of_reports_sent_out = 0 Or b_resend_welcome_letter Then
+    Generate_Welcome_Letter rs_player_position, Player_Position_Language(rs_player_position)
+  End If
+  
+  '-- fill report tables --
+  If Not Fill_All_Report_Tables(rs_player_position, Player_Position_Language(rs_player_position), v_latest_module_date) Then Exit Function
+  
+  '-- output tables and reports to various file formats,
+  '   compress files (if desired),
+  '   bill player,
+  '   send (delayed) e-mail with attachments (including a carbon copy to the substitute player) --
+  If Not Output_Tables_and_Reports(rs_player_position, l_holiday_substitute_player, d_report_size) Then Exit Function
+  
+  'report was generated
+  rs_player_position.Edit
+  Update_Position_Data rs_player_position, d_report_size
+  rs_player_position.Update
+  
+  Generate_Player_Report = True
+  
+Generate_Player_Report_Exit:
+  Exit Function
+
+Generate_Player_Report_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Generate_Player_Report", , , err.Number
+  Resume Next 'try to go to next step
+
+End Function
+
+'*****************************************************************************
+' name: <Empty_All_Report_Tables>
+'
+' in: --
+'
+' out: a Boolean value, TRUE if successfully completed
+'
+' purpose: make sure all report tables are empty before they are filled
+'
+' history:  06.03.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Empty_All_Report_Tables() As Boolean
+On Local Error GoTo Empty_All_Report_Tables_Err
+
+Dim td As TableDef
+
+  Empty_All_Report_Tables = False 'default value
+  For Each td In Sim_DB.TableDefs
+    If td.name Like gcs_REPORT_TABLE_NAME_PREFIX & "*" Then
+      Sim_DB.Execute "DELETE * FROM " & td.name
+    End If
+  Next
+  Sim_DB.Execute "DELETE * FROM ttmp_player_main_report"
+  Empty_All_Report_Tables = True
+  
+Empty_All_Report_Tables_Exit:
+  Exit Function
+
+Empty_All_Report_Tables_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Empty_All_Report_Tables", , , err.Number
+  Resume Next 'try next table
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_All_Report_Tables>
+'
+' in: <rs_player_position>
+'     <s_language>
+'
+'     the following are optional:
+'     <v_latest_module_date>      used for setting a certain latest date for reports
+'                                 if not set, the latest report date will be used
+'
+' out: a Boolean value, True if successful
+'
+' purpose: fill all the temporary report tables (ttmp_rpt_*) for a player
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_All_Report_Tables(rs_player_position As DAO.Recordset, s_language As String, Optional v_latest_module_date As Variant) As Boolean
+On Local Error GoTo Fill_All_Report_Tables_Err
+
+Dim rs As DAO.Recordset
+Dim s_postfix As String
+Dim l_player_position As Long
+Dim l_latest_report_sendout_date As Long
+Dim s_game_object_type_name As String
+
+  Fill_All_Report_Tables = False 'default value
+  s_postfix = IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+  l_player_position = rs_player_position!id_position
+  If IsNull(v_latest_module_date) Or IsEmpty(v_latest_module_date) Or IsMissing(v_latest_module_date) Then
+    l_latest_report_sendout_date = Nz(rs_player_position!dl_last_report_game_date, 0)
+    If l_latest_report_sendout_date > 0 Then
+      l_latest_report_sendout_date = l_latest_report_sendout_date + 1 'add one because only want reports *after* the last report date
+    End If
+  Else
+    l_latest_report_sendout_date = CLng(v_latest_module_date)
+  End If
+  
+  '-- buildings --
+  If rs_player_position!db_show_building_data Then
+    Fill_Empty_GOB_Report_Table_with_Records l_player_position, s_postfix, "tkey_building", "id_building", "ttmp_rpt_building"
+    Fill_Report_Table rs_player_position, s_language, "tkey_building", "id_building"
+    Fill_Report_Cross_Table s_language, "trel_building_x_item", "fi_building", "ttmp_rpt_building" & s_postfix, "id_building"
+    Fill_Report_Cross_Table s_language, "trel_building_x_spell_symbol", "fi_building", "ttmp_rpt_building" & s_postfix, "id_building"
+
+    Fill_Report_Cross_Table s_language, "trel_building_x_skill", "fi_building", "ttmp_rpt_building" & s_postfix, "id_building"
+    Fill_Report_Cross_Table s_language, "trel_building_x_trap", "fi_building", "ttmp_rpt_building" & s_postfix, "id_building"
+
+    Fill_Report_Cross_Table s_language, "trel_building_x_story", "fi_building", "ttmp_rpt_building" & s_postfix, "id_building", , _
+      "trel_building_x_story.fi_secrecy_level<" & gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD
+    Fill_Report_Cross_Table s_language, "trel_building_rewarding_deed", "fi_building", "ttmp_rpt_building" & s_postfix, "id_building"
+  
+    'summary
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_game_object_summary" & s_postfix & " ( fi_game_object_type, ds_game_object_type_name, id_game_object, ds_game_object_name, ds_game_object_location ) " & _
+      "SELECT " & gci_BUILDING & " AS Expr1, '" & Gobject_Type_Name(gci_BUILDING, s_language, DCount("id_building", "ttmp_rpt_building" & s_postfix) <> 1) & _
+      "' AS Expr2, id_building, ds_building_name" & s_postfix & ", ds_location FROM ttmp_rpt_building" & s_postfix & ";"
+  End If
+
+  '-- characters --
+  If rs_player_position!db_show_character_data Then
+    Fill_Empty_GOB_Report_Table_with_Records l_player_position, s_postfix, "tkey_character", "id_character", "ttmp_rpt_character"
+    Fill_Report_Table rs_player_position, s_language, "tkey_character", "id_character"
+    
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_character_title" & s_postfix & " ( fi_title, fi_character ) " & _
+                "SELECT tkey_title.id_title, tkey_title.fi_title_holder FROM ttmp_rpt_character" & s_postfix & " " & _
+                "INNER JOIN tkey_title ON ttmp_rpt_character" & s_postfix & ".id_character = tkey_title.fi_title_holder;"
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_character_title ( fi_title, fi_character, dl_expiration " & _
+      ") SELECT tkey_title.id_title, tkey_title.fi_title_holder, trel_standard_title.dl_expiration_date " & _
+      "FROM tkey_title INNER JOIN (trel_standard_title INNER JOIN ttmp_rpt_character" & s_postfix & " " & _
+      "ON trel_standard_title.fi_character = ttmp_rpt_character" & s_postfix & ".id_character) ON tkey_title.id_title " & _
+      "= trel_standard_title.fi_title;" 'standard titles
+    Fill_Report_Table rs_player_position, s_language, "tkey_title", "id_title", "ttmp_rpt_character_title", "fi_title"
+    
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_character_deed" & s_postfix & " ( fi_deed, fi_character ) " & _
+                "SELECT tkey_deed.id_deed, tkey_deed.fi_character FROM ttmp_rpt_character" & s_postfix & " " & _
+                "INNER JOIN tkey_deed ON ttmp_rpt_character" & s_postfix & ".id_character = tkey_deed.fi_character;"
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_character_deed ( fi_deed, fi_character, dl_date_committed, dl_times_committed " & _
+      ") SELECT tkey_deed.id_deed, tkey_deed.fi_character, trel_standard_deed.dl_date_committed, trel_standard_deed.dl_times_committed " & _
+      "FROM tkey_deed INNER JOIN (trel_standard_deed INNER JOIN ttmp_rpt_character" & s_postfix & " " & _
+      "ON trel_standard_deed.fi_character = ttmp_rpt_character" & s_postfix & ".id_character) ON tkey_deed.id_deed " & _
+      "= trel_standard_deed.fi_deed;" 'standard deeds
+    Fill_Report_Table rs_player_position, s_language, "tkey_deed", "id_deed", "ttmp_rpt_character_deed", "fi_deed"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_character_trait", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , "db_momentarily_forgotten=False"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_skill", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , "db_momentarily_forgotten=False"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_story", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , _
+      "trel_character_x_story.fi_secrecy_level<" & gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD & " AND db_momentarily_forgotten=False"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_language", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , "db_momentarily_forgotten=False"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_spell_symbol", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , "db_momentarily_forgotten=False"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_advancement", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , _
+      "trel_character_x_advancement.fi_secrecy_level<" & gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD & " AND db_momentarily_forgotten=False"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_rumor", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , _
+      "trel_character_x_rumor.fi_secrecy_level<" & gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD & " AND db_momentarily_forgotten=False"
+      
+    Fill_Report_Cross_Table s_language, "trel_character_x_ailment", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , "db_momentarily_ineffective=False"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_item", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_group_tactic", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , "db_momentarily_forgotten=False"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_tactic_inside_group", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character"
+
+    Fill_Report_Cross_Table s_language, "trel_character_x_mutation", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character", , "db_momentarily_ineffective=False"
+    
+    Fill_Report_Character_Vulnerability_Tables s_language
+    
+    Fill_Report_Character_Special_Abilities s_language
+        
+    Fill_Report_Character_Special_Attacks s_language
+    
+    Fill_Report_Cross_Table s_language, "trel_character_dislike", "fi_disliking_character", "ttmp_rpt_character" & s_postfix, "id_character"
+    
+    Fill_Report_Cross_Table s_language, "trel_character_x_magic_use_event", "fi_character", "ttmp_rpt_character" & s_postfix, "id_character"
+    
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_character_equipment" & s_postfix & " ( id_equipment ) SELECT tdta_equipment.id_equipment " & _
+              "FROM ttmp_rpt_character" & s_postfix & " INNER JOIN tdta_equipment ON " & _
+              "ttmp_rpt_character" & s_postfix & ".fi_combat_equipment = tdta_equipment.id_equipment;", dbFailOnError
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_character_equipment" & s_postfix & " ( id_equipment ) SELECT tdta_equipment.id_equipment " & _
+              "FROM ttmp_rpt_character" & s_postfix & " INNER JOIN tdta_equipment ON " & _
+              "ttmp_rpt_character" & s_postfix & ".fi_travel_equipment = tdta_equipment.id_equipment;", dbFailOnError
+    Fill_Report_Table rs_player_position, s_language, "tdta_equipment", "id_equipment", "ttmp_rpt_character_equipment", "id_equipment"
+    Fill_Report_Cross_Table s_language, "trel_equipment_x_item_worn", "fi_equipment", "ttmp_rpt_character_equipment" & s_postfix, "id_equipment"
+    
+    'summary
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_game_object_summary" & s_postfix & " ( fi_game_object_type, ds_game_object_type_name, id_game_object, ds_game_object_name, ds_game_object_location ) " & _
+      "SELECT " & gci_CHARACTER & " AS Expr1, '" & Gobject_Type_Name(gci_CHARACTER, s_language, DCount("id_game_object", "ttmp_rpt_game_object_summary" & s_postfix, "fi_game_object_type=" & gci_CHARACTER) <> 1) & _
+      "' AS Expr2, id_character, cf_name_presented" & s_postfix & ", ds_body_location FROM ttmp_rpt_character" & s_postfix & ";"
+  End If
+  
+  '-- groups --
+  If rs_player_position!db_show_group_data Then
+    Fill_Empty_GOB_Report_Table_with_Records l_player_position, s_postfix, "tkey_group", "id_group", "ttmp_rpt_group"
+    Fill_Report_Table rs_player_position, s_language, "tkey_group", "id_group"
+    
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_group_member_character" & s_postfix & " ( fi_character, fi_group ) " & _
+                "SELECT tkey_character.id_character, tkey_character.fi_soul_in_group FROM ttmp_rpt_group" & s_postfix & " " & _
+                "INNER JOIN tkey_character ON ttmp_rpt_group" & s_postfix & ".id_group = tkey_character.fi_soul_in_group;"
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_group_member_character" & s_postfix & " ( fi_character, fi_group ) " & _
+                "SELECT tkey_character.id_character, tkey_character.fi_group FROM ttmp_rpt_group" & s_postfix & " " & _
+                "INNER JOIN tkey_character ON ttmp_rpt_group" & s_postfix & ".id_group = tkey_character.fi_group " & _
+                "WHERE tkey_character.db_separated_soul<>False;" 'dead body characters
+    Fill_Report_Table rs_player_position, s_language, "tkey_character", "id_character", "ttmp_rpt_group_member_character", "fi_character"
+    
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_group_member_soldier_unit" & s_postfix & " ( fi_soldier_unit, fi_group ) " & _
+                "SELECT tkey_soldier_unit.id_soldier_unit, tkey_soldier_unit.fi_group FROM ttmp_rpt_group" & s_postfix & " " & _
+                "INNER JOIN tkey_soldier_unit ON ttmp_rpt_group" & s_postfix & ".id_group = tkey_soldier_unit.fi_group;"
+    Fill_Report_Table rs_player_position, s_language, "tkey_soldier_unit", "id_soldier_unit", "ttmp_rpt_group_member_soldier_unit", "fi_soldier_unit"
+    
+    Fill_Report_Cross_Table s_language, "trel_group_x_item", "fi_group", "ttmp_rpt_group" & s_postfix, "id_group"
+    
+    Fill_Report_Cross_Table s_language, "trel_group_vs_character_attitude", "fi_group", "ttmp_rpt_group" & s_postfix, "id_group"
+    
+    Fill_Report_Cross_Table s_language, "trel_group_vs_group_attitude", "fi_group", "ttmp_rpt_group" & s_postfix, "id_group"
+    
+    Fill_Report_Cross_Table s_language, "trel_group_vs_race_attitude", "fi_group", "ttmp_rpt_group" & s_postfix, "id_group"
+    
+    Fill_Report_Cross_Table s_language, "trel_group_vs_realm_attitude", "fi_group", "ttmp_rpt_group" & s_postfix, "id_group"
+    
+    'group tactics of members (as ordered)
+    Sim_DB.Execute "UPDATE ttmp_rpt_group_member_character" & s_postfix & " INNER JOIN trel_character_tactic_inside_group ON " & _
+      "(ttmp_rpt_group_member_character" & s_postfix & ".fi_group = trel_character_tactic_inside_group.fi_group) AND " & _
+      "(ttmp_rpt_group_member_character" & s_postfix & ".fi_character = trel_character_tactic_inside_group.fi_character) " & _
+      "SET ttmp_rpt_group_member_character" & s_postfix & ".fi_character_tactic_ordered = trel_character_tactic_inside_group.fi_character_tactic_ordered;"
+
+    'summary
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_game_object_summary" & s_postfix & " ( fi_game_object_type, ds_game_object_type_name, id_game_object, ds_game_object_name, ds_game_object_location ) " & _
+      "SELECT " & gci_GROUP & " AS Expr1, '" & Gobject_Type_Name(gci_GROUP, s_language, DCount("id_group", "ttmp_rpt_group" & s_postfix) <> 1) & _
+      "' AS Expr2, id_group, ds_group_name" & s_postfix & ", ds_location FROM ttmp_rpt_group" & s_postfix & ";"
+    Set rs = Sim_DB.OpenRecordset("SELECT ttmp_rpt_group_member_soldier_unit.fi_soldier_unit, tkey_soldier_type.ds_soldier_type_name, " & _
+      "ttmp_rpt_group_member_soldier_unit.fi_group FROM tkey_soldier_type INNER JOIN " & _
+      "(tkey_soldier_unit INNER JOIN ttmp_rpt_group_member_soldier_unit ON tkey_soldier_unit.id_soldier_unit " & _
+      "= ttmp_rpt_group_member_soldier_unit.fi_soldier_unit) ON tkey_soldier_type.id_soldier_type " & _
+      "= tkey_soldier_unit.fi_soldier_type;", dbOpenSnapshot)
+    s_game_object_type_name = Gobject_Type_Name(gci_SOLDIER_UNIT, s_language, DCount("id_game_object", "ttmp_rpt_game_object_summary" & s_postfix, "fi_game_object_type=" & gci_SOLDIER_UNIT) <> 1)
+    Do While Not rs.EOF
+      Sim_DB.Execute "INSERT INTO ttmp_rpt_game_object_summary" & s_postfix & " ( fi_game_object_type, ds_game_object_type_name, id_game_object, ds_game_object_name, ds_game_object_location ) " & _
+        "SELECT " & gci_SOLDIER_UNIT & " AS Expr1, '" & s_game_object_type_name & "' AS Expr2, " & rs!fi_soldier_unit & " AS Expr3, '" & Replace_Str(rs!ds_soldier_type_name, "'", "''") & "' AS Expr4, '" & _
+        Replace_Str(Report_GOB_Name(Cvt_Gobject(gci_GROUP, rs!fi_group), s_language), "'", "''") & "' AS Expr5;"
+      rs.MoveNext
+    Loop
+    Set rs = Nothing
+  End If
+  
+  '-- habitations --
+  If rs_player_position!db_show_habitation_data Then
+    Fill_Empty_GOB_Report_Table_with_Records l_player_position, s_postfix, "tkey_habitation", "id_habitation", "ttmp_rpt_habitation"
+    Fill_Report_Table rs_player_position, s_language, "tkey_habitation", "id_habitation"
+    Fill_Report_Cross_Table s_language, "trel_habitation_law_exemption", "fi_habitation", "ttmp_rpt_habitation" & s_postfix, "id_habitation"
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_urban_pop_group" & s_postfix & " ( id_urban_pop_group, fi_habitation ) " & _
+                "SELECT tkey_urban_pop_group.id_urban_pop_group, tkey_urban_pop_group.fi_habitation FROM ttmp_rpt_habitation" & s_postfix & " " & _
+                "INNER JOIN tkey_urban_pop_group ON ttmp_rpt_habitation" & s_postfix & ".id_habitation = tkey_urban_pop_group.fi_habitation;"
+    Fill_Report_Table rs_player_position, s_language, "tkey_urban_pop_group", "id_urban_pop_group", "ttmp_rpt_urban_pop_group", "id_urban_pop_group"
+  
+    'summary
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_game_object_summary" & s_postfix & " ( fi_game_object_type, ds_game_object_type_name, id_game_object, ds_game_object_name, ds_game_object_location ) " & _
+      "SELECT " & gci_HABITATION & " AS Expr1, '" & Gobject_Type_Name(gci_HABITATION, s_language, DCount("id_habitation", "ttmp_rpt_habitation" & s_postfix) <> 1) & _
+      "' AS Expr2, id_habitation, ds_habitation_name, ([fi_x_coord] & '/' & [fi_y_coord]) AS Expr3 FROM ttmp_rpt_habitation" & s_postfix & ";"
+  End If
+  
+  '-- estates --
+  If rs_player_position!db_show_estate_data Then
+    Fill_Empty_GOB_Report_Table_with_Records l_player_position, s_postfix, "tkey_estate", "id_estate", "ttmp_rpt_estate"
+    Fill_Report_Table rs_player_position, s_language, "tkey_estate", "id_estate"
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_rural_pop_group" & s_postfix & " ( fi_estate ) " & _
+                "SELECT tkey_rural_pop_group.fi_estate FROM ttmp_rpt_estate" & s_postfix & " " & _
+                "INNER JOIN tkey_rural_pop_group ON ttmp_rpt_estate" & s_postfix & ".id_estate = tkey_rural_pop_group.fi_estate;"
+    Fill_Report_Table rs_player_position, s_language, "tkey_rural_pop_group", "fi_estate", "ttmp_rpt_rural_pop_group", "fi_estate"
+    
+    'summary
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_game_object_summary" & s_postfix & " ( fi_game_object_type, ds_game_object_type_name, id_game_object, ds_game_object_name, ds_game_object_location ) " & _
+      "SELECT " & gci_ESTATE & " AS Expr1, '" & Gobject_Type_Name(gci_ESTATE, s_language, DCount("id_estate", "ttmp_rpt_estate" & s_postfix) <> 1) & _
+      "' AS Expr2, id_estate, ds_estate_name, ([fi_x_coord] & '/' & [fi_y_coord]) AS Expr3 FROM ttmp_rpt_estate" & s_postfix & ";"
+  End If
+  
+  '-- titles --
+  Fill_Empty_GOB_Report_Table_with_Records l_player_position, s_postfix, "tkey_title", "id_title", "ttmp_rpt_title"
+  Fill_Report_Table rs_player_position, s_language, "tkey_title", "id_title"
+  
+  '-- events (tdta_report) --
+  Sim_DB.Execute "INSERT INTO ttmp_rpt_report" & s_postfix & " ( id_report, fi_report_type, dl_module_day, dm_text" & s_postfix & ", " & _
+    "db_non_proportional_font ) SELECT tdta_report.id_report, tdta_report.fi_report_type, " & _
+    "tdta_report.dl_module_day, tdta_report.dm_text" & s_postfix & ", tdta_report.db_non_proportional_font " & _
+    "FROM tdta_report WHERE (((tdta_report.dl_module_day)>=" & l_latest_report_sendout_date & _
+    " AND (tdta_report.dl_module_day)<=" & Current_Date() & ")" & _
+    " AND ((tdta_report.fi_player_position)=" & rs_player_position!id_position & ") AND ((tdta_report.fi_game)=" & Current_Game() & ")) " & _
+    "ORDER BY tdta_report.dl_module_day, tdta_report.id_report;"
+  Fill_Report_GOB_Event_Table s_postfix, "building", l_latest_report_sendout_date
+  Fill_Report_GOB_Event_Table s_postfix, "character", l_latest_report_sendout_date
+  Fill_Report_GOB_Event_Table s_postfix, "group", l_latest_report_sendout_date
+  Sim_DB.Execute "UPDATE ttmp_rpt_report" & s_postfix & " INNER JOIN tdta_order_to_be_executed ON ttmp_rpt_report" & s_postfix & ".id_report " & _
+    "= tdta_order_to_be_executed.fi_execution_report SET ttmp_rpt_report" & s_postfix & ".ds_player_order_line" & s_postfix & " " & _
+    "= [ds_presentation_line" & s_postfix & "];" 'add order line given by player for each report that is connected to an order
+  Create_Area_Explored_Maps s_postfix 'create section maps for an "area explored" report
+  If Not CBool(rs_player_position!db_show_compiler_report) Then
+    Sim_DB.Execute "DELETE * FROM ttmp_rpt_report" & s_postfix & " WHERE fi_report_type=" & gci_REPORT_TYPE_ORDER_COMPILATION, dbFailOnError
+  End If
+  
+  '-- exploration/sighting --
+  Fill_Report_Area_Exploration_Table s_language, l_latest_report_sendout_date
+  Fill_Report_Area_Sighting_Table s_language, l_latest_report_sendout_date
+  Fill_Report_Habitation_Sighting_Table s_language, l_latest_report_sendout_date
+  
+  '-- picture references --
+  Sim_DB.Execute "INSERT INTO ttmp_rpt_report_x_picture" & s_postfix & " ( fi_report, fi_picture, dl_sequence, ds_caption" & s_postfix & " ) " & _
+            "SELECT trel_report_x_picture.fi_report, trel_report_x_picture.fi_picture, trel_report_x_picture.dl_sequence, trel_report_x_picture.ds_caption" & s_postfix & " " & _
+            "FROM trel_report_x_picture INNER JOIN ttmp_rpt_report" & s_postfix & " ON trel_report_x_picture.fi_report = ttmp_rpt_report" & s_postfix & ".id_report " & _
+            "ORDER BY trel_report_x_picture.dl_sequence;"
+
+  '-- orders being executed --
+  Sim_DB.Execute "INSERT INTO ttmp_rpt_order_to_be_executed" & s_postfix & " ( id_order_to_be_executed ) " & _
+                 "SELECT tdta_order_to_be_executed.id_order_to_be_executed " & _
+                 "FROM tdta_order_to_be_executed WHERE (((Show_Order_to_be_Executed([fi_order_execution_status],[dl_retries_left],[dl_repeats_left]))<>False) " & _
+                 "AND ((tdta_order_to_be_executed.fi_game)=" & rs_player_position!fi_game & ") " & _
+                 "AND ((tdta_order_to_be_executed.fi_position)=" & rs_player_position!id_position & "));"
+  Fill_Report_Table rs_player_position, s_language, "tdta_order_to_be_executed", "id_order_to_be_executed"
+  
+  '-- player position --
+  If rs_player_position!db_show_position_data Then
+    Sim_DB.Execute "INSERT INTO ttmp_rpt_position" & s_postfix & " ( fi_game, id_position ) SELECT " & Current_Game() & " AS Expr1, " & l_player_position & " AS Expr3;"
+    Fill_Report_Table rs_player_position, s_language, "tkey_Mystic_Realms_position", "id_position", "ttmp_rpt_position", "id_position", "tkey_Mystic_Realms_position.fi_game=" & Current_Game()
+  End If
+  
+  Fill_All_Report_Tables = True 'success
+  
+Fill_All_Report_Tables_Exit:
+  Exit Function
+
+Fill_All_Report_Tables_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_All_Report_Tables", , , err.Number
+  Resume Next 'go to next table to be filled
+
+End Function
+
+Private Function Fill_Empty_GOB_Report_Table_with_Records(l_player_position As Long, s_postfix As String, s_origin_table_name As String, s_primary_key_name As String, s_report_table_name As String) As Boolean
+
+  Sim_DB.Execute "INSERT INTO " & s_report_table_name & s_postfix & " ( " & s_primary_key_name & " ) SELECT " & _
+              s_origin_table_name & "." & s_primary_key_name & " FROM " & s_origin_table_name & _
+              " WHERE " & s_origin_table_name & ".cf_ordering_game_position=" & l_player_position & ";"
+
+  Fill_Empty_GOB_Report_Table_with_Records = True
+  
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Character_Vulnerability_Tables>
+'
+' in: <s_language>
+'
+' out: a Boolean value, True if successful
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Character_Vulnerability_Tables(s_language As String) As Boolean
+On Local Error GoTo Fill_Report_Character_Vulnerability_Tables_Err
+
+Dim rs_affliction As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim rs_report As DAO.Recordset
+Dim s_sql As String
+Dim s_postfix As String
+Dim l_affliction_id As Long
+Dim l_character_id As Long
+Dim l_race As Long
+Dim d_damage_factor As Double
+
+  Fill_Report_Character_Vulnerability_Tables = False 'default value
+  s_postfix = IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+  
+  '-- do vulnerabilities vs daytime --
+  Set rs_character = Sim_DB.OpenRecordset("SELECT id_character FROM ttmp_rpt_character" & s_postfix, dbOpenSnapshot)
+  If rs_character.EOF Then
+    Fill_Report_Character_Vulnerability_Tables = True
+    Exit Function
+  End If
+  Set rs_report = Sim_DB.OpenRecordset("ttmp_rpt_character_vulnerability" & s_postfix, dbOpenDynaset)
+  Set rs_affliction = Sim_DB.OpenRecordset("SELECT * FROM tfix_daytime WHERE id_daytime>0", dbOpenSnapshot)
+  
+  While Not rs_character.EOF 'go through all characters of this player position
+    l_character_id = rs_character!id_character
+    l_race = QDLookup("fi_race", "tkey_character", "id_character=" & l_character_id)
+    While Not rs_affliction.EOF 'go through all possible daytimes
+      l_affliction_id = rs_affliction!id_daytime
+      
+      d_damage_factor = Vulnerability_Factor_vs_Daytime(l_character_id, CInt(l_affliction_id), l_race) 'get damage factor
+      If d_damage_factor <> 1 Then
+        rs_report.AddNew
+        rs_report!fi_character = l_character_id
+        rs_report!ds_afflicted_by = rs_affliction("ds_daytime_name" & s_postfix)
+        rs_report!dn_damage_factor = CSng(Round(d_damage_factor, cn_PLAYER_REPORT_VULNERABILITY_FACTOR_EXACTNESS))
+        rs_report.Update
+      End If
+      rs_affliction.MoveNext
+    Wend
+    rs_character.MoveNext
+  Wend
+  rs_affliction.Close
+  
+  '-- do vulnerabilities vs physical attacks --
+  Set rs_affliction = Sim_DB.OpenRecordset("SELECT * FROM tfix_physical_attack WHERE id_physical_attack>0 AND db_combination_type=False", dbOpenSnapshot)
+  rs_character.MoveFirst
+  
+  While Not rs_character.EOF 'go through all characters of this player position
+    l_character_id = rs_character!id_character
+    l_race = QDLookup("fi_race", "tkey_character", "id_character=" & l_character_id)
+    While Not rs_affliction.EOF 'go through all possible physical attacks
+      l_character_id = rs_character!id_character
+      
+      d_damage_factor = Vulnerability_Factor_vs_Physical_Attack(l_character_id, l_affliction_id, l_race) 'get damage factor
+      If d_damage_factor <> 1 Then
+        rs_report.AddNew
+        rs_report!fi_character = l_character_id
+        rs_report!ds_afflicted_by = rs_affliction("ds_physical_attack_name" & s_postfix) & " (" & IIf(s_language = gcs_GERMAN, "physikalischer Schaden)", "physical damage)")
+        rs_report!dn_damage_factor = CSng(Round(d_damage_factor, cn_PLAYER_REPORT_VULNERABILITY_FACTOR_EXACTNESS))
+        rs_report.Update
+      End If
+      rs_affliction.MoveNext
+    Wend
+    rs_character.MoveNext
+  Wend
+  rs_affliction.Close
+
+  '-- do vulnerabilities vs special attacks --
+  Set rs_affliction = Sim_DB.OpenRecordset("SELECT * FROM tfix_special_attack WHERE id_special_attack>0 AND fi_slaying_of_race=0", dbOpenSnapshot)
+  rs_character.MoveFirst
+  
+  While Not rs_character.EOF 'go through all characters of this player position
+    l_character_id = rs_character!id_character
+    l_race = QDLookup("fi_race", "tkey_character", "id_character=" & l_character_id)
+    While Not rs_affliction.EOF 'go through all possible special attacks
+      l_affliction_id = rs_affliction!id_special_attack
+      
+      d_damage_factor = Vulnerability_Factor_vs_Special_Attack(l_character_id, l_affliction_id, l_race, , False) 'get damage factor
+      If d_damage_factor <> 1 Then
+        rs_report.AddNew
+        rs_report!fi_character = l_character_id
+        rs_report!ds_afflicted_by = rs_affliction("ds_special_attack_name" & s_postfix) & " (" & IIf(s_language = gcs_GERMAN, "Spezialschaden)", "special damage)")
+        rs_report!dn_damage_factor = CSng(Round(d_damage_factor, cn_PLAYER_REPORT_VULNERABILITY_FACTOR_EXACTNESS))
+        rs_report.Update
+      End If
+      rs_affliction.MoveNext
+    Wend
+    rs_character.MoveNext
+  Wend
+  rs_affliction.Close
+
+  '-- do vulnerabilities vs materials --
+  Set rs_affliction = Sim_DB.OpenRecordset("SELECT DISTINCTROW fi_item FROM trel_character_vulnerability_vs_material " & _
+      "UNION SELECT DISTINCTROW fi_item FROM trel_race_vulnerability_vs_material " & _
+      "UNION SELECT DISTINCTROW fi_item FROM trel_mutation_vulnerability_vs_material", dbOpenSnapshot)
+  rs_character.MoveFirst
+  
+  While Not rs_character.EOF 'go through all characters of this player position
+    While Not rs_affliction.EOF 'go through all possible materials
+      l_character_id = rs_character!id_character
+      l_affliction_id = rs_affliction!fi_item
+      
+      d_damage_factor = Vulnerability_Factor_vs_Material(l_character_id, l_affliction_id)  'get damage factor
+      If d_damage_factor <> 1 Then
+        rs_report.AddNew
+        rs_report!fi_character = l_character_id
+        rs_report!ds_afflicted_by = Report_GOB_Name(Cvt_Gobject(gci_ITEM, l_affliction_id), s_language, True)
+        rs_report!dn_damage_factor = CSng(Round(d_damage_factor, cn_PLAYER_REPORT_VULNERABILITY_FACTOR_EXACTNESS))
+        rs_report.Update
+      End If
+      rs_affliction.MoveNext
+    Wend
+    rs_character.MoveNext
+  Wend
+  rs_affliction.Close
+
+  Fill_Report_Character_Vulnerability_Tables = True
+  
+Fill_Report_Character_Vulnerability_Tables_Exit:
+  Exit Function
+
+Fill_Report_Character_Vulnerability_Tables_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Character_Vulnerability_Tables", , , err.Number
+  Resume Fill_Report_Character_Vulnerability_Tables_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Character_Special_Abilities>
+'
+' in: <s_language>
+'
+' out: a Boolean value, True if successful
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Character_Special_Abilities(s_language As String) As Boolean
+On Local Error GoTo Fill_Report_Character_Special_Abilities_Err
+
+Dim rs_special As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim rs_report As DAO.Recordset
+Dim s_postfix As String
+Dim l_special_id As Long
+Dim l_character_id As Long
+Dim l_race As Long
+
+  Fill_Report_Character_Special_Abilities = False 'default value
+  s_postfix = IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+  
+  '-- do special_abilities --
+  Set rs_character = Sim_DB.OpenRecordset("SELECT id_character FROM ttmp_rpt_character" & s_postfix, dbOpenSnapshot)
+  If rs_character.EOF Then
+    Fill_Report_Character_Special_Abilities = True
+    Exit Function
+  End If
+  Set rs_report = Sim_DB.OpenRecordset("ttmp_rpt_character_x_special_ability" & s_postfix, dbOpenDynaset)
+  Set rs_special = Sim_DB.OpenRecordset("SELECT * FROM tfix_special_ability WHERE id_special_ability>0", dbOpenSnapshot)
+  
+  While Not rs_character.EOF 'go through all characters of this player position
+    l_character_id = rs_character!id_character
+    l_race = QDLookup("fi_race", "tkey_character", "id_character=" & l_character_id)
+    While Not rs_special.EOF 'go through all possible special abilities
+      l_special_id = rs_special!id_special_ability
+      If Has_Special_Ability(Cvt_Gobject(gci_CHARACTER, l_character_id), l_special_id) Then
+        rs_report.AddNew
+        rs_report!fi_character = l_character_id
+        rs_report!fi_special_ability = rs_special("ds_special_ability_name" & s_postfix)
+        rs_report.Update
+      End If
+      rs_special.MoveNext
+    Wend
+    rs_character.MoveNext
+  Wend
+  rs_special.Close
+  Fill_Report_Character_Special_Abilities = True
+  
+Fill_Report_Character_Special_Abilities_Exit:
+  Exit Function
+
+Fill_Report_Character_Special_Abilities_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Character_Special_Abilities", , , err.Number
+  Resume Fill_Report_Character_Special_Abilities_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Character_Special_Attacks>
+'
+' in: <s_language>
+'
+' out: a Boolean value, True if successful
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Character_Special_Attacks(s_language As String) As Boolean
+On Local Error GoTo Fill_Report_Character_Special_Attacks_Err
+
+Dim rs_special As DAO.Recordset
+Dim rs_projection As DAO.Recordset
+Dim rs_character As DAO.Recordset
+Dim rs_report As DAO.Recordset
+Dim s_sql As String
+Dim s_postfix As String
+Dim l_character_id As Long
+Dim l_race As Long
+
+  Fill_Report_Character_Special_Attacks = False 'default value
+  s_postfix = IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+  
+  '-- do special attacks by character --
+  Set rs_character = Sim_DB.OpenRecordset("SELECT id_character FROM ttmp_rpt_character" & s_postfix, dbOpenSnapshot)
+  If rs_character.EOF Then
+    Fill_Report_Character_Special_Attacks = True
+    Exit Function
+  End If
+  Set rs_report = Sim_DB.OpenRecordset("ttmp_rpt_character_x_special_attack" & s_postfix, dbOpenDynaset)
+  Set rs_projection = Sim_DB.OpenRecordset("tfix_special_attack_projection", dbOpenSnapshot)
+  Set rs_special = Sim_DB.OpenRecordset("SELECT trel_character_x_special_attack.*, tfix_special_attack.ds_special_attack_name" & s_postfix & ", " & _
+    "tfix_special_attack.fi_standard_projection_type FROM tfix_special_attack INNER " & _
+    "JOIN (trel_character_x_special_attack INNER JOIN ttmp_rpt_character" & s_postfix & " ON trel_character_x_special_attack.fi_character " & _
+    "= ttmp_rpt_character" & s_postfix & ".id_character) ON tfix_special_attack.id_special_attack = " & _
+    "trel_character_x_special_attack.fi_special_attack;", dbOpenSnapshot)
+  
+  If Not rs_special.EOF Then
+    While Not rs_character.EOF 'go through all characters of this player position
+      l_character_id = rs_character!id_character
+      rs_special.FindFirst "fi_character=" & l_character_id
+      While Not rs_special.NoMatch
+        rs_report.AddNew
+        rs_report!fi_character = l_character_id
+        rs_report!fi_special_attack = rs_special("ds_special_attack_name" & s_postfix)
+        If rs_special!fi_projection_type = 0 Then 'use standard projection type
+          rs_projection.FindFirst "id_special_attack_projection=" & rs_special!fi_standard_projection_type
+        Else
+          rs_projection.FindFirst "id_special_attack_projection=" & rs_special!fi_projection_type
+        End If
+        rs_report!fi_projection_type = rs_projection("ds_special_attack_projection_name" & s_postfix)
+        rs_report!dn_range = Round(rs_special!dn_range_factor * rs_projection!dn_standard_range)
+        rs_report!dn_attack_value = rs_special!dn_attack_value
+        rs_report.Update
+        rs_special.FindNext "fi_character=" & l_race
+      Wend
+      rs_character.MoveNext
+    Wend
+  End If
+  rs_special.Close
+    
+  '-- do special attacks by race --
+  rs_character.MoveFirst
+  Set rs_special = Sim_DB.OpenRecordset("SELECT tfix_special_attack.ds_special_attack_name" & s_postfix & ", trel_race_x_special_attack.fi_race, " & _
+    "trel_race_x_special_attack.fi_special_attack, trel_race_x_special_attack.fi_projection_type, " & _
+    "tfix_special_attack.fi_standard_projection_type, trel_race_x_special_attack.dn_attack_value, trel_race_x_special_attack.dn_range_factor " & _
+    "FROM tfix_special_attack INNER JOIN trel_race_x_special_attack ON tfix_special_attack.id_special_attack " & _
+    "= trel_race_x_special_attack.fi_special_attack;", dbOpenSnapshot)
+  
+  While Not rs_character.EOF 'go through all characters of this player position
+    l_character_id = rs_character!id_character
+    l_race = QDLookup("fi_race", "tkey_character", "id_character=" & l_character_id)
+    rs_special.FindFirst "fi_race=" & l_race
+    While Not rs_special.NoMatch 'do race
+      rs_report.AddNew
+      rs_report!fi_character = l_character_id
+      rs_report!fi_special_attack = rs_special("ds_special_attack_name" & s_postfix)
+      If rs_special!fi_projection_type = 0 Then 'use standard projection type
+        rs_projection.FindFirst "id_special_attack_projection=" & rs_special!fi_standard_projection_type
+      Else
+        rs_projection.FindFirst "id_special_attack_projection=" & rs_special!fi_projection_type
+      End If
+      rs_report!fi_projection_type = rs_projection("ds_special_attack_projection_name" & s_postfix)
+      rs_report!dn_range = Round(rs_special!dn_range_factor * rs_projection!dn_standard_range)
+      rs_report!dn_attack_value = rs_special!dn_attack_value
+      rs_report.Update
+      rs_special.FindNext "fi_race=" & l_race
+    Wend
+    rs_character.MoveNext
+  Wend
+  rs_special.Close
+  
+  '-- do special attacks by mutation --
+  rs_character.MoveFirst
+  While Not rs_character.EOF 'go through all characters of this player position
+    l_character_id = rs_character!id_character
+    Set rs_special = Sim_DB.OpenRecordset("SELECT trel_character_x_mutation.fi_character, tfix_special_attack.ds_special_attack_name" & s_postfix & ", " & _
+      "trel_mutation_x_special_attack.dn_attack_value, trel_mutation_x_special_attack.fi_projection_type, " & _
+      "tfix_special_attack.fi_standard_projection_type, trel_mutation_x_special_attack.dn_range_factor " & _
+      "FROM trel_character_x_mutation INNER JOIN (tfix_special_attack INNER JOIN trel_mutation_x_special_attack " & _
+      "ON tfix_special_attack.id_special_attack = trel_mutation_x_special_attack.fi_special_attack) " & _
+      "ON trel_character_x_mutation.fi_mutation = trel_mutation_x_special_attack.fi_mutation " & _
+      "WHERE (((trel_character_x_mutation.fi_character)=" & l_character_id & "));", dbOpenSnapshot)
+    While Not rs_special.EOF 'do race
+      rs_report.AddNew
+      rs_report!fi_character = l_character_id
+      rs_report!fi_special_attack = rs_special("ds_special_attack_name" & s_postfix)
+      If rs_special!fi_projection_type = 0 Then 'use standard projection type
+        rs_projection.FindFirst "id_special_attack_projection=" & rs_special!fi_standard_projection_type
+      Else
+        rs_projection.FindFirst "id_special_attack_projection=" & rs_special!fi_projection_type
+      End If
+      rs_report!fi_projection_type = rs_projection("ds_special_attack_projection_name" & s_postfix)
+      rs_report!dn_range = Round(rs_special!dn_range_factor * rs_projection!dn_standard_range)
+      rs_report!dn_attack_value = rs_special!dn_attack_value
+      rs_report.Update
+      rs_special.MoveNext
+    Wend
+    rs_special.Close
+    rs_character.MoveNext
+  Wend
+    
+  Fill_Report_Character_Special_Attacks = True
+  
+Fill_Report_Character_Special_Attacks_Exit:
+  Exit Function
+
+Fill_Report_Character_Special_Attacks_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Character_Special_Attacks", , , err.Number
+  Resume Fill_Report_Character_Special_Attacks_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Cross_Table>
+'
+' in: <s_language>              the language of the report
+'     <s_origin_table_name>     the table with originating data
+'     <s_foreign_key_GOB>       the foreign key name in the origin table
+'     <s_GOB_table>             the GOB table used
+'     <s_GOB_table_primary_key> the primary key name in the GOB table
+'
+'     the following are optional:
+'     <s_report_table_name>     the name of the report table (not necessary if named standardly)
+'     <s_additional_criteria>   any other possible expressions for the WHERE clause of an SQL-statement
+'
+' out: a Boolean value, True if successful
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Cross_Table(s_language As String, ByVal s_origin_table_name As String, s_foreign_key_GOB As String, s_GOB_table As String, s_GOB_table_primary_key As String, Optional ByVal s_report_table_name As String = "", Optional s_additional_criteria As String = "") As Boolean
+On Local Error GoTo Fill_Report_Cross_Table_Err
+
+Dim rs_report_table As DAO.Recordset
+Dim rs_origin_table As DAO.Recordset
+Dim s_sql As String
+Dim s_postfix As String
+
+  Fill_Report_Cross_Table = False 'default value
+  s_postfix = IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+  
+  'determine input table
+  If s_postfix <> "" And Left(s_origin_table_name, 9) = "ttmp_rpt_" Then
+    If Not Right(s_origin_table_name, Len(s_postfix)) = s_postfix Then
+      s_origin_table_name = s_origin_table_name & s_postfix
+    End If
+  End If
+  
+  'determine output table
+  If s_report_table_name = "" Then
+    s_report_table_name = Report_Table_Name(s_language, s_origin_table_name)
+  Else
+    If s_postfix <> "" Then
+      If Not Right(s_report_table_name, Len(s_postfix)) = s_postfix Then
+        s_report_table_name = s_report_table_name & s_postfix
+      End If
+    End If
+  End If
+  
+  s_sql = "SELECT " & s_origin_table_name & ".* FROM " & s_origin_table_name & " INNER JOIN " & _
+    s_GOB_table & " ON " & s_origin_table_name & "." & s_foreign_key_GOB & " = " & s_GOB_table & _
+    "." & s_GOB_table_primary_key & IIf(s_additional_criteria <> "", " WHERE " & s_additional_criteria, ";")
+
+  Set rs_origin_table = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Set rs_report_table = Sim_DB.OpenRecordset(s_report_table_name, dbOpenDynaset, dbSeeChanges)
+  
+  'go through each record of origin (input) table and generate a new record
+  Do While Not rs_origin_table.EOF
+    rs_report_table.AddNew
+    rs_report_table(s_foreign_key_GOB) = rs_origin_table(s_foreign_key_GOB)
+    
+    With rs_origin_table
+    Select Case s_report_table_name
+      Case "ttmp_rpt_building_x_item" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!dd_amount = Report_Round(CDbl(!dl_amount + !dn_fraction), gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS)
+        'data from other tables
+        rs_report_table!fi_item = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_item), s_language)
+        rs_report_table!fi_extra_trap = QDLookup("ds_trap_name" & s_postfix, "tkey_trap", "id_trap=" & !fi_extra_trap)
+        rs_report_table!dd_total_weight = Report_Round(rs_report_table!dd_amount * QDLookup("dn_weight", "tkey_item", "id_item=" & !fi_item), gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS, True)
+      
+      Case "ttmp_rpt_building_x_trap" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!dd_amount = Report_Round(CDbl(!dl_amount + !dn_fraction), gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS)
+        'data from other tables
+        rs_report_table!fi_trap = QDLookup("ds_trap_name" & s_postfix, "tkey_trap", "id_trap=" & !fi_trap)
+
+      Case "ttmp_rpt_building_x_skill" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        'data from other tables
+        rs_report_table!fi_skill = Report_GOB_Name(Cvt_Gobject(gci_SKILL, !fi_skill), s_language)
+
+      Case "ttmp_rpt_building_x_spell_symbol" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_spell_symbol = QDLookup("ds_spell_symbol_description" & s_postfix, "tkey_spell_symbol", "id_spell_symbol=" & !fi_spell_symbol)
+
+      Case "ttmp_rpt_building_x_story" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_story = Report_GOB_Name(Cvt_Gobject(gci_STORY, !fi_story), s_language)
+        rs_report_table!fi_language = Report_GOB_Name(Cvt_Gobject(gci_LANGUAGE, !fi_language), s_language)
+        rs_report_table!fi_revelation_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_revelation_text)
+
+      Case "ttmp_rpt_character_x_character_trait" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_character = !fi_character
+        rs_report_table!fi_character_trait = QDLookup("ds_character_trait_name" & s_postfix, "tfix_character_trait", "id_character_trait=" & !fi_character_trait)
+        If !db_extreme Then
+          rs_report_table!fi_character_trait = IIf(s_language = gcs_GERMAN, cs_PLAYER_REPORT_EXTREME_ADJECTIVE_GERMAN, cs_PLAYER_REPORT_EXTREME_ADJECTIVE) & " " & rs_report_table!fi_character_trait
+        End If
+        
+      Case "ttmp_rpt_character_x_skill" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_character = !fi_character
+        rs_report_table!fi_skill = QDLookup("ds_skill_name" & s_postfix, "tfix_skill", "id_skill=" & !fi_skill)
+        'rounding
+        rs_report_table!dn_effective_skill_level = Report_Round(rs_report_table!dn_effective_skill_level, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+      
+      Case "ttmp_rpt_character_x_story" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_story = Report_GOB_Name(Cvt_Gobject(gci_STORY, !fi_character), s_language)
+        
+      Case "ttmp_rpt_character_x_language" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_language = Report_GOB_Name(Cvt_Gobject(gci_LANGUAGE, !fi_language), s_language)
+      
+      Case "ttmp_rpt_character_x_spell_symbol" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_spell_symbol = QDLookup("ds_spell_symbol_name", "tkey_spell_symbol", "id_spell_symbol=" & !fi_spell_symbol) & _
+          " (" & Nz(QDLookup("ds_spell_symbol_description" & s_postfix, "tkey_spell_symbol", "id_spell_symbol=" & !fi_spell_symbol), "?") & ")"
+        'rounding
+        rs_report_table!dn_memory_cost = Report_Round(rs_report_table!dn_memory_cost, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+        rs_report_table!dn_complexity = QDLookup("dn_complexity", "tkey_spell_symbol", "id_spell_symbol=" & !fi_spell_symbol)
+
+      Case "ttmp_rpt_character_x_advancement" & s_postfix
+        rs_report_table!fi_advancement = QDLookup("ds_advancement_name" & s_postfix, "tfix_advancement", "id_advancement=" & !fi_advancement)
+        rs_report_table!fi_secrecy_level = QDLookup("ds_secrecy_level_name" & s_postfix, "tfix_secrecy_level", "id_secrecy_level=" & !fi_secrecy_level)
+      
+      Case "ttmp_rpt_character_x_rumor" & s_postfix
+        rs_report_table!fi_secrecy_level = QDLookup("ds_secrecy_level_name" & s_postfix, "tfix_secrecy_level", "id_secrecy_level=" & !fi_secrecy_level)
+        rs_report_table!fi_rumor = !fi_rumor
+        rs_report_table!ds_rumor_text = Empty_String_to_Null(Left(Choose_Text(s_language, Get_Text(QDLookup("fi_rumor_text", "tdta_rumor", "id_rumor=" & !fi_rumor))), rs_report_table("ds_rumor_text").Size - 3))
+        If Len(rs_report_table!ds_rumor_text) <= rs_report_table("ds_rumor_text").Size - 3 Then 'shorten text to length of field
+          rs_report_table!ds_rumor_text = rs_report_table!ds_rumor_text & "..."
+        End If
+        
+      Case "ttmp_rpt_character_x_ailment" & s_postfix
+        rs_report_table!fi_ailment = QDLookup("ds_ailment_name" & s_postfix, "tfix_ailment", "id_ailment=" & !fi_ailment)
+      
+      Case "ttmp_rpt_character_x_item" & s_postfix
+        rs_report_table!dd_amount = Report_Round(Round(CDbl(!dl_amount + !dn_fraction), gci_PLAYER_REPORT_ITEM_DATA_ROUND), gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS)
+        rs_report_table!dn_item_condition = Round(!dn_item_condition, ci_PLAYER_REPORT_ITEM_CONDITION_EXACTNESS)
+        'data from other tables
+        rs_report_table!fi_item = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_item), s_language)
+        rs_report_table!dd_total_weight = Report_Round(Round(rs_report_table!dd_amount * QDLookup("dn_weight", "tkey_item", "id_item=" & !fi_item), gci_PLAYER_REPORT_ITEM_DATA_ROUND), gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS, True)
+
+      Case "ttmp_rpt_character_x_group_tactic" & s_postfix
+        rs_report_table!fi_group_tactic = QDLookup("ds_group_tactic_name" & s_postfix, "tfix_group_tactic", "id_group_tactic=" & !fi_group_tactic)
+      
+      Case "ttmp_rpt_character_tactic_inside_group" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_group = Report_GOB_Name(Cvt_Gobject(gci_GROUP, !fi_group), s_language)
+        rs_report_table!fi_character_tactic_ordered = QDLookup("ds_character_tactic_name" & s_postfix, "tfix_character_tactic", "id_character_tactic=" & !fi_character_tactic_ordered)
+        rs_report_table!fi_true_character_tactic = QDLookup("ds_character_tactic_name" & s_postfix, "tfix_character_tactic", "id_character_tactic=" & !fi_true_character_tactic)
+        rs_report_table!fi_desperation_tactic = QDLookup("ds_character_tactic_name" & s_postfix, "tfix_character_tactic", "id_character_tactic=" & !fi_desperation_tactic)
+      
+      Case "ttmp_rpt_character_x_mutation" & s_postfix
+        rs_report_table!fi_mutation = Report_GOB_Name(Cvt_Gobject(gci_MUTATION, !fi_mutation), s_language)
+      
+      Case "ttmp_rpt_character_dislike" & s_postfix
+        rs_report_table!dn_amount_of_dislike = Report_Round(!dn_amount_of_dislike, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+        rs_report_table!fi_disliked_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_disliked_character), s_language)
+        rs_report_table!fi_background_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_background_text)
+        
+      Case "ttmp_rpt_character_x_magic_use_event" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_magic_use_event = QDLookup("ds_magic_use_event_name" & s_postfix, "tfix_magic_use_event", "id_magic_use_event=" & !fi_magic_use_event)
+        rs_report_table!fi_item_effect = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_item_effect), s_language)
+        rs_report_table!fi_target_mutation = Report_GOB_Name(Cvt_Gobject(gci_MUTATION, !fi_target_mutation), s_language)
+        rs_report_table!fi_target_race = Report_GOB_Name(Cvt_Gobject(gci_RACE, !fi_target_race), s_language)
+      
+      Case "ttmp_rpt_equipment_x_item_worn" & s_postfix
+        rs_report_table!fi_item = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_item), s_language)
+        rs_report_table!fi_body_zone = QDLookup("ds_body_zone_name" & s_postfix, "tfix_body_zone", "id_body_zone=" & !fi_body_zone)
+        rs_report_table!dl_amount = !dl_amount
+        
+      Case "ttmp_rpt_group_x_item" & s_postfix
+        rs_report_table!dd_amount = Report_Round(CDbl(!dl_amount + !dn_fraction), gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS)
+        rs_report_table!dn_item_condition = Round(!dn_item_condition, ci_PLAYER_REPORT_ITEM_CONDITION_EXACTNESS)
+        rs_report_table!fi_group = !fi_group
+        'data from other tables
+        rs_report_table!fi_item = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_item), s_language)
+        rs_report_table!dd_total_weight = Report_Round(rs_report_table!dd_amount * QDLookup("dn_weight", "tkey_item", "id_item=" & !fi_item), gci_PLAYER_REPORT_ITEM_AMOUNT_DIGITS, True)
+      
+      Case "ttmp_rpt_group_vs_alliance_attitude" & s_postfix
+        rs_report_table!fi_target_alliance = Report_GOB_Name(Cvt_Gobject(gci_ALLIANCE, !fi_target_alliance), s_language)
+        rs_report_table!fi_strategy = QDLookup("ds_strategy_name" & s_postfix, "tfix_group_strategy", "id_strategy=" & !fi_strategy)
+        rs_report_table!fi_tactic = QDLookup("ds_group_tactic_name" & s_postfix, "tfix_group_tactic", "id_group_tactic=" & !fi_tactic)
+        rs_report_table!db_accept_honor_duel = !db_accept_honor_duel
+        rs_report_table!dl_minimum_size = !dl_minimum_size
+        rs_report_table!dl_maximum_size = !dl_maximum_size
+        
+      Case "ttmp_rpt_group_vs_character_attitude" & s_postfix
+        rs_report_table!fi_target_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_target_character), s_language)
+        rs_report_table!fi_strategy = QDLookup("ds_strategy_name" & s_postfix, "tfix_group_strategy", "id_strategy=" & !fi_strategy)
+        rs_report_table!fi_tactic = QDLookup("ds_group_tactic_name" & s_postfix, "tfix_group_tactic", "id_group_tactic=" & !fi_tactic)
+        rs_report_table!db_accept_honor_duel = !db_accept_honor_duel
+        rs_report_table!dl_minimum_size = !dl_minimum_size
+        rs_report_table!dl_maximum_size = !dl_maximum_size
+        
+      Case "ttmp_rpt_group_vs_group_attitude" & s_postfix
+        rs_report_table!fi_target_group = Report_GOB_Name(Cvt_Gobject(gci_GROUP, !fi_target_group), s_language)
+        rs_report_table!fi_strategy = QDLookup("ds_strategy_name" & s_postfix, "tfix_group_strategy", "id_strategy=" & !fi_strategy)
+        rs_report_table!fi_tactic = QDLookup("ds_group_tactic_name" & s_postfix, "tfix_group_tactic", "id_group_tactic=" & !fi_tactic)
+        rs_report_table!db_accept_honor_duel = !db_accept_honor_duel
+        rs_report_table!dl_minimum_size = !dl_minimum_size
+        rs_report_table!dl_maximum_size = !dl_maximum_size
+  
+      Case "ttmp_rpt_group_vs_race_attitude" & s_postfix
+        rs_report_table!fi_target_race = Report_GOB_Name(Cvt_Gobject(gci_RACE, !fi_target_race), s_language)
+        rs_report_table!fi_strategy = QDLookup("ds_strategy_name" & s_postfix, "tfix_group_strategy", "id_strategy=" & !fi_strategy)
+        rs_report_table!fi_tactic = QDLookup("ds_group_tactic_name" & s_postfix, "tfix_group_tactic", "id_group_tactic=" & !fi_tactic)
+        rs_report_table!db_accept_honor_duel = !db_accept_honor_duel
+        rs_report_table!dl_minimum_size = !dl_minimum_size
+        rs_report_table!dl_maximum_size = !dl_maximum_size
+        
+      Case "ttmp_rpt_group_vs_realm_attitude" & s_postfix
+        rs_report_table!fi_target_realm = Report_GOB_Name(Cvt_Gobject(gci_REALM, !fi_target_realm), s_language)
+        rs_report_table!fi_strategy = QDLookup("ds_strategy_name" & s_postfix, "tfix_group_strategy", "id_strategy=" & !fi_strategy)
+        rs_report_table!fi_tactic = QDLookup("ds_group_tactic_name" & s_postfix, "tfix_group_tactic", "id_group_tactic=" & !fi_tactic)
+        rs_report_table!db_accept_honor_duel = !db_accept_honor_duel
+        rs_report_table!dl_minimum_size = !dl_minimum_size
+        rs_report_table!dl_maximum_size = !dl_maximum_size
+        
+      Case "ttmp_rpt_building_rewarding_deed" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_building = !fi_building
+        rs_report_table!fi_thank_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_thank_text)
+      
+      Case "ttmp_rpt_habitation_law_exemption_german" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        If !fi_character > 0 Then
+          rs_report_table!id_exempted = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_character), s_language, True)
+        ElseIf !fi_group > 0 Then
+          rs_report_table!id_exempted = Report_GOB_Name(Cvt_Gobject(gci_GROUP, !fi_group), s_language, True)
+        ElseIf !fi_alliance > 0 Then
+          rs_report_table!id_exempted = Report_GOB_Name(Cvt_Gobject(gci_ALLIANCE, !fi_alliance), s_language, True)
+        End If
+      
+      Case Else
+        Simulation_Warning "Cross-table [" & s_report_table_name & "] cannot be filled.", "morg_player_report_generate_all: Fill_Report_Cross_Table"
+      
+      End Select
+    End With 'rs_origin_table
+    
+    rs_report_table.Update
+    rs_origin_table.MoveNext
+  Loop
+  
+  Fill_Report_Cross_Table = True 'success
+  
+Fill_Report_Cross_Table_Exit:
+  Exit Function
+
+Fill_Report_Cross_Table_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Cross_Table", , , err.Number
+  Resume Fill_Report_Cross_Table_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Table>
+'
+' in: <rs_player_position>
+'     <s_language>
+'     <s_origin_table_name>
+'     <s_primary_key_name>
+'
+'     the following are optional:
+'     <s_report_table_name>
+'     <s_report_table_primary_key_name>
+'     <s_additional_criteria>
+'
+' out: a Boolean value, True if successful
+'
+' purpose: fill the individual report tables
+'          note: insert new tables to be filled here!
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Table(rs_player_position As DAO.Recordset, s_language As String, ByVal s_origin_table_name As String, s_primary_key_name As String, Optional ByVal s_report_table_name As String = "", Optional ByVal s_report_table_primary_key_name = "", Optional s_additional_criteria As String = "") As Boolean
+On Local Error GoTo Fill_Report_Table_Err
+
+Dim rs_report_table As DAO.Recordset
+Dim rs_origin_table As DAO.Recordset
+Dim s_sql As String
+Dim s_postfix As String
+Dim d As Double 'used, e.g. for carry-capacity
+Dim v As Variant
+
+  Fill_Report_Table = False 'default value
+  s_postfix = IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+  
+  'determine input-table
+  If s_postfix <> "" And Left(s_origin_table_name, 9) = "ttmp_rpt_" Then
+    If Not Right(s_origin_table_name, Len(s_postfix)) = s_postfix Then
+      s_origin_table_name = s_origin_table_name & s_postfix
+    End If
+  End If
+  
+  'determine output-table
+  If s_report_table_name = "" Then
+    s_report_table_name = Report_Table_Name(s_language, s_origin_table_name)
+  Else
+    If s_postfix <> "" Then
+      If Not Right(s_report_table_name, Len(s_postfix)) = s_postfix Then
+        s_report_table_name = s_report_table_name & s_postfix
+      End If
+    End If
+  End If
+  
+  'determine output-table primary key
+  If s_report_table_primary_key_name = "" Then
+    s_report_table_primary_key_name = s_primary_key_name
+  End If
+  
+  s_sql = "SELECT " & s_origin_table_name & ".* FROM " & s_origin_table_name & " INNER JOIN " & s_report_table_name & " ON " & _
+    s_origin_table_name & "." & s_primary_key_name & " = " & s_report_table_name & "." & _
+    s_report_table_primary_key_name
+  If s_additional_criteria <> "" Then
+    s_sql = s_sql & " WHERE " & s_additional_criteria
+  End If
+
+  Set rs_origin_table = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Set rs_report_table = Sim_DB.OpenRecordset(s_report_table_name, dbOpenDynaset, dbSeeChanges)
+  
+  'go through each already existing record of output table
+  Do While Not rs_report_table.EOF
+    rs_report_table.Edit
+    
+    rs_origin_table.FindFirst s_primary_key_name & "=" & rs_report_table(s_report_table_primary_key_name)
+    If rs_origin_table.NoMatch Then
+      Simulation_Warning "No matching record found whilst filling [" & s_report_table_name & "]", "morg_player_report_generate_all: Fill_Report_Table_Main"
+      Exit Function
+    End If
+    
+    With rs_origin_table
+    Select Case s_report_table_name
+      Case "ttmp_rpt_building" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        'data from other tables
+        rs_report_table!fi_building_type = QDLookup("ds_type_name" & s_postfix, "tfix_building_type", "id_building_type=" & !fi_building_type)
+        rs_report_table!ds_location = Report_Location_Name(s_language, !fi_map, !fi_x_coord, !fi_y_coord, , , , !fi_estate, , !fi_habitation)
+        rs_report_table!fi_titular_possession = Report_GOB_Name(Cvt_Gobject(gci_TITLE, !fi_titular_possession), s_language)
+        rs_report_table!fi_personal_possession = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_personal_possession), s_language)
+        rs_report_table!fi_consecration = Report_GOB_Name(Cvt_Gobject(gci_FAITH, !fi_consecration), s_language)
+        rs_report_table!fi_site = QDLookup("ds_site_description" & s_postfix, "tfix_building_site", "id_building_site=" & !fi_site)
+        rs_report_table!fi_appearance_picture = !fi_appearance_picture
+        If (!fi_appearance_picture > 0) Then Fill_Report_Add_Picture rs_player_position, !fi_appearance_picture, s_postfix
+        rs_report_table!fi_appearance_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_appearance_text)
+        rs_report_table!fi_entry_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_entry_text)
+        rs_report_table!fi_inherent_spell_effect = QDLookup("ds_spell_effect_name" & s_postfix, "tkey_spell_effect", "id_spell_effect=" & !fi_inherent_spell_effect)
+        rs_report_table!fi_online_simulation_site = QDLookup("ds_online_simulation_site_name" & s_postfix, "tkey_online_simulation_site", "id_online_simulation_site=" & !fi_online_simulation_site)
+        rs_report_table!fi_location_in_habitation = !fi_habitation
+
+        rs_report_table!fi_inherent_miracle = !fi_inherent_miracle 'temporary setting until proper table exists
+      
+      Case "ttmp_rpt_character" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        'data from other tables
+        rs_report_table!ds_body_location = Left(Report_Location_Name(s_language, !fi_body_map, !fi_body_x_coord, !fi_body_y_coord, !fi_building, !fi_dungeon, !fi_dungeon_level, 0, !fi_group, !fi_habitation), rs_report_table("ds_body_location").Size)
+        rs_report_table!ds_soul_location = Left(Report_Location_Name(s_language, !fi_soul_map, !fi_soul_x_coord, !fi_soul_y_coord, !fi_soul_in_building, !fi_soul_in_dungeon, !fi_soul_in_dungeon_level, 0, !fi_soul_in_group, !fi_soul_in_habitation), rs_report_table("ds_body_location").Size)
+        rs_report_table!fi_appearance_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_appearance_text)
+        rs_report_table!fi_appearance_picture = !fi_appearance_picture
+        If (!fi_appearance_picture > 0) Then Fill_Report_Add_Picture rs_player_position, !fi_appearance_picture, s_postfix
+        rs_report_table!fi_background_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_background_text)
+        rs_report_table!fi_character_class = QDLookup("ds_character_class_name" & s_postfix, "tfix_character_class", "id_character_class=" & !fi_character_class)
+        rs_report_table!fi_faith = Report_GOB_Name(Cvt_Gobject(gci_FAITH, !fi_faith), s_language)
+        rs_report_table!fi_greeting_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_greeting_text)
+        rs_report_table!fi_origin_habitation = Report_GOB_Name(Cvt_Gobject(gci_HABITATION, !fi_origin_habitation), s_language)
+        rs_report_table!fi_origin_region = Report_GOB_Name(Cvt_Gobject(gci_REGION, !fi_origin_region), s_language)
+        rs_report_table!fi_people = Report_GOB_Name(Cvt_Gobject(gci_PEOPLE, !fi_people), s_language)
+        rs_report_table!fi_primary_political_affiliation = Report_GOB_Name(Cvt_Gobject(gci_ALLIANCE, !fi_primary_political_affiliation), s_language)
+        rs_report_table!fi_pretential_political_affiliation = Report_GOB_Name(Cvt_Gobject(gci_ALLIANCE, !fi_pretential_political_affiliation), s_language)
+        rs_report_table!fi_secondary_political_affiliation = Report_GOB_Name(Cvt_Gobject(gci_ALLIANCE, !fi_secondary_political_affiliation), s_language)
+        rs_report_table!fi_sex = QDLookup("ds_sex" & s_postfix, "tfix_sex", "id_sex=" & !fi_sex)
+        rs_report_table!fi_social_class = QDLookup("ds_social_class_general_name" & s_postfix, "tfix_social_class", "id_social_class=" & !fi_social_class)
+        rs_report_table!fi_race = Report_GOB_Name(Cvt_Gobject(gci_RACE, !fi_race), s_language)
+        rs_report_table!fi_title_of_choice = Report_GOB_Name(Cvt_Gobject(gci_TITLE, !fi_title_of_choice), s_language)
+        rs_report_table!fi_controlling_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_controlling_character), s_language)
+        rs_report_table!fi_father_of_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_father_of_character), s_language)
+        rs_report_table!fi_mother_of_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_mother_of_character), s_language)
+        rs_report_table!fi_married_to = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_married_to), s_language)
+        rs_report_table!fi_heir = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_heir), s_language)
+        rs_report_table!fi_familiar_to_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_familiar_to_character), s_language)
+        rs_report_table!fi_combat_tactic = QDLookup("ds_character_tactic_name" & s_postfix, "tfix_character_tactic", "id_character_tactic=" & !fi_combat_tactic)
+        rs_report_table!fi_celestial_rank = QDLookup("ds_celestial_rank_name" & s_postfix, "tfix_celestial_rank", "id_celestial_rank=" & !fi_celestial_rank)
+        rs_report_table!fi_current_equipment = !fi_current_equipment
+        rs_report_table!fi_combat_equipment = !fi_combat_equipment
+        rs_report_table!fi_travel_equipment = !fi_travel_equipment
+        rs_report_table!cf_carry_capacity_left = Report_Round(Carry_Capacity_Left(!id_character, Situation_Of(Cvt_Gobject(gci_CHARACTER, !id_character)), , !fi_current_equipment, d), ci_PLAYER_REPORT_CARRY_CAPACITY_DIGITS)
+        rs_report_table!cf_carry_capacity = Report_Round(d, ci_PLAYER_REPORT_CARRY_CAPACITY_DIGITS)
+        'rounding
+        rs_report_table!dn_class_level = Report_Round(rs_report_table!dn_class_level, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+        rs_report_table!dd_age = Int(rs_report_table!dd_age * 10 ^ ci_PLAYER_REPORT_AGE_EXACTNESS) / 10 ^ ci_PLAYER_REPORT_AGE_EXACTNESS
+        rs_report_table!dd_body_age = Int(rs_report_table!dd_body_age * 10 ^ ci_PLAYER_REPORT_AGE_EXACTNESS) / 10 ^ ci_PLAYER_REPORT_AGE_EXACTNESS
+        rs_report_table!cf_wealth = Report_Round(Nz(rs_report_table!cf_wealth, 0), ci_PLAYER_REPORT_WEALTH_EXACTNESS)
+        For Each v In Array("dn_charisma", "dn_intelligence", "dn_supernaturalism", "dn_willpower", "dn_morality", "dn_consistency", "dn_loyalty", "dn_agility", "dn_constitution", "dn_life", "dn_quickness", "dn_strength", "dn_perception")
+          rs_report_table(CStr(v)).Value = Report_Round(rs_report_table(CStr(v)).Value, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+        Next
+        
+        'unit conversion
+        rs_report_table!dn_size = gcn_METERS_PER_SIZE * rs_report_table!dn_size 'convert to meters
+      
+      Case "ttmp_rpt_character_title" & s_postfix
+        'do everything individually so that expiration period is not overwritten
+        If QDLookup("fi_sex", "tkey_character", "id_character=" & rs_report_table!fi_character) = gci_GENDER_FEMALE Then
+          rs_report_table!ds_full_title_name = !ds_full_title_name_female
+          rs_report_table!ds_append = !ds_append_female
+        End If
+        If Null_to_Empty_String(rs_report_table!ds_full_title_name) = "" Then
+          rs_report_table!ds_full_title_name = !ds_full_title_name
+        End If
+        If Null_to_Empty_String(rs_report_table!ds_append) = "" Then
+          rs_report_table!ds_append = !ds_append
+        End If
+        rs_report_table!db_prefix = !db_prefix
+        rs_report_table!dl_standard_period = !dl_standard_period
+        If rs_report_table!dl_expiration = 0 Then rs_report_table!dl_expiration = !dl_expiration
+        rs_report_table!db_hereditary = !db_hereditary
+        rs_report_table!db_renouncable = !db_renouncable
+        rs_report_table!db_currently_in_guardianship = !db_currently_in_guardianship
+        rs_report_table!db_prototype = !db_prototype
+           
+      Case "ttmp_rpt_character_deed" & s_postfix
+        'do everything individually so that date committed is not overwritten
+        rs_report_table!fi_deed_done_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_deed_done_text)
+        rs_report_table!fi_title_gained = Report_GOB_Name(Cvt_Gobject(gci_TITLE, !fi_title_gained), s_language)
+        rs_report_table!db_prototype = !db_prototype
+        If rs_report_table!dl_date_committed = 0 Then rs_report_table!dl_date_committed = !dl_date_committed
+        
+      Case "ttmp_rpt_character_x_character_trait" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_character), s_language)
+        rs_report_table!fi_character_trait = QDLookup("ds_character_trait_name" & s_postfix, "tfix_character_trait", "id_character_trait=" & !fi_character_trait)
+        If !db_extreme Then
+          rs_report_table!fi_character_trait = IIf(s_language = gcs_GERMAN, cs_PLAYER_REPORT_EXTREME_ADJECTIVE_GERMAN, cs_PLAYER_REPORT_EXTREME_ADJECTIVE) & " " & rs_report_table!fi_character_trait
+        End If
+        
+      Case "ttmp_rpt_character_x_skill" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_character), s_language)
+        rs_report_table!fi_skill = QDLookup("ds_skill_name" & s_postfix, "tfix_skill", "id_skill=" & !fi_skill)
+        'rounding
+        rs_report_table!dn_effective_skill_level = Report_Round(rs_report_table!dn_effective_skill_level, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+
+      Case "ttmp_rpt_character_x_language" & s_postfix
+        rs_report_table!fi_language = Report_GOB_Name(Cvt_Gobject(gci_LANGUAGE, !fi_language), s_language)
+      
+      Case "ttmp_rpt_group" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        'data from other tables
+        rs_report_table!fi_leading_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_leading_character), s_language)
+        rs_report_table!fi_strategy = QDLookup("ds_strategy_name" & s_postfix, "tfix_group_strategy", "id_strategy=" & !fi_strategy)
+        rs_report_table!fi_default_strategy = QDLookup("ds_strategy_name" & s_postfix, "tfix_group_strategy", "id_strategy=" & !fi_default_strategy)
+        rs_report_table!fi_tactic = QDLookup("ds_group_tactic_name" & s_postfix, "tfix_group_tactic", "id_group_tactic=" & !fi_tactic)
+        rs_report_table!ds_location = Report_Location_Name(s_language, !fi_map, !fi_x_coord, !fi_y_coord, !fi_building, !fi_dungeon, !fi_dungeon_level, , !fi_parent_group, !fi_habitation, True)
+        rs_report_table!fi_travel_mode = QDLookup("ds_travel_mode_name" & s_postfix, "tfix_travel_mode", "id_travel_mode=" & !fi_travel_mode)
+        rs_report_table!fi_operational_feint = QDLookup("ds_operational_feint_name" & s_postfix, "tfix_operational_feint", "id_operational_feint=" & !fi_operational_feint)
+        'rounding
+        rs_report_table!dd_morale = Report_Round(rs_report_table!dd_morale, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+        rs_report_table!dn_hiddeness_as_cache = Report_Round(rs_report_table!dn_hiddeness_as_cache, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+        rs_report_table!dn_hiddeness_as_cache = Report_Round(rs_report_table!dn_hiddeness_as_cache, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+            
+      Case "ttmp_rpt_group_member_character" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_character_tactic_ordered = QDLookup("fi_character_tactic_ordered", "trel_character_tactic_inside_group", "fi_character=" & !id_character & " AND fi_group=" & !fi_group)
+        'round health of group members shown (show only 4 digits in any case though)
+        rs_report_table!dd_current_health = Round(Random_Round(!dd_current_health, Rnd, cd_PLAYER_REPORT_GROUP_MEMBER_HEALTH_DIGITS), 4)
+      
+      Case "ttmp_rpt_group_member_soldier_unit" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_soldier_type = QDLookup("ds_soldier_type_name" & s_postfix, "tkey_soldier_type", "id_soldier_type=" & !fi_soldier_type)
+        rs_report_table!fi_owning_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_owning_character), s_language)
+        'round health of soldier unit (show only 4 digits in any case though)
+        rs_report_table!dn_unwounded = Round(Random_Round(!dn_unwounded, Rnd, cd_PLAYER_REPORT_GROUP_MEMBER_HEALTH_DIGITS), 4)
+        rs_report_table!dn_experience_level = Report_Round(!dn_experience_level, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+      
+      Case "ttmp_rpt_character_equipment" & s_postfix
+        rs_report_table!fi_clinch_weapon = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_clinch_weapon), s_language)
+        rs_report_table!fi_melee_weapon = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_melee_weapon), s_language)
+        rs_report_table!fi_secondary_melee_weapon = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_secondary_melee_weapon), s_language)
+        rs_report_table!fi_ranged_weapon = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_ranged_weapon), s_language)
+        rs_report_table!fi_mount = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_mount), s_language)
+
+      Case "ttmp_rpt_position" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_game = Current_Game()
+        rs_report_table!fi_account = !fi_Spielteilnehmer
+        If Not IsNull(!fi_Urlaubsvertretung) Then rs_report_table!fi_holiday_replacement_account = !fi_Urlaubsvertretung
+        rs_report_table!fi_send_report_mode = QDLookup("ds_mailing_mode_name" & s_postfix, "tfix_mailing_mode", "id_mailing_mode=" & !fi_send_report_mode)
+        rs_report_table!fi_receive_move_mode = QDLookup("ds_mailing_mode_name" & s_postfix, "tfix_mailing_mode", "id_mailing_mode=" & !fi_receive_move_mode)
+        rs_report_table!fi_compression_format = UCase(QDLookup("ds_compression_extension", "tfix_compression_format", "id_compression_format=" & !fi_compression_format))
+        rs_report_table!fi_default_map = QDLookup("ds_map_name" & s_postfix, "tkey_map", "id_map=" & !fi_default_map)
+        rs_report_table!fi_main_character = Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_main_character), s_language)
+        If Nz(!fi_coat_of_arms, 0) > 0 Then
+          rs_report_table!fi_coat_of_arms = QDLookup("ds_coat_of_arms_text" & s_postfix, "tkey_coat_of_arms", "id_coat_of_arms=" & !fi_coat_of_arms)
+          rs_report_table!fi_coat_of_arms_picture = QDLookup("fi_coat_of_arms_picture", "tkey_coat_of_arms", "id_coat_of_arms=" & !fi_coat_of_arms)
+          If Nz(rs_report_table!fi_coat_of_arms_picture, 0) > 0 Then Fill_Report_Add_Picture rs_player_position, rs_report_table!fi_coat_of_arms_picture, s_postfix
+          rs_report_table!dh_community_link = Empty_String_to_Null(Output_Hyperlink(QDLookup("dh_community_link", "tkey_coat_of_arms", "id_coat_of_arms=" & !fi_coat_of_arms, "")))
+        End If
+        Update_Position_Data rs_report_table
+        
+      Case "ttmp_rpt_order_to_be_executed" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_order = QDLookup("ds_order_name" & s_postfix, "tfix_order", "id_order_code='" & !fi_order & "'")
+        rs_report_table!fi_order_execution_status = QDLookup("ds_order_execution_status_name" & s_postfix, "tfix_order_execution_status", "id_order_execution_status=" & !fi_order_execution_status)
+        If Nz(!fi_order_execution_status, 0) = gci_EXE_USER_ERROR Then 'only store something in this field is a user error actually occured
+          rs_report_table!fi_user_error_type = Nz(QDLookup("ds_user_error_type_name" & s_postfix, "tfix_user_error_type", "id_user_error_type=" & Nz(!fi_user_error_type, 0)), "")
+        End If
+        rs_report_table!fi_execution_report = !fi_execution_report
+        
+      Case "ttmp_rpt_habitation" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        'data from other tables
+        rs_report_table!fi_map = !fi_map
+        rs_report_table!fi_x_coord = !fi_x_coord
+        rs_report_table!fi_y_coord = !fi_y_coord
+        rs_report_table!fi_wall_fortification_type = QDLookup("ds_fortification_type_name" & s_postfix, "tfix_fortification_type", "id_fortification_type=" & !fi_wall_fortification_type)
+        rs_report_table!fi_inner_walls_fortification_type = QDLookup("ds_fortification_type_name" & s_postfix, "tfix_fortification_type", "id_fortification_type=" & !fi_inner_walls_fortification_type)
+        rs_report_table!fi_region = Report_GOB_Name(Cvt_Gobject(gci_REGION, !fi_region), s_language)
+        rs_report_table!fi_traditional_region = Report_GOB_Name(Cvt_Gobject(gci_REGION, !fi_traditional_region), s_language)
+        rs_report_table!fi_government_type = QDLookup("ds_government_type_name" & s_postfix, "tfix_government_type", "id_government_type=" & !fi_government_type)
+        rs_report_table!fi_current_ruler = Report_GOB_Name(Cvt_Gobject(gci_TITLE, !fi_current_ruler), s_language)
+        rs_report_table!fi_traditional_ruler = Report_GOB_Name(Cvt_Gobject(gci_TITLE, !fi_traditional_ruler), s_language)
+        rs_report_table!fi_ruler_residence = Report_GOB_Name(Cvt_Gobject(gci_BUILDING, !fi_ruler_residence), s_language)
+        rs_report_table!fi_legal_charter = Report_GOB_Name(Cvt_Gobject(gci_TITLE, !fi_legal_charter), s_language)
+        rs_report_table!fi_local_judge_type = QDLookup("ds_local_judge_type_name" & s_postfix, "tfix_local_judge_type", "id_local_judge_type=" & !fi_local_judge_type)
+        rs_report_table!fi_unwanted_race = Report_GOB_Name(Cvt_Gobject(gci_RACE, !fi_unwanted_race), s_language)
+        rs_report_table!fi_appearance_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_appearance_text)
+        rs_report_table!fi_entry_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_entry_text)
+        rs_report_table!fi_background_information = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_background_information)
+        rs_report_table!fi_appearance_picture = !fi_appearance_picture
+        If (!fi_appearance_picture > 0) Then Fill_Report_Add_Picture rs_player_position, !fi_appearance_picture, s_postfix
+        rs_report_table!fi_habitation_map_pic = !fi_habitation_map_pic
+        If (!fi_habitation_map_pic > 0) Then Fill_Report_Add_Picture rs_player_position, !fi_habitation_map_pic, s_postfix
+        'recalculate to hectars:
+        rs_report_table!dd_wall_length = Report_Round(!dd_wall_length, ci_PLAYER_REPORT_WALL_LENGTH_EXACTNESS)
+        rs_report_table!dn_size = Area_Size(Cvt_Gobject(gci_AREA, !fi_map, !fi_x_coord, !fi_y_coord)) * gcn_HECTARS_PER_SQUARE_KM * !dn_size
+        
+      Case "ttmp_rpt_estate" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        'data from other tables
+        rs_report_table!fi_map = !fi_map
+        rs_report_table!fi_x_coord = !fi_x_coord
+        rs_report_table!fi_y_coord = !fi_y_coord
+        rs_report_table!fi_current_ruler = Report_GOB_Name(Cvt_Gobject(gci_TITLE, !fi_current_ruler), s_language)
+        rs_report_table!fi_traditional_ruler = Report_GOB_Name(Cvt_Gobject(gci_TITLE, !fi_traditional_ruler), s_language)
+        rs_report_table!fi_bailiff_char = Report_GOB_Name(Cvt_Gobject(gci_TITLE, !fi_bailiff_char), s_language)
+        rs_report_table!fi_ruler_residence = Report_GOB_Name(Cvt_Gobject(gci_BUILDING, !fi_ruler_residence), s_language)
+        rs_report_table!fi_appearance_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_appearance_text)
+        rs_report_table!fi_appearance_picture = !fi_appearance_picture
+        If (!fi_appearance_picture > 0) Then Fill_Report_Add_Picture rs_player_position, !fi_appearance_picture, s_postfix
+        rs_report_table!fi_special_produce = Report_GOB_Name(Cvt_Gobject(gci_ITEM, !fi_special_produce), s_language)
+        rs_report_table!fi_tillage_type = QDLookup("ds_tillage_type_name" & s_postfix, "tfix_tillage_type", "id_tillage_type=" & !fi_tillage_type)
+        'recalculate to hectars:
+        rs_report_table!dn_size = Area_Size(Cvt_Gobject(gci_AREA, !fi_map, !fi_x_coord, !fi_y_coord)) * gcn_HECTARS_PER_SQUARE_KM * !dn_size
+        'use text instead:
+        If s_language = gcs_GERMAN Then
+          rs_report_table!dy_bailiff_type = IIf(!dy_bailiff_type = 4, "bestimmter Charakter", "Gewöhnlicher")
+        Else 'assume english
+          rs_report_table!dy_bailiff_type = IIf(!dy_bailiff_type = 4, "certain character used", "generic")
+        End If
+        'calculate no. of inhabitants
+        rs_report_table!cf_inhabitants = Person_Count(Cvt_Gobject(gci_ESTATE, rs_report_table!id_estate))
+        
+      Case "ttmp_rpt_rural_pop_group" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        'data from other tables
+        rs_report_table!fi_people = Report_GOB_Name(Cvt_Gobject(gci_PEOPLE, !fi_people), s_language)
+        rs_report_table!fi_race = Report_GOB_Name(Cvt_Gobject(gci_RACE, !fi_race), s_language)
+        rs_report_table!fi_faith = Report_GOB_Name(Cvt_Gobject(gci_FAITH, !fi_faith), s_language)
+        'rounding
+        rs_report_table!dn_morale = Report_Round(rs_report_table!dn_morale, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+        rs_report_table!dn_loyalty = Report_Round(rs_report_table!dn_loyalty, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+      
+      Case "ttmp_rpt_urban_pop_group" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        'data from other tables
+        rs_report_table!fi_people = Report_GOB_Name(Cvt_Gobject(gci_PEOPLE, !fi_people), s_language)
+        rs_report_table!fi_race = Report_GOB_Name(Cvt_Gobject(gci_RACE, !fi_race), s_language)
+        rs_report_table!fi_faith = Report_GOB_Name(Cvt_Gobject(gci_FAITH, !fi_faith), s_language)
+        rs_report_table!dl_amount = Report_Round(Nz(DSum("dl_number_of_individuals", "trel_urban_pop_subgroup", "fi_urban_pop_group=" & !id_urban_pop_group), 0), gci_PLAYER_REPORT_POPULATION_ROUND)
+        'rounding
+        rs_report_table!dn_morale = Report_Round(rs_report_table!dn_morale, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+        rs_report_table!dn_loyalty = Report_Round(rs_report_table!dn_loyalty, cn_PLAYER_REPORT_ATTRIBUTE_EXACTNESS)
+      
+      Case "ttmp_rpt_title" & s_postfix
+        Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+        rs_report_table!fi_title_holder = !fi_title_holder
+        'data from other tables
+        rs_report_table!fi_title_type = QDLookup("ds_type_description" & s_postfix, "tfix_title_type", "id_title_type=" & !fi_title_type)
+      
+      Case Else
+        Simulation_Warning "Table [" & s_report_table_name & "] cannot be filled because it is unknown to report generator.", "morg_player_report_generate_all: Fill_Report_Table"
+      
+      End Select
+    End With
+    
+    rs_report_table.Update
+    rs_report_table.MoveNext
+  Loop
+  
+  Fill_Report_Table = True 'success
+  
+Fill_Report_Table_Exit:
+  Exit Function
+
+Fill_Report_Table_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Table", , , err.Number
+  Resume Fill_Report_Table_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Table_Standard_Fields>
+'
+' in: <rs_report_table>
+'     <rs_origin_table>
+'
+' out: a Boolean value, True if successful
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Table_Standard_Fields(rs_report_table As DAO.Recordset, rs_origin_table As DAO.Recordset) As Boolean
+On Local Error GoTo Fill_Report_Table_Standard_Fields_Err
+
+Dim fi_report As Field
+Dim fi_origin As Field
+Dim b_field_found As Boolean
+Dim s_prefix As String
+
+  For Each fi_report In rs_report_table.Fields 'go through all fields in report table
+    s_prefix = Left(fi_report.name, 3)
+    If s_prefix <> "fi_" And s_prefix <> "id_" Then
+      'search for field of same name in origin table
+      b_field_found = False
+      For Each fi_origin In rs_origin_table.Fields
+        If fi_report.name = fi_origin.name Then
+          b_field_found = True
+          Exit For
+        End If
+      Next
+      
+      'copy data if found
+      If b_field_found Then
+        If VarType(rs_origin_table(fi_origin.name)) = vbString Then
+          If Nz(rs_origin_table(fi_origin.name), "") = "" Then
+            rs_report_table(fi_report.name) = Null
+          ElseIf rs_report_table(fi_report.name).Size > 0 Then
+            rs_report_table(fi_report.name) = Left(rs_origin_table(fi_origin.name), rs_report_table(fi_report.name).Size)
+          Else
+            rs_report_table(fi_report.name) = rs_origin_table(fi_origin.name)
+          End If
+        Else
+          rs_report_table(fi_report.name) = rs_origin_table(fi_origin.name)
+        End If
+      End If
+    End If
+  Next
+  
+  Fill_Report_Table_Standard_Fields = True
+  
+Fill_Report_Table_Standard_Fields_Exit:
+  Exit Function
+
+Fill_Report_Table_Standard_Fields_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Table_Standard_Fields", , , err.Number
+  Resume Fill_Report_Table_Standard_Fields_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_GOB_Event_Table>
+'
+' in: <s_postfix>
+'     <s_GOB_name>
+'     <l_last_report_date>
+'
+' out: a Boolean value, True if successful
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_GOB_Event_Table(s_postfix As String, s_gob_name As String, l_last_report_date As Long) As Boolean
+On Local Error GoTo Fill_Report_GOB_Event_Table_Err
+
+  Sim_DB.Execute "INSERT INTO ttmp_rpt_report" & s_postfix & " ( id_report, fi_report_type, dl_module_day, dm_text" & s_postfix & ", " & _
+    "db_non_proportional_font ) SELECT tdta_report.id_report, tdta_report.fi_report_type, " & _
+    "tdta_report.dl_module_day, tdta_report.dm_text" & s_postfix & ", tdta_report.db_non_proportional_font " & _
+    "FROM ttmp_rpt_" & s_gob_name & s_postfix & " INNER JOIN (tdta_report INNER JOIN trel_report_x_" & s_gob_name & " " & _
+    "ON tdta_report.id_report = trel_report_x_" & s_gob_name & ".fi_report) ON ttmp_rpt_" & s_gob_name & s_postfix & ".id_" & s_gob_name & " " & _
+    "= trel_report_x_" & s_gob_name & ".fi_" & s_gob_name & " WHERE (((tdta_report.dl_module_day)>=" & l_last_report_date & " AND " & _
+    "(tdta_report.dl_module_day)<=" & Current_Date() & ") AND ((tdta_report.fi_game)=" & Current_Game() & "));"
+  Fill_Report_GOB_Event_Table = True
+  
+Fill_Report_GOB_Event_Table_Exit:
+  Exit Function
+
+Fill_Report_GOB_Event_Table_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_GOB_Event_Table", , , err.Number
+  Resume Fill_Report_GOB_Event_Table_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Add_Picture>
+'
+' in: <rs_player_position>
+'     <l_picture_id>
+'     <s_postfix>
+'
+' out: a Boolean value, True if successful
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Add_Picture(rs_player_position As DAO.Recordset, l_picture_id As Long, s_postfix As String) As Boolean
+On Local Error GoTo Fill_Report_Add_Picture_Err
+
+  If IsNull(QDLookup("id_picture", "ttmp_rpt_picture", "id_picture=" & l_picture_id)) Then 'picture not copied yet
+    
+    'check if picture has already been sent
+    If IsNull(QDLookup("fi_picture", "tdta_picture_sent_to_player", "fi_position=" & rs_player_position!id_position & " AND fi_picture=" & l_picture_id)) Then
+      'if not, add picture to report
+      Sim_DB.Execute "INSERT INTO ttmp_rpt_picture" & s_postfix & " ( id_picture, ds_picture_description" & s_postfix & ", do_bmp_picture " & _
+        ") SELECT tkey_picture.id_picture, tkey_picture.ds_picture_description" & s_postfix & ", tkey_picture.do_bmp_picture " & _
+        "FROM tkey_picture WHERE (((tkey_picture.id_picture)=" & l_picture_id & "));", dbFailOnError
+        
+      'and mark that picture was sent
+      Sim_DB.Execute "INSERT INTO tdta_picture_sent_to_player ( fi_position, fi_picture, dl_module_date ) " & _
+        "SELECT " & rs_player_position!id_position & " AS Expr1, " & l_picture_id & " AS Expr2, " & Current_Date() & " AS Expr3;", dbFailOnError
+    End If
+  End If
+  Fill_Report_Add_Picture = True
+  
+Fill_Report_Add_Picture_Exit:
+  Exit Function
+
+Fill_Report_Add_Picture_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Add_Picture", , , err.Number
+  Resume Fill_Report_Add_Picture_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Area_Exploration_Table>
+'
+' in: <s_language>
+'     <l_last_report_date>
+'
+' out: --
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Area_Exploration_Table(s_language As String, l_last_report_date As Long)
+On Local Error GoTo Fill_Report_Area_Exploration_Table_Err
+
+Dim rs_origin_table As DAO.Recordset
+Dim rs_report_table As DAO.Recordset
+Dim s_postfix As String
+
+  s_postfix = IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+
+  Set rs_origin_table = Sim_DB.OpenRecordset("SELECT tdta_report_area_explored.* FROM tdta_report_area_explored INNER JOIN ttmp_rpt_report" & s_postfix & " " & _
+    "ON tdta_report_area_explored.fi_report = ttmp_rpt_report" & s_postfix & ".id_report WHERE (((tdta_report_area_explored.id_module_date)>=" & l_last_report_date & _
+    " AND (tdta_report_area_explored.id_module_date)<=" & Current_Date() & "));", dbOpenSnapshot)
+  Set rs_report_table = Sim_DB.OpenRecordset("ttmp_rpt_report_area_explored" & s_postfix, dbOpenDynaset, dbAppendOnly)
+  
+  With rs_origin_table
+    While Not .EOF
+      rs_report_table.AddNew
+      Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+      rs_report_table!fi_report = !fi_report 'key fields
+      rs_report_table!fi_area_map = !fi_area_map
+      rs_report_table!fi_area_x_coord = !fi_area_x_coord
+      rs_report_table!fi_area_y_coord = !fi_area_y_coord
+      rs_report_table!id_module_date = !id_module_date
+      
+      rs_report_table!fi_terrain_type = !fi_terrain_type
+      rs_report_table!ds_terrain_type_name = QDLookup("ds_terrain_type_name" & s_postfix, "tfix_terrain_type", "id_terrain_type=" & !fi_terrain_type)
+      rs_report_table!fi_region = Report_GOB_Name(Cvt_Gobject(gci_REGION, !fi_region), s_language, , True)
+      rs_report_table!fi_coastal_form = QDLookup("id_coastal_form", "tfix_coastal_form", "id_coastal_form=" & !fi_coastal_form)
+      rs_report_table!fi_appearance_text = QDLookup("dm_text" & s_postfix, "tkey_text", "id_text=" & !fi_appearance_text)
+      rs_report_table!fi_climate_zone = QDLookup("ds_climate_zone_name" & s_postfix, "tfix_climate_zone", "id_climate_zone=" & !fi_climate_zone)
+      rs_report_table.Update
+      .MoveNext
+    Wend
+  End With
+  
+Fill_Report_Area_Exploration_Table_Exit:
+  Exit Function
+
+Fill_Report_Area_Exploration_Table_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Area_Exploration_Table", , , err.Number
+  Resume Fill_Report_Area_Exploration_Table_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Area_Sighting_Table>
+'
+' in: <s_language>
+'     <l_last_report_date>
+'
+' out: --
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Area_Sighting_Table(s_language As String, l_last_report_date As Long)
+On Local Error GoTo Fill_Report_Area_Sighting_Table_Err
+
+Dim rs_origin_table As DAO.Recordset
+Dim rs_report_table As DAO.Recordset
+Dim s_postfix As String
+
+  s_postfix = IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+
+  Set rs_origin_table = Sim_DB.OpenRecordset("SELECT tdta_report_area_sighting.* FROM tdta_report_area_sighting INNER JOIN ttmp_rpt_report" & s_postfix & " " & _
+    "ON tdta_report_area_sighting.fi_report = ttmp_rpt_report" & s_postfix & ".id_report WHERE (((tdta_report_area_sighting.id_module_date)>=" & l_last_report_date & _
+    "AND (tdta_report_area_sighting.id_module_date)<=" & Current_Date() & "));", dbOpenSnapshot)
+  Set rs_report_table = Sim_DB.OpenRecordset("ttmp_rpt_report_area_sighting" & s_postfix, dbOpenDynaset, dbAppendOnly)
+  
+  With rs_origin_table
+    While Not rs_origin_table.EOF
+      rs_report_table.AddNew
+      Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+      rs_report_table!fi_report = !fi_report 'key fields
+      rs_report_table!fi_area_map = !fi_area_map
+      rs_report_table!fi_area_x_coord = !fi_area_x_coord
+      rs_report_table!fi_area_y_coord = !fi_area_y_coord
+      rs_report_table!id_module_date = !id_module_date
+      rs_report_table!fi_game_object_sighted_type = !fi_game_object_sighted_type
+      rs_report_table!id_game_object_sighted = !id_game_object_sighted
+      rs_report_table.Update
+      .MoveNext
+    Wend
+  End With
+  
+Fill_Report_Area_Sighting_Table_Exit:
+  Exit Function
+
+Fill_Report_Area_Sighting_Table_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Area_Sighting_Table", , , err.Number
+  Resume Fill_Report_Area_Sighting_Table_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Fill_Report_Habitation_Sighting_Table>
+'
+' in: <s_language>
+'     <l_last_report_date>
+'
+' out: --
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Fill_Report_Habitation_Sighting_Table(s_language As String, l_last_report_date As Long)
+On Local Error GoTo Fill_Report_Habitation_Sighting_Table_Err
+
+Dim rs_origin_table As DAO.Recordset
+Dim rs_report_table As DAO.Recordset
+Dim s_postfix As String
+
+  s_postfix = IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+
+  Set rs_origin_table = Sim_DB.OpenRecordset("SELECT tdta_report_habitation_sighting.* FROM tdta_report_habitation_sighting INNER JOIN ttmp_rpt_report " & _
+    "ON tdta_report_habitation_sighting.fi_report = ttmp_rpt_report.id_report WHERE (((tdta_report_habitation_sighting.id_module_date)>=" & l_last_report_date & _
+    "AND (tdta_report_habitation_sighting.id_module_date)<=" & Current_Date() & "));", dbOpenSnapshot)
+  Set rs_report_table = Sim_DB.OpenRecordset("ttmp_rpt_report_habitation_sighting" & s_postfix, dbOpenDynaset, dbAppendOnly)
+  
+  With rs_origin_table
+    While Not rs_origin_table.EOF
+      rs_report_table.AddNew
+      Fill_Report_Table_Standard_Fields rs_report_table, rs_origin_table
+      rs_report_table!fi_report = !fi_report 'key fields
+      rs_report_table!fi_habitation = !fi_habitation
+      rs_report_table!id_module_date = !id_module_date
+      rs_report_table!fi_game_object_sighted_type = !fi_game_object_sighted_type
+      rs_report_table!id_game_object_sighted = !id_game_object_sighted
+      rs_report_table.Update
+      .MoveNext
+    Wend
+  End With
+  
+Fill_Report_Habitation_Sighting_Table_Exit:
+  Exit Function
+
+Fill_Report_Habitation_Sighting_Table_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Fill_Report_Habitation_Sighting_Table", , , err.Number
+  Resume Fill_Report_Habitation_Sighting_Table_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Generate_Setup_Location_Knowledge_Report>
+'
+' in: <rs_player_position>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Generate_Setup_Location_Knowledge_Report(rs_player_position As DAO.Recordset) As Boolean
+On Local Error GoTo Generate_Setup_Location_Knowledge_Report_Err
+
+Dim rs As DAO.Recordset
+Dim gob_center_area As Game_Object 'around coordinates of main character
+Dim gob_dungeon_resident As Game_Object
+Dim txt_report As Text_List 'addional descriptons, etc.
+Dim txt_name As Text_List
+Dim l_report As Long
+Dim n_radius As Single
+
+  n_radius = Null_to_Zero(QDLookup("dn_setup_location_knowledge_radius", "tkey_Mystic_Realms_game", "id_game=" & rs_player_position!fi_game))
+  gob_center_area = Coords_Of(Cvt_Gobject(gci_CHARACTER, rs_player_position!fi_main_character))
+  If rs_player_position!fi_main_character = 0 Then
+    Simulation_Warning "There is no main character for position #" & rs_player_position!id_position & " could not generate setup location report.", "morg_player_report_generate_all: Generate_Setup_Location_Knowledge_Report"
+    Exit Function
+  End If
+  l_report = Create_Report(gci_REPORT_TYPE_SETUP_LOCALITY_KNOWLEDGE, rs_player_position!id_position, Current_Date(), , , rs_player_position!fi_game)
+  
+  'fill areas explored table:
+  Sim_DB.Execute "INSERT INTO tdta_report_area_explored ( fi_report, fi_area_map, fi_area_x_coord, fi_area_y_coord, id_module_date, " & _
+    "fi_terrain_type, fi_region, fi_coastal_form, fi_appearance_text, fi_climate_zone, " & _
+    "db_landing_possible, dy_river_entries, dy_river_exits, dy_river_sides, db_river_navigable, " & _
+    "dy_fords, dy_roads, dn_fertility, dn_current_weather ) SELECT " & l_report & " AS Expr1, tkey_area.fi_map, " & _
+    "tkey_area.id_x_coord, tkey_area.id_y_coord, " & Current_Date() & " AS Expr2, tkey_area.fi_terrain_type, tkey_area.fi_region, " & _
+    "tkey_area.fi_coastal_form, tkey_area.fi_appearance_text, tkey_area.fi_climate_zone, " & _
+    "tkey_area.db_landing_possible, tkey_area.dy_river_entries, tkey_area.dy_river_exits, " & _
+    "tkey_area.dy_river_sides, tkey_area.db_river_navigable, tkey_area.dy_fords, tkey_area.dy_roads, " & _
+    "tkey_area.dn_fertility, tkey_area.dn_current_weather FROM tkey_area WHERE (((tkey_area.fi_map)=" & gob_center_area.id & ") " & _
+    "AND ((tkey_area.id_x_coord)>0) AND ((tkey_area.id_y_coord)>0) AND (Sqr(([id_x_coord]-" & gob_center_area.id2 & ")^2 + ([id_y_coord]-" & gob_center_area.id3 & ")^2)<=" & Str(n_radius) & "));", dbFailOnError
+  'fill area sightings:
+  'dungeons
+  Sim_DB.Execute "INSERT INTO tdta_report_area_sighting ( fi_report, fi_area_map, fi_area_x_coord, " & _
+    "fi_area_y_coord, id_module_date, fi_game_object_sighted_type, id_game_object_sighted, ds_game_object_sighted_name, " & _
+    "ds_game_object_sighted_name_german ) SELECT " & l_report & " AS Expr1, tkey_dungeon.fi_map, " & _
+    "tkey_dungeon.fi_x_coord, tkey_dungeon.fi_y_coord, " & Current_Date() & " AS Expr2, " & gci_DUNGEON & " AS Expr3, tkey_dungeon.id_dungeon, tkey_dungeon.ds_dungeon_name, " & _
+    "tkey_dungeon.ds_dungeon_name_german FROM tkey_dungeon WHERE (((tkey_dungeon.fi_map)=" & gob_center_area.id & ") " & _
+    "AND ((tkey_dungeon.fi_x_coord)>0) AND ((tkey_dungeon.fi_y_coord)>0) AND ((tkey_dungeon.dn_hiddeness)<=" & Str(cn_GENERATE_SETUP_LOCATION_KNOWLEDGE_MAX_HIDDENESS) & ") " & _
+    "AND ((Sqr(([fi_x_coord]-" & gob_center_area.id2 & ")^2 + ([fi_y_coord]-" & gob_center_area.id3 & ")^2))<=" & Str(n_radius) & "));", dbFailOnError
+  
+  'habitations
+   Sim_DB.Execute "INSERT INTO tdta_report_area_sighting ( fi_report, fi_area_map, fi_area_x_coord, " & _
+    "fi_area_y_coord, id_module_date, fi_game_object_sighted_type, id_game_object_sighted, ds_game_object_sighted_name, " & _
+    "ds_game_object_sighted_name_german ) SELECT " & l_report & " AS Expr1, tkey_habitation.fi_map, " & _
+    "tkey_habitation.fi_x_coord, tkey_habitation.fi_y_coord, " & Current_Date() & " AS Expr2, " & gci_HABITATION & " AS Expr3, tkey_habitation.id_habitation, tkey_habitation.ds_habitation_name, " & _
+    "tkey_habitation.ds_habitation_name FROM tkey_habitation WHERE (((tkey_habitation.fi_map)=" & gob_center_area.id & ") " & _
+    "AND ((tkey_habitation.fi_x_coord)>0) AND ((tkey_habitation.fi_y_coord)>0) AND ((tkey_habitation.dn_hiddeness)<=" & Str(cn_GENERATE_SETUP_LOCATION_KNOWLEDGE_MAX_HIDDENESS) & ") " & _
+    "AND ((Sqr(([fi_x_coord]-" & gob_center_area.id2 & ")^2 + ([fi_y_coord]-" & gob_center_area.id3 & ")^2))<=" & Str(n_radius) & "));", dbFailOnError
+ 
+  'estates
+  Sim_DB.Execute "INSERT INTO tdta_report_area_sighting ( fi_report, fi_area_map, fi_area_x_coord, " & _
+    "fi_area_y_coord, id_module_date, fi_game_object_sighted_type, id_game_object_sighted, ds_game_object_sighted_name, " & _
+    "ds_game_object_sighted_name_german ) SELECT " & l_report & " AS Expr1, tkey_estate.fi_map, " & _
+    "tkey_estate.fi_x_coord, tkey_estate.fi_y_coord, " & Current_Date() & " AS Expr2, " & gci_ESTATE & " AS Expr3, tkey_estate.id_estate, tkey_estate.ds_estate_name, " & _
+    "tkey_estate.ds_estate_name FROM tkey_estate WHERE (((tkey_estate.fi_map)=" & gob_center_area.id & ") " & _
+    "AND ((tkey_estate.fi_x_coord)>0) AND ((tkey_estate.fi_y_coord)>0) " & _
+    "AND ((Sqr(([fi_x_coord]-" & gob_center_area.id2 & ")^2 + ([fi_y_coord]-" & gob_center_area.id3 & ")^2))<=" & Str(n_radius) & "));", dbFailOnError
+  
+  'add texts (appearance text of each habitation and dungeon)
+  'habitations
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_report_area_sighting.fi_game_object_sighted_type, tkey_habitation.id_habitation, " & _
+    "tkey_habitation.fi_appearance_text, tdta_report_area_sighting.fi_area_map, tdta_report_area_sighting.fi_area_x_coord, " & _
+    "tdta_report_area_sighting.fi_area_y_coord FROM tkey_habitation INNER JOIN tdta_report_area_sighting " & _
+    "ON tkey_habitation.id_habitation = tdta_report_area_sighting.id_game_object_sighted " & _
+    "WHERE (((tdta_report_area_sighting.fi_game_object_sighted_type)=" & gci_HABITATION & ") AND ((tdta_report_area_sighting.fi_report)=" & l_report & ")) " & _
+    "ORDER BY tdta_report_area_sighting.fi_area_x_coord, tdta_report_area_sighting.fi_area_y_coord;", dbOpenSnapshot)
+  If Not rs.EOF Then txt_report = Concat_Texts(txt_report, Cvt_Text_List("Inhabited Towns and Cities:" & vbCrLf, "Bewohnte Städte:" & vbCrLf))
+  While Not rs.EOF
+    txt_report = Concat_Texts(txt_report, Cvt_Text_List(Report_GOB_Name(Cvt_Gobject(gci_HABITATION, rs!id_habitation), gcs_ENGLISH, True), Report_GOB_Name(Cvt_Gobject(gci_HABITATION, rs!id_habitation), gcs_GERMAN, True)))
+    txt_report = Concat_Texts(txt_report, Cvt_Text_List(cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_IN_AREA_TEXT, cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_IN_AREA_TEXT_GERMAN))
+    txt_report = Concat_Texts(txt_report, Area_Name(Cvt_Gobject(gci_AREA, rs!fi_area_map, rs!fi_area_x_coord, rs!fi_area_y_coord), gci_AREA_NAME_WITHOUT_MAP))
+    If rs!fi_appearance_text > 0 Then
+      txt_report = Concat_Texts(txt_report, Cvt_Text_List(" :" & vbCrLf, " :" & vbCrLf))
+      txt_report = Concat_Texts(txt_report, Get_Text(rs!fi_appearance_text))
+    End If
+    Text_List_Insert_CR txt_report, 2
+    rs.MoveNext
+  Wend
+  Text_List_Insert_CR txt_report, 1
+  
+  'dungeons
+  Set rs = Sim_DB.OpenRecordset("SELECT tdta_report_area_sighting.fi_game_object_sighted_type, tkey_dungeon.id_dungeon, " & _
+    "tkey_dungeon.fi_appearance_text, tdta_report_area_sighting.fi_area_map, tdta_report_area_sighting.fi_area_x_coord, " & _
+    "tdta_report_area_sighting.fi_area_y_coord FROM tkey_dungeon INNER JOIN tdta_report_area_sighting " & _
+    "ON tkey_dungeon.id_dungeon = tdta_report_area_sighting.id_game_object_sighted " & _
+    "WHERE (((tdta_report_area_sighting.fi_game_object_sighted_type)=" & gci_DUNGEON & ") AND ((tdta_report_area_sighting.fi_report)=" & l_report & ")) " & _
+    "ORDER BY tdta_report_area_sighting.fi_area_x_coord, tdta_report_area_sighting.fi_area_y_coord;", dbOpenSnapshot)
+  If Not rs.EOF Then txt_report = Concat_Texts(txt_report, Cvt_Text_List("Dangerous Places That People Avoid:" & vbCrLf, "Gefährliche Orte, die Leute vermeiden:" & vbCrLf))
+  While Not rs.EOF
+    txt_report = Concat_Texts(txt_report, Cvt_Text_List(Report_GOB_Name(Cvt_Gobject(gci_DUNGEON, rs!id_dungeon), gcs_ENGLISH, True, , False), Report_GOB_Name(Cvt_Gobject(gci_DUNGEON, rs!id_dungeon), gcs_GERMAN, True, , False)))
+    txt_report = Concat_Texts(txt_report, Cvt_Text_List(cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_IN_AREA_TEXT, cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_IN_AREA_TEXT_GERMAN))
+    txt_report = Concat_Texts(txt_report, Area_Name(Cvt_Gobject(gci_AREA, rs!fi_area_map, rs!fi_area_x_coord, rs!fi_area_y_coord), gci_AREA_NAME_WITHOUT_MAP))
+    If rs!fi_appearance_text > 0 Then
+      txt_report = Concat_Texts(txt_report, Cvt_Text_List(" :" & vbCrLf, " :" & vbCrLf))
+      txt_report = Concat_Texts(txt_report, Get_Text(rs!fi_appearance_text))
+    End If
+    If Dist(gob_center_area.id2, gob_center_area.id3, rs!fi_area_x_coord, rs!fi_area_y_coord) <= n_radius * cn_GENERATE_SETUP_LOCATION_KNOWLEDGE_MONSTER_RADIUS_PORTION Then
+      'reveal dungeon residents
+      gob_dungeon_resident = Dungeon_Resident(rs!id_dungeon)
+      If Is_Proper_Game_Object(gob_dungeon_resident, False) Then
+        Text_List_Insert_CR txt_report, 1
+        txt_name = Name_Of(gob_dungeon_resident)
+        txt_report = Concat_Texts(txt_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_SETUP_LOCATION_KNOWLEDGE_MONSTER_REVELATION1, cl_TEXT_SETUP_LOCATION_KNOWLEDGE_MONSTER_REVELATION2, cl_TEXT_SETUP_LOCATION_KNOWLEDGE_MONSTER_REVELATION3)), txt_name.text, txt_name.text_german))
+      End If
+    End If
+    Text_List_Insert_CR txt_report, 2
+    rs.MoveNext
+  Wend
+  
+  txt_name.text = QDLookup("ds_genitive_map_name", "tkey_map", "id_map=" & gob_center_area.id) & " " & Report_ID_Format(gob_center_area.id, gcs_ENGLISH, Gobject_Type_Name(gci_MAP))
+  txt_name.text_german = QDLookup("ds_genitive_map_name_german", "tkey_map", "id_map=" & gob_center_area.id) & " " & Report_ID_Format(gob_center_area.id, gcs_GERMAN, Gobject_Type_Name(gci_MAP, gcs_GERMAN))
+  txt_report = Fill_Template_Text_List(Get_Text(cl_TEXT_SETUP_LOCATION_KNOWLEDGE_INTRO), Array(txt_name.text, txt_report.text), Array(txt_name.text_german, txt_report.text_german))
+  Generate_Setup_Location_Knowledge_Report_Rumors txt_report, gob_center_area, n_radius
+  Add_Text_to_Report l_report, txt_report
+  
+  Generate_Setup_Location_Knowledge_Report = True
+  
+Generate_Setup_Location_Knowledge_Report_Exit:
+  Exit Function
+
+Generate_Setup_Location_Knowledge_Report_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Generate_Setup_Location_Knowledge_Report", , , err.Number
+  Resume Generate_Setup_Location_Knowledge_Report_Exit
+
+End Function
+
+Private Sub Generate_Setup_Location_Knowledge_Report_Rumors(ByRef txt_report As Text_List, gob_center_area As Game_Object, n_radius As Single)
+'report rumors and deeds (quests) to player at start
+
+Dim rs_regions As DAO.Recordset
+Dim rs_rumors As DAO.Recordset
+Dim rs_deeds As DAO.Recordset
+Dim gob_rewarder As Game_Object
+Dim gob_location As Game_Object
+Dim gob_location_coords As Game_Object
+Dim txt_to_bring As Text_List
+Dim l_countdown_rumors As Long
+Dim b_intro_sentence_rumor_done As Boolean
+Dim b_intro_sentence_deed_done As Boolean
+
+  b_intro_sentence_rumor_done = False
+  l_countdown_rumors = ci_GENERATE_SETUP_LOCATION_KNOWLEDGE_RUMORS_MAX * Random_Variation(ci_GENERATE_SETUP_LOCATION_KNOWLEDGE_RUMORS_MAX_RND_VAR, Rnd)
+  Set rs_regions = Sim_DB.OpenRecordset("SELECT tkey_area.fi_region FROM tkey_area WHERE ((tkey_area.fi_region>0) AND ((tkey_area.fi_map)=" & gob_center_area.id & ") " & _
+    "AND ((tkey_area.id_x_coord)>0) AND ((tkey_area.id_y_coord)>0) AND (Sqr(([id_x_coord]-" & gob_center_area.id2 & ")^2 + ([id_y_coord]-" & gob_center_area.id3 & ")^2)<=" & Str(n_radius) & ")) GROUP BY tkey_area.fi_region ORDER BY Sin(tkey_area.fi_region*" & Random_Integer(Rnd, 1, 100) & ");", dbOpenSnapshot)
+  Do While Not rs_regions.EOF
+    '-- rumors --
+    Set rs_rumors = Sim_DB.OpenRecordset("SELECT tdta_rumor.fi_rumor_text FROM tdta_rumor INNER JOIN trel_region_x_rumor ON tdta_rumor.id_rumor = trel_region_x_rumor.fi_rumor " & _
+      "WHERE (((trel_region_x_rumor.dl_arrival_date)<=" & Current_Date() & " And (trel_region_x_rumor.dl_arrival_date)>" & (Current_Date() - ci_GENERATE_SETUP_LOCATION_KNOWLEDGE_OLDEST_RUMOR_RELATIVE_DATE) & _
+      ") AND ((tdta_rumor.db_public)<>False) AND ((trel_region_x_rumor.fi_region)=" & rs_regions!fi_region & ")) OR (((trel_region_x_rumor.dl_arrival_date)=0) AND ((tdta_rumor.db_public)<>False) AND ((trel_region_x_rumor.fi_region)=" & rs_regions!fi_region & "));", dbOpenSnapshot)
+    Do While Not rs_rumors.EOF And l_countdown_rumors > 0
+      If Rnd <= cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_RUMOR_PROB Then
+        If Not b_intro_sentence_rumor_done Then
+          Text_List_Insert_CR txt_report
+          txt_report = Concat_Texts(txt_report, Get_Text(cl_TEXT_SETUP_LOCATION_KNOWLEDGE_RUMORS))
+          b_intro_sentence_rumor_done = True
+        End If
+        Text_List_Insert_CR txt_report
+        txt_report = Concat_Texts(txt_report, Get_Text(rs_rumors!fi_rumor_text))
+        l_countdown_rumors = l_countdown_rumors - 1
+      End If
+      rs_rumors.MoveNext
+    Loop
+    rs_rumors.Close
+    rs_regions.MoveNext
+  Loop
+  rs_regions.Close
+  
+  '-- quests/deeds --
+  b_intro_sentence_deed_done = False
+  Set rs_deeds = Sim_DB.OpenRecordset("SELECT * FROM tkey_deed WHERE fi_character=0 AND db_prototype=False AND id_deed>0", dbOpenSnapshot)
+  Do While Not rs_deeds.EOF
+    If Rnd <= cs_GENERATE_SETUP_LOCATION_KNOWLEDGE_QUEST_PROB Then
+      gob_rewarder.id = QDLookup("fi_character", "trel_character_rewarding_deed", "fi_deed=" & rs_deeds!id_deed, 0)
+      If gob_rewarder.id = 0 Then
+        gob_rewarder.id = QDLookup("fi_building", "trel_building_rewarding_deed", "fi_deed=" & rs_deeds!id_deed, 0)
+        gob_rewarder.type = gci_BUILDING
+      Else
+        gob_rewarder.type = gci_CHARACTER
+      End If
+      If Is_Proper_Game_Object(gob_rewarder, False) Then
+        gob_location = Location_Of_Until(gob_rewarder, gci_AREA, gci_HABITATION)
+        gob_location_coords = Coords_Of(gob_location)
+        'location of quest must be within setup knowledge radius
+        If gob_location_coords.id = gob_center_area.id And Dist(gob_location_coords.id2, gob_location_coords.id3, gob_center_area.id2, gob_center_area.id3) <= n_radius And gob_location_coords.id2 > 0 And gob_location_coords.id3 > 0 Then
+          If Not b_intro_sentence_deed_done Then
+            Text_List_Insert_CR txt_report
+            If b_intro_sentence_rumor_done Then Text_List_Insert_CR txt_report
+            txt_report = Concat_Texts(txt_report, Get_Text(cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS))
+            b_intro_sentence_deed_done = True
+          End If
+          If rs_deeds!fi_bring_character > 0 Then
+            txt_to_bring = Fill_Template_Text_List(Get_Text(cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS_INFO_PERSON), IIf(rs_deeds!db_character_alive, 2, 1), IIf(rs_deeds!db_character_alive, 2, 1))
+          ElseIf rs_deeds!fi_bring_race_member > 0 Then
+            txt_to_bring = Fill_Template_Text_List(Get_Text(cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS_INFO_RACE), IIf(rs_deeds!db_character_alive, 2, 1), IIf(rs_deeds!db_character_alive, 2, 1))
+          Else
+            txt_to_bring = Get_Text(cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS_INFO_ITEM)
+          End If
+          Text_List_Insert_CR txt_report
+          txt_report = Concat_Texts(txt_report, Fill_Template_TXT_3(Get_Text(cl_TEXT_SETUP_LOCATION_KNOWLEDGE_DEEDS_INFO), Report_GOB_Name_TXT(gob_rewarder, True), Report_GOB_Name_TXT(gob_location, True), txt_to_bring))
+        End If
+      End If
+    End If
+    rs_deeds.MoveNext
+  Loop
+  rs_deeds.Close
+    
+End Sub
+
+'*****************************************************************************
+' name: <Create_Area_Explored_Maps>
+'
+' in: <s_postfix>
+'
+' out: --
+'
+' purpose: for each report to be sent to player
+'          check if map sections were created (in tdta_report_area_explored_map)
+'          and create if necessary
+'
+' history:  30.05.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Create_Area_Explored_Maps(s_postfix As String)
+On Local Error GoTo Create_Area_Explored_Maps_Err
+
+Dim rs_report As DAO.Recordset
+
+  Set rs_report = Sim_DB.OpenRecordset("SELECT id_report FROM ttmp_rpt_report" & s_postfix, dbOpenSnapshot)
+  Do While Not rs_report.EOF
+    If Not IsNull(QDLookup("fi_report", "tdta_report_area_explored", "fi_report=" & rs_report!id_report)) Then
+      If IsNull(QDLookup("fi_report_area_explored", "tdta_report_area_explored_map", "fi_report_area_explored=" & rs_report!id_report)) Then
+        Generate_Report_Map_Sections rs_report!id_report
+      End If
+    End If
+    rs_report.MoveNext
+  Loop
+  rs_report.Close
+  
+Create_Area_Explored_Maps_Exit:
+  Exit Sub
+
+Create_Area_Explored_Maps_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Create_Area_Explored_Maps", , , err.Number
+  Resume Create_Area_Explored_Maps_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Dungeon_Resident>
+'
+' in: <l_dungeon_id>
+'
+' out: a Game_Object value,
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Dungeon_Resident(l_dungeon_id As Long) As Game_Object
+On Local Error GoTo Dungeon_Resident_Err
+
+Dim v As Variant
+
+  v = QDLookup("id_character", "tkey_character", "fi_soul_in_dungeon=" & l_dungeon_id)
+  If IsNull(v) Then
+    v = QDLookup("id_group", "tkey_group", "fi_dungeon=" & l_dungeon_id)
+    If IsNull(v) Then
+      Dungeon_Resident = Cvt_Gobject(gci_NO_GAME_OBJECT, 0)
+    Else
+      Dungeon_Resident = Cvt_Gobject(gci_GROUP, v)
+    End If
+  Else
+    Dungeon_Resident = Cvt_Gobject(gci_CHARACTER, v)
+  End If
+  
+Dungeon_Resident_Exit:
+  Exit Function
+
+Dungeon_Resident_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Dungeon_Resident", , , err.Number
+  Resume Dungeon_Resident_Exit
+
+End Function
+
+Private Sub Generate_Welcome_Letter(rs_player_position As DAO.Recordset, s_language As String)
+
+Dim s_email_subject As String
+Dim s_email_text As String
+
+Dim rs_account As DAO.Recordset
+Dim rs_module As DAO.Recordset
+
+Dim s_player_name As String
+Dim s_game_name As String
+Dim s_password As String
+Dim s_gamemaster As String
+Dim s_login_name As String
+Dim i_days_per_turn As Integer
+Dim l_current_date As Long
+Dim s_email_address As String
+
+  With rs_player_position
+    l_current_date = Current_Date(, , !fi_game)
+    Set rs_account = Sim_DB.OpenRecordset("SELECT * FROM tkey_Spielteilnehmer WHERE id_Spielteilnehmer=" & !fi_Spielteilnehmer, dbOpenSnapshot)
+    s_player_name = QDLookup("ds_Vorname", "tkey_Adressen", "id_Adress_Nr=" & rs_account!fi_Adresse)
+    s_login_name = rs_account!ds_login_name
+    Set rs_module = Sim_DB.OpenRecordset("SELECT tkey_Mystic_Realms_module.ds_module_name, tkey_Mystic_Realms_module.ds_module_name_german " & _
+      "FROM tkey_Mystic_Realms_module INNER JOIN trel_Mystic_Realms_module_in_scenario " & _
+      "ON tkey_Mystic_Realms_module.id_module = trel_Mystic_Realms_module_in_scenario.fi_module " & _
+      "WHERE (((trel_Mystic_Realms_module_in_scenario.fi_game)=" & !fi_game & "));", dbOpenSnapshot)
+    If s_language = gcs_GERMAN Then
+      s_game_name = rs_module!ds_module_name_german
+      s_email_subject = cs_GENERATE_WELCOME_LETTER_SUBJECT_LINE_GERMAN & gcs_PROGRAMNAME_GERMAN & "!"
+    Else
+      s_game_name = rs_module!ds_module_name
+      s_email_subject = cs_GENERATE_WELCOME_LETTER_SUBJECT_LINE & gcs_PROGRAMNAME & "!"
+    End If
+    s_email_address = Replace_Str(obj_send_account.Send_Default_Email_Address, "<", "")  'build the send-to email address
+    s_email_address = Replace_Str(s_email_address, ">", "")
+    s_password = Nz(rs_account!ds_Kodewort, "")
+    s_gamemaster = QDLookup("ds_gamemaster_name", "tkey_Mystic_Realms_game", "id_game=" & !fi_game)
+    i_days_per_turn = QDLookup("dl_report_cycle", "tkey_Mystic_Realms_game", "id_game=" & !fi_game)
+    s_email_text = Fill_Template_Text(cl_TEXT_GENERATE_WELCOME_LETTER, s_language, s_player_name, !fi_game, s_game_name, !fi_Spielteilnehmer, s_password, !id_position, Report_GOB_Name(Cvt_Gobject(gci_CHARACTER, !fi_main_character), s_language), CBool(!db_password_protect_compressed) + 1, Is_Free_Move(!fi_game, rs_player_position, False) + 1, Datenumber_to_String(l_current_date + 1, s_language), i_days_per_turn, s_gamemaster, IIf(s_language = gcs_GERMAN, gcs_PROGRAMNAME_GERMAN, gcs_PROGRAMNAME), s_email_address, s_login_name)
+    Send_Player_Message !fi_game, !id_position, l_current_date, s_email_subject, s_email_text, True, Nz(!fi_Urlaubsvertretung, 0), !fi_Spielteilnehmer
+  End With
+  rs_account.Close
+  rs_module.Close
+  
+End Sub
+'*****************************************************************************
+' name: <Output_Tables_and_Reports>
+'
+' in: <rs_player_position>
+'     <l_holiday_substitute_player>
+'     <d_report_size>
+'
+' out: a Boolean value, True if successful
+'
+' purpose: generates all report files and also bills them
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Output_Tables_and_Reports(rs_player_position As DAO.Recordset, l_holiday_substitute_player As Long, ByRef d_report_size As Double) As Boolean
+On Local Error GoTo Output_Tables_and_Reports_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim l_player_position As Long
+Dim b_send_email As Boolean
+Dim b_embed_report_in_email As Boolean
+Dim b_use_compressed_file As Boolean
+Dim s_player_language As String
+Dim s_compressed_file_name As String
+Dim s_message_to_gamemaster As String
+Dim s_email_subject As String
+Dim s_email_text As String
+Dim i_report_enclosed_mode As Integer
+Dim v_attachment_file_pathnames As Variant
+Dim s_report_file_directory As String
+Dim s_archive_directory As String
+Dim s_temporary_directory As String
+Dim s_ascii_text_file_name As String 'for embedding into body of e-mail
+Dim s_account_report_file_name As String
+Dim s_compression_password As String 'password used for compression
+Dim s_date_format As String
+Dim b_uses_PDF_format As Boolean
+
+  Output_Tables_and_Reports = False 'default value
+  l_player_position = rs_player_position!id_position 'improves performance
+  gl_Position_Being_Played = l_player_position 'necessary for code in reports
+  s_player_language = Player_Position_Language(rs_player_position)
+  s_date_format = Position_Date_Format(rs_player_position!fi_Spielteilnehmer) & cs_GENERATE_PLAYER_TURN_EMAIL_FORMAT_APPEND
+  b_uses_PDF_format = False
+  
+  '-- check send mode --
+  Select Case rs_player_position!fi_send_report_mode
+  Case ci_MAILING_MODE_BBS 'generate files normally
+    b_send_email = False
+    s_message_to_gamemaster = cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_BBS & l_player_position
+    s_sql = "SELECT tfix_file_format.*, [db_get_raw_data_output] And [db_MyR_raw_data_output_supported] " & _
+      "AS data_output, [db_get_formatted_report_output] And [db_MyR_formatted_report_output_supported] " & _
+      "AS report_output FROM tfix_file_format INNER JOIN trel_Mystic_Realms_position_x_file_format " & _
+      "ON tfix_file_format.id_file_format = trel_Mystic_Realms_position_x_file_format.fi_file_format " & _
+      "WHERE (trel_Mystic_Realms_position_x_file_format.fi_position)=" & l_player_position & ";"
+  
+  Case ci_MAILING_MODE_DISK_MAIL 'generate files normally
+    b_send_email = False
+    s_message_to_gamemaster = cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_DISK_MAIL & l_player_position
+    s_sql = "SELECT tfix_file_format.*, [db_get_raw_data_output] And [db_MyR_raw_data_output_supported] " & _
+      "AS data_output, [db_get_formatted_report_output] And [db_MyR_formatted_report_output_supported] " & _
+      "AS report_output FROM tfix_file_format INNER JOIN trel_Mystic_Realms_position_x_file_format " & _
+      "ON tfix_file_format.id_file_format = trel_Mystic_Realms_position_x_file_format.fi_file_format " & _
+      "WHERE (trel_Mystic_Realms_position_x_file_format.fi_position)=" & l_player_position & ";"
+  
+  Case ci_MAILING_MODE_EMAIL_WITH_ATTACHED_REPORT_FILE 'generate files normally
+    b_send_email = True
+    s_sql = "SELECT tfix_file_format.*, [db_get_raw_data_output] And [db_MyR_raw_data_output_supported] " & _
+      "AS data_output, [db_get_formatted_report_output] And [db_MyR_formatted_report_output_supported] " & _
+      "AS report_output FROM tfix_file_format INNER JOIN trel_Mystic_Realms_position_x_file_format " & _
+      "ON tfix_file_format.id_file_format = trel_Mystic_Realms_position_x_file_format.fi_file_format " & _
+      "WHERE (trel_Mystic_Realms_position_x_file_format.fi_position)=" & l_player_position & ";"
+  
+  Case ci_MAILING_MODE_EMAIL_WITH_EMBEDDED_REPORT_TEXT 'generate additional text-file format
+    b_send_email = True
+    b_embed_report_in_email = True
+    s_sql = "(SELECT tfix_file_format.*, " & CBool(Null_to_Zero(QDLookup("db_get_raw_data_output", "trel_Mystic_Realms_position_x_file_format", "fi_position=" & l_player_position & " AND fi_file_format=" & ci_FILE_FORMAT_ASCII_TEXT))) & _
+      " AS data_output, True AS report_output FROM tfix_file_format WHERE id_file_format=" & ci_FILE_FORMAT_ASCII_TEXT & ") " & _
+      "UNION (SELECT tfix_file_format.*, [db_get_raw_data_output] And [db_MyR_raw_data_output_supported] AS data_output, [db_get_formatted_report_output] And [db_MyR_formatted_report_output_supported] AS report_output " & _
+      "FROM tfix_file_format INNER JOIN trel_Mystic_Realms_position_x_file_format ON tfix_file_format.id_file_format = trel_Mystic_Realms_position_x_file_format.fi_file_format " & _
+      "WHERE (((trel_Mystic_Realms_position_x_file_format.fi_file_format)<>" & ci_FILE_FORMAT_ASCII_TEXT & ") AND " & _
+      "((trel_Mystic_Realms_position_x_file_format.fi_position)=" & l_player_position & ")))"
+
+  Case ci_MAILING_MODE_FTP_ON_WEB_SERVER 'generate files normally
+    b_send_email = False
+    s_message_to_gamemaster = cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_FTP_ON_WEB_SERVER & l_player_position
+    s_sql = "SELECT tfix_file_format.*, [db_get_raw_data_output] And [db_MyR_raw_data_output_supported] " & _
+      "AS data_output, [db_get_formatted_report_output] And [db_MyR_formatted_report_output_supported] " & _
+      "AS report_output FROM tfix_file_format INNER JOIN trel_Mystic_Realms_position_x_file_format " & _
+      "ON tfix_file_format.id_file_format = trel_Mystic_Realms_position_x_file_format.fi_file_format " & _
+      "WHERE (trel_Mystic_Realms_position_x_file_format.fi_position)=" & l_player_position & ";"
+  
+  Case ci_MAILING_MODE_PAPER_MAIL 'generate format for printing only
+    b_send_email = False
+    s_message_to_gamemaster = cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_PAPER_MAIL & l_player_position
+    s_sql = "SELECT tfix_file_format.*, [db_MyR_raw_data_output_supported] AS data_output, [db_MyR_formatted_report_output_supported] " & _
+      "AS report_output FROM tfix_file_format WHERE id_file_format=" & ci_FILE_FORMAT_SNAPSHOT 'use snapshot for printing
+  
+  Case ci_MAILING_MODE_WWW_ON_WEB_SERVER 'generate files normally
+    b_send_email = False
+    s_message_to_gamemaster = cs_OUTPUT_TABLE_GM_MESSAGE_MAILING_MODE_WWW_ON_WEB_SERVER & l_player_position
+    s_sql = "SELECT tfix_file_format.*, [db_get_raw_data_output] And [db_MyR_raw_data_output_supported] " & _
+      "AS data_output, [db_get_formatted_report_output] And [db_MyR_formatted_report_output_supported] " & _
+      "AS report_output FROM tfix_file_format INNER JOIN trel_Mystic_Realms_position_x_file_format " & _
+      "ON tfix_file_format.id_file_format = trel_Mystic_Realms_position_x_file_format.fi_file_format " & _
+      "WHERE (trel_Mystic_Realms_position_x_file_format.fi_position)=" & l_player_position & ";"
+  
+  Case Else
+    b_send_email = False
+    Simulation_Warning "Unknown mailing mode for player #" & rs_player_position!fi_send_report_mode & ". Report not sent for position #" & l_player_position & ".", "morg_player_report_generate_all: Output_Tables_and_Reports"
+  
+  End Select
+  
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "There are no file formats to output into for player #" & l_player_position & ". No report files were generated for this player.", "morg_player_report_generate_all: Output_Tables_and_Reports"
+    Exit Function
+  End If
+    
+  s_report_file_directory = Directory_Player_Current_Report(Current_Scenario, Current_Game, rs_player_position!id_position, True, True)
+  If s_report_file_directory = "" Then
+    Simulation_Warning "Could not find report files path. Report files generation cancelled for player#" & rs_player_position!id_position & ".", "morg_player_report_generate_all: Output_Tables_and_Reports"
+    Exit Function
+  End If
+  
+  'empty report file directory (& archive existing files first)
+  s_archive_directory = Directory_Player_Reports_Archive(Current_Scenario, Current_Game, rs_player_position!id_position, True)
+  Check_and_Correct_Directory s_archive_directory, "player #" & rs_player_position!id_position & " archive"
+  Copy_All_Files s_report_file_directory, s_archive_directory
+  Delete_All_Files_in_Directory s_report_file_directory, True, , "Adobe Acrobat"
+  
+  'empty local, temporary report file directory
+  s_temporary_directory = Directory_Temporary_Report_Files(True)
+  Delete_All_Files_in_Directory s_temporary_directory, True, , "Adobe Acrobat"
+
+  'reset report size
+  d_report_size = 0
+  
+  '-- loop through all file formats and create files --
+  Do
+    If CBool(rs!data_output) Then
+      Output_Tables_in_Format rs_player_position, rs!id_file_format, rs!ds_file_extension, s_temporary_directory
+    End If
+    If CBool(rs!report_output) Then
+      Output_Reports_in_Format rs_player_position, rs!id_file_format, rs!ds_file_extension, s_temporary_directory, s_ascii_text_file_name
+    End If
+    If rs!id_file_format = ci_FILE_FORMAT_ADOBE_ACROBAT_PDF Then b_uses_PDF_format = True 'used for format of beginner's guide
+    rs.MoveNext
+  Loop Until rs.EOF
+  
+  'copy all files from local, temporary to report file directory (usually on server)
+  Copy_All_Files s_temporary_directory, s_report_file_directory
+  
+  'insert content of .txt file in body of e-mail
+  If b_embed_report_in_email Then
+    s_email_text = Get_Text_File_into_String(s_ascii_text_file_name, (s_player_language = gcs_GERMAN))
+    d_report_size = d_report_size + FileLen(s_ascii_text_file_name) / gcl_BYTES_PER_MB 'add this to size too
+    Kill s_ascii_text_file_name 'delete file
+  End If
+  
+  '-- compress all report files into a single archive file --
+  b_use_compressed_file = Compressed_Files(rs_player_position, s_compressed_file_name, s_compression_password)
+    
+  '-- send e-mail or give task of sending to gamemaster --
+  If b_send_email Then
+    
+    'determine explanation of where the report is
+    If b_embed_report_in_email Then
+      i_report_enclosed_mode = 3
+    ElseIf b_use_compressed_file Then
+      i_report_enclosed_mode = 1
+    Else
+      i_report_enclosed_mode = 2
+    End If
+    
+    'generate subject line and body of e-mail being sent
+    If s_player_language = gcs_GERMAN Then
+      If Current_Turn_Number(rs_player_position) = 0 Then
+        s_email_subject = gcs_PROGRAMNAME_GERMAN & " " & cs_PLAYER_REPORT_SUBJECT_LINE_FOR_SETUP_GERMAN
+        s_email_text = Fill_Template_Text(cl_TEXT_GENERATE_PLAYER_TURN_EMAIL_TEXT_SETUP, gcs_GERMAN, gcs_PROGRAMNAME_GERMAN, rs_player_position!fi_game, Format(Now(), s_date_format) & " " & cs_GENERATE_PLAYER_TURN_EMAIL_DATE_TIME_ZONE, i_report_enclosed_mode, Global_Message.text_german & Personal_Message(rs_player_position, True).text_german) & vbCrLf & Reply_To_Message.text_german & IIf(b_embed_report_in_email, vbCrLf & s_email_text, "")
+      Else
+        s_email_subject = Fill_Template_Text(cl_TEXT_GENERATE_PLAYER_TURN_EMAIL_SUBJECT, gcs_GERMAN, gcs_PROGRAMNAME_GERMAN, Current_Turn_Number(rs_player_position), rs_player_position!fi_game)
+        s_email_text = Fill_Template_Text(cl_TEXT_GENERATE_PLAYER_TURN_EMAIL_TEXT, gcs_GERMAN, Current_Turn_Number(rs_player_position), gcs_PROGRAMNAME_GERMAN, rs_player_position!fi_game, Format(Now(), s_date_format) & " " & cs_GENERATE_PLAYER_TURN_EMAIL_DATE_TIME_ZONE, i_report_enclosed_mode, Global_Message.text_german & vbCrLf & Personal_Message(rs_player_position, True).text_german & vbCrLf & Reply_To_Message.text_german) & IIf(b_embed_report_in_email, vbCrLf & s_email_text, "")
+      End If
+    Else
+      If Current_Turn_Number(rs_player_position) = 0 Then
+        s_email_subject = gcs_PROGRAMNAME & " " & cs_PLAYER_REPORT_SUBJECT_LINE_FOR_SETUP
+        s_email_text = Fill_Template_Text(cl_TEXT_GENERATE_PLAYER_TURN_EMAIL_TEXT, gcs_ENGLISH, gcs_PROGRAMNAME, rs_player_position!fi_game, Format(Now(), s_date_format) & " " & cs_GENERATE_PLAYER_TURN_EMAIL_DATE_TIME_ZONE, i_report_enclosed_mode, Global_Message.text & vbCrLf & Personal_Message(rs_player_position, True).text) & vbCrLf & Reply_To_Message.text & IIf(b_embed_report_in_email, vbCrLf & s_email_text, "")
+      Else
+        s_email_subject = Fill_Template_Text(cl_TEXT_GENERATE_PLAYER_TURN_EMAIL_SUBJECT, gcs_ENGLISH, gcs_PROGRAMNAME, Current_Turn_Number(rs_player_position), rs_player_position!fi_game)
+        s_email_text = Fill_Template_Text(cl_TEXT_GENERATE_PLAYER_TURN_EMAIL_TEXT, gcs_ENGLISH, Current_Turn_Number(rs_player_position), gcs_PROGRAMNAME, rs_player_position!fi_game, Format(Now(), s_date_format) & " " & cs_GENERATE_PLAYER_TURN_EMAIL_DATE_TIME_ZONE, i_report_enclosed_mode, Global_Message.text & vbCrLf & Personal_Message(rs_player_position, True).text) & vbCrLf & Reply_To_Message.text & IIf(b_embed_report_in_email, vbCrLf & s_email_text, "")
+      End If
+    End If
+    
+    'delete non-compressed files
+    If b_use_compressed_file Then
+      Delete_All_Files_in_Directory Directory_Player_Current_Report(Current_Scenario(), rs_player_position!fi_game, l_player_position), True, s_compressed_file_name, "Adobe Acrobat"
+    End If
+    
+  Else
+    If Null_to_Empty_String(s_message_to_gamemaster) <> "" Then
+      New_Gamemaster_Task s_message_to_gamemaster, gci_CREATION_ORIGIN_SYSTEM, rs_player_position!fi_game
+    End If
+    If b_use_compressed_file Then 'delete non-compressed files
+      Delete_All_Files_in_Directory Directory_Player_Current_Report(Current_Scenario(), rs_player_position!fi_game, l_player_position), True, s_compressed_file_name, "Adobe Acrobat"
+    End If
+  End If
+
+  'get size of report files
+  d_report_size = d_report_size + Directory_Size_in_MB(s_report_file_directory)
+
+  '-- bill report --
+  Bill_Position rs_player_position, gci_KONTOBEWEGUNGSTYP_REPORT_COST, Maximum(CCur(d_report_size * CDbl(QDLookup("dc_report_MB_cost", "tkey_Mystic_Realms_game", "id_game=" & Current_Game))), QDLookup("dc_minimum_report_cost", "tkey_Mystic_Realms_game", "id_game=" & Current_Game))
+    
+  '-- create account report text file --
+  s_account_report_file_name = s_report_file_directory & IIf(s_player_language = gcs_GERMAN, cs_FILE_NAME_ACCOUNT_REPORT_GERMAN, cs_FILE_NAME_ACCOUNT_REPORT) & Format(Now, cs_FILE_NAME_ACCOUNT_REPORT_DATE) & cs_FILE_EXTENSION_ACCOUNT_REPORT
+  s_account_report_file_name = New_Filename(s_account_report_file_name, False) 'in case file already exists
+  If Not Create_Text_File_from_String(s_account_report_file_name, Account_Report_Text(rs_player_position, True)) Then
+    Simulation_Warning "Could not create file " & s_account_report_file_name & ".", "morg_player_report_generate_all: Output_Tables_and_Reports"
+    Exit Function
+  End If
+  If b_use_compressed_file Then 'attach compressed file to archive and delete
+    If Attach_Compressed_File(s_compressed_file_name, s_account_report_file_name, s_compression_password) Then
+      Kill s_account_report_file_name 'if successful remove uncompressed file
+    Else
+      Exit Function
+    End If
+  End If
+  
+  '-- attach beginner's guide chapters --
+  Add_Beginners_Guide_Chapter rs_player_position, b_use_compressed_file, s_player_language, b_uses_PDF_format, s_compressed_file_name, s_compression_password, s_report_file_directory
+    
+  If b_send_email Then
+    'get list of files to attach
+    v_attachment_file_pathnames = Dir_List_into_Variant_Array(Directory_Player_Current_Report(Current_Scenario(), rs_player_position!fi_game, l_player_position, True) & "*.*")
+    'actual sending of e-mail
+    Send_Player_Turn rs_player_position!fi_game, l_player_position, rs_player_position!fi_Spielteilnehmer, Current_Date(), s_email_subject, s_email_text, v_attachment_file_pathnames, l_holiday_substitute_player
+  End If
+  
+  Output_Tables_and_Reports = True
+  
+Output_Tables_and_Reports_Exit:
+  Exit Function
+
+Output_Tables_and_Reports_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Output_Tables_and_Reports", , , err.Number
+  Resume Output_Tables_and_Reports_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Add_Beginners_Guide_Chapter>
+'
+' in: <rs_player_position>
+'     <b_use_compressed_file>
+'     <s_player_language>
+'     <b_uses_PDF_format>
+'     <s_compressed_file_name>
+'     <s_compression_password>
+'     <s_report_file_directory>
+'
+' out: --
+'
+' purpose: add guide files for beginners to their reports during the first ~3 turns.
+'
+' history:  10.09.2003 Channing - created
+'
+'*****************************************************************************
+Private Sub Add_Beginners_Guide_Chapter(rs_player_position As DAO.Recordset, b_use_compressed_file As Boolean, s_player_language As String, b_uses_PDF_format As Boolean, s_compressed_file_name As String, s_compression_password As String, s_report_file_directory As String)
+On Local Error GoTo Add_Beginners_Guide_Chapter_Err
+
+Const ci_NUMBER_OF_BEGINNERS_GUIDE_CHAPTERS = 3
+
+Dim l_current_turn As Long
+Dim s_file_guide_chapter_to_add As String
+Dim s_file_move_template_to_add As String
+Dim s_directory As String
+
+  l_current_turn = rs_player_position!dl_current_turn_number
+  If l_current_turn > 0 And l_current_turn <= ci_NUMBER_OF_BEGINNERS_GUIDE_CHAPTERS Then
+    s_directory = Directory_Player_Guides(True)
+    If s_player_language = gcs_GERMAN Then
+      s_file_guide_chapter_to_add = "Einsteigerhilfe"
+    Else
+      s_file_guide_chapter_to_add = "BeginnersGuide"
+    End If
+    s_file_guide_chapter_to_add = s_file_guide_chapter_to_add & l_current_turn
+    If b_uses_PDF_format Then
+      s_file_guide_chapter_to_add = s_file_guide_chapter_to_add & ".pdf"
+    Else
+      s_file_guide_chapter_to_add = s_file_guide_chapter_to_add & ".doc"
+    End If
+    If s_player_language = gcs_GERMAN Then
+      s_file_move_template_to_add = "meinZug"
+    Else
+      s_file_move_template_to_add = "mymove"
+    End If
+    s_file_move_template_to_add = s_file_move_template_to_add & l_current_turn & ".txt"
+    If Dir(s_directory & s_file_move_template_to_add) = "" Then 'if file does not exist
+     s_file_move_template_to_add = ""
+    End If
+    If b_use_compressed_file Then 'attach compressed file to archive and delete
+      Attach_Compressed_File s_compressed_file_name, s_directory & s_file_guide_chapter_to_add, s_compression_password
+      If s_file_move_template_to_add <> "" Then
+        Attach_Compressed_File s_compressed_file_name, s_directory & s_file_move_template_to_add, s_compression_password
+      End If
+    Else
+      FileCopy s_directory & s_file_guide_chapter_to_add, s_report_file_directory & s_file_guide_chapter_to_add
+      If s_file_move_template_to_add <> "" Then
+        FileCopy s_directory & s_file_move_template_to_add, s_report_file_directory & s_file_move_template_to_add
+      End If
+    End If
+  End If
+
+Add_Beginners_Guide_Chapter_Exit:
+  Exit Sub
+
+Add_Beginners_Guide_Chapter_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Add_Beginners_Guide_Chapter", , , err.Number
+  Resume Add_Beginners_Guide_Chapter_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Output_Tables_in_Format>
+'
+' in: <rs_player_position>
+'     <i_file_format>
+'     <s_file_format_extension>
+'     <s_report_file_directory>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Output_Tables_in_Format(rs_player_position As DAO.Recordset, i_file_format As Integer, s_file_format_extension As String, s_report_file_directory As String) As Boolean
+On Local Error GoTo Output_Tables_in_Format_Err
+  
+Dim db_player As Database 'used only for MS-Access file format
+Dim td As TableDef
+Dim b_alternative_language As Boolean
+Dim i_game As Integer
+Dim l_turn_number As Long
+Dim s_output_table_name As String
+Dim s_output_DB_pathname As String 'used only for MS-Access file format
+Dim s_output_pathname As String
+Dim i As Integer 'counting tabledefs-refreshes
+
+  Output_Tables_in_Format = False 'default value
+  
+  b_alternative_language = rs_player_position!db_alternative_language
+  i_game = rs_player_position!fi_game
+  l_turn_number = Current_Turn_Number(rs_player_position)
+  
+  'create MS-Access database
+  If i_file_format = ci_FILE_FORMAT_MS_ACCESS_DATABASE Then
+    s_output_DB_pathname = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, "", s_file_format_extension, b_alternative_language)
+    Set db_player = CreateDatabase(s_output_DB_pathname, dbLangGeneral, dbVersion30)
+  End If
+  
+  'loop over all report tables and output
+  Sim_DB.TableDefs.Refresh 'in case of new tables
+  DoEvents
+  For Each td In Sim_DB.TableDefs
+    If td.name Like gcs_REPORT_TABLE_NAME_PREFIX & "*" Then
+      If (b_alternative_language And (td.name Like "*" & gcs_GERMAN_POSTFIX)) Or (Not b_alternative_language And Not (td.name Like "*" & gcs_GERMAN_POSTFIX)) Then
+      
+        'create new table - very temporarily - just for immediate output
+        s_output_table_name = Table_Name_for_Output(td.name, b_alternative_language)
+        On Error Resume Next 'sometimes a table that has been deleted is there anyway causing an error here
+        DoCmd.DeleteObject acTable, s_output_table_name
+        On Local Error GoTo Output_Tables_in_Format_Err
+        DoCmd.CopyObject CurrentDb.name, s_output_table_name, acTable, td.name
+        Sim_DB.TableDefs.Refresh
+        DoEvents
+        If b_alternative_language Then 'rename fields by removing postfix
+          Rename_Field_Names s_output_table_name
+        End If
+        
+        Select Case i_file_format
+        Case ci_FILE_FORMAT_MS_ACCESS_DATABASE
+          DoCmd.TransferDatabase acExport, "Microsoft Access", s_output_DB_pathname, acTable, s_output_table_name, s_output_table_name
+        Case ci_FILE_FORMAT_MS_EXCEL
+          s_output_pathname = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_output_table_name, s_file_format_extension, b_alternative_language)
+          DoCmd.OutputTo acOutputTable, s_output_table_name, acFormatXLS, s_output_pathname, False
+        Case ci_FILE_FORMAT_HTML_2_0, ci_FILE_FORMAT_HTML_CSS
+          s_output_pathname = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_output_table_name, s_file_format_extension, b_alternative_language)
+          DoCmd.OutputTo acOutputTable, s_output_table_name, acFormatHTML, s_output_pathname, False
+        Case ci_FILE_FORMAT_RICH_TEXT_FORMAT
+          s_output_pathname = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_output_table_name, s_file_format_extension, b_alternative_language)
+          DoCmd.OutputTo acOutputTable, s_output_table_name, acFormatRTF, s_output_pathname, False
+        Case ci_FILE_FORMAT_ASCII_TEXT
+          s_output_pathname = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_output_table_name, s_file_format_extension, b_alternative_language)
+          DoCmd.TransferText acExportDelim, , s_output_table_name, s_output_pathname, True
+          If Dir(s_report_file_directory & cs_FILE_EXPORT_INI) <> "" Then Name s_report_file_directory & cs_FILE_EXPORT_INI As Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_output_table_name, "ini", b_alternative_language)   'rename export.ini so that is doesn't get deleted by subsequent tables
+        Case Else
+          Simulation_Warning QDLookup("ds_file_format_name", "tfix_file_format", "id_file_format=" & i_file_format) & " file format not supported yet by program for outputting player report data. Data files of this format were not generated for player #" & rs_player_position!id_position & ".", "morg_player_report_generate_all: Output_Tables_in_Format"
+        End Select
+        
+        'remove object again
+        DoCmd.DeleteObject acTable, s_output_table_name
+        DoEvents
+        
+      End If
+    End If
+  Next
+  
+  Output_Tables_in_Format = True
+
+Output_Tables_in_Format_Exit:
+  Exit Function
+
+Output_Tables_in_Format_Err:
+  If err.Number = 3011 And i < 1000 Then
+    i = i + 1
+    Sim_DB.TableDefs.Refresh
+    If i < 500 Then 'try to do faster first
+      Pause_Seconds 0.5
+    Else
+      Pause_Seconds 1
+    End If
+    Resume
+  End If
+  Simulation_Warning Error, "morg_player_report_generate_all: Output_Tables_in_Format", , , err.Number
+  Resume Output_Tables_in_Format_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Output_Reports_in_Format>
+'
+' in: <rs_player_position>
+'     <i_file_format>
+'     <s_file_format_extension>
+'     <s_report_file_directory>
+'     <s_ascii_text_file_name>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Output_Reports_in_Format(rs_player_position As DAO.Recordset, i_file_format As Integer, s_file_format_extension As String, s_report_file_directory As String, ByRef s_ascii_text_file_name As String) As Boolean
+On Local Error GoTo Output_Reports_in_Format_Err
+  
+Dim s_report_being_output As String
+Dim b_alternative_language As Boolean
+Dim s_report_file_name As String
+Dim i_game As Integer
+Dim l_turn_number As Long
+Dim rs_report As DAO.Recordset
+Dim s_postfix As String
+Dim b_create_HTML_main As Boolean
+
+  Output_Reports_in_Format = False 'default value
+  b_alternative_language = rs_player_position!db_alternative_language
+  i_game = rs_player_position!fi_game
+  l_turn_number = Current_Turn_Number(rs_player_position)
+  b_create_HTML_main = False 'default value
+  gb_Aureleon_with_Frames = False 'make sure no ^ are printed
+  
+  If b_alternative_language Then
+    s_postfix = gcs_GERMAN_POSTFIX
+  Else
+    s_postfix = ""
+  End If
+    
+  '-- loop over all player reports and output --
+  Set rs_report = Sim_DB.OpenRecordset("SELECT * FROM tfix_report_type_output_group ORDER BY di_sequence", dbOpenSnapshot)
+  Do While Not rs_report.EOF
+     'if player does want to show a certain report type then skip it
+    If Not ((CBool(rs_report!db_show_position_data) And Not CBool(rs_player_position!db_show_position_data)) Or _
+        (CBool(rs_report!db_show_character_data) And Not CBool(rs_player_position!db_show_character_data)) Or _
+        (CBool(rs_report!db_show_building_data) And Not CBool(rs_player_position!db_show_building_data)) Or _
+        (CBool(rs_report!db_show_habitation_data) And Not CBool(rs_player_position!db_show_habitation_data)) Or _
+        (CBool(rs_report!db_show_estate_data) And Not CBool(rs_player_position!db_show_estate_data)) Or _
+        (CBool(rs_report!db_show_group_data) And Not CBool(rs_player_position!db_show_group_data))) Then
+      s_report_being_output = rs_report!ds_report_object_name & s_postfix
+      
+      Select Case i_file_format
+      Case ci_FILE_FORMAT_ADOBE_ACROBAT_PDF
+        s_report_file_name = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_report_being_output, s_file_format_extension, b_alternative_language)
+        Dim PDFObj As New PDFClass 'use dim here so that routine can also run without this variable
+        With PDFObj
+          .ReportName = s_report_being_output
+          .ImageType = "PDF"
+          .PDFNoShowPropDlg = True
+          .OutputFile = s_report_file_name
+          .PrintImage
+        End With
+        Set PDFObj = Nothing
+        Add_Main_Report_Link rs_report("ds_report_type_output_group" & s_postfix), Extract_File_Name(s_report_file_name), rs_report!di_sequence, rs_report("ds_explanation" & s_postfix)
+        b_create_HTML_main = True
+        
+      Case ci_FILE_FORMAT_ASCII_TEXT
+        s_ascii_text_file_name = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_report_being_output, s_file_format_extension, b_alternative_language)
+        DoCmd.OutputTo acOutputReport, s_report_being_output, acFormatTXT, s_ascii_text_file_name, False
+        
+      Case ci_FILE_FORMAT_RICH_TEXT_FORMAT
+        DoCmd.OutputTo acOutputReport, s_report_being_output, acFormatRTF, Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_report_being_output, s_file_format_extension, b_alternative_language), False
+        
+      Case ci_FILE_FORMAT_SNAPSHOT
+        DoCmd.OutputTo acOutputReport, s_report_being_output, "Snapshot Format (*.snp)", Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_report_being_output, s_file_format_extension, b_alternative_language), False
+        ''alternatively use this code:
+        'With PDFObj
+        '  .ReportName = s_report_being_output
+        '  .ImageType = "Snapshot"
+        '  .PDFNoShowPropDlg = True
+        '  .OutputFile = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_report_being_output, s_file_format_extension, b_alternative_language)
+        '  .PrintImage
+        'End With
+        
+      Case ci_FILE_FORMAT_HTML_2_0
+        s_report_file_name = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_report_being_output, s_file_format_extension, b_alternative_language)
+        DoCmd.OutputTo acOutputReport, s_report_being_output, acFormatHTML, s_report_file_name, False
+        Add_Main_Report_Link rs_report("ds_report_type_output_group" & s_postfix), Extract_File_Name(s_report_file_name), rs_report!di_sequence, rs_report("ds_explanation" & s_postfix)
+        b_create_HTML_main = True
+        
+      Case ci_FILE_FORMAT_HTML_CSS
+        s_report_file_name = Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_report_being_output, s_file_format_extension, b_alternative_language)
+        Print_Report_to_HTML_CSS s_report_being_output, Pathname_Report_File(s_report_file_directory, i_game, l_turn_number, s_report_being_output, s_file_format_extension, b_alternative_language)
+        Add_Main_Report_Link rs_report("ds_report_type_output_group" & s_postfix), Extract_File_Name(s_report_file_name), rs_report!di_sequence, rs_report("ds_explanation" & s_postfix)
+        b_create_HTML_main = True
+        
+      Case Else
+        Simulation_Warning QDLookup("ds_file_format_name", "tfix_file_format", "id_file_format=" & i_file_format) & " file format not supported yet by program for outputting player reports. Report files of this format were not generated for player #" & rs_player_position!id_position & ".", "morg_player_report_generate_all: Output_Reports_in_Format"
+      End Select
+    End If
+    
+    rs_report.MoveNext
+  Loop
+  
+  rs_report.Close
+  Set rs_report = Nothing
+  Set PDFObj = Nothing
+  
+  If b_create_HTML_main Then
+    s_report_file_name = New_Filename(s_report_file_directory & "index.html")
+    DoCmd.OutputTo acOutputReport, "rpt_player_main" & s_postfix, acFormatHTML, s_report_file_name, False
+  End If
+  
+  Output_Reports_in_Format = True
+
+Output_Reports_in_Format_Exit:
+  Exit Function
+
+Output_Reports_in_Format_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Output_Reports_in_Format", , , err.Number
+  Resume Output_Reports_in_Format_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Table_Name_for_Output>
+'
+' in: <s_original_name>
+'     <b_alternative_language>
+'
+' out: a String value,
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Table_Name_for_Output(s_original_name As String, b_alternative_language As Boolean) As String
+On Local Error GoTo Table_Name_for_Output_Err
+
+  Table_Name_for_Output = cs_OUTPUT_TABLE_PREFIX & Mid(s_original_name, Len(gcs_REPORT_TABLE_NAME_PREFIX) + 1)
+  If b_alternative_language Then Table_Name_for_Output = Replace_Str(Table_Name_for_Output, gcs_GERMAN_POSTFIX, "")
+  
+Table_Name_for_Output_Exit:
+  Exit Function
+
+Table_Name_for_Output_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Table_Name_for_Output", , , err.Number
+  Resume Table_Name_for_Output_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rename_Field_Names>
+'
+' in: <s_output_table_name>
+'
+' out: --
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Sub Rename_Field_Names(s_output_table_name As String)
+On Local Error GoTo Rename_Field_Names_Err
+
+Dim td As TableDef
+Dim fi As Field
+Dim i As Integer
+
+  Set td = Sim_DB.TableDefs(s_output_table_name)
+  For Each fi In td.Fields
+    If InStr(1, fi.name, gcs_GERMAN_POSTFIX, vbTextCompare) > 0 Then
+      fi.name = Replace_Str(fi.name, gcs_GERMAN_POSTFIX, "", vbTextCompare)
+    End If
+  Next
+
+Rename_Field_Names_Exit:
+  Exit Sub
+
+Rename_Field_Names_Err:
+  If err.Number = 3265 And i < 200 Then 'this seems to happen a lot, so do this instead
+    i = i + 1
+    Sim_DB.TableDefs.Refresh
+    If i > 100 Then
+      Pause_Seconds 1
+    Else
+      DoEvents
+    End If
+    Resume
+  End If
+  Simulation_Warning Error, "morg_player_report_generate_all: Rename_Field_Names", , , err.Number
+  Resume Rename_Field_Names_Exit
+  Resume
+
+End Sub
+
+'*****************************************************************************
+' name: <Compressed_Files>
+'
+' in: <rs_player_position>      record of the current player
+'     <s_compressed_file_name>  pathname of the archive file to send
+'
+' out: a Boolean value, TRUE if a compressed file was created, FALSE if not
+'
+' purpose: generate a single archive file for sending to player,
+'          other files in the current report directory can be discarded
+'
+' history:  01.05.2000 Channing - created
+'
+'*****************************************************************************
+Private Function Compressed_Files(rs_player_position As DAO.Recordset, ByRef s_compressed_file_name As String, ByRef s_used_password As String) As Boolean
+On Local Error GoTo Compressed_Files_Err
+
+Dim l_player_position As Long
+
+Dim obj_polar_zip As New PolarZIP
+Dim l_zip_error As Long
+
+Dim rs_account As DAO.Recordset
+Dim b_has_holiday_replacement As Boolean
+
+Dim l_turn_number As Long 'for compression
+Dim s_source_directory As String 'for compression
+Dim s_password As String 'for compression
+
+  Compressed_Files = False 'default value
+  s_password = "" 'default value
+  l_player_position = rs_player_position!id_position
+  
+  If rs_player_position!fi_compression_format <> ci_COMPRESSION_FORMAT_NONE Then
+    Select Case rs_player_position!fi_compression_format
+    Case ci_COMPRESSION_FORMAT_PKZIP, ci_COMPRESSION_FORMAT_SELF_EXTRACTING
+      
+      Set rs_account = Sim_DB.OpenRecordset("SELECT * FROM tkey_Spielteilnehmer WHERE id_Spielteilnehmer=" & rs_player_position!fi_Spielteilnehmer, dbOpenSnapshot)
+      b_has_holiday_replacement = (Holiday_Substitute_Player(rs_account, rs_player_position) > 0)
+      
+      l_turn_number = Current_Turn_Number(rs_player_position)
+      s_source_directory = Directory_Player_Current_Report(Current_Scenario, rs_player_position!fi_game, l_player_position, False)
+      s_compressed_file_name = Pathname_Report_File(s_source_directory, rs_player_position!fi_game, l_turn_number, "", _
+                                    "zip", rs_player_position!db_alternative_language) 'always using "zip" as extension name
+      obj_polar_zip.Action = polZip_ADD
+      obj_polar_zip.IncludeFileMask = "*.*" 'zipping all files in directory
+      obj_polar_zip.SourceDirectory = s_source_directory
+      obj_polar_zip.ZipFileName = s_compressed_file_name
+      obj_polar_zip.StorePaths = False
+      obj_polar_zip.RecurseSubDirectories = False
+      If CBool(rs_player_position!db_password_protect_compressed) And _
+         Not rs_player_position!fi_compression_format = ci_COMPRESSION_FORMAT_SELF_EXTRACTING And _
+         Not b_has_holiday_replacement Then  'note: cannot password protect self-extracting!
+        s_password = Trim(Null_to_Empty_String(rs_account!ds_Kodewort)) 'password is case-sensitive
+        If s_password <> "" Then
+          obj_polar_zip.UsePassword = True
+          obj_polar_zip.Password = s_password
+          s_used_password = s_password
+        Else
+          obj_polar_zip.UsePassword = False
+        End If
+      Else
+        obj_polar_zip.UsePassword = False
+      End If
+      l_zip_error = obj_polar_zip.Add() 'do zipping
+      If l_zip_error <> 0 Then 'if <>0 then error occured
+        Simulation_Warning "The Zip compression utility reported the following error during compression: " & obj_polar_zip.GetZipErrorDescription(l_zip_error) & ". Compressed file for player position #" & l_player_position & " was not created.", "morg_player_report_generate_all: Compressed_Files"
+        Compressed_Files = False
+        GoTo Compressed_Files_Exit
+      Else
+        Compressed_Files = True
+      End If
+      'create self-extracting
+      If rs_player_position!fi_compression_format = ci_COMPRESSION_FORMAT_SELF_EXTRACTING Then
+        l_zip_error = obj_polar_zip.CreateSFXFromZip(s_compressed_file_name, Current_DBPath(True) & cs_EXTRACT_ARCHIVE_STUB_FILE)
+        If l_zip_error <> 0 Then 'if <>0 then error occured
+          If l_zip_error = 104 Then 'this "unknown" may be caused by an invalid bin-file
+            Simulation_Warning "The Zip compression utility failed to create the self-extracting file (error #" & l_zip_error & "). Check if the stub file: '" & Current_DBPath(True) & cs_EXTRACT_ARCHIVE_STUB_FILE & "' exists. Self-extracting compression file for player position #" & l_player_position & " was not created.", "morg_player_report_generate_all: Compressed_Files"
+          Else
+            Simulation_Warning "The Zip compression utility reported the following error during creation of self-extracting file: " & obj_polar_zip.GetZipErrorDescription(l_zip_error) & ". Self-extracting compression file for player position #" & l_player_position & " was not created.", "morg_player_report_generate_all: Compressed_Files"
+          End If
+          Compressed_Files = False
+        Else
+          s_compressed_file_name = Left(s_compressed_file_name, Len(s_compressed_file_name) - 3) & QDLookup("ds_compression_extension", "tfix_compression_format", "id_compression_format=" & rs_player_position!fi_compression_format)
+          Compressed_Files = True
+        End If
+      End If
+    Case Else 'compression format not handled yet
+      Simulation_Warning "Unknown compression format #" & rs_player_position!fi_compression_format & "(" & QDLookup("ds_compression_extension", "tfix_compression_format", "id_compression_format=" & rs_player_position!fi_compression_format) & ").", "morg_player_report_generate_all: Compressed_Files"
+      Compressed_Files = False
+    End Select
+  End If
+
+Compressed_Files_Exit:
+  Set obj_polar_zip = Nothing 'reclaim memory
+  Exit Function
+
+Compressed_Files_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Compressed_Files", , , err.Number
+  Resume Compressed_Files_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Attach_Compressed_File>
+'
+' in: <s_compression_archive>
+'     <s_file_pathname>
+'     <b_use_password>
+'
+' out: a Boolean value, True if successful
+'
+' purpose: attach a single or more files to an archive
+'
+' history:  06.05.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Attach_Compressed_File(s_compression_archive As String, s_file_pathname As String, Optional s_password As String = "") As Boolean
+On Local Error GoTo Attach_Compressed_File_Err
+
+Dim obj_polar_zip As New PolarZIP
+Dim l_zip_error As Long
+
+  obj_polar_zip.Action = polZip_ADD
+  obj_polar_zip.IncludeFileMask = Extract_File_Name(s_file_pathname)
+  obj_polar_zip.SourceDirectory = Extract_Path(s_file_pathname)
+  obj_polar_zip.ZipFileName = s_compression_archive
+  obj_polar_zip.StorePaths = False
+  obj_polar_zip.RecurseSubDirectories = False
+  If Nz(s_password, "") <> "" Then
+    obj_polar_zip.UsePassword = True
+    obj_polar_zip.Password = s_password
+  Else
+    obj_polar_zip.UsePassword = False
+  End If
+  
+  l_zip_error = obj_polar_zip.Add() 'do zipping
+  
+  If l_zip_error <> 0 Then 'if <>0 then error occured
+    Simulation_Warning "The Zip compression utility reported the following error during compression: " & obj_polar_zip.GetZipErrorDescription(l_zip_error) & ". File " & s_file_pathname & " was not attached to archive " & s_compression_archive & ".", "morg_player_report_generate_all: Attach_Compressed_File"
+    Attach_Compressed_File = False
+    GoTo Attach_Compressed_File_Exit
+  Else
+    Attach_Compressed_File = True
+  End If
+
+Attach_Compressed_File_Exit:
+  Set obj_polar_zip = Nothing 'reclaim memory
+  Exit Function
+
+Attach_Compressed_File_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Attach_Compressed_File", , , err.Number
+  Resume Attach_Compressed_File_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Global_Message>
+'
+' in: --
+'
+' out: a Text_List value,
+'
+' purpose:
+'
+' history:  28.03.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Global_Message() As Text_List
+On Local Error GoTo Global_Message_Err
+
+Static i_game As Integer
+Static txt_global_message As Text_List
+
+Dim txt As Text_List
+Dim rs As DAO.Recordset
+Dim s_gamemaster As String
+
+  If Is_Empty_Text_List(txt_global_message) Or i_game = 0 Or i_game <> Current_Game() Then
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_game WHERE id_game=" & Current_Game(), dbOpenSnapshot)
+    If Not rs.EOF Then
+      txt.text = Nz(rs!dm_global_message, "")
+      txt.text_german = Nz(rs!dm_global_message_german, "")
+      s_gamemaster = rs!ds_gamemaster_name
+      If txt.text <> "" Or txt.text_german <> "" Then
+        txt_global_message = Fill_Template_Text_List(Get_Text(cl_TEXT_GENERATE_PLAYER_TURN_GLOBAL_MESSAGE), Array(Current_Game(), txt.text, s_gamemaster), Array(Current_Game(), txt.text_german, s_gamemaster))
+        txt_global_message.text = Nz(txt_global_message.text, "")
+        txt_global_message.text_german = Nz(txt_global_message.text_german, "")
+      Else
+        txt_global_message = Empty_Text_List
+      End If
+      i_game = Current_Game()
+    End If
+  End If
+  Global_Message = txt_global_message
+  
+Global_Message_Exit:
+  Exit Function
+
+Global_Message_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Global_Message", , , err.Number
+  Resume Global_Message_Exit
+
+End Function
+
+Private Function Personal_Message(rs_player_position As DAO.Recordset, b_delete_after_reading As Boolean) As Text_List
+
+
+  If Nz(rs_player_position!dm_personal_message, "") <> "" Then
+    If b_delete_after_reading Then
+      Personal_Message = Fill_Template_Text_List(Get_Text(cl_TEXT_GENERATE_PLAYER_TURN_PERSONAL_MESSAGE_FROM_GM), rs_player_position!dm_personal_message, rs_player_position!dm_personal_message)
+      rs_player_position.Edit
+      rs_player_position!dm_personal_message = Null
+      rs_player_position.Update
+    End If
+    Personal_Message = Concat_Texts(Empty_Text_List, Personal_Message, , vbCrLf) 'add a preceding line break
+  Else
+    Personal_Message = Empty_Text_List
+  End If
+  
+End Function
+
+Private Function Reply_To_Message() As Text_List
+
+  Reply_To_Message = Get_Text(cl_TEXT_REPLY_TO)
+  
+End Function
+
+'consistent definition of the current turn number
+Private Function Current_Turn_Number(rs_player_position As DAO.Recordset) As Long
+
+  Current_Turn_Number = Nz(rs_player_position!dl_current_turn_number, 0)
+  
+End Function
+
+Private Function Add_Main_Report_Link(s_description As String, s_file_name As String, i_sequence As Integer, s_explanation As String)
+On Error GoTo Add_Main_Report_Link_Err
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM ttmp_player_main_report", dbOpenDynaset, dbAppendOnly)
+  rs.AddNew
+  rs!di_sequence = i_sequence
+  rs!dh_local_report_file = s_description & "#" & s_file_name
+  rs!ds_explanation = s_explanation
+  rs.Update
+  rs.Close
+  
+Add_Main_Report_Link_Exit:
+  Set rs = Nothing
+  Exit Function
+  
+Add_Main_Report_Link_Err:
+  If err.Number <> 3022 Then 'skip error "The changes you requested to the table were not successful..." because this can occur normally and is no problem
+    Simulation_Warning Error, "morg_player_report_generate_all: Add_Main_Report_Link", , , err.Number
+  End If
+  Resume Add_Main_Report_Link_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Send_Emails_of_Player>
+'
+' in: <l_player_position>
+'
+'     the following are optional:
+'     <b_user_msgbox> if True, a messagebox will appear instead of a simulation-warning
+'
+' out: --
+'
+' purpose: for use with fmnu_send_player_turn
+'
+' history:  23.11.2004 Channing - created
+'
+'*****************************************************************************
+Private Sub Send_Emails_of_Player(l_player_position As Long, Optional b_user_msgbox As Boolean = True)
+On Local Error GoTo Send_Emails_of_Player_Err
+
+Dim l_emails_sent As Long
+
+  CurrentDb.Execute "UPDATE tdta_outgoing SET tdta_outgoing.fi_outgoing_status = " & gci_OUTGOING_STATUS_READY_TO_DELIVER & " " & _
+    "WHERE (((tdta_outgoing.fi_outgoing_status)=" & gci_OUTGOING_STATUS_ON_HOLD & ") AND " & _
+    "((tdta_outgoing.fi_player)=" & l_player_position & "));", dbSeeChanges + dbFailOnError
+  l_emails_sent = 0
+  Send_All_Outgoing l_emails_sent, False, l_player_position
+  If l_emails_sent = 0 Then
+    If b_user_msgbox Then
+      Warning "Could not send out email for player position #" & l_player_position, "morg_player_report_generate_all: Send_Emails_of_Player"
+    Else
+      Simulation_Warning "Could not send out email for player position #" & l_player_position, "morg_player_report_generate_all: Send_Emails_of_Player"
+    End If
+  End If
+        
+Send_Emails_of_Player_Exit:
+  Exit Sub
+
+Send_Emails_of_Player_Err:
+  Simulation_Warning Error, "morg_player_report_generate_all: Send_Emails_of_Player", , , err.Number
+  Resume Send_Emails_of_Player_Exit
+
+End Sub
+'*********************************************************************************************
+'****************************  used for debugging purposes ***********************************
+'*********************************************************************************************
+Public Function test_generate_report(l_position As Long, i_game As Integer)
+
+Dim rs_position As DAO.Recordset
+Dim d_size As Double
+
+  'Store_Game_Position_Belonging_To True
+
+  Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE " & _
+    "fi_game=" & i_game & " AND id_position=" & l_position & ";", dbOpenDynaset)
+  
+  If Generate_Setup_Location_Knowledge_Report(rs_position) Then
+    Debug.Print "Report was generated."
+  Else
+    Debug.Print "Report was not generated successfully."
+  End If
+  
+End Function
+
+Public Function test_generate_welcome_letter(l_player As Long)
+
+Dim rs_position As DAO.Recordset
+
+  Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position WHERE " & _
+    "(((tkey_Mystic_Realms_position.fi_game)=" & 10 & ")And id_position=" & l_player & ");", dbOpenDynaset)
+  Generate_Welcome_Letter rs_position, Player_Position_Language(rs_position)
+  Debug.Print "done"
+  
+End Function

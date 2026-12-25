@@ -1,0 +1,1966 @@
+Attribute VB_Name = "mstd_river"
+'Nan 11.3.03
+'General Remarks
+'===============
+'Due to rivers being stored in bytes it is impossible to use them right-off as a structure.
+'The purpose of this module is to transform river-bytes into river-structures and to describe those.
+
+'Rivers
+'======
+' A field has the following appearance:
+'   7 _ _ 0   This corresponds to: 8 entries, 8 exits, 4 sides
+'  6_| 3 |_1  If there is an entry at position 0, an exit at position 4 and two sides 3,2 then
+'  |2     0|  the bytes are as follows: entry=2^0=1, exit=2^4=16, sides=2^3+2^2=12
+'  5 |_1_| 2
+'   4     3
+'
+
+
+'Used datastructures
+'===================
+
+'Rivers_in_Field
+'---------------
+'All the rivers in one field are stored in a Rivers_In_Field datastructure
+'This datastructure consists of an array of river_graphs (single rivers)
+'and the information of the amount of rivers present in the field. The max.
+'amount of rivers in a field is 4 btw. Obviously.
+
+'River_Graph
+'-----------
+'A single river_graph representing a single river consists of knots. Knots are special points of the river as entries and exits.
+'It also holds the information of the amount of knots of the river (max=8, obvious), the type of the river (each river is typed according
+'to constants) and the left-most position of the river (ccw).
+
+'River_Knot
+'----------
+'A river knot represents a special point of a river like entry or exit.
+'It has a position telling to which position of the river it relates.
+'And it has a type stating the type of the knot (entry, exit, double exit etc.)
+
+
+
+
+'call Rivers_Test(2+8+32+128,1+4+16+64,0)
+Option Compare Database
+Option Explicit
+
+Public Const ci_DIRECTION_CW As Integer = 1 'For moving array counter cw
+Public Const ci_DIRECTION_CCW As Integer = -1 'For moving array counter ccw
+
+'Adj-Matrix Constansts:
+Private Const ci_ADJ_MATRIX_SIDES_START As Integer = 16
+Private Const ci_ADJ_MATRIX_SIDES_LENGTH As Integer = 4
+Private Const ci_ADJ_MATRIX_ENTRIES_START As Integer = 0
+Private Const ci_ADJ_MATRIX_EXITS_START As Integer = 8
+Private Const ci_ADJ_MATRIX_ENTRY_EXIT_LENGTH As Integer = 8
+Private Const ci_ADJ_MATRIX_MAX As Integer = 19
+
+'River Knot Type:
+Private Type River_Knot
+  position As Integer 'corresponding position (s.above)
+  type As Integer     'type of knot
+End Type
+'River Knot Constants: Index default value
+Private Const ci_RIVER_KNOT_DEFAULT_POSITION As Integer = -1
+'River Knot Constants: Type values
+Private Const ci_RIVER_KNOT_TYPE_NO_TYPE As Integer = -1          'default
+Private Const ci_RIVER_KNOT_TYPE_ENTRY As Integer = 0             'normal entry
+Private Const ci_RIVER_KNOT_TYPE_EXIT As Integer = 1              'normal exit
+Private Const ci_RIVER_KNOT_TYPE_SPECIAL As Integer = 2           'special
+Private Const ci_RIVER_KNOT_TYPE_SPRING As Integer = 3            'only river sides with an exit = spring
+Private Const ci_RIVER_KNOT_TYPE_DISAPPEAR As Integer = 4         'only river sides with an entry = disappear
+Private Const ci_RIVER_KNOT_TYPE_SPLIT As Integer = 5             'river entry splits in two directions
+Private Const ci_RIVER_KNOT_TYPE_JOIN As Integer = 6              'river exit has two river joined
+Private Const ci_RIVER_KNOT_TYPE_4_SIDES As Integer = 7           '?
+
+'River Graph Type:
+Private Type River_Graph
+  start_left As Integer 'leftmostfield
+  amount As Integer 'amount of knots in river
+  type As Integer 'river type
+  knots(7) As River_Knot
+End Type
+'River Graph Constants: Knots() start field
+Private Const ci_RIVER_GRAPH_DEFAULT_KNOT_INDEX As Integer = 0
+Private Const ci_RIVER_GRAPH_KNOT_FIELD_SIZE As Integer = 7
+'River Graph Constants: Type values
+Private Const ci_RIVER_GRAPH_TYPE_NO_TYPE As Integer = -1           'default
+Private Const ci_RIVER_GRAPH_TYPE_SINGLE As Integer = 1             'one entry, one exit, standard
+Private Const ci_RIVER_GRAPH_TYPE_MULTIPLE As Integer = 2           'river has multiple entries and exits
+Private Const ci_RIVER_GRAPH_TYPE_SPRING As Integer = 3             'river has a spring
+Private Const ci_RIVER_GRAPH_TYPE_DISAPPEAR As Integer = 4          'river disappears
+Private Const ci_RIVER_GRAPH_TYPE_ALL_AROUND As Integer = 5         'river goes all around field
+Private Const ci_RIVER_GRAPH_TYPE_SPRING_DISAPPEAR As Integer = 6   'River has a spring and disappears in same field
+Private Const ci_RIVER_GRAPH_TYPE_2SPRING As Integer = 7            'River has 2 springs
+Private Const ci_RIVER_GRAPH_TYPE_ENTRY_DISAPPEAR As Integer = 8    'River enters field and immediately disappears
+Private Const ci_RIVER_GRAPH_TYPE_EXIT_SPRING As Integer = 9        'River consists only of exit = spring
+'River Graph Texts, the type numbers are used as offset.
+Private Const cl_RIVER_GRAPH_TEXT_MAIN As Long = 9950
+Private Const cl_RIVER_GRAPH_TEXT_NAVIGABLE As Long = 9951
+Private Const cl_RIVER_GRAPH_TEXT_LONG As Long = 9952
+Private Const cl_RIVER_GRAPH_TEXT_FEEDER As Long = 9958
+Private Const cl_RIVER_GRAPH_TEXT_OUTLETS As Long = 9957
+
+'Rivers in Field Type:
+Public Type Rivers_In_Field
+  graphs(3) As River_Graph
+  navigable As Boolean 'river navigable?
+  amount As Integer 'Amount of rivers in field
+End Type
+'Rivers_In_Field Constants:
+Private Const ci_RIVERS_IN_FIELD_GRAPH_FIELD_SIZE As Integer = 3
+
+'*****************************************************************************
+' name: <Rivers_In_Field_Init>
+'
+' in: <y_river_entries>
+'     <y_river_exits>
+'     <y_river_sides>
+'     <b_adj_Matrix>
+'     <b_to_visit>
+'     <rifi_current>
+'
+' out: a Boolean value,
+'
+' purpose: Sets variables especially fields to default values
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Rivers_In_Field_Init(gob_coord As Game_Object, y_river_entries As Byte, y_river_exits As Byte, y_river_sides As Byte, b_navigable As Boolean, b_all_data_given As Boolean, ByRef b_adj_Matrix() As Boolean, ByRef b_to_visit() As Boolean, rifi_current As Rivers_In_Field) As Boolean
+On Local Error GoTo Rivers_In_Field_Init_Err
+
+Dim i_x As Integer, i_y As Integer
+Dim rs_temp As DAO.Recordset
+
+Rivers_In_Field_Init = False
+
+'Default value
+rifi_current.amount = 0
+
+'Get values if needed
+If Not b_all_data_given Then
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT DY_RIVER_ENTRIES, DY_RIVER_EXITS, DY_RIVER_SIDES, DB_River_NAVIGABLE FROM TKEY_AREA " & _
+                              "WHERE (((tkey_area.id_x_coord) = " & gob_coord.id2 & ") And ((tkey_area.id_y_coord) = " & gob_coord.id3 & ") And ((tkey_area.fi_map) = " & gob_coord.id & "));", dbOpenSnapshot)
+  y_river_entries = rs_temp!dy_river_entries
+  y_river_exits = rs_temp!dy_river_exits
+  y_river_sides = rs_temp!dy_river_sides
+  b_navigable = rs_temp!db_river_navigable
+End If
+
+'Any rivers present?
+If (y_river_entries + y_river_exits + y_river_sides = 0) Then Exit Function
+
+'Default values for river_graphs and _knots
+For i_x = LBound(rifi_current.graphs) To UBound(rifi_current.graphs)
+  For i_y = LBound(rifi_current.graphs(i_x).knots) To UBound(rifi_current.graphs(i_x).knots)
+    rifi_current.graphs(i_x).knots(i_x).position = ci_RIVER_KNOT_DEFAULT_POSITION
+    rifi_current.graphs(i_x).knots(i_y).type = ci_RIVER_KNOT_TYPE_NO_TYPE
+  Next
+  rifi_current.graphs(i_x).start_left = 0
+  rifi_current.graphs(i_x).amount = 0
+  rifi_current.graphs(i_x).type = ci_RIVER_GRAPH_TYPE_NO_TYPE
+Next
+
+'Default value for b_to_visit() and b_adj_Matrix()
+For i_x = LBound(b_to_visit(), 1) To UBound(b_to_visit(), 1)
+  b_to_visit(i_x) = False
+  For i_y = LBound(b_adj_Matrix(), 2) To UBound(b_adj_Matrix(), 2)
+    b_adj_Matrix(i_x, i_y) = False
+  Next
+Next
+
+'Init successful
+Rivers_In_Field_Init = True
+
+Rivers_In_Field_Init_Exit:
+  Exit Function
+
+Rivers_In_Field_Init_Err:
+  Simulation_Warning Error, "mstd_river: Rivers_In_Field_Init", , , err.Number
+  Resume Rivers_In_Field_Init_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rivers_In_Field>
+'
+' in: <gob_coord>
+' optional:
+'     <y_river_entries>
+'     <y_river_exits>
+'     <y_river_sides>
+'     <b_navigable>
+'     <b_all_data_given> if true function will not get values for y_river... and b_nav...
+'
+' out: a Rivers_In_Field value,
+'
+' purpose: transforms bytes into structures
+'
+' history:  08.08.2002 Nan - created
+'
+'*****************************************************************************
+Public Function Rivers_In_Field(gob_coord As Game_Object, Optional y_river_entries As Byte, Optional y_river_exits As Byte, Optional y_river_sides As Byte, Optional b_navigable As Boolean, Optional b_all_data_given As Boolean = False) As Rivers_In_Field
+On Local Error GoTo Rivers_In_Field_Err
+
+  Dim b_adj_Matrix(ci_ADJ_MATRIX_MAX, ci_ADJ_MATRIX_MAX) As Boolean
+  Dim b_to_visit(ci_ADJ_MATRIX_MAX) As Boolean
+
+  'Sets all variables to default values and get values if needed
+  Rivers_In_Field_Init gob_coord, y_river_entries, y_river_exits, y_river_sides, b_navigable, b_all_data_given, b_adj_Matrix(), b_to_visit(), Rivers_In_Field
+  
+  'Initializes Adj_Matrix
+  If Not Adj_Matrix_Init(b_adj_Matrix(), b_to_visit(), gob_coord, y_river_entries, y_river_exits, y_river_sides) Then Exit Function
+
+  'Uses Adj-Matrix to find structures
+  Find_The_Rivers gob_coord, y_river_sides, b_adj_Matrix, b_to_visit(), Rivers_In_Field
+  
+  'Types river
+  Type_The_Rivers gob_coord, Rivers_In_Field
+
+Rivers_In_Field_Exit:
+  Exit Function
+
+Rivers_In_Field_Err:
+  Simulation_Warning Error, "mstd_river: Rivers_In_Field", , , err.Number
+  Resume Rivers_In_Field_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rivers_In_Field_Description_Long>
+'
+' in: <rifi_current>
+'     <gob_coord>
+'
+' out: a Text_List value, giving a sentence-description of rivers in a field.
+'
+' purpose: long description in whole sentences
+'
+' example: The field holds a river from the West to the East. It is suited for shipping.
+'
+' history:  21.03.2003 Nan - created
+'
+'*****************************************************************************
+Public Function Rivers_In_Field_Description_Long(rifi_current As Rivers_In_Field, gob_coord As Game_Object) As Text_List
+On Local Error GoTo Rivers_In_Field_Description_Long_Err
+
+Rivers_In_Field_Description_Long = Rivers_In_Field_Description(rifi_current, gob_coord)
+
+Rivers_In_Field_Description_Long = Fill_And_Get_Template_TXT(cl_RIVER_GRAPH_TEXT_LONG, Array(rifi_current.amount, Rivers_In_Field_Description_Long.text), Array(rifi_current.amount, Rivers_In_Field_Description_Long.text_german))
+
+'All rivers are navigable.
+If rifi_current.navigable Then Rivers_In_Field_Description_Long = Concat_Texts(Rivers_In_Field_Description_Long, Fill_And_Get_Template_TXT(cl_RIVER_GRAPH_TEXT_NAVIGABLE, Array(rifi_current.amount), Array(rifi_current.amount)), , " ")
+
+Rivers_In_Field_Description_Long_Exit:
+  Exit Function
+
+Rivers_In_Field_Description_Long_Err:
+  Simulation_Warning Error, "mstd_river: Rivers_In_Field_Description_Long", , , err.Number
+  Resume Rivers_In_Field_Description_Long_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rivers_In_Field_Description>
+'
+' in: <rifi_current> rivers in a field.
+'     <gob_coord>
+'
+' out: a Text_List value, describing rivers in a field
+'
+' purpose: to produce short description.
+'
+' example: a river that runs from the North to the South and has a feeder stream in the West
+'
+' history:  21.03.2003 Nan - created
+'
+'*****************************************************************************
+Public Function Rivers_In_Field_Description(rifi_current As Rivers_In_Field, gob_coord As Game_Object) As Text_List
+On Local Error GoTo Rivers_In_Field_Description_Err
+
+Dim i_x As Integer
+Dim txt_temp As Text_List
+
+'Init & Break
+Rivers_In_Field_Description = Empty_Text_List()
+txt_temp = Empty_Text_List()
+If rifi_current.amount = 0 Then Exit Function
+
+'Creates string for every river.
+For i_x = 0 To rifi_current.amount - 1
+  txt_temp = River_Graph_Description(rifi_current.graphs(i_x), gob_coord)
+  'put comma or and if needed
+  If i_x <> 0 Then
+    If i_x = rifi_current.amount - 1 Then
+      txt_temp = Concat_Texts(Text_List_And(), txt_temp, , " ")
+    Else
+      Text_List_Comma Rivers_In_Field_Description
+    End If
+  End If
+  'Build string
+  Rivers_In_Field_Description = Concat_Texts_Empty(Rivers_In_Field_Description, txt_temp, , " ")
+Next
+
+Rivers_In_Field_Description_Exit:
+  Exit Function
+
+Rivers_In_Field_Description_Err:
+  Simulation_Warning Error, "mstd_river: Rivers_In_Field_Description", , , err.Number
+  Resume Rivers_In_Field_Description_Exit
+
+End Function
+
+'Produces Description for a River_Graph variable
+
+Private Function River_Graph_Description(rigr_current As River_Graph, gob_coord As Game_Object) As Text_List
+  
+  Dim txt_from As Text_List, txt_to As Text_List
+  Dim txt_outlets As Text_List, txt_feeders As Text_List
+  Dim i_feeders As Integer, i_outlets As Integer
+
+  'Fill Template with basics
+  River_Graph_Description_To_From rigr_current, txt_from, txt_to
+  River_Graph_Description_Additionals rigr_current, txt_feeders, i_feeders, txt_outlets, i_outlets
+  River_Graph_Fill_Template rigr_current, gob_coord, River_Graph_Description, txt_from, txt_to, txt_feeders, i_feeders, txt_outlets, i_outlets
+    
+End Function
+
+'*****************************************************************************
+' name: <River_Graph_Fill_Template>
+'
+' in: <gob_coord>
+'     <rigr_current>
+'     <txt_river_graph>
+'     <txt_from>
+'     <txt_to>
+'     <txt_feeders>
+'     <i_feeders>
+'     <txt_outlets>
+'     <i_outlets>
+'
+' out: --
+'
+' purpose:  produces river description text.
+'
+' history:  13.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub River_Graph_Fill_Template(rigr_current As River_Graph, gob_coord As Game_Object, ByRef txt_river_graph As Text_List, txt_from As Text_List, txt_to As Text_List, txt_feeders As Text_List, i_feeders As Integer, txt_outlets As Text_List, i_outlets As Integer)
+On Local Error GoTo River_Graph_Fill_Template_Err
+
+  Dim i_amount_springs As Integer
+  Dim i_all_around As Integer
+  Dim txt_temp As Text_List
+  
+  'Template
+  txt_river_graph = Get_Text(cl_RIVER_GRAPH_TEXT_MAIN)
+  txt_river_graph = Fill_Template_Text_List(txt_river_graph, Array(rigr_current.type, txt_from.text, txt_to.text), Array(rigr_current.type, txt_from.text_german, txt_to.text_german))
+  
+  'Init: Small trick. Selects right template.
+  i_all_around = IIf(rigr_current.type = ci_RIVER_GRAPH_TYPE_ALL_AROUND Or rigr_current.type = ci_RIVER_GRAPH_TYPE_MULTIPLE, 2, 1)
+  
+  'Additionals "which has an outlet in <#1> and a feeder in <#2>"
+  If Not Is_Empty_Text_List(txt_feeders) Then 'feeder
+    If Not Is_Empty_Text_List(txt_outlets) Then 'feeder and outlet-> put "and"!
+      txt_temp = Fill_And_Get_Template_TXT(cl_RIVER_GRAPH_TEXT_FEEDER, Array(1, i_feeders, txt_feeders.text), Array(1, i_feeders, txt_feeders.text_german))
+      txt_temp = Concat_Texts(txt_temp, Fill_Template_Text_List(Get_Text(cl_RIVER_GRAPH_TEXT_OUTLETS), Array(i_all_around, i_outlets, txt_outlets.text), Array(i_all_around, i_outlets, txt_outlets.text_german)), , " ")
+      txt_river_graph = Concat_Texts(txt_river_graph, txt_temp)
+    Else 'only feeder.
+      txt_river_graph = Concat_Texts(txt_river_graph, Fill_And_Get_Template_TXT(cl_RIVER_GRAPH_TEXT_FEEDER, Array(1, i_feeders, txt_feeders.text), Array(1, i_feeders, txt_feeders.text_german)), , " ")
+    End If
+  Else 'outlet?
+    If Not Is_Empty_Text_List(txt_outlets) Then txt_river_graph = Concat_Texts(txt_river_graph, Fill_And_Get_Template_TXT(cl_RIVER_GRAPH_TEXT_OUTLETS, Array(1, i_outlets, txt_outlets.text, 1), Array(1, i_outlets, txt_outlets.text_german, 1)), , " ")
+  End If
+  
+River_Graph_Fill_Template_Exit:
+  Exit Sub
+
+River_Graph_Fill_Template_Err:
+  Simulation_Warning Error, "mstd_river: River_Graph_Fill_Template", , , err.Number
+  Resume River_Graph_Fill_Template_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <River_Graph_Description_To_From>
+'
+' in: <rigr_current>
+'     <txt_from>
+'     <txt_to>
+'
+' out: --
+'
+' purpose:  produces direction text for txt_from and txt_to
+'
+' history:  13.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub River_Graph_Description_To_From(rigr_current As River_Graph, ByRef txt_from As Text_List, ByRef txt_to As Text_List)
+On Local Error GoTo River_Graph_Description_To_From_Err
+
+  Dim rikn_1 As River_Knot, rikn_2 As River_Knot
+  
+  If rigr_current.type <> ci_RIVER_GRAPH_TYPE_ALL_AROUND And rigr_current.type <> ci_RIVER_GRAPH_TYPE_MULTIPLE Then
+  
+    'eases handling
+    rikn_1 = rigr_current.knots(rigr_current.start_left) 'leftmost
+    rikn_2 = rigr_current.knots(Rightmost_Knot(rigr_current)) 'rightmost
+  
+    'nan_check
+    If rikn_1.type = ci_RIVER_KNOT_TYPE_SPRING Or rikn_1.type = ci_RIVER_KNOT_TYPE_DISAPPEAR Then rikn_1.position = rikn_1.position * 2 + 1
+    If rikn_2.type = ci_RIVER_KNOT_TYPE_SPRING Or rikn_2.type = ci_RIVER_KNOT_TYPE_DISAPPEAR Then rikn_2.position = rikn_2.position * 2 + 1
+    
+    Select Case rigr_current.type
+      Case ci_RIVER_GRAPH_TYPE_SINGLE, ci_RIVER_GRAPH_TYPE_SPRING, ci_RIVER_GRAPH_TYPE_SPRING_DISAPPEAR, ci_RIVER_GRAPH_TYPE_DISAPPEAR, ci_RIVER_GRAPH_TYPE_ENTRY_DISAPPEAR, ci_RIVER_GRAPH_TYPE_EXIT_SPRING
+        Choose_To_And_From rikn_1, rikn_2, txt_from, txt_to
+      Case ci_RIVER_GRAPH_TYPE_2SPRING
+        txt_from = Concat_Texts(Direction_Text(rikn_1.position), Concat_Texts(Text_List_And, Direction_Text(rikn_2.position), , " "), , " ")
+    End Select
+  End If
+
+River_Graph_Description_To_From_Exit:
+  Exit Sub
+
+River_Graph_Description_To_From_Err:
+  Simulation_Warning Error, "mstd_river: River_Graph_Description_To_From", , , err.Number
+  Resume River_Graph_Description_To_From_Exit
+
+End Sub
+
+Private Sub Choose_To_And_From(rikn_1 As River_Knot, rikn_2 As River_Knot, ByRef txt_from As Text_List, ByRef txt_to As Text_List)
+
+  If rikn_1.position = rikn_2.position Then
+    txt_from = Direction_Text(rikn_1.position)
+    txt_to = Direction_Text(rikn_2.position)
+  Else
+    If rikn_1.type = ci_RIVER_KNOT_TYPE_ENTRY Or rikn_1.type = ci_RIVER_KNOT_TYPE_SPLIT Or rikn_1.type = ci_RIVER_KNOT_TYPE_SPRING Or rikn_2.type = ci_RIVER_KNOT_TYPE_DISAPPEAR Then
+      txt_from = Direction_Text(rikn_1.position)
+      txt_to = Direction_Text(rikn_2.position)
+    Else
+      If rikn_2.type = ci_RIVER_KNOT_TYPE_ENTRY Or rikn_2.type = ci_RIVER_KNOT_TYPE_SPLIT Or rikn_2.type = ci_RIVER_KNOT_TYPE_SPRING Or rikn_1.type = ci_RIVER_KNOT_TYPE_DISAPPEAR Then
+        txt_from = Direction_Text(rikn_2.position)
+        txt_to = Direction_Text(rikn_1.position)
+      Else
+        Simulation_Warning "should never happen " & River_Knot_ToString(rikn_1) & " " & River_Knot_ToString(rikn_2), "mstd_river:Choose_To_And_From"
+      End If
+    End If
+  End If
+  
+End Sub
+
+'*****************************************************************************
+' name: <River_Graph_Description_Additionals>
+'
+' in: <rigr_current>
+'     <txt_feeders>
+'     <i_feeders>
+'     <txt_outlets>
+'     <i_outlets>
+'
+' out: --
+'
+' purpose:  checks for additional feeders and outlets
+'
+' history:  13.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub River_Graph_Description_Additionals(rigr_current As River_Graph, ByRef txt_feeders As Text_List, ByRef i_feeders As Integer, ByRef txt_outlets As Text_List, ByRef i_outlets As Integer)
+On Local Error GoTo River_Graph_Description_Additionals_Err
+
+  Dim i_x As Integer
+  Dim b_exit As Boolean
+
+  'Init
+  i_feeders = 0
+  i_outlets = 0
+  i_x = rigr_current.start_left
+  If rigr_current.type <> ci_RIVER_GRAPH_TYPE_ALL_AROUND And rigr_current.type <> ci_RIVER_GRAPH_TYPE_MULTIPLE Then i_x = (i_x + 1) Mod 8
+  b_exit = False
+
+  'Flags in order to indicate whether to put a comma, an and or nothing
+  If rigr_current.amount > 2 Or rigr_current.type = ci_RIVER_GRAPH_TYPE_ALL_AROUND Or rigr_current.type = ci_RIVER_GRAPH_TYPE_MULTIPLE Then
+    Do
+      If i_x = Rightmost_Knot(rigr_current) And (rigr_current.type = ci_RIVER_GRAPH_TYPE_ALL_AROUND Or rigr_current.type = ci_RIVER_GRAPH_TYPE_MULTIPLE) Then b_exit = True
+      Select Case rigr_current.knots(i_x).type
+        Case ci_RIVER_KNOT_TYPE_ENTRY, ci_RIVER_KNOT_TYPE_SPLIT
+          If i_feeders = 0 Then
+            txt_feeders = Direction_Text(rigr_current.knots(i_x).position)
+            i_feeders = i_feeders + 1
+          Else
+            If i_feeders = 1 Then
+              txt_feeders = Concat_Texts(Direction_Text(rigr_current.knots(i_x).position), Concat_Texts(Text_List_And(), txt_feeders, , " "), , " ")
+              i_feeders = i_feeders + 1
+            Else
+              txt_feeders = Concat_Texts(Direction_Text(rigr_current.knots(i_x).position), txt_feeders, , ", ")
+            End If
+          End If
+        Case ci_RIVER_KNOT_TYPE_JOIN, ci_RIVER_KNOT_TYPE_EXIT
+          If i_outlets = 0 Then
+            txt_outlets = Direction_Text(rigr_current.knots(i_x).position)
+            i_outlets = i_outlets + 1
+          Else
+            If i_outlets = 1 Then
+              txt_outlets = Concat_Texts(Direction_Text(rigr_current.knots(i_x).position), Concat_Texts(Text_List_And(), txt_outlets, , " "), , " ")
+              i_outlets = i_outlets + 1
+            Else
+              txt_outlets = Concat_Texts(Direction_Text(rigr_current.knots(i_x).position), txt_outlets, , ", ")
+            End If
+          End If
+      End Select
+      i_x = (i_x + 1) Mod 8
+      If i_x = Rightmost_Knot(rigr_current) And rigr_current.type <> ci_RIVER_GRAPH_TYPE_ALL_AROUND And rigr_current.type <> ci_RIVER_GRAPH_TYPE_MULTIPLE Then b_exit = True
+    Loop Until b_exit
+  End If
+  
+River_Graph_Description_Additionals_Exit:
+  Exit Sub
+
+River_Graph_Description_Additionals_Err:
+  Simulation_Warning Error, "mstd_river: River_Graph_Description_Additionals", , , err.Number
+  Resume River_Graph_Description_Additionals_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Type_The_Rivers>
+'
+' in: <gob_coord>
+'     <rifi_current>
+'
+' out: --
+'
+' purpose: to classify a certain type of river. uses first and last knot of river to classify river.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Type_The_Rivers(gob_coord As Game_Object, ByRef rifi_current As Rivers_In_Field)
+On Local Error GoTo Type_The_Rivers_Err
+
+  Dim i_x As Integer
+  Dim i_leftmost_type As Integer, i_rightmost_type As Integer
+  
+  For i_x = 0 To rifi_current.amount - 1
+    'Loop Reinit
+    i_leftmost_type = rifi_current.graphs(i_x).knots(rifi_current.graphs(i_x).start_left).type
+    i_rightmost_type = rifi_current.graphs(i_x).knots((rifi_current.graphs(i_x).start_left + rifi_current.graphs(i_x).amount - 1) Mod 8).type
+    
+    If Not Type_The_River_Normal(i_leftmost_type, i_rightmost_type, rifi_current.graphs(i_x)) Then
+      Type_The_River_Special gob_coord, i_leftmost_type, i_rightmost_type, rifi_current.graphs(i_x)
+    End If
+  Next
+
+Type_The_Rivers_Exit:
+  Exit Sub
+
+Type_The_Rivers_Err:
+  Simulation_Warning Error, "mstd_river: Type_The_Rivers", , , err.Number
+  Resume Type_The_Rivers_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Type_The_River_Normal>
+'
+' in: <i_leftmost_type>
+'     <i_rightmost_type>
+'     <rigr_current>
+'
+' out: a Boolean value, stating whether river is a entry-flows-to-exit type
+'
+' purpose: checks whether river is normal (entry-flows-to-exit). and if so to classify river accordingly.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Type_The_River_Normal(i_leftmost_type As Integer, i_rightmost_type As Integer, ByRef rigr_current As River_Graph) As Boolean
+On Local Error GoTo Type_The_River_Normal_Err
+ 
+  Type_The_River_Normal = False
+  If (i_leftmost_type = ci_RIVER_KNOT_TYPE_ENTRY And i_rightmost_type = ci_RIVER_KNOT_TYPE_EXIT) Or (i_leftmost_type = ci_RIVER_KNOT_TYPE_EXIT And i_rightmost_type = ci_RIVER_KNOT_TYPE_ENTRY) Then
+      rigr_current.type = ci_RIVER_GRAPH_TYPE_SINGLE
+      Type_The_River_Normal = True
+  End If
+
+Type_The_River_Normal_Exit:
+  Exit Function
+
+Type_The_River_Normal_Err:
+  Simulation_Warning Error, "mstd_river: Type_The_River_Normal", , , err.Number
+  Resume Type_The_River_Normal_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Type_The_River_Special>
+'
+' in: <gob_coord>
+'     <i_leftmost_type>
+'     <i_rightmost_type>
+'     <rigr_current>
+'
+' out: --
+'
+' purpose:  to type rivers that are not of entry flows to exit structure.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Type_The_River_Special(gob_coord As Game_Object, i_leftmost_type As Integer, i_rightmost_type As Integer, rigr_current As River_Graph)
+On Local Error GoTo Type_The_River_Special_Err
+
+  If rigr_current.amount < 2 Then 'Rivers containing only one knot.
+    Select Case (rigr_current.knots(ci_RIVER_GRAPH_DEFAULT_KNOT_INDEX).type)
+      Case ci_RIVER_KNOT_TYPE_EXIT:
+        rigr_current.type = ci_RIVER_GRAPH_TYPE_EXIT_SPRING
+      Case ci_RIVER_KNOT_TYPE_ENTRY:
+        rigr_current.type = ci_RIVER_GRAPH_TYPE_ENTRY_DISAPPEAR
+      Case ci_RIVER_KNOT_TYPE_SPECIAL, ci_RIVER_KNOT_TYPE_JOIN, ci_RIVER_KNOT_TYPE_SPLIT:
+        rigr_current.type = ci_RIVER_GRAPH_TYPE_ALL_AROUND
+    End Select
+  Else
+    If i_leftmost_type = i_rightmost_type Then 'Left and right side are equal.
+      Type_The_River_Special_Equal gob_coord, i_leftmost_type, rigr_current
+    Else
+      Select Case i_leftmost_type
+        Case ci_RIVER_KNOT_TYPE_SPECIAL 'Left knot is a river side -> has to be given a special type.
+          Type_Knots_Special gob_coord, rigr_current.start_left, i_rightmost_type, Rightmost_Knot(rigr_current), rigr_current
+        Case ci_RIVER_KNOT_TYPE_JOIN, ci_RIVER_KNOT_TYPE_SPLIT
+          rigr_current.type = ci_RIVER_GRAPH_TYPE_ALL_AROUND
+        Case Else
+          Select Case i_rightmost_type
+            Case ci_RIVER_KNOT_TYPE_SPECIAL 'Right knot is a river side -> has to be given a special type.
+              Type_Knots_Special gob_coord, Rightmost_Knot(rigr_current), i_leftmost_type, rigr_current.start_left, rigr_current
+            Case ci_RIVER_KNOT_TYPE_JOIN, ci_RIVER_KNOT_TYPE_SPLIT
+              rigr_current.type = ci_RIVER_GRAPH_TYPE_ALL_AROUND
+            Case Else
+              Simulation_Warning "Please check river at " & Create_Coordinate_String(gob_coord) & " i_leftmost_type = " & i_leftmost_type & " i_righmost_type = " & i_rightmost_type, "mstd_river: Type_The_River_Special"
+          End Select
+      End Select
+    End If
+  End If
+  
+
+Type_The_River_Special_Exit:
+  Exit Sub
+
+Type_The_River_Special_Err:
+  Simulation_Warning Error, "mstd_river: Type_The_River_Special", , , err.Number
+  Resume Type_The_River_Special_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Type_Knots_Special>
+'
+' in: <gob_coord>
+'     <i_knot_index>
+'     <i_other_type>
+'     <rigr_current>
+'
+' out: --
+'
+' purpose:  if a knot was marked special when being written to the river_graph structure its real value is determined here.
+'           also rigr_current's type is determined accordingly.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Type_Knots_Special(gob_coord As Game_Object, i_knot_index As Integer, i_other_type As Integer, i_other_index As Integer, rigr_current As River_Graph)
+On Local Error GoTo Type_Knots_Special_Err
+
+  Select Case i_other_type
+    Case ci_RIVER_KNOT_TYPE_EXIT
+      rigr_current.knots(i_knot_index).type = ci_RIVER_KNOT_TYPE_SPRING
+      rigr_current.type = ci_RIVER_GRAPH_TYPE_SPRING
+    Case ci_RIVER_KNOT_TYPE_ENTRY
+      If Type_Search_River(ci_RIVER_KNOT_TYPE_EXIT, rigr_current, i_knot_index, True) Then
+        rigr_current.knots(i_knot_index).type = ci_RIVER_KNOT_TYPE_SPRING
+        rigr_current.type = ci_RIVER_GRAPH_TYPE_MULTIPLE
+      Else
+        rigr_current.knots(i_knot_index).type = ci_RIVER_KNOT_TYPE_DISAPPEAR
+        rigr_current.type = ci_RIVER_GRAPH_TYPE_DISAPPEAR
+      End If
+    Case ci_RIVER_KNOT_TYPE_SPECIAL, ci_RIVER_KNOT_TYPE_SPRING, ci_RIVER_KNOT_TYPE_DISAPPEAR
+      If Type_Search_River(ci_RIVER_KNOT_TYPE_EXIT, rigr_current, i_knot_index) Then
+        rigr_current.knots(i_knot_index).type = ci_RIVER_KNOT_TYPE_SPRING
+        rigr_current.knots(i_other_index).type = ci_RIVER_KNOT_TYPE_SPRING
+        rigr_current.type = ci_RIVER_GRAPH_TYPE_2SPRING
+      Else
+        If Type_Search_River(ci_RIVER_KNOT_TYPE_ENTRY, rigr_current, i_knot_index, True) Then
+          rigr_current.knots(i_knot_index).type = ci_RIVER_KNOT_TYPE_DISAPPEAR
+          rigr_current.knots(i_other_index).type = ci_RIVER_KNOT_TYPE_SPRING
+          rigr_current.type = ci_RIVER_GRAPH_TYPE_SPRING_DISAPPEAR
+        Else
+          Simulation_Remark "Please check river at " & Create_Coordinate_String(gob_coord) & ". Only consists of sides?", "mstd_river:Type_Knots_Special"
+        End If
+      End If
+    Case Else
+      Simulation_Warning "Please add functionality for " & i_other_type & ". Found at " & Create_Coordinate_String(gob_coord), "mstd_river:Type_Knots_Special"
+  End Select
+
+Type_Knots_Special_Exit:
+  Exit Sub
+
+Type_Knots_Special_Err:
+  Simulation_Warning Error, "mstd_river: Type_Knots_Special", , , err.Number
+  Resume Type_Knots_Special_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Type_The_River_Special_Equal>
+'
+' in: <gob_coord>
+'     <i_type>
+'     <rigr_current>
+'
+' out: --
+'
+' purpose:  types the special cases of rivers where the leftmost and the rightmost knot are equal.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Type_The_River_Special_Equal(gob_coord As Game_Object, i_type As Integer, ByRef rigr_current As River_Graph)
+On Local Error GoTo Type_The_River_Special_Equal_Err
+
+  Select Case i_type
+    Case ci_RIVER_KNOT_TYPE_EXIT
+      If Type_Search_River(ci_RIVER_KNOT_TYPE_ENTRY, rigr_current) Then
+        rigr_current.type = ci_RIVER_GRAPH_TYPE_MULTIPLE
+      Else
+        Simulation_Warning "Please check river at " & Create_Coordinate_String(gob_coord) & ". It consists only of exits.", "mstd_river:type_the_river_special_equal"
+      End If
+      
+    Case ci_RIVER_KNOT_TYPE_ENTRY
+      If Type_Search_River(ci_RIVER_KNOT_TYPE_EXIT, rigr_current) Then
+        rigr_current.type = ci_RIVER_GRAPH_TYPE_MULTIPLE
+      Else
+        Simulation_Warning "Please check river at " & Create_Coordinate_String(gob_coord) & ". It consists only of entries.", "mstd_river:type_the_river_special_equal"
+      End If
+      
+    Case ci_RIVER_KNOT_TYPE_SPECIAL
+      Type_The_River_Special_Equal_Sides gob_coord, rigr_current
+    
+    Case Else
+      Simulation_Warning "Please add functionality for i_type " & i_type & " occured at " & Create_Coordinate_String(gob_coord), "mstd_river:Type_The_River_Special_Equal"
+  End Select
+
+Type_The_River_Special_Equal_Exit:
+  Exit Sub
+
+Type_The_River_Special_Equal_Err:
+  Simulation_Warning Error, "mstd_river: Type_The_River_Special_Equal", , , err.Number
+  Resume Type_The_River_Special_Equal_Exit
+
+End Sub
+
+'Sub routine to Type_The_River_Special_Equal
+Private Sub Type_The_River_Special_Equal_Sides(gob_coord As Game_Object, rigr_current As River_Graph)
+
+  If Type_Search_River(ci_RIVER_KNOT_TYPE_EXIT, rigr_current) Then
+    rigr_current.type = ci_RIVER_GRAPH_TYPE_2SPRING
+    rigr_current.knots(rigr_current.start_left).type = ci_RIVER_KNOT_TYPE_SPRING
+    rigr_current.knots(Rightmost_Knot(rigr_current)).type = ci_RIVER_KNOT_TYPE_SPRING
+  Else
+    rigr_current.knots(rigr_current.start_left).type = ci_RIVER_KNOT_TYPE_SPRING
+    rigr_current.knots(Rightmost_Knot(rigr_current)).type = ci_RIVER_KNOT_TYPE_DISAPPEAR
+    rigr_current.type = ci_RIVER_GRAPH_TYPE_SPRING_DISAPPEAR
+    Simulation_Remark "Please check river at " & Create_Coordinate_String(gob_coord), "mstd_river:type_the_river_special_equal"
+  End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Type_Search_River>
+'
+' in: <i_type_search_for>
+'     <rigr_current>
+'
+'     the following are optional:
+'     <i_current_position>
+'     <b_all>
+'
+' out: a Boolean value, stating whether i_type_search_for is found in rigr_current.
+'
+' purpose: to scan rigr_current.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Type_Search_River(i_type_search_for As Integer, rigr_current As River_Graph, Optional i_current_position As Integer = ci_RIVER_KNOT_DEFAULT_POSITION, Optional b_all As Boolean = False) As Boolean
+On Local Error GoTo Type_Search_River_Err
+
+Dim i_x As Integer
+
+'Default value
+Type_Search_River = False
+
+For i_x = 0 To rigr_current.amount - 1
+  If (b_all Or ((i_x <> 0) And (i_x <> rigr_current.amount - 1))) And (i_x <> i_current_position) Then
+    If rigr_current.knots((i_x + rigr_current.start_left) Mod 8).type = i_type_search_for Then Type_Search_River = True
+  End If
+Next
+
+Type_Search_River_Exit:
+  Exit Function
+
+Type_Search_River_Err:
+  Simulation_Warning Error, "mstd_river: Type_Search_River", , , err.Number
+  Resume Type_Search_River_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Find_The_Rivers>
+'
+' in: <gob_coord>
+'     <y_river_sides>
+'     <b_adj_Matrix>
+'     <b_to_visit>
+'     <rifi_current>
+'
+' out: --
+'
+' purpose: main functions that converts the Adj-Matrix to a Rivers_In_Field structure.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Find_The_Rivers(gob_coord As Game_Object, y_river_sides As Byte, b_adj_Matrix() As Boolean, ByRef b_to_visit() As Boolean, ByRef rifi_current As Rivers_In_Field)
+On Local Error GoTo Find_The_Rivers_Err
+
+Dim i_river As Integer 'current river regarded
+Dim i_x As Integer
+
+  For i_x = 0 To ci_ADJ_MATRIX_MAX
+    If b_to_visit(i_x) Then 'Flag field remembering whether field is true and whether is has not yet been visited.
+      Set_River_Graph_Main ci_RIVER_GRAPH_DEFAULT_KNOT_INDEX, i_x, rifi_current.graphs(rifi_current.amount), b_to_visit()
+      If i_x < ci_ADJ_MATRIX_SIDES_START Then 'Exits and Entries only.
+        River_Graph_Search i_x, ci_DIRECTION_CCW, y_river_sides, b_adj_Matrix, b_to_visit, rifi_current.graphs(rifi_current.amount)
+        River_Graph_Search i_x, ci_DIRECTION_CW, y_river_sides, b_adj_Matrix, b_to_visit, rifi_current.graphs(rifi_current.amount)
+      Else 'Sides have to be treated seperately
+        River_Graph_Search_Sides gob_coord, i_x, ci_DIRECTION_CCW, y_river_sides, b_to_visit(), rifi_current.graphs(rifi_current.amount)
+        River_Graph_Search_Sides gob_coord, i_x, ci_DIRECTION_CW, y_river_sides, b_to_visit(), rifi_current.graphs(rifi_current.amount)
+      End If
+      rifi_current.amount = rifi_current.amount + 1
+    End If
+  Next
+  
+Find_The_Rivers_Exit:
+  Exit Sub
+
+Find_The_Rivers_Err:
+  Simulation_Warning Error, "mstd_river: Find_The_Rivers", , , err.Number
+  Resume Find_The_Rivers_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <River_Graph_Search_Sides>
+'
+' in: <gob_coord>
+'     <i_position>
+'     <i_direction>
+'     <y_river_sides>
+'     <b_to_visit>
+'     <rigr_current>
+'
+' out: --
+'
+' purpose:  If there are stand-alone river_sides in the field this function converts them to a river_graph.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub River_Graph_Search_Sides(gob_coord As Game_Object, i_position As Integer, i_direction As Integer, y_river_sides As Byte, b_to_visit() As Boolean, rigr_current As River_Graph)
+On Local Error GoTo River_Graph_Search_Sides_Err
+
+Dim i_x As Integer, i_y As Integer
+
+  'init
+  i_x = i_position
+  i_y = (i_x + i_direction + 4) Mod 4 + 16
+
+  While River_Sides_Connected(i_x, i_y, y_river_sides) And i_y <> i_position
+    b_to_visit(i_y) = False
+    i_x = i_y
+    i_y = (i_x + i_direction + 4) Mod 4 + 16
+  Wend
+  
+  If i_y = i_position Then
+    Simulation_Remark "Please check river at " & Create_Coordinate_String(gob_coord) & ". It seems to be consisting of 4 sides only.", "mstd_river: river_graph_search_sides"
+    Set_River_Knot rigr_current.knots(), ci_RIVER_GRAPH_DEFAULT_KNOT_INDEX, i_x, ci_RIVER_KNOT_TYPE_SPLIT
+    rigr_current.type = ci_RIVER_GRAPH_TYPE_ALL_AROUND
+  Else
+    If i_x <> i_position Then Set_River_Graph rigr_current, i_x, i_direction, b_to_visit()
+  End If
+  
+River_Graph_Search_Sides_Exit:
+  Exit Sub
+
+River_Graph_Search_Sides_Err:
+  Simulation_Warning Error, "mstd_river: River_Graph_Search_Sides", , , err.Number
+  Resume River_Graph_Search_Sides_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Rivers_In_Field_To_Byte>
+'
+' in: <rifi_current>
+'     <y_river_entries>
+'     <y_river_exits>
+'     <y_river_sides>
+'
+' out: --
+'
+' purpose: transforms a Rivers_In_Fields structure back to three seperate bytes.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Public Sub Rivers_In_Field_To_Byte(rifi_current As Rivers_In_Field, ByRef y_river_entries As Byte, ByRef y_river_exits As Byte, ByRef y_river_sides As Byte)
+On Local Error GoTo Rivers_In_Field_To_Byte_Err
+
+Dim i_x As Integer
+
+'Init
+y_river_entries = 0
+y_river_exits = 0
+y_river_sides = 0
+
+For i_x = 0 To rifi_current.amount - 1
+  River_Graphs_To_Byte rifi_current.graphs(i_x), y_river_entries, y_river_exits, y_river_sides
+Next
+
+Rivers_In_Field_To_Byte_Exit:
+  Exit Sub
+
+Rivers_In_Field_To_Byte_Err:
+  Simulation_Warning Error, "mstd_river: Rivers_In_Field_To_Byte", , , err.Number
+  Resume Rivers_In_Field_To_Byte_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <River_Graphs_To_Byte>
+'
+' in: <rigr_current>
+'     <y_river_entries>
+'     <y_river_exits>
+'     <y_river_sides>
+'
+' out: --
+'
+' purpose: converts a River_Graph back to three Bytes.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub River_Graphs_To_Byte(rigr_current As River_Graph, ByRef y_river_entries As Byte, ByRef y_river_exits As Byte, ByRef y_river_sides As Byte)
+On Local Error GoTo River_Graphs_To_Byte_Err
+
+Dim i_x As Integer
+Dim i_index_left As Integer, i_index_right As Integer
+
+For i_x = 0 To rigr_current.amount - 1
+  River_Knot_To_Byte rigr_current.knots((i_x + rigr_current.start_left) Mod 8), y_river_entries, y_river_exits, y_river_sides
+Next
+
+If rigr_current.type = ci_RIVER_GRAPH_TYPE_ALL_AROUND Then 'Exception
+  y_river_sides = 15 'Maximum. All sides are set to true.
+Else 'Normal case
+  i_index_left = rigr_current.knots(rigr_current.start_left).position Mod 8
+  i_index_right = rigr_current.knots(Rightmost_Knot(rigr_current)).position Mod 8
+  While i_index_left <> i_index_right
+    If (i_index_left Mod 2) = 1 Then y_river_sides = y_river_sides Or 2 ^ (((i_index_left + 1) / 2) Mod 4)
+    i_index_left = (i_index_left + 1) Mod 8
+  Wend
+End If
+
+River_Graphs_To_Byte_Exit:
+  Exit Sub
+
+River_Graphs_To_Byte_Err:
+  Simulation_Warning Error, "mstd_river: River_Graphs_To_Byte", , , err.Number
+  Resume River_Graphs_To_Byte_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <River_Knot_To_Byte>
+'
+' in: <rikn_knot>
+'     <y_river_entries>
+'     <y_river_exits>
+'     <y_river_sides>
+'
+' out: --
+'
+' purpose: converts a single knot and adds it to the existing bytes
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub River_Knot_To_Byte(rikn_knot As River_Knot, ByRef y_river_entries As Byte, ByRef y_river_exits As Byte, ByRef y_river_sides As Byte)
+On Local Error GoTo River_Knot_To_Byte_Err
+
+  Select Case rikn_knot.type
+    Case ci_RIVER_KNOT_TYPE_ENTRY, ci_RIVER_KNOT_TYPE_SPLIT
+      y_river_entries = (y_river_entries) Or (2 ^ (rikn_knot.position Mod 8))
+    Case ci_RIVER_KNOT_TYPE_EXIT, ci_RIVER_KNOT_TYPE_JOIN
+      y_river_exits = (y_river_exits) Or (2 ^ (rikn_knot.position Mod 8))
+    Case ci_RIVER_KNOT_TYPE_DISAPPEAR, ci_RIVER_KNOT_TYPE_SPRING
+      y_river_sides = (y_river_sides) Or (2 ^ (rikn_knot.position Mod 4))
+    Case Else
+      Simulation_Warning "Should never happen. Knot type = " & rikn_knot.type, "mstd_river:river_knots_to_byte"
+  End Select
+
+River_Knot_To_Byte_Exit:
+  Exit Sub
+
+River_Knot_To_Byte_Err:
+  Simulation_Warning Error, "mstd_river: River_Knot_To_Byte", , , err.Number
+  Resume River_Knot_To_Byte_Exit
+
+End Sub
+
+'===================================
+'>>>Functions handling River-Graphs
+'===================================
+
+Private Sub River_Graph_Search_Init(i_position As Integer, ByRef i_start As Integer, ByRef i_x As Integer, ByRef b_continue As Boolean, ByRef b_main_knot_dual As Boolean, ByRef i_start_main_knot As Integer, ByRef i_old_main_knot As Integer)
+
+  i_start = i_position Mod 8
+  i_x = i_start
+  b_continue = True
+  b_main_knot_dual = False
+  If i_position < ci_ADJ_MATRIX_SIDES_START Then
+    i_start_main_knot = Calc_Main_Knot(i_start)
+  Else
+    i_start_main_knot = i_position
+  End If
+  i_old_main_knot = i_start_main_knot
+  
+End Sub
+
+'*****************************************************************************
+' name: <River_Graph_Search>
+'
+' in: <i_position>
+'     <i_direction>
+'     <y_river_sides>
+'     <b_adj_Matrix>
+'     <b_to_visit>
+'     <rigr_current>
+'
+' out: a Boolean value,
+'
+' purpose: starts at i_posiiton and scans in i_direction
+'          as long as y_river_sides indicates that a connection exists.
+'          then checks in b_adj_matrix whether new knot is found and saves it in rigr_current.
+'          b_to_visit is used as a flag field for later onward operations.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Function River_Graph_Search(i_position As Integer, i_direction As Integer, y_river_sides As Byte, b_adj_Matrix() As Boolean, ByRef b_to_visit() As Boolean, ByRef rigr_current As River_Graph) As Boolean
+On Local Error GoTo River_Graph_Search_Err
+
+Dim i_x As Integer, i_start As Integer
+Dim i_new_main_knot As Integer, i_old_main_knot As Integer, i_start_main_knot As Integer
+Dim b_continue As Boolean
+Dim b_main_knot_dually_connected As Boolean
+  
+  'Init
+  River_Graph_Search_Init i_position, i_start, i_x, b_continue, b_main_knot_dually_connected, i_start_main_knot, i_old_main_knot
+  
+  'Finde Hauptknoten
+  If ci_RIVER_KNOT_TYPE_JOIN <> rigr_current.knots(0).type And rigr_current.knots(0).type <> ci_RIVER_KNOT_TYPE_SPLIT And b_continue Then 'Not a river that flows all around field!
+    Do
+      i_x = (i_x + i_direction + 8) Mod 8
+      If i_x = i_start Then 'One time around
+        Set_River_Graph_Main ci_RIVER_GRAPH_DEFAULT_KNOT_INDEX, i_position, rigr_current, b_to_visit(), True, False
+        b_main_knot_dually_connected = True
+        b_continue = False
+      Else
+        River_Graph_Search_Loop_Reinit i_x, i_old_main_knot, i_new_main_knot, b_continue, b_main_knot_dually_connected, y_river_sides, b_to_visit()
+        River_Graph_Search_Loop_Main i_x, i_start, i_direction, i_old_main_knot, i_new_main_knot, b_continue, b_main_knot_dually_connected, rigr_current, b_adj_Matrix(), b_to_visit
+      End If
+    Loop While b_continue
+  End If
+  
+  If Not b_main_knot_dually_connected And i_old_main_knot <> i_start_main_knot Then
+    Set_River_Graph rigr_current, i_old_main_knot, i_direction, b_to_visit()
+  End If
+  
+River_Graph_Search_Exit:
+  Exit Function
+
+River_Graph_Search_Err:
+  Simulation_Warning Error, "mstd_river: River_Graph_Search", , , err.Number
+  Resume River_Graph_Search_Exit
+
+End Function
+
+'Sub function of River_Graph_Search
+Private Sub River_Graph_Search_Loop_Reinit(i_x As Integer, i_old_main_knot As Integer, ByRef i_new_main_knot As Integer, ByRef b_continue As Boolean, ByRef b_main_knot_dually_connected As Boolean, y_river_sides As Byte, ByRef b_to_visit() As Boolean)
+
+i_new_main_knot = Calc_Main_Knot(i_x)
+   
+'Reinit if movement to a new mainknot has taken place.
+If i_new_main_knot <> i_old_main_knot Then
+  b_to_visit(i_old_main_knot) = False
+  If River_Sides_Connected(i_old_main_knot, i_new_main_knot, y_river_sides) Then 'move to next knot.
+    b_main_knot_dually_connected = False
+  Else 'River has reached its end. Break flag for loop is set.
+    b_continue = False
+  End If
+End If
+
+End Sub
+
+'Sub function of River_Graph_Search
+Private Sub River_Graph_Search_Loop_Main(i_x As Integer, i_start As Integer, i_direction As Integer, ByRef i_old_main_knot As Integer, ByRef i_new_main_knot As Integer, ByRef b_continue As Boolean, ByRef b_main_knot_dually_connected As Boolean, rigr_current As River_Graph, b_adj_Matrix() As Boolean, ByRef b_to_visit() As Boolean)
+    
+  'Checks entries possibly connected to main knot.
+  If b_continue Then 'River has not yet reached end.
+    i_old_main_knot = i_new_main_knot 'Only if new knot is found i_old_main_knot is changed. otherwise stores value for specific case handling.
+    If b_adj_Matrix(i_start, i_x) Then 'i_start connected to entry
+      Set_River_Graph rigr_current, i_x, i_direction, b_to_visit()
+      b_main_knot_dually_connected = True
+    Else
+      'Exit at position
+      If b_adj_Matrix(i_start, i_x + 8) Then
+        Set_River_Graph rigr_current, i_x + 8, i_direction, b_to_visit()
+        b_main_knot_dually_connected = True
+      End If
+    End If
+  End If
+  
+End Sub
+
+'*****************************************************************************
+' name: <River_Sides_Connected>
+'
+' in: <i_old_main_knot>
+'     <i_new_main_knot>
+'     <y_river_sides>
+'
+' out: a Boolean value,
+'
+' purpose:  checks for two main knots whether they are directly linked via a side.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Function River_Sides_Connected(i_old_main_knot As Integer, i_new_main_knot As Integer, y_river_sides As Byte) As Boolean
+On Local Error GoTo River_Sides_Connected_Err
+
+  Dim i_exp As Integer
+  Dim i_lower As Integer
+  
+  If (i_old_main_knot Mod 4) <> 0 And (i_new_main_knot Mod 4) <> 0 Then
+    i_exp = CInt((i_old_main_knot Mod 4 + i_new_main_knot Mod 4 + 1) / 2)
+  Else
+    Select Case (i_old_main_knot Mod 4)
+      Case 0:
+        If (i_new_main_knot Mod 4) = 1 Then i_exp = 1 Else i_exp = 0
+      Case 1:
+        i_exp = 1
+      Case 3:
+        i_exp = 0
+    End Select
+  End If
+  
+  River_Sides_Connected = Bit_Check(y_river_sides, i_exp)
+
+River_Sides_Connected_Exit:
+  Exit Function
+
+River_Sides_Connected_Err:
+  Simulation_Warning Error, "mstd_river: River_Sides_Connected", , , err.Number
+  Resume River_Sides_Connected_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Set_River_Graph>
+'
+' in: <rigr_current>
+'     <i_position>
+'     <i_direction>
+'     <b_to_visit()>
+'
+' out: --
+'
+' purpose: sets value of a river_graph structure
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Set_River_Graph(ByRef rigr_current As River_Graph, i_position As Integer, i_direction As Integer, ByRef b_to_visit() As Boolean)
+On Local Error GoTo Set_River_Graph_Err
+
+  Dim i_index As Integer
+  
+  If i_direction = ci_DIRECTION_CCW Then
+    rigr_current.start_left = (rigr_current.start_left + i_direction + 8) Mod 8
+    i_index = rigr_current.start_left
+  Else
+    i_index = Rightmost_Knot(rigr_current) + 1 'new knot!
+  End If
+  
+  Set_River_Graph_Main i_index, i_position, rigr_current, b_to_visit()
+  
+Set_River_Graph_Exit:
+  Exit Sub
+
+Set_River_Graph_Err:
+  Simulation_Warning Error, "mstd_river: Set_River_Graph", , , err.Number
+  Resume Set_River_Graph_Exit
+
+End Sub
+
+'Sub Routine of Set_River_Graph_Main. Can also be called directly if first field is to be filled.
+
+Private Sub Set_River_Graph_Main(i_index As Integer, i_position As Integer, ByRef rigr_current As River_Graph, b_to_visit() As Boolean, Optional b_special_River_Knot_Type As Boolean = False, Optional b_increase_amount As Boolean = True)
+
+  Dim i_type As Integer
+     
+  i_type = River_Knot_Type(i_position)
+  b_to_visit(i_position) = False
+  If b_increase_amount Then rigr_current.amount = rigr_current.amount + 1
+  
+  If Not b_special_River_Knot_Type Then 'Standard case
+    Set_River_Knot rigr_current.knots, i_index, i_position Mod 8, i_type
+  Else 'Exception: River flows all around field.
+    
+    Select Case i_type
+      Case ci_RIVER_KNOT_TYPE_EXIT: Set_River_Knot rigr_current.knots, i_index, i_position Mod 8, ci_RIVER_KNOT_TYPE_JOIN
+      Case ci_RIVER_KNOT_TYPE_ENTRY: Set_River_Knot rigr_current.knots, i_index, i_position Mod 8, ci_RIVER_KNOT_TYPE_SPLIT
+    End Select
+  
+  End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Copy_River_Graph>
+'
+' in: <rigr_from>
+'     <rigr_to>
+'
+' out: --
+'
+' purpose:  Copies a river_graph structure.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Copy_River_Graph(ByRef rigr_from As River_Graph, ByRef rigr_to As River_Graph)
+On Local Error GoTo Copy_River_Graph_Err
+
+  Dim i_x As Integer
+
+  rigr_to.start_left = rigr_from.start_left
+  rigr_to.amount = rigr_from.amount
+  rigr_to.type = rigr_from.type
+  For i_x = 0 To 7
+    rigr_to.knots(i_x) = rigr_from.knots(i_x)
+  Next
+
+Copy_River_Graph_Exit:
+  Exit Sub
+
+Copy_River_Graph_Err:
+  Simulation_Warning Error, "mstd_river: Copy_River_Graph", , , err.Number
+  Resume Copy_River_Graph_Exit
+
+End Sub
+
+Private Function Rightmost_Knot(rigr_current As River_Graph) As Integer
+
+'-1 due to amount being 1 for 1 knot -> array starts with 0
+'+8 in order to evade mod problems: -1 mod 8 = -1! -> -1 mod 8 = (-1 + 8) mod 8 = 7
+Rightmost_Knot = (rigr_current.start_left + rigr_current.amount - 1 + 8) Mod 8
+
+End Function
+
+'*****************************************************************************
+' name: <River_Graph_Length>
+'
+' in: <rigr_current>
+'
+' out: an Integer value stating distances in different sides between leftmost knot and rightmost knot saved in river_graph.
+'      e.g.: River NWW 2^6 to SEE 2^2. Distance = 2 Sides
+'
+' purpose: look above.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Function River_Graph_Length(rigr_current As River_Graph) As Integer
+On Local Error GoTo River_Graph_Length_Err
+
+  River_Graph_Length = ((Calc_Main_Knot(rigr_current.knots(Rightmost_Knot(rigr_current)).position) - Calc_Main_Knot(rigr_current.knots(rigr_current.start_left).position)) + 4) Mod 4
+
+  If rigr_current.type = ci_RIVER_GRAPH_TYPE_ALL_AROUND Then River_Graph_Length = 4
+
+River_Graph_Length_Exit:
+  Exit Function
+
+River_Graph_Length_Err:
+  Simulation_Warning Error, "mstd_river: River_Graph_Length", , , err.Number
+  Resume River_Graph_Length_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Set_River_Knot>
+'
+' in: <knot>
+'     <i_knot_index>
+'     <i_position_index>
+'     <i_knot_type>
+'
+' out: --
+'
+' purpose:  sets value of a river_knot structure
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Set_River_Knot(ByRef knot() As River_Knot, i_knot_index As Integer, i_position_index As Integer, i_knot_type As Integer)
+On Local Error GoTo Set_River_Knot_Err
+
+  knot(i_knot_index).position = i_position_index
+  knot(i_knot_index).type = i_knot_type
+
+Set_River_Knot_Exit:
+  Exit Sub
+
+Set_River_Knot_Err:
+  Simulation_Warning Error, "mstd_river: Set_River_Knot", , , err.Number
+  Resume Set_River_Knot_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <River_Knot_Type>
+'
+' in: <i_position>
+'
+' out: a Integer value,
+'
+' purpose: types a single river knot
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Function River_Knot_Type(i_position As Integer) As Integer
+On Local Error GoTo River_Knot_Type_Err
+
+  If i_position >= ci_ADJ_MATRIX_SIDES_START Then
+    River_Knot_Type = ci_RIVER_KNOT_TYPE_SPECIAL
+  Else
+    If i_position >= ci_ADJ_MATRIX_EXITS_START Then
+      River_Knot_Type = ci_RIVER_KNOT_TYPE_EXIT
+    Else
+      River_Knot_Type = ci_RIVER_KNOT_TYPE_ENTRY
+    End If
+  End If
+
+River_Knot_Type_Exit:
+  Exit Function
+
+River_Knot_Type_Err:
+  Simulation_Warning Error, "mstd_river: River_Knot_Type", , , err.Number
+  Resume River_Knot_Type_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Calc_Main_Knot>
+'
+' in: <i_position>
+'
+' out: a Integer value,
+'
+' purpose:  calculates the main knot of a given entry/exit at i_position
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Calc_Main_Knot(i_position As Integer) As Integer
+On Local Error GoTo Calc_Main_Knot_Err
+
+  If (i_position Mod 2) = 0 Then
+    Calc_Main_Knot = (i_position Mod 8) / 2 + ci_ADJ_MATRIX_SIDES_START
+  Else
+    Calc_Main_Knot = ((i_position - 1) Mod 8) / 2 + ci_ADJ_MATRIX_SIDES_START
+  End If
+
+Calc_Main_Knot_Exit:
+  Exit Function
+
+Calc_Main_Knot_Err:
+  Simulation_Warning Error, "mstd_river: Calc_Main_Knot", , , err.Number
+  Resume Calc_Main_Knot_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Adj_Matrix_Connect_Sides>
+'
+' in: <b_adj_Matrix>
+'     <b_to_visit>
+'     <y_river_sides>
+'
+' out: --
+'
+' purpose:  based on y_river_sides the Adj_Matrix is filled.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Adj_Matrix_Connect_Sides(ByRef b_adj_Matrix() As Boolean, ByRef b_to_visit() As Boolean, y_river_sides As Byte)
+On Local Error GoTo Adj_Matrix_Connect_Sides_Err
+
+Dim i_x As Integer
+Dim b_value As Boolean
+
+  'Connects Sides
+  For i_x = 0 To (ci_ADJ_MATRIX_SIDES_LENGTH - 1)
+    
+    'Calc
+    b_value = Bit_Check(y_river_sides, i_x)
+    
+    If b_value Then
+      'Flagging of Adja.Matrix
+      b_adj_Matrix(ci_ADJ_MATRIX_SIDES_START + i_x, ci_ADJ_MATRIX_SIDES_START + (i_x + 3) Mod ci_ADJ_MATRIX_SIDES_LENGTH) = b_value
+      b_adj_Matrix(ci_ADJ_MATRIX_SIDES_START + (i_x + 3) Mod ci_ADJ_MATRIX_SIDES_LENGTH, ci_ADJ_MATRIX_SIDES_START + i_x) = b_value
+      'Flagging of b_to_visit
+      b_to_visit(ci_ADJ_MATRIX_SIDES_START + i_x) = True
+      b_to_visit(ci_ADJ_MATRIX_SIDES_START + (i_x + 3) Mod ci_ADJ_MATRIX_SIDES_LENGTH) = True
+    End If
+    
+  Next
+
+Adj_Matrix_Connect_Sides_Exit:
+  Exit Sub
+
+Adj_Matrix_Connect_Sides_Err:
+  Simulation_Warning Error, "mstd_river: Adj_Matrix_Connect_Sides", , , err.Number
+  Resume Adj_Matrix_Connect_Sides_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Adj_Matrix_Connect_Rest>
+'
+' in: <b_adj_Matrix>
+'     <b_to_visit>
+'     <gob_coord>
+'     <y_river_entries>
+'     <y_river_exits>
+'
+' out: a Boolean value,
+'
+' purpose:  connects entries and exits to main knots. marks connection in b_adj_matrix
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Adj_Matrix_Connect_Rest(ByRef b_adj_Matrix() As Boolean, ByRef b_to_visit() As Boolean, gob_coord As Game_Object, y_river_entries As Byte, y_river_exits As Byte) As Boolean
+On Local Error GoTo Adj_Matrix_Connect_Rest_Err
+
+  Dim i_x As Integer, i_main_knot As Integer
+  Dim i_start As Integer
+  Dim b_entry As Boolean, b_exit As Boolean
+
+  Adj_Matrix_Connect_Rest = False
+  'Connects Entries & Exits.
+  For i_x = 0 To (ci_ADJ_MATRIX_ENTRY_EXIT_LENGTH - 1)
+    If Not Adj_Matrix_Connect_Rest_Loop_Reinit(i_x, gob_coord, y_river_entries, y_river_exits, b_entry, b_exit) Then Exit Function
+    'Either Entry or Exit at the position
+    If b_entry Xor b_exit Then
+      'Setting of offset
+      If b_entry Then i_start = ci_ADJ_MATRIX_ENTRIES_START Else i_start = ci_ADJ_MATRIX_EXITS_START
+      'Flagging of Adj-Matrix
+      i_main_knot = Calc_Main_Knot(i_x)
+      Set_Adj_Matrix i_start + i_x, i_main_knot, b_adj_Matrix
+      'Flagging of b_to_visit()
+      b_to_visit(i_start + i_x) = True
+    End If
+  Next
+  Adj_Matrix_Connect_Rest = True
+
+Adj_Matrix_Connect_Rest_Exit:
+  Exit Function
+
+Adj_Matrix_Connect_Rest_Err:
+  Simulation_Warning Error, "mstd_river: Adj_Matrix_Connect_Rest", , , err.Number
+  Resume Adj_Matrix_Connect_Rest_Exit
+
+End Function
+
+'Subroutine for smoothing code.
+
+Private Function Adj_Matrix_Connect_Rest_Loop_Reinit(i_x As Integer, gob_coord As Game_Object, y_river_entries As Byte, y_river_exits As Byte, ByRef b_entry As Boolean, ByRef b_exit As Boolean) As Boolean
+
+  Adj_Matrix_Connect_Rest_Loop_Reinit = False
+  
+  'Calc
+  b_entry = Bit_Check(y_river_entries, i_x)
+  b_exit = Bit_Check(y_river_exits, i_x)
+  
+  'Data integrity
+  If b_entry And b_exit Then
+    Simulation_Warning "Erroneous river setting at " & Create_Coordinate_String(gob_coord), "Adj_Matrix_Init"
+    Exit Function
+  End If
+  
+  Adj_Matrix_Connect_Rest_Loop_Reinit = True
+
+End Function
+
+'*****************************************************************************
+' name: <Adj_Matrix_Group>
+'
+' in: <b_adj_Matrix()>
+'
+' out: --
+'
+' purpose:  based on the initial values the total adj-matrix is calculated.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Adj_Matrix_Group(b_adj_Matrix() As Boolean)
+On Local Error GoTo Adj_Matrix_Group_Err
+
+Dim i_unchanged As Integer, i_search_depth As Integer
+Dim i_x As Integer, i_y As Integer
+
+'Mc... Algorithm
+While (i_unchanged < ((ci_ADJ_MATRIX_MAX + 1) ^ 2)) And (i_search_depth <= ci_ADJ_MATRIX_MAX) 'Increases i_search_depth
+  For i_x = 0 To ci_ADJ_MATRIX_MAX 'Runs through 1st dimension of b_reach
+    For i_y = i_x + 1 To ci_ADJ_MATRIX_MAX 'Runs through every following field (bidirectional graph)
+      If b_adj_Matrix(i_x, i_y) Then 'Connection exists
+        Adj_Matrix_Copy_Column b_adj_Matrix(), i_x, i_y, i_unchanged
+      End If
+    Next
+  Next
+  i_search_depth = i_search_depth + 1 'Increases i_search_depth
+Wend
+Adj_Matrix_Group_Exit:
+  Exit Sub
+
+Adj_Matrix_Group_Err:
+  Simulation_Warning Error, "mstd_river: Adj_Matrix_Group", , , err.Number
+  Resume Adj_Matrix_Group_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Adj_Matrix_Copy_Column>
+'
+' in: <b_adj_Matrix>
+'     <i_x>
+'     <i_y>
+'     <i_unchanged>
+'
+' out: --
+'
+' purpose:  copies column in a Adj_Matrix via or.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Adj_Matrix_Copy_Column(ByRef b_adj_Matrix() As Boolean, i_x As Integer, i_y As Integer, i_unchanged As Integer)
+On Local Error GoTo Adj_Matrix_Copy_Column_Err
+
+Dim i_z  As Integer
+
+For i_z = 0 To ci_ADJ_MATRIX_MAX 'Runs through 2nd dimension of b_adj_matrix
+  If b_adj_Matrix(i_x, i_z) = b_adj_Matrix(i_y, i_z) Then 'Value already stored
+    i_unchanged = i_unchanged + 1 'marks field as unmarked
+  Else
+    i_unchanged = 0 'Reinit
+    b_adj_Matrix(i_x, i_z) = b_adj_Matrix(i_x, i_z) Or b_adj_Matrix(i_y, i_z) 'Marks fields as c
+    b_adj_Matrix(i_y, i_z) = b_adj_Matrix(i_x, i_z)
+  End If
+Next
+
+Adj_Matrix_Copy_Column_Exit:
+  Exit Sub
+
+Adj_Matrix_Copy_Column_Err:
+  Simulation_Warning Error, "mstd_river: Adj_Matrix_Copy_Column", , , err.Number
+  Resume Adj_Matrix_Copy_Column_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Set_Adj_Matrix>
+'
+' in: <i_x>
+'     <i_y>
+'     <b_adj_Matrix>
+'
+' out: --
+'
+' purpose:  flags field (i_x,i_y) and (i_y,i_x) as true in the Adj_Matrix.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Set_Adj_Matrix(i_x As Integer, i_y As Integer, ByRef b_adj_Matrix() As Boolean)
+On Local Error GoTo Set_Adj_Matrix_Err
+  
+  b_adj_Matrix(i_x, i_y) = True
+  b_adj_Matrix(i_y, i_x) = True
+  
+Set_Adj_Matrix_Exit:
+  Exit Sub
+
+Set_Adj_Matrix_Err:
+  Simulation_Warning Error, "mstd_river: Set_Adj_Matrix", , , err.Number
+  Resume Set_Adj_Matrix_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Adj_Matrix_Init>
+'
+' in: <b_adj_Matrix>
+'     <b_to_visit>
+'     <gob_coord>
+'     <y_river_entries>
+'     <y_river_exits>
+'     <y_river_sides>
+'
+' out: a Boolean value, stating success of adj.-matrix creation
+'
+' purpose: create adj. matrix
+'
+' history:  11.03.2003 Nan - created
+'
+' comments: entries 0  - 7
+'           exits   8  - 15
+'           sides   16 - 19
+'
+'*****************************************************************************
+Private Function Adj_Matrix_Init(ByRef b_adj_Matrix() As Boolean, ByRef b_to_visit() As Boolean, gob_coord As Game_Object, y_river_entries As Byte, y_river_exits As Byte, y_river_sides As Byte) As Boolean
+On Local Error GoTo Adj_Matrix_Init_Err
+
+  Dim i_x As Integer, i_start As Integer
+  Dim b_value As Boolean, b_value2 As Boolean
+  
+  Adj_Matrix_Init = False
+    
+  'Init of Adj-Matrix
+  Adj_Matrix_Connect_Sides b_adj_Matrix(), b_to_visit(), y_river_sides
+  If Not Adj_Matrix_Connect_Rest(b_adj_Matrix(), b_to_visit(), gob_coord, y_river_entries, y_river_exits) Then Exit Function 'Exits if both entry and exit are true at one bit.
+  
+  'Calc of Adj-Matrix
+  Adj_Matrix_Group b_adj_Matrix()
+    
+  Adj_Matrix_Init = True
+
+Adj_Matrix_Init_Exit:
+  Exit Function
+
+Adj_Matrix_Init_Err:
+  Simulation_Warning Error, "mstd_river: Adj_Matrix_Init", , , err.Number
+  Resume Adj_Matrix_Init_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Falsify_Rivers_In_Field>
+'
+' in: <rifi_current>
+'     <i_missed_successes>
+'
+' out: --
+'
+' purpose:  to falsify a charted river according to the amount of missed successes of a chart.
+'           if there is more than one river the shortest river is deleted.
+'           if there are less than two rivers the programm creates a new river by random.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Public Function Falsify_Rivers_In_Field(ByRef rifi_current As Rivers_In_Field, i_missed_successes As Integer)
+On Local Error GoTo Rivers_In_Field_Falsify_Err
+
+Dim b_continue As Boolean
+Dim i_river As Integer
+
+b_continue = (rifi_current.amount > 0)
+
+While i_missed_successes > 0 And b_continue
+  If rifi_current.amount > 1 Then 'Still rivers left
+    Delete_Shortest_River_In_Field rifi_current
+    i_missed_successes = i_missed_successes - 1
+  Else
+    Select Case Random_Integer(Rnd, 1, 2)
+      Case 1
+        'all rivers are deleted
+        Delete_Shortest_River_In_Field rifi_current
+      Case 2
+        'turn river
+        Turn_River rifi_current.graphs(0), Random_Integer(Rnd, 0, 7)
+    End Select
+    i_missed_successes = 0
+  End If
+Wend
+
+Rivers_In_Field_Falsify_Exit:
+  Exit Function
+
+Rivers_In_Field_Falsify_Err:
+  Simulation_Warning Error, "mstd_river: Rivers_In_Field_Falsify", , , err.Number
+  Resume Rivers_In_Field_Falsify_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Turn_River>
+'
+' in: <rigr_current>
+'     <i_turn>
+'
+' out: --
+'
+' purpose: turns a river
+'
+' history:  29.05.2003 Nan - created
+'
+'*****************************************************************************
+Private Sub Turn_River(rigr_current As River_Graph, i_turn As Integer)
+On Local Error GoTo Turn_River_Err
+
+Dim i_x As Integer
+
+i_x = rigr_current.start_left
+
+'Changes position of every knot
+While i_x <> Rightmost_Knot(rigr_current)
+  rigr_current.knots(i_x).position = (rigr_current.knots(i_x).position + i_turn) Mod 8
+  i_x = (i_x + 1) Mod 8
+Wend
+
+Turn_River_Exit:
+  Exit Sub
+
+Turn_River_Err:
+  Simulation_Warning Error, "mstd_river: Turn_River", , , err.Number
+  Resume Turn_River_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Delete_Shortest_River_In_Field>
+'
+' in: <rifi_current>
+'
+' out: --
+'
+' purpose:  Deletes shortest river in a rivers_in_field datastructure
+'
+' history:  29.05.2003 Nan - created
+'
+'*****************************************************************************
+Private Sub Delete_Shortest_River_In_Field(ByRef rifi_current As Rivers_In_Field)
+On Local Error GoTo Delete_Shortest_River_In_Field_Err
+
+Dim i_min_index As Integer, i_min_length As Integer
+Dim i_x As Integer, i_temp As Integer
+
+i_min_length = 0
+'Finde kürzesten Fluß
+For i_x = 0 To rifi_current.amount - 1
+  i_temp = River_Graph_Length(rifi_current.graphs(i_x))
+  If i_temp < i_min_length Or i_min_length = 0 Then
+    i_min_length = i_temp
+    i_min_index = i_x
+  End If
+Next
+
+Switch_Rivers_In_Field rifi_current, i_min_index, rifi_current.amount - 1
+Clear_River_Graph rifi_current
+
+Delete_Shortest_River_In_Field_Exit:
+  Exit Sub
+
+Delete_Shortest_River_In_Field_Err:
+  Simulation_Warning Error, "mstd_river: Delete_Shortest_River_In_Field", , , err.Number
+  Resume Delete_Shortest_River_In_Field_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Clear_River_Graph>
+'
+' in: <rifi_current>
+'
+' out: --
+'
+' purpose:  Clears last river_graph of a Rivers_In_Field structure
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Clear_River_Graph(ByRef rifi_current As Rivers_In_Field)
+On Local Error GoTo Clear_River_Graph_Err
+
+Dim i_x As Integer
+
+For i_x = 0 To ci_RIVER_GRAPH_KNOT_FIELD_SIZE
+  Set_River_Knot rifi_current.graphs(rifi_current.amount - 1).knots, i_x, ci_RIVER_KNOT_DEFAULT_POSITION, ci_RIVER_KNOT_TYPE_NO_TYPE
+Next
+
+rifi_current.amount = rifi_current.amount - 1
+
+Clear_River_Graph_Exit:
+  Exit Sub
+
+Clear_River_Graph_Err:
+  Simulation_Warning Error, "mstd_river: Clear_River_Graph", , , err.Number
+  Resume Clear_River_Graph_Exit
+
+End Sub
+
+
+'*****************************************************************************
+' name: <Switch_Rivers_In_Field>
+'
+' in: <rifi_current>
+'     <i_1>
+'     <i_2>
+'
+' out: --
+'
+' purpose:  switches position of rifi_current.graphs(i_1) and .graphs(i_2) in array.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Switch_Rivers_In_Field(ByRef rifi_current As Rivers_In_Field, i_1 As Integer, i_2 As Integer)
+On Local Error GoTo Switch_Rivers_In_Field_Err
+
+  Dim rigr_temp As River_Graph
+    
+  If i_1 <> i_2 Then
+    Copy_River_Graph rifi_current.graphs(i_1), rigr_temp
+    Copy_River_Graph rifi_current.graphs(i_2), rifi_current.graphs(i_1)
+    Copy_River_Graph rigr_temp, rifi_current.graphs(i_2)
+  End If
+
+Switch_Rivers_In_Field_Exit:
+  Exit Sub
+
+Switch_Rivers_In_Field_Err:
+  Simulation_Warning Error, "mstd_river: Switch_Rivers_In_Field", , , err.Number
+  Resume Switch_Rivers_In_Field_Exit
+
+End Sub
+
+'=====================
+'>>>Debugging Routines
+'=====================
+
+Public Function Rivers_Test(y_entry As Byte, y_exit As Byte, y_side As Byte)
+
+Dim rifi As Rivers_In_Field
+Dim gob As Game_Object
+
+gob = Cvt_Gobject(gci_POSITION, 1, 1, 1)
+
+rifi = Rivers_In_Field(gob, y_entry, y_exit, y_side, True, True)
+'Print_Rivers_In_Field rifi
+Debug.Print Rivers_In_Field_Description(rifi, gob).text
+Debug.Print Rivers_In_Field_Description(rifi, gob).text_german
+
+End Function
+
+Private Function River_Knot_ToString(rikn As River_Knot) As String
+
+  River_Knot_ToString = "Position " & rikn.position & " Type " & rikn.type
+
+End Function
+
+Private Function River_Graph_ToString(rivg As River_Graph) As String
+
+Dim i_x As Integer
+
+For i_x = 0 To rivg.amount - 1
+  River_Graph_ToString = River_Graph_ToString & vbCrLf & River_Knot_ToString(rivg.knots((rivg.start_left + i_x) Mod 8))
+Next
+
+End Function
+
+'Debug
+Private Sub Print_Rivers_In_Field(rifi As Rivers_In_Field)
+
+Dim i_x As Integer
+
+For i_x = 0 To rifi.amount - 1
+  Debug.Print ("River " & i_x + 1 & " Type " & rifi.graphs(i_x).type)
+  Debug.Print River_Graph_ToString(rifi.graphs(i_x))
+Next
+
+End Sub
+
+'==============
+'Trashbin
+'==============
+
+'*****************************************************************************
+' name: <Falsify_New_Rivers>
+'
+' in: <rifi_current>
+'
+' out: --
+'
+' purpose: creates a simple single river by random in order to falsify data.
+'
+' history:  09.08.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Falsify_New_Rivers(ByRef rifi_current As Rivers_In_Field)
+On Local Error GoTo Falsify_New_Rivers_Err
+
+  Dim i_random_type1 As Integer, i_random_type2 As Integer
+  Dim i_random_pos1 As Integer, i_random_pos2 As Integer
+  
+  rifi_current.amount = 1
+  rifi_current.graphs(0).type = ci_RIVER_GRAPH_TYPE_SINGLE
+  rifi_current.graphs(0).amount = 2
+  rifi_current.graphs(0).start_left = 0
+  
+  i_random_type1 = Random_Select(Rnd, Array(ci_RIVER_KNOT_TYPE_ENTRY, ci_RIVER_KNOT_TYPE_EXIT))
+  If i_random_type1 = ci_RIVER_KNOT_TYPE_ENTRY Then i_random_type2 = ci_RIVER_KNOT_TYPE_EXIT Else i_random_type2 = ci_RIVER_KNOT_TYPE_ENTRY
+  
+  i_random_pos1 = Random_Integer(Rnd, 0, 7)
+  i_random_pos2 = (i_random_pos1 + Random_Integer(Rnd, 0, 6)) Mod 8
+  
+  Set_River_Knot rifi_current.graphs(0).knots(), 0, i_random_pos1, i_random_type1
+  Set_River_Knot rifi_current.graphs(0).knots(), 1, i_random_pos2, i_random_type2
+
+Falsify_New_Rivers_Exit:
+  Exit Sub
+
+Falsify_New_Rivers_Err:
+  Simulation_Warning Error, "mstd_river: Falsify_New_Rivers", , , err.Number
+  Resume Falsify_New_Rivers_Exit
+
+End Sub
+

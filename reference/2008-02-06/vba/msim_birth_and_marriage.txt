@@ -1,0 +1,2010 @@
+Attribute VB_Name = "msim_birth_and_marriage"
+Option Compare Database
+Option Explicit
+
+Global Const gci_USE_CURRENT_DATE = -1
+
+Global Const gci_BECOMING_PREGNANT_NO_CHARACTER = -1
+
+Global Const gcd_PROBABILITY_TWINS = 1 / 85
+Global Const gcd_PROBABILITY_TRIPLETS = gcd_PROBABILITY_TWINS ^ 2
+Global Const gcd_PROBABILITY_QUADRUPLETS = gcd_PROBABILITY_TWINS ^ 3
+Global Const gcd_PROBABILITY_QUINTUBLES = gcd_PROBABILITY_TWINS ^ 4
+
+Global Const gcs_GENERATE_BABY_UNNAMED_BABY_FIRST_NAME = "Baby"
+Global Const gcn_GENERATE_BABY_AVERAGE_SIZE = 0.8
+Const cd_GENERATE_BABY_STANDARD_FRESHNESS = 0.7
+Const cd_GENERATE_BABY_STANDARD_HEALTH = 0.7
+Const cd_GENERATE_BABY_FRESHNESS_VARIATION = 0.3
+Const cd_GENERATE_BABY_HEALTH_VARIATION = 0.3
+Const cd_GENERATE_BABY_RANDOM_VARIATION = 1.1
+
+' used to decide whether a woman/neuter becomes pregnant
+Const cd_PROBABILITY_OF_BECOMING_PREGNANT = 0.15 '15% per menstrual cycle
+
+Const cd_CHECK_FOR_BIRTH_BIRTH_PROBABILITY = 0.05
+
+Const cd_CONSUMATE_MARRIAGE_UNDOMINANT_SEX = 2
+
+Const cd_MARRY_CHARACTER_MINIMUM_AGE = 16
+Const cd_MARRY_CHARACTER_MINIMUM_ABLENESS = 0.1
+Const cd_MARRY_CHARACTER_TIME_NEEDED = 0.083 ' about two hours
+Const cd_MARRY_CHARACTER_TIME_NEEDED_VARIATION = 2
+Const cd_MARRY_CHARACTER_DISLIKE_SKILL_LEVEL = 1
+Const cd_MARRY_CHARACTER_MARIAGE_MORALITY = 0
+Const cd_MARRY_CHARACTER_DOMINANT_SEX_FACTOR = 1
+Const cd_MARRY_CHARACTER_NOT_DOMINANT_SEX_FACTOR = 2
+Const cd_MARRY_CHARACTER_MATURE_FACTOR = 1
+Const cd_MARRY_FACTOR_NOT_MATURE_FACTOR = 2
+
+Const cd_DISLIKE_TO_LOYALTY_FACTOR_SYMPATHY_FACTOR = 1 / 3
+Const cd_DISLIKE_TO_LOYALTY_FACTOR_DISLIKE_FACTOR = 1 / 3
+
+' Social Renown Value - the higher the better (differences must be 1!!!)
+Global Const gci_SOCIAL_RENOWN_NOT_A_SOCIAL_CLASS = 0
+Global Const gci_SOCIAL_RENOWN_BONDED = 1
+Global Const gci_SOCIAL_RENOWN_COMMON = 2
+Global Const gci_SOCIAL_RENOWN_MIDDLE = 3
+Global Const gci_SOCIAL_RENOWN_PRIEST = 4
+Global Const gci_SOCIAL_RENOWN_PRIVILEGED = 5
+
+Const ci_DOMINANT_SEX_BEST_OF = gci_GENDER_NO_SEX
+Const ci_DOMINANT_SEX_MALE = gci_GENDER_MALE
+Const ci_DOMINANT_SEX_FEMALE = gci_GENDER_FEMALE
+Const ci_DOMINANT_SEX_NEUTER = gci_GENDER_NEUTER
+Const ci_DOMINANT_SEX_WORST_OF = 5
+Const ci_DOMINANT_SEX_WORST_OF_LONE_MOTHER = 6
+Const ci_DOMINANT_SEX_LONE_MOTHER = 7
+
+Const cl_CHECK_FOR_BIRTH_MINIMUM_PREGNANCY_DURATION = 240 ' days
+
+Const ci_CHECK_FOR_BIRTH_ONE_CHILD = 1
+Const ci_CHECK_FOR_BIRTH_TWINS = 2
+Const ci_CHECK_FOR_BIRTH_TRIPLETS = 3
+Const ci_CHECK_FOR_BIRTH_QUADRUPLETS = 4
+Const ci_CHECK_FOR_BIRTH_QUINTUBLES = 5
+Const cd_CHECK_FOR_BIRTH_GOOD = 0.8
+Const cd_CHECK_FOR_BIRTH_NOT_BAD = 0.45
+Const cd_CHECK_FOR_BIRTH_BAD = 0.15
+Const cd_CHECK_FOR_BIRTH_SERIOUS = 0
+Const cd_CHECK_FOR_BIRTH_FRESH = 0.6
+Const cd_CHECK_FOR_BIRTH_FAINT = 0.2
+Const cd_CHECK_FOR_BIRTH_MAXIMUM_PREGNANY_DURATION = 300 ' ten months
+
+Const cd_EXECUTE_BIRTH_PROBABILITY_FOR_SON = 0.5001
+Const cd_EXECUTE_BIRTH_PROBABILTY_SUCCESSFUL_BIRTH = 1 'all pregnancies are successful
+Const cd_EXECUTE_BIRTH_FRESHNESS_LOSS = 0.4 ' high freshness loss
+Const cd_EXECUTE_BIRTH_FRESHNESS_LOSS_VARIATION = 2
+Const cd_EXECUTE_BIRTH_HEALTH_LOSS = 0.2
+Const cd_EXECUTE_BIRTH_HEALTH_LOSS_VARIATION = 2
+
+Const cl_TEXT_MARRY_CHARACTER_NO_TIME = 5600
+Const cl_TEXT_MARRY_CHARACTER_BRIDE_GUARDIAN_AT_WRONG_PLACE = 5601
+Const cl_TEXT_MARRY_CHARACTER_BRIDE_DOES_NOT_WANT_TO_MARRY = 5602
+Const cl_TEXT_MARRY_CHARACTER_NOT_FOLLOWER = 5603
+Const cl_TEXT_MARRY_CHARACTER_BRIDEGROOM_DOES_NOT_WANT_TO_MARRY = 5604
+Const cl_TEXT_MARRY_CHARACTER_GUARDIAN_KEEPS_DOWRY = 5607
+Const cl_TEXT_MARRY_CHARACTER_BRIDE_GUARDIAN_NOT_FOLLOWER = 5608
+Const cl_TEXT_MARRY_CHARACTER_DOWRY_NOT_OWNED = 5605
+Const cl_TEXT_MARRY_CHARACTER_ALREADY_MARRIED = 5609
+Const cl_TEXT_MARRY_CHARACTER_ALEADY_MARRIED_EACH_OTHER = 5610
+Const cl_TEXT_MARRY_CHARACTER_TWO_FEMALES = 5611
+Const cl_TEXT_MARRY_CHARACTER_BRIDEGROOM_NO_SEX = 5612
+Const cl_TEXT_MARRY_CHARACTER_WRONG_GENDERS = 5613
+Const cl_TEXT_MARRY_CHARACTER_TWO_MALES = 5614
+Const cl_TEXT_MARRY_CHARACTER_MALE_AND_NO_SEX = 5615
+Const cl_TEXT_MARRY_CHARACTER_GENDERS_NEUTER_FEMALE = 5616
+Const cl_TEXT_MARRY_CHARACTER_NEUTER_AND_NO_SEX = 5617
+Const cl_TEXT_MARRY_CHARACTER_BRIDE_NO_SEX = 5618
+Const cl_TEXT_MARRY_CHARACTER_SUCCESS = 5619
+Const cl_TEXT_MARRY_CHARACTER_SUCCESS_ALT1 = 5620
+Const cl_TEXT_MARRY_CHARACTER_BRIDEGROOM_GUARDIAN_AT_WRONG_PLACE = 5621
+
+Const cl_TEXT_CONSUMATE_MARRIAGE_NOT_MARRIED = 5625
+Const cl_TEXT_CONSUMATE_MARRIAGE_ALREADY_SET = 5626
+Const cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_LIKING = 5627
+Const cl_TEXT_CONSUMATE_MARRIAGE_NOT_CONSUMATE_NOT_FOLLOWER = 5628
+Const cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_FAILED = 5629
+Const cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_NOT_FOLLOWER = 5630
+Const cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_ACCEPT = 5631
+Const cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_DISLIKING = 5632
+Const cl_TEXT_CONSUMATE_MARRIAGE_NO_CONSUMATE_ACCEPT = 5633
+Const cl_TEXT_CONSUMATE_MARRIAGE_NO_CONSUMATE_NOT_FOLLOWER = 5634
+Const cl_TEXT_CONSUMATE_MARRIAGE_NO_CONSUMATE_FAILED = 5635
+
+
+Const cl_TEXT_CHECK_FOR_BIRTH_ONE_CHILD = 5650
+Const cl_TEXT_CHECK_FOR_BIRTH_TWIN = 5651
+Const cl_TEXT_CHECK_FOR_BIRTH_TRIPLETS = 5652
+Const cl_TEXT_CHECK_FOR_BIRTH_QUADRUPLETS = 5653
+Const cl_TEXT_CHECK_FOR_BIRTH_QUINTUBLES = 5654
+Const cl_TEXT_CHECK_FOR_BIRTH_CHILD_DIES = 5655
+Const cl_TEXT_CHECK_FOR_BIRTH_GOOD = 5656
+Const cl_TEXT_CHECK_FOR_BIRTH_NOT_BAD = 5657
+Const cl_TEXT_CHECK_FOR_BIRTH_BAD = 5658
+Const cl_TEXT_CHECK_FOR_BIRTH_SERIOUS = 5659
+Const cl_TEXT_CHECK_FOR_BIRTH_DEAD = 5660
+Const cl_TEXT_CHECK_FOR_BIRTH_FRESH = 5661
+Const cl_TEXT_CHECK_FOR_BIRTH_FAINT = 5662
+Const cl_TEXT_CHECK_FOR_BIRTH_EXHAUSTED = 5663
+
+Const cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION = 0.2
+Const cn_BABY_ATTRIBUTE_MOTHERS_GEN = 0.5
+
+Const cl_TEXT_BECAME_PREGNANT1 = 2476
+Const cl_TEXT_BECAME_PREGNANT2 = 2477
+
+'*****************************************************************************
+' name: <Execute_Birth>
+'
+' in: <l_mother>      the mother of the child(ren) to be born
+'     <l_father>      the father of the child(ren), if unknown =0
+'     <gol_children>  a list containing the born children
+'
+' out: --
+'
+' purpose: to give birth to (a) child(ren), that means creating the actual game objects
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Sub Execute_Birth(l_mother As Long, l_father As Long, gol_children As Game_Object_List)
+On Local Error GoTo Execute_Birth_Err
+Dim gob_location As Game_Object
+Dim txt_child_name As Text_List
+Dim txt_mother_name As Text_List
+Dim rs_mother As DAO.Recordset
+Dim rs_father As DAO.Recordset
+Dim rs_child As DAO.Recordset
+Dim b_bastard As Boolean
+Dim i_sex_of_child As Integer
+Dim i_dominant_sex As Integer
+Dim l As Long
+Dim l_times As Long
+
+  Set rs_mother = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_mother, dbOpenDynaset)
+  If l_father <> 0 Then
+    ' there is a father
+    Set rs_father = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_father, dbOpenSnapshot)
+  End If
+  
+  gol_children = Empty_GOL
+  If Not Personal_Luck(rs_mother!id_character) < cd_EXECUTE_BIRTH_PROBABILTY_SUCCESSFUL_BIRTH Then
+    ' miscarriage
+    Exit Sub
+  End If
+    
+  txt_mother_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_mother))
+      
+  Select Case Rnd
+    Case Is < gcd_PROBABILITY_QUINTUBLES
+      l_times = 5
+    Case Is < gcd_PROBABILITY_QUADRUPLETS
+      l_times = 4
+    Case Is < gcd_PROBABILITY_TRIPLETS
+      l_times = 3
+    Case Is < gcd_PROBABILITY_TWINS
+      l_times = 2
+    Case Else
+      l_times = 1
+  End Select
+      
+  For l = 1 To l_times
+    gol_children = Add_GOB_To_GOL(Cvt_Gobject(gci_CHARACTER, Generate_Baby(l_mother, l_father)), gol_children)
+  Next l
+  
+  rs_mother.Edit
+  rs_mother!dd_current_freshness = Maximum(0, rs_mother!dd_current_freshness - cd_EXECUTE_BIRTH_FRESHNESS_LOSS * Random_Variation(cd_EXECUTE_BIRTH_FRESHNESS_LOSS_VARIATION, Rnd))
+  rs_mother!dd_current_health = Maximum(0, rs_mother!dd_current_health - cd_EXECUTE_BIRTH_HEALTH_LOSS * Random_Variation(cd_EXECUTE_BIRTH_HEALTH_LOSS_VARIATION, Rnd))
+  rs_mother!db_pregnant = False
+  rs_mother!dl_conception_date = 0
+  rs_mother!fi_conception_father = 0
+  rs_mother.Update
+  rs_mother.Close
+    
+Execute_Birth_Exit:
+  Exit Sub
+
+Execute_Birth_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Execute_Birth", , , err.Number
+  Resume Execute_Birth_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Dominant_Sex>
+'
+' in: <l_male>          the father
+'     <l_female>        the mother
+'     <i_sex_of_child>  the new born's child
+'     <b_bastard>       if TRUE, father and mother are not married
+'
+' out: an Integer value, telling which social class to use, refer to ci_DOMINANT_SEX_...
+'
+' purpose: helping determine the social class of the baby
+'
+' history:  12.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Dominant_Sex(l_male As Long, l_female As Long, i_sex_of_child As Integer, b_bastard As Boolean) As Integer
+On Local Error GoTo Dominant_Sex_Err
+Dim b_male_bastard_accepted As Boolean
+Dim b_female_bastard_accepted As Boolean
+Dim i_male_dominant_sex As Integer
+Dim i_female_dominant_sex As Integer
+Dim l_male_people As Long
+Dim l_female_people As Long
+
+  l_female_people = QDLookup("fi_people", "tkey_character", "id_character = " & l_female)
+
+  If l_male = 0 Then
+    ' father is unknown, child is bastard
+    If Not QDLookup("db_bastards_acceptable", "tkey_people", "id_people = " & l_male_people) Then
+      ' non accepted bastard
+      Dominant_Sex = ci_DOMINANT_SEX_WORST_OF_LONE_MOTHER
+    Else
+      Dominant_Sex = ci_DOMINANT_SEX_LONE_MOTHER
+    End If
+    Exit Function
+    
+  Else
+    ' father is known
+    l_male_people = QDLookup("fi_people", "tkey_character", "id_character = " & l_male)
+    
+    If l_male_people = l_female_people Then
+      ' same people
+      If b_bastard Then
+        If Not QDLookup("db_bastards_acceptable", "tkey_people", "id_people = " & l_male_people) Then
+          ' non accepted bastard
+          Dominant_Sex = ci_DOMINANT_SEX_WORST_OF
+        End If
+        Exit Function
+      End If
+      ' not a bastard
+      Dominant_Sex = QDLookup("fi_dominant_sex", "tkey_people", "id_people = " & l_male_people, 0)
+    
+    Else
+      ' different people
+      b_male_bastard_accepted = QDLookup("db_bastards_acceptable", "tkey_people", "id_people = " & l_male_people, 0)
+      b_female_bastard_accepted = QDLookup("db_bastards_acceptable", "tkey_people", "id_people = " & l_female_people, 0)
+      
+      If b_bastard And (Not b_male_bastard_accepted And Not b_female_bastard_accepted) Then
+        ' non accepted bastard
+        Dominant_Sex = ci_DOMINANT_SEX_WORST_OF
+        Exit Function
+      ElseIf b_bastard Then
+        ' bastard
+        If b_male_bastard_accepted And b_female_bastard_accepted Then
+          Dominant_Sex = ci_DOMINANT_SEX_BEST_OF
+        ElseIf b_male_bastard_accepted Then
+          Dominant_Sex = QDLookup("fi_dominant_sex", "tkey_people", "id_people = " & l_male_people, 0)
+        Else
+          Dominant_Sex = QDLookup("fi_dominant_sex", "tkey_people", "id_people = " & l_female_people, 0)
+        End If
+      End If
+      
+      i_male_dominant_sex = QDLookup("fi_dominant_sex", "tkey_people", "id_people = " & l_male_people, 0)
+      i_female_dominant_sex = QDLookup("fi_dominant_sex", "tkey_people", "id_people = " & l_female_people, 0)
+      
+      If i_male_dominant_sex = i_female_dominant_sex Then
+        Dominant_Sex = i_male_dominant_sex
+        Exit Function
+      
+      Else
+        ' different dominant sex
+        If (i_male_dominant_sex = gci_GENDER_MALE Or i_male_dominant_sex = gci_GENDER_NO_SEX) And (i_female_dominant_sex = gci_GENDER_FEMALE Or i_female_dominant_sex = gci_GENDER_NO_SEX) Then
+          
+          ' both parents are of dominant sex
+          If b_bastard Then
+            ' bastard
+            If b_male_bastard_accepted And b_female_bastard_accepted Then
+              ' both parent's people accept bastards
+              Dominant_Sex = ci_DOMINANT_SEX_BEST_OF
+            ElseIf b_male_bastard_accepted Then
+              ' father's people accept bastards
+              Dominant_Sex = ci_DOMINANT_SEX_MALE
+            Else
+              ' mother's people accept bastards
+              Dominant_Sex = ci_DOMINANT_SEX_FEMALE
+            End If
+          Else
+            ' not a bastard
+            Dominant_Sex = ci_DOMINANT_SEX_BEST_OF
+          End If
+          Exit Function
+          
+        ElseIf (i_male_dominant_sex = gci_GENDER_FEMALE) And (i_female_dominant_sex = gci_GENDER_MALE) Then
+          ' both parents are of not dominant sex
+          Dominant_Sex = ci_DOMINANT_SEX_WORST_OF
+          Exit Function
+        
+        ElseIf (i_male_dominant_sex = gci_GENDER_NO_SEX) And (i_female_dominant_sex = gci_GENDER_MALE) Then
+          ' males dominant
+          If b_bastard Then
+            If b_male_bastard_accepted Then
+              Dominant_Sex = ci_DOMINANT_SEX_MALE
+            Else
+              Dominant_Sex = ci_DOMINANT_SEX_WORST_OF
+            End If
+          Else
+            Dominant_Sex = ci_DOMINANT_SEX_MALE
+          End If
+          Exit Function
+          
+        ElseIf (i_male_dominant_sex = gci_GENDER_FEMALE) And (i_female_dominant_sex = gci_GENDER_FEMALE Or i_female_dominant_sex = gci_GENDER_NO_SEX) Then
+          ' females dominant
+          If b_bastard Then
+            If b_female_bastard_accepted Then
+              Dominant_Sex = ci_DOMINANT_SEX_FEMALE
+            Else
+              Dominant_Sex = ci_DOMINANT_SEX_WORST_OF
+            End If
+          Else
+            Dominant_Sex = ci_DOMINANT_SEX_FEMALE
+          End If
+          Exit Function
+        Else
+          ' this case should be impossible
+          Dominant_Sex = i_sex_of_child
+        End If
+      End If
+          
+    End If
+      
+  End If
+    
+Dominant_Sex_Exit:
+  Exit Function
+
+Dominant_Sex_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Dominant_Sex", , , err.Number
+  Resume Dominant_Sex_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Generate_Baby>
+'
+' in: <l_mother> the mother
+'     <l_father> the father
+'
+' out: a Long value, the ID of the new generated Baby
+'
+' purpose: to handle birth
+'
+' history:  12.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Generate_Baby(l_mother As Long, l_father As Long) As Long
+On Local Error GoTo Generate_Baby_Err
+Dim gob_location As Game_Object
+Dim gob_origin As Game_Object
+Dim txt_mother_name As Text_List
+Dim rs_mother As DAO.Recordset
+Dim rs_father As DAO.Recordset
+Dim rs_baby As DAO.Recordset
+Dim s_family_name As String
+Dim i_sex_of_child As Integer
+Dim i_dominant_sex As Integer
+Dim l_people As Long
+Dim l_race As Long
+Dim i_social_class As Integer
+Dim i_faith As Integer
+Dim i_origin_habitation As Integer
+Dim i_origin_region As Integer
+Dim i_current_usage As Integer
+Dim b_bastard As Boolean
+
+  Set rs_mother = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_mother, dbOpenSnapshot)
+  If rs_mother!fi_sex = gci_GENDER_MALE Then
+    ' mother is male
+    Simulation_Warning "given mother #" & l_mother & " is male", "Generate_Baby"
+    Exit Function
+  End If
+  
+  If l_father <> 0 Then
+    Set rs_father = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_father, dbOpenSnapshot)
+    If rs_father!fi_sex = gci_GENDER_FEMALE Then
+      ' father is female
+      Simulation_Warning "given father #" & l_father, "Generate_Baby"
+      Exit Function
+    End If
+  End If
+    
+  txt_mother_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_mother))
+  ' sex of the child
+  If Not QDLookup("db_sexes", "tkey_race", "id_race = " & rs_mother!fi_race) Then
+    i_sex_of_child = gci_GENDER_NEUTER
+  Else
+    i_sex_of_child = IIf(Rnd < cd_EXECUTE_BIRTH_PROBABILITY_FOR_SON, gci_GENDER_MALE, gci_GENDER_FEMALE)
+  End If
+  
+  gob_location = Location_Of(Cvt_Gobject(gci_CHARACTER, l_mother))
+  
+  Select Case gob_location.type
+    Case gci_GROUP, gci_BUILDING
+      ' child will stay in the group or in the building
+    Case Else
+      ' child and mother will form a group
+      gob_location = Create_GOB(gci_GROUP, Cvt_Text_List(txt_mother_name.text & " with her offspring", txt_mother_name.text_german & " mit ihrem Nachwuchs"), gob_location, Owner_Of(Cvt_Gobject(gci_CHARACTER, l_mother)))
+      
+  End Select
+  
+  gob_origin = Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_mother), gci_HABITATION, gci_AREA)
+  
+  If gob_origin.type = gci_HABITATION Then
+    i_origin_habitation = gob_origin.id
+    i_origin_region = 0
+  Else
+    i_origin_habitation = 0
+    i_origin_region = Region_Of(gob_origin).id
+  End If
+    
+  ' bastard?
+  If l_father <> 0 Then
+    b_bastard = Not Are_Married(l_father, l_mother)
+  Else
+    b_bastard = True
+  End If
+    
+  i_dominant_sex = Dominant_Sex(l_father, l_mother, i_sex_of_child, b_bastard)
+
+  Select Case i_dominant_sex
+    ' determine people, social class and faith of the baby
+    Case ci_DOMINANT_SEX_FEMALE
+      l_people = rs_mother!fi_people
+      i_social_class = rs_mother!fi_social_class
+      i_faith = rs_mother!fi_faith
+      i_current_usage = rs_mother!fi_current_usage
+      s_family_name = rs_mother!ds_family_name
+    Case ci_DOMINANT_SEX_MALE
+      l_people = rs_father!fi_people
+      i_social_class = rs_father!fi_social_class
+      i_faith = rs_father!fi_faith
+      i_current_usage = rs_father!fi_current_usage
+      s_family_name = rs_father!ds_family_name
+    Case ci_DOMINANT_SEX_BEST_OF
+      l_people = Random_Select(Rnd, rs_father!fi_people, rs_mother!fi_people)
+      i_social_class = Best_Social_Class(Array(rs_father!fi_social_class, rs_mother!fi_social_class))
+      i_faith = (Random_Select(Rnd, rs_father!fi_faith, rs_mother!fi_faith))
+      i_current_usage = Random_Select(Rnd, rs_mother!fi_current_usage, rs_father!fi_current_usage)
+      s_family_name = rs_father!ds_family_name & "-" & rs_mother!ds_family_name
+    Case ci_DOMINANT_SEX_WORST_OF
+      l_people = rs_mother!fi_people
+      i_social_class = Decrease_Social_Class(rs_father!fi_social_class, rs_mother!fi_social_class)
+      i_faith = rs_mother!fi_faith
+      i_current_usage = rs_mother!fi_current_usage
+      s_family_name = ""
+    Case ci_DOMINANT_SEX_NEUTER
+      l_people = rs_mother!fi_people
+      i_social_class = Best_Social_Class(Array(rs_father!fi_social_class, rs_mother!fi_social_class))
+      i_faith = rs_mother!fi_faith
+      i_current_usage = rs_mother!fi_current_usage
+      s_family_name = rs_mother!ds_family_name
+    Case ci_DOMINANT_SEX_WORST_OF_LONE_MOTHER
+      l_people = rs_mother!fi_people
+      i_social_class = Decrease_Social_Class(rs_father!fi_social_class, rs_mother!fi_social_class)
+      i_faith = rs_mother!fi_faith
+      i_current_usage = rs_mother!fi_current_usage
+      s_family_name = ""
+    Case ci_DOMINANT_SEX_LONE_MOTHER
+      l_people = rs_mother!fi_people
+      i_social_class = rs_mother!fi_social_class
+      i_faith = rs_mother!fi_faith
+      i_current_usage = rs_mother!fi_current_usage
+      s_family_name = rs_mother!ds_family_name
+    
+  End Select
+  
+  If l_father = 0 Then
+    l_race = rs_mother!fi_race
+  Else
+    l_race = Race_Of_Child(rs_father!fi_race, rs_mother!fi_race)
+  End If
+  
+  Generate_Baby = Generate_Character(Get_Free_GOB_Id(gci_CHARACTER), gob_location, l_people, gci_CLASS_NOT_A_CLASS, 0, l_race, i_faith, i_social_class, , i_origin_region, i_origin_habitation, i_sex_of_child, gci_AGE_PHASE_VERY_YOUNG, , , gci_CREATION_ORIGIN_COURSE_OF_GAME)
+  
+  ' Generate_Character gives Standard Items, baby shouldn't have them exept for clothes
+  Take_Away_Possession_List_From_GOB Non_Clothes_Possession(Get_Possession_List(Cvt_Gobject(gci_CHARACTER, Generate_Baby))), Cvt_Gobject(gci_CHARACTER, Generate_Baby)
+  
+  Set rs_baby = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & Generate_Baby, dbOpenDynaset)
+  
+  rs_baby.Edit
+  rs_baby!fi_controlling_character = l_mother
+  rs_baby!fi_current_usage = i_current_usage
+  rs_baby!dd_age = 0
+  rs_baby!dd_body_age = 0
+  rs_baby!db_hospitalized = True
+  rs_baby!dn_class_level = 0
+  rs_baby!ds_family_name = s_family_name
+  If i_current_usage = gci_CURRENT_USAGE_MAIN_PLAYER Or i_current_usage = gci_USAGE_SIDE_PLAYER Then
+    rs_baby!ds_first_name = gcs_GENERATE_BABY_UNNAMED_BABY_FIRST_NAME
+  End If
+  rs_baby!dn_size = gcn_GENERATE_BABY_AVERAGE_SIZE * Random_Variation(cd_GENERATE_BABY_RANDOM_VARIATION, Rnd)
+  rs_baby!fi_father_of_character = l_father
+  rs_baby!fi_mother_of_character = l_mother
+  rs_baby!db_bastard = b_bastard
+  
+  ' health and freshness of baby
+  rs_baby!dd_current_freshness = cd_GENERATE_BABY_STANDARD_FRESHNESS * Random_Variation(cd_GENERATE_BABY_FRESHNESS_VARIATION, Rnd)
+  rs_baby!dd_current_health = cd_GENERATE_BABY_STANDARD_HEALTH * Random_Variation(cd_GENERATE_BABY_HEALTH_VARIATION, Rnd)
+  
+  rs_baby.Update
+  rs_baby.Close
+  
+Generate_Baby_Exit:
+  Exit Function
+
+Generate_Baby_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Generate_Baby", , , err.Number
+  Resume Generate_Baby_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Best_Social_Class>
+'
+' in: <v_social_class>  a Variant Array containing social class ids
+'
+' out: a Integer value, the id of the best of the social classes
+'
+' purpose: to determine the social class of a baby
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Best_Social_Class(v_social_class As Variant) As Integer
+On Local Error GoTo Best_Social_Class_Err
+Dim l As Long
+Dim l_Social_Class_Renown As Long
+
+  Best_Social_Class = gci_SOCIAL_RENOWN_NOT_A_SOCIAL_CLASS
+  For l = LBound(v_social_class) To UBound(v_social_class)
+    l_Social_Class_Renown = Social_Class_Renown(CInt(v_social_class(l)))
+    If l_Social_Class_Renown > Best_Social_Class Then
+      Best_Social_Class = l_Social_Class_Renown
+    End If
+  Next l
+    
+Best_Social_Class_Exit:
+  Exit Function
+
+Best_Social_Class_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Best_Social_Class", , , err.Number
+  Resume Best_Social_Class_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Decrease_Social_Class>
+'
+' in: <i_social_class>   id of a social class
+'     <i_social_class2>  id of another social class
+'
+' out: a Integer value, one class lower than the given classes
+'
+' purpose: to determine the social class of a baby (usually bastards)
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Decrease_Social_Class(i_social_class As Integer, i_social_class2 As Integer) As Integer
+On Local Error GoTo Decrease_Social_Class_Err
+  
+  i_social_class = IIf(Social_Class_Renown(i_social_class) < Social_Class_Renown(i_social_class2), i_social_class, i_social_class2)
+  
+  Select Case i_social_class
+    Case gci_SOCIAL_CLASS_MIDDLE, gci_SOCIAL_CLASS_PRIEST, gci_SOCIAL_CLASS_PRIVILEGED
+      Decrease_Social_Class = Renown_To_Social_Class(Social_Class_Renown(i_social_class - 1))
+    Case gci_SOCIAL_CLASS_BONDED
+      Decrease_Social_Class = gci_SOCIAL_CLASS_BONDED
+    Case gci_SOCIAL_CLASS_COMMON
+      Decrease_Social_Class = gci_SOCIAL_CLASS_COMMON
+    Case gci_SOCIAL_CLASS_NOT_A_SOCIAL_CLASS
+      Decrease_Social_Class = gci_SOCIAL_CLASS_NOT_A_SOCIAL_CLASS
+    Case Else
+      Decrease_Social_Class = Renown_To_Social_Class(Social_Class_Renown(i_social_class - 1))
+      If Decrease_Social_Class = gci_SOCIAL_CLASS_NOT_A_SOCIAL_CLASS Then
+        Decrease_Social_Class = i_social_class
+      End If
+  End Select
+        
+Decrease_Social_Class_Exit:
+  Exit Function
+
+Decrease_Social_Class_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Decrease_Social_Class", , , err.Number
+  Resume Decrease_Social_Class_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Social_Class_Renown>
+'
+' in: <i_social_class> a social class
+'
+' out: a Integer value, describing the renown of the social class, the higher the better
+'
+' purpose: to determine the social class of a baby
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Social_Class_Renown(i_social_class As Integer) As Integer
+On Local Error GoTo Social_Class_Renown_Err
+
+  Select Case i_social_class
+    Case gci_SOCIAL_CLASS_BONDED
+      Social_Class_Renown = gci_SOCIAL_RENOWN_BONDED
+    Case gci_SOCIAL_CLASS_COMMON
+      Social_Class_Renown = gci_SOCIAL_RENOWN_COMMON
+    Case gci_SOCIAL_CLASS_MIDDLE
+      Social_Class_Renown = gci_SOCIAL_RENOWN_MIDDLE
+    Case gci_SOCIAL_CLASS_PRIEST
+      Social_Class_Renown = gci_SOCIAL_RENOWN_PRIEST
+    Case gci_SOCIAL_CLASS_PRIVILEGED
+      Social_Class_Renown = gci_SOCIAL_RENOWN_PRIVILEGED
+    Case Else
+      Social_Class_Renown = gci_SOCIAL_RENOWN_NOT_A_SOCIAL_CLASS
+  End Select
+      
+Social_Class_Renown_Exit:
+  Exit Function
+
+Social_Class_Renown_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Social_Class_Renown", , , err.Number
+  Resume Social_Class_Renown_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Renown_To_Social_Class>
+'
+' in: <i_social_renown> social renown, the higher the better, refer to gci_SOCIAL_RENOWN_...
+'
+' out: a Integer value, the social class corresponding to the renown
+'
+' purpose: to determine the social class of a baby
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Renown_To_Social_Class(i_social_renown As Integer) As Integer
+On Local Error GoTo Renown_To_Social_Class_Err
+
+  Select Case i_social_renown
+    Case gci_SOCIAL_RENOWN_BONDED
+      Renown_To_Social_Class = gci_SOCIAL_CLASS_BONDED
+    Case gci_SOCIAL_RENOWN_COMMON
+      Renown_To_Social_Class = gci_SOCIAL_CLASS_COMMON
+    Case gci_SOCIAL_RENOWN_MIDDLE
+      Renown_To_Social_Class = gci_SOCIAL_CLASS_MIDDLE
+    Case gci_SOCIAL_RENOWN_PRIEST
+      Renown_To_Social_Class = gci_SOCIAL_CLASS_PRIEST
+    Case gci_SOCIAL_RENOWN_PRIVILEGED
+      Renown_To_Social_Class = gci_SOCIAL_CLASS_PRIVILEGED
+    Case Else
+      Renown_To_Social_Class = gci_SOCIAL_CLASS_NOT_A_SOCIAL_CLASS
+  End Select
+
+Renown_To_Social_Class_Exit:
+  Exit Function
+
+Renown_To_Social_Class_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Renown_To_Social_Class", , , err.Number
+  Resume Renown_To_Social_Class_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Race_Of_Child>
+'
+' in: <i_race_mother> the race of a female character
+'     <i_race_father> the race of a male character
+'
+' out: a Integer value, the race of the two characters offspring
+'
+' purpose: to determine the race of a baby
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Race_Of_Child(i_race_mother As Integer, i_race_father As Integer) As Integer
+On Local Error GoTo Race_Of_Child_Err
+
+  If i_race_mother = i_race_father Then
+    Race_Of_Child = i_race_father
+    Exit Function
+  ElseIf i_race_father = 0 Then
+    Race_Of_Child = i_race_mother
+    Exit Function
+  End If
+  
+  Select Case i_race_mother
+    
+    Case gci_RACE_HUMAN
+      
+      Select Case i_race_father
+        Case gci_RACE_ELF
+          Race_Of_Child = gci_RACE_HALFELF
+        Case gci_RACE_ORC
+          Race_Of_Child = gci_RACE_HALFORC
+        Case Else
+          Simulation_Warning "human mother cannot have offspring with father of race " & QDLookup("ds_name_race", "tkey_race", "id_race = " & i_race_father), "msim_birth_and_marriage: Race_Of_Child"
+          Race_Of_Child = gci_RACE_NO_RACE
+      End Select
+    
+    Case gci_RACE_ELF
+        
+      If i_race_father = gci_RACE_HUMAN Then
+        Race_Of_Child = gci_RACE_HALFELF
+      Else
+        Simulation_Warning "elvish mother cannot have offspring with father of race " & QDLookup("ds_name_race", "tkey_race", "id_race = " & i_race_father), "msim_birth_and_marriage: Race_Of_Child"
+        Race_Of_Child = gci_RACE_NO_RACE
+      End If
+        
+    Case gci_RACE_ORC
+      
+      If i_race_father = gci_RACE_HUMAN Then
+        Race_Of_Child = gci_RACE_HALFORC
+      Else
+        Simulation_Warning "orcish mother cannot have offspring with father of race " & QDLookup("ds_name_race", "tkey_race", "id_race = " & i_race_father), "msim_birth_and_marriage: Race_Of_Child"
+        Race_Of_Child = gci_RACE_NO_RACE
+      End If
+        
+  End Select
+
+Race_Of_Child_Exit:
+  Exit Function
+
+Race_Of_Child_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Race_Of_Child", , , err.Number
+  Resume Race_Of_Child_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Marry_Character>
+'
+' in: <l_report_id>             the report's id
+'     <d_days>                  the days to execute this action
+'     <l_bride>                 the woman to be married
+'     <l_bridegroom>            the man to be married
+'     <l_bride_guardian>        the bride's guardian, needed for giving and receiving of the dowry
+'                               can be the bride herself
+'     <l_bridegroom_guardian>   the bride's guardian, needed for giving and receiving of the dowry
+'                               can be the bridegroom himself (hisself?)
+'     <pol_dowry_of_bride>      a possesion list being given from the bride's guardian to the bridegroom's guardian
+'     <pol_dowry_of_bridegroom> a possesion list being given from the bridegroom's guardian to the bride's guardian
+'
+'     the following are optional:
+'     <b_force_bride_loyalty_check>   if TRUE, the bride will make a loyalty check if she refuses to marry the groom
+'     <b_force_bride_loyalty_check>   if TRUE, the bridegroom will make a loyalty check if he refuses to marry the bride
+'     <b_bride_urgent_order>          if TRUE, marrying is an urgent order, only needed for loyalty check
+'     <b_bridegroom_urgent_order>     if TRUE, marrying is an urgent order, only needed for loyalty check
+'
+' out: a Integer value, the success of the action
+'
+' purpose: to let two characters marry each others
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Public Function Marry_Character(l_report_id As Long, d_days As Double, l_bride As Long, l_bridegroom As Long, l_bride_guardian As Long, l_bridegroom_guardian As Long, pol_dowry_of_bride As Possession_List, pol_dowry_of_bridegroom As Possession_List, Optional b_force_bride_loyalty_check As Boolean = False, Optional b_force_bridegroom_loyalty_check As Boolean = False, Optional b_bride_urgent_order As Boolean = False, Optional b_bridegroom_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Marry_Character_Err
+Dim b_still_follower As Boolean
+Dim i_gender As Integer
+Dim l_partner As Long
+Dim d_time As Double
+Dim d_prestige_bride As Double
+Dim d_prestige_bridegroom As Double
+Dim d_dislike_bride As Double
+Dim d_dislike_bridegroom As Double
+Dim d_bride_dowry_value As Double
+Dim d_bridegroom_dowry_value As Double
+Dim v_reasons() As Variant
+Dim v_reasons_german() As Variant
+Dim pol_missing As Possession_List
+Dim txt_date As Text_List
+Dim txt_result As Text_List
+Dim txt_bride_name As Text_List
+Dim txt_bridegroom_name As Text_List
+Dim txt_bride_guardian_name As Text_List
+Dim txt_bridegroom_guardian_name As Text_List
+Dim txt_item As Text_List
+Dim txt_partner As Text_List
+Dim txt_dowry As Text_List
+Dim gob_location As Game_Object
+
+  ' check bride and bridegroom
+  'If Not Ensure_Correct_Action_Parameters(l_report_id, cvt_Gobject(gci_CHARACTER, l_bride), cvt_Gobject(gci_CHARACTER, l_bridegroom), Location_Of_Until(cvt_Gobject(gci_CHARACTER, l_bride), gci_HABITATION, gci_ESTATE, gci_BUILDING, gci_AREA), d_days, _
+  '                                        Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+  '                                        Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+  '                                        Array(gci_CHARACTER), Array(gci_CHARACTER), Array(gci_BUILDING, gci_ESTATE, gci_HABITATION), False, , cd_MARRY_CHARACTER_MINIMUM_ABLENESS, cd_MARRY_CHARACTER_MINIMUM_AGE, , , , , "a marriage should be hold", "eine Heirat abgehalten werden sollte") Then
+  '  Marry_Character = gci_EXE_USER_ERROR
+  '  GoTo Marry_Character_Exit
+  'End If
+  
+  ' check bride's and bridegroom's guardian
+  'If Not Ensure_Correct_Action_Parameters(l_report_id, cvt_Gobject(gci_CHARACTER, l_bride_guardian), cvt_Gobject(gci_CHARACTER, l_bridegroom_guardian), Location_Of_Until(cvt_Gobject(gci_CHARACTER, l_bride_guardian), gci_HABITATION, gci_ESTATE, gci_BUILDING, gci_AREA), d_days, _
+  '                                        Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+  '                                        Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE), _
+  '                                        Array(gci_CHARACTER), Array(gci_CHARACTER), Array(gci_BUILDING, gci_ESTATE, gci_HABITATION), False, , cd_MARRY_CHARACTER_MINIMUM_ABLENESS, cd_MARRY_CHARACTER_MINIMUM_AGE, , , , , "a marriage should be hold. The problem concerns the guardians of bride and bridegroom", "eine Heirat abgehalten werden sollte. Das Problem betraf die Vormünder von Braut und Bräutigam.") Then
+  '  Marry_Character = gci_EXE_USER_ERROR
+  '  GoTo Marry_Character_Exit
+  'End If
+  
+  txt_bride_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_bride))
+  txt_bride_guardian_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_bride_guardian))
+  txt_bridegroom_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_bridegroom))
+  txt_bridegroom_guardian_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_bridegroom_guardian))
+  txt_date = Date_Text
+  
+  ' check the genders
+  Select Case Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_bride), gcs_GERMAN)
+    ' check the bride's gender
+    
+    Case gci_GENDER_FEMALE
+      ' bride is a female
+      
+      Select Case Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_bridegroom), gcs_GERMAN)
+        Case gci_GENDER_MALE
+          ' bridegroom is male, everything's ok
+        Case gci_GENDER_FEMALE
+          ' bridegroom is female
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_TWO_FEMALES), _
+            Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text), _
+            Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german))
+          Marry_Character = gci_EXE_USER_ERROR
+          GoTo Marry_Character_Exit
+        Case gci_GENDER_NEUTER
+          ' bridegroom neuter, might be possible for strange reasons, might be ok
+        Case Else
+          ' bridegroom has no sex
+          Simulation_Warning "bridegroom has no sex (i.g. no gender)", "msim_birth_and_marriage: Marry_Character"
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_BRIDEGROOM_NO_SEX), _
+            Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text_german), _
+            Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german))
+          Marry_Character = gci_EXE_SYSTEM_ERROR
+          GoTo Marry_Character_Exit
+      End Select
+      
+    Case gci_GENDER_MALE
+      ' bride is male
+      
+      Select Case Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_bridegroom), gcs_GERMAN)
+        ' check the bridegroom's sex, though exiting is indispensable
+        Case gci_GENDER_FEMALE, gci_GENDER_NEUTER
+          ' bridegroom neuter or female
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_WRONG_GENDERS), _
+            Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text), _
+            Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german))
+          Marry_Character = gci_EXE_USER_ERROR
+          GoTo Marry_Character_Exit
+        Case gci_GENDER_MALE
+          ' bridegroom male, ok
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_TWO_MALES), _
+            Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text), _
+            Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german))
+          Marry_Character = gci_EXE_USER_ERROR
+          GoTo Marry_Character_Exit
+        Case Else
+          ' bridegroom has no sex
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_MALE_AND_NO_SEX), _
+            Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text), _
+            Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german))
+          Marry_Character = gci_EXE_USER_ERROR
+          GoTo Marry_Character_Exit
+      End Select
+      
+    Case gci_GENDER_NEUTER
+      ' bride is neuter, might work
+      
+      Select Case Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_bridegroom), gcs_GERMAN)
+        ' check bridegroom's sex
+        Case gci_GENDER_FEMALE
+          ' bridegroom female, exiting
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_GENDERS_NEUTER_FEMALE), _
+            Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text), _
+            Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german))
+          Marry_Character = gci_EXE_USER_ERROR
+          GoTo Marry_Character_Exit
+        Case gci_GENDER_MALE
+            ' bridegroom male, bride neuter, probably ok
+        Case gci_GENDER_NEUTER
+          ' two neuters marrying
+        Case Else
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_NEUTER_AND_NO_SEX), _
+            Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text), _
+            Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german))
+          Marry_Character = gci_EXE_SYSTEM_ERROR
+          GoTo Marry_Character_Exit
+      End Select
+      
+    Case Else
+      ' bride has no sex
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_BRIDE_NO_SEX), _
+        Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text), _
+        Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german))
+      Marry_Character = gci_EXE_SYSTEM_ERROR
+      GoTo Marry_Character_Exit
+      
+  End Select
+    
+  ' check whether the bride or bridegroom are already married
+  If Is_Married(l_bride, False, l_partner) Then
+    ' bride is already married
+    
+    If l_partner = l_bridegroom Then
+      ' bride is already married to the bridegroom
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_ALEADY_MARRIED_EACH_OTHER), _
+        Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text), _
+        Array(txt_date.text_german, txt_bridegroom_name.text_german, txt_bridegroom_name.text_german))
+      Marry_Character = gci_EXE_USER_ERROR
+      GoTo Marry_Character_Exit
+        
+    Else
+      ' bride is already married to someone else
+      
+      If l_partner = 0 Then
+        txt_partner = Cvt_Text_List("someone", "irgendwem")
+      Else
+        txt_partner = Name_Of(Cvt_Gobject(gci_CHARACTER, l_partner))
+      End If
+      
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_ALREADY_MARRIED), _
+        Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, txt_partner.text, "he", txt_bride_name.text), _
+        Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german, txt_partner.text_german, "dieser", txt_bride_name.text_german))
+      Marry_Character = gci_EXE_USER_ERROR
+      GoTo Marry_Character_Exit
+    
+    End If
+  End If
+  
+  ' is bridegroom married?
+  If Is_Married(l_bridegroom, False) Then
+    '
+    If l_partner = 0 Then
+      txt_partner = Cvt_Text_List("someone", "irgendwem")
+    Else
+      txt_partner = Name_Of(Cvt_Gobject(gci_CHARACTER, l_partner))
+    End If
+    
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_ALREADY_MARRIED), _
+      Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, txt_partner.text, "she", txt_bridegroom_name.text), _
+      Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german, txt_partner.text_german, "diese", txt_bridegroom_name.text_german))
+    Marry_Character = gci_EXE_USER_ERROR
+    GoTo Marry_Character_Exit
+  End If
+  
+  If Not l_bride = l_bride_guardian Then
+    ' bride has a guardian
+    If Not Is_Same_GObject(Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_bride), gci_HABITATION, gci_BUILDING, gci_ESTATE), Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_bride_guardian), gci_HABITATION, gci_BUILDING, gci_ESTATE)) Then
+      ' bride and bride's guardian at different locations
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_BRIDE_GUARDIAN_AT_WRONG_PLACE), _
+        Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, txt_bride_guardian_name.text), _
+        Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german, txt_bride_guardian_name.text_german))
+      Marry_Character = gci_EXE_USER_ERROR
+      GoTo Marry_Character_Exit
+    End If
+  End If
+  
+  If Not l_bridegroom = l_bride_guardian Then
+    ' bridegroom has guardian
+    If Not Is_Same_GObject(Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_bridegroom), gci_HABITATION, gci_BUILDING, gci_ESTATE), Location_Of_Until(Cvt_Gobject(gci_CHARACTER, l_bridegroom_guardian), gci_HABITATION, gci_BUILDING, gci_ESTATE)) Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_BRIDEGROOM_GUARDIAN_AT_WRONG_PLACE), _
+        Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, txt_bridegroom_guardian_name.text), _
+        Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german, txt_bridegroom_guardian_name.text_german))
+      Marry_Character = gci_EXE_USER_ERROR
+      GoTo Marry_Character_Exit
+    End If
+  End If
+  
+  ' check the dowry
+  If Not Possesses_POL(l_bride_guardian, pol_dowry_of_bride, pol_missing, True) Then
+    txt_item = Create_Enumeration_from_POL(pol_missing)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_DOWRY_NOT_OWNED), _
+      Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, "the bride", txt_item.text), _
+      Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german, "der Braut", txt_item.text_german))
+    Marry_Character = gci_EXE_USER_ERROR
+    GoTo Marry_Character_Exit
+  End If
+  
+  ' check the dowry
+  If Not Possesses_POL(l_bridegroom_guardian, pol_dowry_of_bride, pol_missing, True) Then
+    txt_item = Create_Enumeration_from_POL(pol_missing)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_DOWRY_NOT_OWNED), _
+      Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, "the bridegroom", txt_item.text), _
+      Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german, "des Bräutigams", txt_item.text_german))
+    Marry_Character = gci_EXE_USER_ERROR
+    GoTo Marry_Character_Exit
+  End If
+      
+  d_time = cd_MARRY_CHARACTER_TIME_NEEDED * Random_Variation(cd_MARRY_CHARACTER_TIME_NEEDED_VARIATION, Rnd)
+  If d_time > d_days Then
+    ' not enough time
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_NO_TIME), _
+      Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text), _
+      Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german))
+    Marry_Character = gci_EXE_BEGUN_BUT_NOT_FINISHED
+    GoTo Marry_Character_Exit
+  Else
+    d_days = d_days - d_time
+  End If
+    
+  d_dislike_bride = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_bride), Cvt_Gobject(gci_CHARACTER, l_bridegroom), False)
+  d_prestige_bride = Prestige_Of(Cvt_Gobject(gci_CHARACTER, l_bride))
+  d_prestige_bridegroom = Prestige_Of(Cvt_Gobject(gci_CHARACTER, l_bridegroom))
+      
+  ' check bride
+  If Not Loyalty_Check(l_bride, gci_DANGER_LEVEL_NONE, cd_MARRY_CHARACTER_MARIAGE_MORALITY, gci_LEGALITY_LEGAL, Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_bridegroom)), -d_prestige_bride + d_prestige_bridegroom, b_bride_urgent_order, Cvt_Text_List("to marry " & txt_bridegroom_name.text, txt_bridegroom_name.text_german & " zu heiraten"), txt_result, b_still_follower, , , , Dislike_To_Loyalty_Factor(d_dislike_bride) * IIf(Is_Of_Dominant_Sex(l_bride), cd_MARRY_CHARACTER_DOMINANT_SEX_FACTOR, cd_MARRY_CHARACTER_NOT_DOMINANT_SEX_FACTOR) * IIf(Is_Mature(l_bride), cd_MARRY_CHARACTER_MATURE_FACTOR, cd_MARRY_FACTOR_NOT_MATURE_FACTOR)) Then
+    ' bride doesn't want to marry bridegroom
+      
+    If d_dislike_bride > gci_DISLIKE_INDIFFERENT Then
+      Add_Element_To_Variant_Array v_reasons, "she didn't like him"
+      Add_Element_To_Variant_Array v_reasons_german, "weil sie ihn nicht sonderlich mochte"
+    End If
+    If d_prestige_bridegroom - d_prestige_bride < 0 Then
+      Add_Element_To_Variant_Array v_reasons, "she thought this meant a loss of prestige"
+      Add_Element_To_Variant_Array v_reasons_german, "weil sie meinte, diese Heirat würde Ihrem Prestige schaden"
+    ElseIf d_dislike_bride < gci_DISLIKE_INDIFFERENT Then
+      Add_Element_To_Variant_Array v_reasons, "she just didn't want to be ordered to marry"
+      Add_Element_To_Variant_Array v_reasons_german, "weil sie einfach nicht auf Euren Befehl hin jemanden heiraten wollte"
+    End If
+    
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_BRIDE_DOES_NOT_WANT_TO_MARRY), _
+      Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, Create_Enumeration_From_Variant(v_reasons).text), _
+      Array(txt_date.text_german, txt_bride_name.text, txt_bridegroom_name.text_german, Create_Enumeration_From_Variant(v_reasons_german).text_german))
+    
+    If Not b_still_follower Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_NOT_FOLLOWER), _
+        Array(Personal_Pronoun(gcs_ENGLISH, gci_GENDER_FEMALE, gci_CASE_NOMINATIVE)), _
+        Array(Personal_Pronoun(gcs_GERMAN, gci_GENDER_FEMALE, gci_CASE_NOMINATIVE)))
+      If Location_Of(Cvt_Gobject(gci_CHARACTER, l_bride)).type = gci_GROUP Then
+        If Not Remove_Character_From_Group(l_bride, Location_Of(Cvt_Gobject(gci_CHARACTER, l_bride)).id) Then
+          Simulation_Warning "removing bride from group unsuccessful", "msim_birth_and_marriage: Marry_Character"
+        End If
+      End If
+    End If
+  End If
+  
+  If Not Loyalty_Check(l_bridegroom, gci_DANGER_LEVEL_NONE, cd_MARRY_CHARACTER_MARIAGE_MORALITY, gci_LEGALITY_LEGAL, Money_Owned_By(Cvt_Gobject(gci_CHARACTER, l_bride)), -d_prestige_bridegroom + d_prestige_bride, b_bridegroom_urgent_order, Cvt_Text_List("to marry " & txt_bride_name.text, txt_bride_name.text_german & " zu heiraten"), txt_result, b_still_follower, , , , Dislike_To_Loyalty_Factor(d_dislike_bridegroom) * IIf(Is_Of_Dominant_Sex(l_bridegroom), cd_MARRY_CHARACTER_DOMINANT_SEX_FACTOR, cd_MARRY_CHARACTER_NOT_DOMINANT_SEX_FACTOR) * IIf(Is_Mature(l_bridegroom), cd_MARRY_CHARACTER_MATURE_FACTOR, cd_MARRY_FACTOR_NOT_MATURE_FACTOR)) Then
+    ' bridegroom doesn't want to marry bride
+      
+    If d_dislike_bridegroom > gci_DISLIKE_INDIFFERENT Then
+      Add_Element_To_Variant_Array v_reasons, "she didn't like him"
+      Add_Element_To_Variant_Array v_reasons_german, "weil sie ihn nicht sonderlich mochte"
+    End If
+    If d_prestige_bride - d_prestige_bridegroom < 0 Then
+      Add_Element_To_Variant_Array v_reasons, "she thought this meant a loss of prestige"
+      Add_Element_To_Variant_Array v_reasons_german, "weil sie meinte, diese Heirat würde Ihrem Prestige schaden"
+    ElseIf d_dislike_bridegroom < gci_DISLIKE_INDIFFERENT Then
+      Add_Element_To_Variant_Array v_reasons, "she just didn't want to be ordered to marry"
+      Add_Element_To_Variant_Array v_reasons_german, "weil sie einfach nicht auf Euren Befehl hin jemanden heiraten wollte"
+    End If
+    
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_BRIDEGROOM_DOES_NOT_WANT_TO_MARRY), _
+      Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, Create_Enumeration_From_Variant(v_reasons).text), _
+      Array(txt_date.text_german, txt_bride_name.text, txt_bridegroom_name.text_german, Create_Enumeration_From_Variant(v_reasons_german).text_german))
+    
+    If Not b_still_follower Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_NOT_FOLLOWER), _
+        Array(Personal_Pronoun(gcs_ENGLISH, gci_GENDER_FEMALE, gci_CASE_NOMINATIVE)), _
+        Array(Personal_Pronoun(gcs_GERMAN, gci_GENDER_FEMALE, gci_CASE_NOMINATIVE)))
+      If Location_Of(Cvt_Gobject(gci_CHARACTER, l_bridegroom)).type = gci_GROUP Then
+        If Not Remove_Character_From_Group(l_bridegroom, Location_Of(Cvt_Gobject(gci_CHARACTER, l_bridegroom)).id) Then
+          Simulation_Warning "removing bridegroom from group unsuccessful", "msim_birth_and_marriage: Marry_Character"
+        End If
+      End If
+    End If
+  End If
+    
+  If l_bride <> l_bride_guardian Then
+    If pol_dowry_of_bride.non_empty Then
+      d_bride_dowry_value = Calculate_Value_Of_Possession_List(pol_dowry_of_bride, Location_Of_Until_Not(Cvt_Gobject(gci_CHARACTER, l_bride), gci_GROUP, gci_BUILDING, gci_DUNGEON), True, True)
+      
+      If d_bride_dowry_value > 0 Then
+        
+        If Not Loyalty_Check(l_bride_guardian, gci_DANGER_LEVEL_NONE, cd_MARRY_CHARACTER_MARIAGE_MORALITY, gci_LEGALITY_LEGAL, -d_bride_dowry_value, 0, b_bridegroom_urgent_order, Cvt_Text_List("to give the bride's dowry to the bridegroom", "die Mitgift der Braut an den Bräutigam zu übergeben"), Empty_Text_List, b_still_follower) Then
+          ' bridegroom guardian doesn't want to give the dowry away
+          
+          i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_bride_guardian), gcs_GERMAN)
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_GUARDIAN_KEEPS_DOWRY), _
+            Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, txt_bride_guardian_name.text, "who", "of the bride", Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+            Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german, txt_bride_guardian_name.text_german, IIf(i_gender = gci_GENDER_FEMALE, "die", "der"), "der Braut", Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+          
+          If Not b_still_follower Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_BRIDE_GUARDIAN_NOT_FOLLOWER), _
+              Array(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+              Array(Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+            If Location_Of(Cvt_Gobject(gci_CHARACTER, l_bride_guardian)).type = gci_GROUP Then
+              If Not Remove_Character_From_Group(l_bride_guardian, Location_Of(Cvt_Gobject(gci_CHARACTER, l_bride_guardian)).id) Then
+                Simulation_Warning "could not remove bride guardian from its group", "msim_birth_and_marriage: Marry_character)"
+              End If
+            End If
+          End If
+        End If
+      End If
+    End If
+  End If
+  
+  If l_bridegroom <> l_bridegroom_guardian Then
+    If pol_dowry_of_bridegroom.non_empty Then
+      d_bridegroom_dowry_value = Calculate_Value_Of_Possession_List(pol_dowry_of_bridegroom, Location_Of_Until_Not(Cvt_Gobject(gci_CHARACTER, l_bridegroom), gci_GROUP, gci_BUILDING, gci_DUNGEON), True, True)
+      
+      If d_bridegroom_dowry_value > 0 Then
+        
+        If Not Loyalty_Check(l_bridegroom, gci_DANGER_LEVEL_NONE, cd_MARRY_CHARACTER_MARIAGE_MORALITY, gci_LEGALITY_LEGAL, -d_bridegroom_dowry_value, 0, b_bridegroom_urgent_order, Cvt_Text_List("to give the bridegroom's dowry to the guardian of the bride", "die Mitgift des Bräutigams an die Vertreter der Braut"), txt_result, b_still_follower) Then
+          ' bridegroom guardian doesn't want to give the dowry away
+          
+          i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_bridegroom_guardian), gcs_GERMAN)
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_GUARDIAN_KEEPS_DOWRY), _
+            Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, txt_bridegroom_guardian_name.text, "who", "of the bridegroom", Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_DATIVE), Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+            Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german, txt_bridegroom_guardian_name.text_german, IIf(i_gender = gci_GENDER_FEMALE, "die", "der"), "des Bräutigams", Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_DATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+          
+          If Not b_still_follower Then
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_MARRY_CHARACTER_BRIDE_GUARDIAN_NOT_FOLLOWER), _
+              Array(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+              Array(Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+            If Location_Of(Cvt_Gobject(gci_CHARACTER, l_bridegroom_guardian)).type = gci_GROUP Then
+              If Not Remove_Character_From_Group(l_bridegroom, Location_Of(Cvt_Gobject(gci_CHARACTER, l_bridegroom)).id) Then
+                Simulation_Warning "could not remove bride guardian from its group", "msim_birth_and_marriage: Marry_character)"
+              End If
+            End If
+          End If
+        End If
+      End If
+    End If
+  End If
+  
+  ' everything's fine
+    
+  If l_bride <> l_bride_guardian Then
+    i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_bride_guardian), gcs_GERMAN)
+    txt_bride_guardian_name = Cvt_Text_List(txt_bride_guardian_name.text & ", who was the bride's witness to this marriage,", txt_bride_guardian_name.text_german & IIf(i_gender = gci_GENDER_FEMALE, ", die als Trauzeugin der Braut fungierte,", ", der als Trauzeuge der Braut fungierte,"))
+  End If
+  
+  If l_bridegroom <> l_bridegroom_guardian Then
+    i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_bridegroom_guardian), gcs_GERMAN)
+    txt_bridegroom_guardian_name = Cvt_Text_List(txt_bridegroom_guardian_name.text & ", who was the bridegroom's witness to this marriage,", txt_bridegroom_guardian_name.text_german & IIf(i_gender = gci_GENDER_FEMALE, ", die als Trauzeugin des Bräutigams fungierte,", ", der als Trauzeuge des Bräutigams fungierte,"))
+  End If
+  
+  ' exchange dowry
+  If pol_dowry_of_bride.non_empty Then
+    Take_Away_Possession_List_From_GOB pol_dowry_of_bride, Cvt_Gobject(gci_CHARACTER, l_bride_guardian)
+    
+    Give_Possession_List_To_GOB pol_dowry_of_bride, Cvt_Gobject(gci_CHARACTER, l_bridegroom_guardian)
+    
+    txt_item = Create_Enumeration_from_POL(pol_dowry_of_bride)
+    txt_dowry = Cvt_Text_List("Then " & txt_bride_guardian_name.text & " gave " & txt_item.text & " as the bride's dowey to " & txt_bridegroom_guardian_name.text & ". ", "Danach übergab " & txt_bride_guardian_name.text_german & " " & txt_item.text_german & " als Mitgift der Braut an " & txt_bridegroom_guardian_name.text_german & ". ")
+    txt_bride_guardian_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_bride))
+    txt_bridegroom_guardian_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_bridegroom))
+  End If
+  
+    
+  If pol_dowry_of_bridegroom.non_empty Then
+    Take_Away_Possession_List_From_GOB pol_dowry_of_bridegroom, Cvt_Gobject(gci_CHARACTER, l_bridegroom_guardian)
+    
+    Give_Possession_List_To_GOB pol_dowry_of_bridegroom, Cvt_Gobject(gci_CHARACTER, l_bride_guardian)
+    
+    txt_item = Create_Enumeration_from_POL(pol_dowry_of_bridegroom)
+    txt_dowry = Cvt_Text_List(txt_dowry.text & "After that " & txt_bridegroom_guardian_name.text & " gave " & txt_item.text & " as the bridegroom's dowry to " & txt_bride_guardian_name.text & ".", txt_dowry.text_german & "Und dann reichte " & txt_bridegroom_guardian_name.text_german & " die Mitgift des Bräutigams, " & txt_item.text_german & ", an " & txt_bride_guardian_name.text_german & " weiter.")
+  End If
+  
+  Execute_Marriage l_bride, l_bridegroom, txt_result
+  
+  ' everything successful
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_MARRY_CHARACTER_SUCCESS, cl_TEXT_MARRY_CHARACTER_SUCCESS_ALT1)), _
+    Array(txt_date.text, txt_bride_name.text, txt_bridegroom_name.text, txt_dowry.text, txt_result.text), _
+    Array(txt_date.text_german, txt_bride_name.text_german, txt_bridegroom_name.text_german, txt_dowry.text_german, txt_result.text_german))
+  Marry_Character = gci_EXE_FINISHED_SUCCESSFUL
+  GoTo Marry_Character_Exit
+  
+Marry_Character_Exit:
+  If Game_Position_Of(Cvt_Gobject(gci_CHARACTER, l_bride)) <> Game_Position_Of(Cvt_Gobject(gci_CHARACTER, l_bridegroom)) Then
+    Link_Report Cvt_Gobject(gci_CHARACTER, l_bridegroom), Duplicate_Report(l_report_id)
+  End If
+  
+Marry_Character_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Marry_Character", , , err.Number
+  Resume Marry_Character_Exit
+
+End Function
+
+
+
+'*****************************************************************************
+' name: <Dislike_To_Loyalty_Factor>
+'
+' in: <d_dislike> dislike someone is feeling
+'
+' out: a Double value, a factor that can be used for a loyalty check
+'
+' purpose: to determine whether someone does something to or with someone he/she like or dislikes
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Dislike_To_Loyalty_Factor(d_dislike As Double) As Double
+On Local Error GoTo Dislike_To_Loyalty_Factor_Err
+
+  Select Case d_dislike
+    Case 0
+      Dislike_To_Loyalty_Factor = 1
+    Case Is < 0
+      ' sympathy, increases Loyalty
+      Dislike_To_Loyalty_Factor = 1 + Sqr(-cd_DISLIKE_TO_LOYALTY_FACTOR_SYMPATHY_FACTOR * d_dislike)
+    Case Is > 0
+      ' dislike
+      Dislike_To_Loyalty_Factor = 1 / (1 + (cd_DISLIKE_TO_LOYALTY_FACTOR_DISLIKE_FACTOR * d_dislike))
+  End Select
+   
+Dislike_To_Loyalty_Factor_Exit:
+  Exit Function
+
+Dislike_To_Loyalty_Factor_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Dislike_To_Loyalty_Factor", , , err.Number
+  Resume Dislike_To_Loyalty_Factor_Exit
+
+End Function
+
+
+
+'*****************************************************************************
+' name: <Execute_Marriage>
+'
+' in: <l_bride>       the bride's id
+'     <l_bridegroom>  the bridegroom's id
+'     <txt_result>    the result of the marriage, i.g. a title passed
+'
+' out: --
+'
+' purpose: to make the changes to the database
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Sub Execute_Marriage(l_bride As Long, l_bridegroom As Long, txt_result As Text_List)
+On Local Error GoTo Execute_Marriage_Err
+Dim rs_bride As DAO.Recordset
+Dim rs_bridegroom As DAO.Recordset
+Dim rs_title As DAO.Recordset
+Dim gol As Game_Object_List
+Dim l As Long
+
+  txt_result = Empty_Text_List
+  Set rs_bride = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_bride, dbOpenDynaset)
+  Set rs_bridegroom = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_bridegroom, dbOpenDynaset)
+
+  rs_bride.Edit
+  rs_bridegroom.Edit
+  rs_bride!fi_married_to = l_bridegroom
+  rs_bridegroom!fi_married_to = l_bride
+    
+  If rs_bride!cf_prestige > rs_bridegroom!cf_prestige Then
+    ' change prestige
+  ElseIf rs_bridegroom!cf_prestige > rs_bride!cf_prestige Then
+    ' change prestige
+  End If
+  
+  Set rs_title = Sim_DB.OpenRecordset("SELECT * FROM tkey_title WHERE fi_sex_restriction = " & gci_GENDER_MALE & " AND db_wrong_sex_if_unmarried AND Not db_currently_in_guardianship AND fi_title_holder = " & l_bride, dbOpenDynaset)
+  gol = Empty_GOL
+  l = 0
+  While Not rs_title.EOF
+    If May_Own_Title(l_bridegroom, rs_title!id_title, False) Then
+      rs_title.Edit
+      rs_title!fi_title_holder = l_bridegroom
+      rs_title.Update
+      gol = Add_GOB_To_GOL(Cvt_Gobject(gci_TITLE, rs_title!id_title), gol)
+      l = l + 1
+    End If
+  Wend
+  If l = 1 Then
+    txt_result = Cvt_Text_List(rs_bride!cf_name_presented & " passed the title " & Create_Enumeration_From_GOL(gol).text & " to her husband. ", rs_bride!cf_name_presented & " übergab den Titel " & Create_Enumeration_From_GOL(gol).text_german & " an ihren Ehemann. ")
+  ElseIf l > 1 Then
+    txt_result = Cvt_Text_List(rs_bride!cf_name_presented & " passed the titles " & Create_Enumeration_From_GOL(gol).text & " to her husband. ", rs_bride!cf_name_presented & " übergab die Titel " & Create_Enumeration_From_GOL(gol).text_german & " an ihren Ehemann. ")
+  End If
+  rs_title.Close
+  
+  l = 0
+  Set rs_title = Sim_DB.OpenRecordset("SELECT * FROM tkey_title WHERE fi_sex_restriction = " & gci_GENDER_FEMALE & " AND db_wrong_sex_if_unmarried AND Not db_currently_in_guardianship AND fi_title_holder = " & l_bridegroom, dbOpenDynaset)
+  gol = Empty_GOL
+  While Not rs_title.EOF
+    If May_Own_Title(l_bride, rs_title!id_title, False) Then
+      rs_title.Edit
+      rs_title!fi_title_holder = l_bride
+      rs_title.Update
+      gol = Add_GOB_To_GOL(Cvt_Gobject(gci_TITLE, rs_title!id_title), gol)
+      l = l + 1
+    End If
+  Wend
+  If l = 1 Then
+    txt_result = Cvt_Text_List(txt_result.text & rs_bridegroom!cf_name_presented & " passed the title " & Create_Enumeration_From_GOL(gol).text & " to his wife. ", txt_result.text_german & rs_bridegroom!cf_name_presented & " übergab den Titel " & Create_Enumeration_From_GOL(gol).text_german & " an seine Ehefrau. ")
+  ElseIf l > 1 Then
+    txt_result = Cvt_Text_List(txt_result.text & rs_bridegroom!cf_name_presented & " passed the titles " & Create_Enumeration_From_GOL(gol).text & " to his wife. ", txt_result.text_german & rs_bride!cf_name_presented & " übergab die Titel " & Create_Enumeration_From_GOL(gol).text_german & " an ihren Ehemann. ")
+  End If
+  rs_title.Close
+  
+  rs_bride.Update
+  rs_bridegroom.Update
+  rs_bride.Close
+  rs_bridegroom.Close
+
+Execute_Marriage_Exit:
+  Exit Sub
+
+Execute_Marriage_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Execute_Marriage", , , err.Number
+  Resume Execute_Marriage_Exit
+
+End Sub
+
+
+Public Sub Change_Prestige(l_character As Long, d_prestige_change As Double)
+
+  ' code
+
+End Sub
+
+'*****************************************************************************
+' name: <Pregnancy_Data_Update>
+'
+' in: <l_mother> the female character
+'     <l_father> the male character
+'
+'     the following are optional:
+'     <l_date>   the date the two characters got intime with result
+'
+' out: --
+'
+' purpose: to make the necessary database changes
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Sub Pregnancy_Data_Update(l_mother As Long, l_father As Long, Optional l_date As Long = gci_USE_CURRENT_DATE)
+On Local Error GoTo Pregnancy_Data_Update_Err
+Dim rs_mother As DAO.Recordset
+
+  Set rs_mother = Sim_DB.OpenRecordset("SELECT fi_sex, db_pregnant, dl_conception_date, fi_conception_father FROM tkey_character WHERE id_character = " & l_mother, dbOpenDynaset)
+  
+  If Not rs_mother!fi_sex = gci_GENDER_FEMALE And Not rs_mother!fi_sex = gci_GENDER_NEUTER Then
+    Simulation_Warning "mother's sex should be female or neuter", "Pregnancy_Data_Update"
+    Exit Sub
+  ElseIf rs_mother!db_pregnant Then
+    Simulation_Warning "mother already pregnant", "msim_birth_and_marriage"
+    Exit Sub
+  Else
+    rs_mother.Edit
+    rs_mother!db_pregnant = True
+    If l_date = gci_USE_CURRENT_DATE Then
+      rs_mother!dl_conception_date = Current_Date
+    Else
+      rs_mother!dl_conception_date = l_date
+    End If
+    rs_mother!fi_conception_father = l_father
+    rs_mother.Update
+    rs_mother.Close
+  End If
+
+Pregnancy_Data_Update_Exit:
+  Exit Sub
+
+Pregnancy_Data_Update_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Pregnancy_Data_Update", , , err.Number
+  Resume Pregnancy_Data_Update_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Becoming_Pregnant>
+'
+' in: <l_report>         if something happens, write to this report
+'     <i_sex>            sex of the character
+'     <l_character>      the character
+'
+'     the following parameters are optional:
+'     <d_modifier_probability>  depending on the characters menstruation or other factors, this modifier can be applied
+'
+' out: a Boolean value, TRUE, if character is NOW pregnant (and wasn't before)
+'
+' purpose: checks whether a certain character will become pregnant. if possibility is ok (gender is female or
+'          neuter and possibility for getting pregnant is given)
+'
+' history:  07.12.1998 Alexis - created
+'           14.04.1999 Alexis - debugged
+'           03.09.2002 Björn - moved to msim_birth_and_pregnancy, added l_partner
+'
+'*****************************************************************************
+Public Function Becoming_Pregnant(l_report As Long, i_sex As Integer, l_character As Long, Optional i_sex_of_partner As Integer = gci_GENDER_NO_SEX, Optional l_partner As Long = gci_BECOMING_PREGNANT_NO_CHARACTER, Optional d_modifier_probability As Double = 1) As Boolean
+On Local Error GoTo Becoming_Pregnant_Err
+
+  Becoming_Pregnant = False
+
+  ' check on correct sexes
+  If Not Value_In_Set(i_sex, gci_GENDER_FEMALE, gci_GENDER_NEUTER) Then Exit Function
+  
+  ' check if pregnancy already persists
+  'If DCount("fi_ailment", "trel_character_x_ailment", "fi_character=" & l_character & " AND fi_ailment=" & ci_AILMENT_PREGNANCY) > 0 Then Exit Function
+  If QDLookup("db_pregnant", "tkey_character", "id_character = " & l_character) Then
+    ' character already pregnant
+    Exit Function
+  End If
+  
+  If l_partner <> gci_BECOMING_PREGNANT_NO_CHARACTER Then
+    If i_sex = gci_GENDER_FEMALE Then
+      ' female character
+      If Not i_sex_of_partner = gci_GENDER_MALE Then
+        ' female had sex with non-male partner, thus no danger of pregnancy
+        Exit Function
+      End If
+    Else
+      If Not i_sex_of_partner = gci_GENDER_NEUTER Then
+        ' neuter characters might get pregnant
+        ' question: if both partner neuter, both might get pregnant?
+        Exit Function
+      End If
+    End If
+  End If
+  
+  ' now do the check
+  If Personal_Luck(l_character) <= cd_PROBABILITY_OF_BECOMING_PREGNANT * d_modifier_probability Then
+    ' ha, did it!
+    
+    Becoming_Pregnant = True
+    
+    'Apply_Ailment l_character, ci_AILMENT_PREGNANCY
+    Pregnancy_Data_Update l_character, l_partner
+    
+    ' give some lines to the report
+    Add_Text_to_Report l_report, Get_Text(Random_Select(Rnd, cl_TEXT_BECAME_PREGNANT1, cl_TEXT_BECAME_PREGNANT2))
+  
+  End If
+
+Becoming_Pregnant_Exit:
+  Exit Function
+
+Becoming_Pregnant_Err:
+  Simulation_Warning Error, "msim_character_actions_diplomatic: Becoming_Pregnant", , , err.Number
+  Resume Becoming_Pregnant_Exit
+End Function
+
+'*****************************************************************************
+' name: <Check_For_Birth>
+'
+' in: --
+'
+' out: --
+'
+' purpose: to check all females for birth to give at end of day
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Public Sub Check_For_Birth()
+On Local Error GoTo Check_For_Birth_Err
+Dim l_report As Long
+Dim l_current_date As Long
+Dim rs_mothers As DAO.Recordset
+Dim rs_circumstance As DAO.Recordset
+Dim txt_date As Text_List
+Dim txt_name As Text_List
+Dim txt_children As Text_List
+Dim gol_children As Game_Object_List
+
+  Set rs_mothers = Sim_DB.OpenRecordset("SELECT id_character, dl_conception_date, fi_conception_father, fi_sex FROM tkey_character WHERE dl_conception_date < " & Current_Date - cl_CHECK_FOR_BIRTH_MINIMUM_PREGNANCY_DURATION & "AND db_pregnant", dbOpenDynaset)
+  
+  txt_date = Date_Text
+  l_current_date = Current_Date
+  
+  While Not rs_mothers.EOF
+    If rs_mothers!fi_sex = gci_GENDER_MALE Then
+      ' pregnant male
+      Simulation_Warning "character #" & rs_mothers!id_character & " is neither female nor neuter but pregnant", "msim_birth_and_marriage: Check_For_Birth"
+    Else
+      If Personal_Luck(rs_mothers!id_character) < cd_CHECK_FOR_BIRTH_BIRTH_PROBABILITY Or (l_current_date - rs_mothers!dl_conception_date > cd_CHECK_FOR_BIRTH_MAXIMUM_PREGNANY_DURATION) Then
+        Execute_Birth rs_mothers!id_character, rs_mothers!fi_conception_father, gol_children
+        If Is_Player_Character(rs_mothers!id_character) Or Is_Player_Character(rs_mothers!fi_conception_father) Then
+          l_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+          txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, rs_mothers!id_character))
+          If gol_children.non_empty Then
+            
+            txt_children = GOL_to_Baby_Description(gol_children)
+                    
+            Select Case UBound(gol_children.member) - LBound(gol_children.member) + 1
+              Case ci_CHECK_FOR_BIRTH_ONE_CHILD
+                Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHECK_FOR_BIRTH_ONE_CHILD), _
+                  Array(txt_date.text, txt_name.text, txt_children.text), _
+                  Array(txt_date.text_german, txt_name.text_german, txt_children.text_german))
+              Case ci_CHECK_FOR_BIRTH_TWINS
+                Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHECK_FOR_BIRTH_TWIN), _
+                  Array(txt_date.text, txt_name.text, txt_children.text), _
+                  Array(txt_date.text_german, txt_name.text_german, txt_children.text_german))
+              Case ci_CHECK_FOR_BIRTH_TRIPLETS
+                Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHECK_FOR_BIRTH_TRIPLETS), _
+                  Array(txt_date.text, txt_name.text, txt_children.text), _
+                  Array(txt_date.text_german, txt_name.text_german, txt_children.text_german))
+              Case ci_CHECK_FOR_BIRTH_QUADRUPLETS
+                 Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHECK_FOR_BIRTH_QUADRUPLETS), _
+                  Array(txt_date.text, txt_name.text, txt_children.text), _
+                  Array(txt_date.text_german, txt_name.text_german, txt_children.text_german))
+              Case ci_CHECK_FOR_BIRTH_QUINTUBLES
+                 Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHECK_FOR_BIRTH_QUINTUBLES), _
+                  Array(txt_date.text, txt_name.text, txt_children.text), _
+                  Array(txt_date.text_german, txt_name.text_german, txt_children.text_german))
+            End Select
+          Else
+            ' no child
+            Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_CHECK_FOR_BIRTH_CHILD_DIES), _
+              Array(txt_date.text, txt_name.text), _
+              Array(txt_date.text_german, txt_name.text_german))
+          End If
+          
+          ' did the mother survive the birth?
+          Set rs_circumstance = Sim_DB.OpenRecordset("SELECT dd_current_freshness, dd_current_health FROM tkey_charactre WHERE id_character = " & rs_mothers!id_character, dbOpenSnapshot)
+          Select Case rs_circumstance!dd_current_health
+            Case Is > cd_CHECK_FOR_BIRTH_GOOD
+              Add_Text_to_Report l_report, Get_Text(cl_TEXT_CHECK_FOR_BIRTH_GOOD)
+            Case Is > cd_CHECK_FOR_BIRTH_NOT_BAD
+              Add_Text_to_Report l_report, Get_Text(cl_TEXT_CHECK_FOR_BIRTH_NOT_BAD)
+            Case Is > cd_CHECK_FOR_BIRTH_BAD
+              Add_Text_to_Report l_report, Get_Text(cl_TEXT_CHECK_FOR_BIRTH_BAD)
+            Case Is > cd_CHECK_FOR_BIRTH_SERIOUS
+              Add_Text_to_Report l_report, Get_Text(cl_TEXT_CHECK_FOR_BIRTH_SERIOUS)
+            Case Is <= cd_CHECK_FOR_BIRTH_SERIOUS
+              Add_Text_to_Report l_report, Get_Text(cl_TEXT_CHECK_FOR_BIRTH_DEAD)
+          End Select
+          
+          If Not rs_circumstance!dd_current_health = cd_CHECK_FOR_BIRTH_SERIOUS Then
+            ' mother is not dead
+            Select Case rs_circumstance!dd_current_freshness
+              Case Is > cd_CHECK_FOR_BIRTH_FRESH
+                Add_Text_to_Report l_report, Get_Text(cl_TEXT_CHECK_FOR_BIRTH_FRESH)
+              Case Is > cd_CHECK_FOR_BIRTH_FAINT
+                Add_Text_to_Report l_report, Get_Text(cl_TEXT_CHECK_FOR_BIRTH_FAINT)
+              Case Else
+                Add_Text_to_Report l_report, Get_Text(cl_TEXT_CHECK_FOR_BIRTH_EXHAUSTED)
+            End Select
+          End If
+        End If
+      End If
+    End If
+    rs_mothers.MoveNext
+  Wend
+  
+  
+Check_For_Birth_Exit:
+  Exit Sub
+
+Check_For_Birth_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Check_For_Birth", , , err.Number
+  Resume Check_For_Birth_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <GOL_to_Baby_Description>
+'
+' in: <gol> a gol containing baby character
+'
+' out: a Text_List value, a simple description of the children
+'
+' purpose: to create a report after a successful birth
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function GOL_to_Baby_Description(gol As Game_Object_List) As Text_List
+On Local Error GoTo GOL_to_Baby_Description_Err
+Dim l As Long
+Dim l_boys As Long
+Dim l_girls As Long
+Dim l_kids As Long
+Dim v_baby() As Variant
+Dim v_baby_german() As Variant
+  
+  If gol.non_empty Then
+    ' count boys
+    l_boys = 0
+    l_girls = 0
+    l_kids = 0
+    Select Case Get_Gramatical_Gender(gol.member(l), gcs_GERMAN)
+      Case gci_GENDER_FEMALE
+        l_girls = l_girls + 1
+      Case gci_GENDER_MALE
+        l_boys = l_boys + 1
+      Case gci_GENDER_NEUTER
+        l_kids = l_kids + 1
+    End Select
+    If l_boys = 0 Then
+      Add_Element_To_Variant_Array v_baby, "a boy"
+      Add_Element_To_Variant_Array v_baby_german, "einen Jungen"
+    ElseIf l_boys > 1 Then
+      Add_Element_To_Variant_Array v_baby, Number_Description(l_boys, gcs_ENGLISH) & " boys"
+      Add_Element_To_Variant_Array v_baby_german, Number_Description(l_boys, gcs_GERMAN) & " Jungen"
+    End If
+    If l_girls = 0 Then
+      Add_Element_To_Variant_Array v_baby, "a girl"
+      Add_Element_To_Variant_Array v_baby_german, "ein Mädchen"
+    ElseIf l_girls > 1 Then
+      Add_Element_To_Variant_Array v_baby, Number_Description(l_girls, gcs_ENGLISH) & " girls"
+      Add_Element_To_Variant_Array v_baby_german, Number_Description(l_girls, gcs_GERMAN) & " Mädchen"
+    End If
+    If l_kids = 0 Then
+      Add_Element_To_Variant_Array v_baby, "a child"
+      Add_Element_To_Variant_Array v_baby_german, "ein Kind"
+    ElseIf l_kids > 1 Then
+      Add_Element_To_Variant_Array v_baby, Number_Description(l_kids, gcs_ENGLISH) & " children"
+      Add_Element_To_Variant_Array v_baby_german, Number_Description(l_kids, gcs_GERMAN) & " Kindern"
+    End If
+    GOL_to_Baby_Description = Cvt_Text_List(Create_Enumeration_From_Variant(v_baby).text, Create_Enumeration_From_Variant(v_baby_german).text_german)
+  Else
+    GOL_to_Baby_Description = Cvt_Text_List("no baby", "kein Baby")
+  End If
+  
+GOL_to_Baby_Description_Exit:
+  Exit Function
+
+GOL_to_Baby_Description_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: GOL_to_Baby_Description", , , err.Number
+  Resume GOL_to_Baby_Description_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Generate_Baby_Attributes>
+'
+' in: <l_baby>    the baby's id
+'     <l_mother>  the mother's id
+'     <l_father>  the father's id
+'
+' out: --
+'
+' purpose: to adjust the baby's attributs to his or her parent's
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Sub Generate_Baby_Attributes(l_baby As Long, l_mother As Long, l_father As Long)
+On Local Error GoTo Generate_Baby_Attributes_Err
+Dim rs_baby As DAO.Recordset
+
+  Set rs_baby = Sim_DB.OpenRecordset("select * from tkey_character WHERE id_character = " & l_baby, dbOpenDynaset)
+  If rs_baby.EOF Then
+    Simulation_Warning "given baby #" & l_baby & " does not exist", "Generate_Baby_Attributes"
+  End If
+    
+  rs_baby.Edit
+  rs_baby!dn_charisma = Baby_Attribute(l_mother, l_father, "charisma", rs_baby!dn_charisma) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_intelligence = Baby_Attribute(l_mother, l_father, "intelligence", rs_baby!dn_intelligence) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_supernaturalism = Baby_Attribute(l_mother, l_father, "supernaturalism", rs_baby!dn_supernaturalism) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_consistency = Baby_Attribute(l_mother, l_father, "consistency", rs_baby!dn_consistency) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_willpower = Baby_Attribute(l_mother, l_father, "willpower", rs_baby!dn_willpower) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_morality = Baby_Attribute(l_mother, l_father, "morality", rs_baby!dn_morality) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_agility = Baby_Attribute(l_mother, l_father, "agility", rs_baby!dn_agility) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_beauty = Baby_Attribute(l_mother, l_father, "beauty", rs_baby!dn_beauty) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_constitution = Baby_Attribute(l_mother, l_father, "constitution", rs_baby!dn_constitution) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_quickness = Baby_Attribute(l_mother, l_father, "quickness", rs_baby!dn_quickness) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_strength = Baby_Attribute(l_mother, l_father, "strength", rs_baby!dn_strength) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_perception = Baby_Attribute(l_mother, l_father, "perception", rs_baby!dn_perception) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_life = Baby_Attribute(l_mother, l_father, "life", rs_baby!dn_life) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby!dn_loyalty = Baby_Attribute(l_mother, l_father, "loyalty", rs_baby!dn_loyalty) * Random_Variation(cd_GENERATE_BABY_ATTRIBUTE_STANDARD_VARIATION, Rnd)
+  rs_baby.Update
+  rs_baby.Close
+  
+Generate_Baby_Attributes_Exit:
+  Exit Sub
+
+Generate_Baby_Attributes_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Generate_Baby_Attributes", , , err.Number
+  Resume Generate_Baby_Attributes_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Baby_Attribute>
+'
+' in: <l_mother>     the mother's id
+'     <l_father>     the father's id
+'     <s_attribute>  an attribut name
+'     <n_attribut>   the attribut's value if there is no father, should be race's standard value
+'
+' out: a Single value, the baby'a new attribut
+'
+' purpose: to make sure a baby's attribut reflects it parents
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Baby_Attribute(l_mother As Long, l_father As Long, s_attribute As String, n_attribut As Single) As Single
+On Local Error GoTo Baby_Attribute_Err
+Dim n_mother_attribute As Single
+Dim n_father_attribute As Single
+
+  n_mother_attribute = QDLookup("dn_" & s_attribute, "tkey_character", "id_character = " & l_mother, 0)
+  If l_father <> 0 Then
+    ' there is a father
+    n_father_attribute = QDLookup("dn_" & s_attribute, "tkey_character", "id_character = " & l_mother, 0)
+  Else
+    n_father_attribute = n_attribut
+  End If
+  
+  If Rnd < cn_BABY_ATTRIBUTE_MOTHERS_GEN Then
+    Baby_Attribute = n_mother_attribute
+  Else
+    Baby_Attribute = n_father_attribute
+  End If
+    
+Baby_Attribute_Exit:
+  Exit Function
+
+Baby_Attribute_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Baby_Attribute", , , err.Number
+  Resume Baby_Attribute_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Consumate_Marriage>
+'
+' in: <l_report_id> the report's id
+'     <l_character> the character who should consumate (or not) his or her marriage
+'     <d_days>      the days to execute this action
+'     <b_consumate> if TRUE, the character will consumate his or her marriage
+'                   if FALSE, the character won't
+'
+'     the following are optional:
+'     <b_force_loyalty_check> if TRUE, the character will have to do a loyalty check if he or she doesn't want
+'                             to follow the order
+'     <b_urgent_order>        if TRUE, the check will be urgent order
+'
+' out: a Integer value, the success of the action
+'
+' purpose: to give the player control of future offspring
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Public Function Consumate_Marriage(l_report_id As Long, l_character As Long, d_days As Double, b_consumate As Boolean, Optional b_force_loyalty_check As Boolean = False, Optional b_urgent_order As Boolean = False) As Integer
+On Local Error GoTo Consumate_Marriage_Err
+Dim txt_date As Text_List
+Dim txt_name As Text_List
+Dim d_dislike As Double
+Dim b_still_follower As Boolean
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character), Empty_GOB, Empty_GOB, d_days, _
+           Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE), _
+           Cvt_Check_Parameter(), Array(gci_CHARACTER), , , , , , , , , , , "man über Eheangelegenheiten sprechen wollte", "trying to talk about marriage stuff") Then
+    Consumate_Marriage = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  txt_name = Name_Of(Cvt_Gobject(gci_CHARACTER, l_character))
+  txt_date = Date_Text
+  
+  If Not Is_Married(l_character, False) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_NOT_MARRIED), _
+      Array(txt_date.text, txt_name.text), _
+      Array(txt_date.text_german, txt_name.text_german))
+    Consumate_Marriage = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+    
+  d_dislike = Dislike_Level(Cvt_Gobject(gci_CHARACTER, l_character), Cvt_Gobject(gci_CHARACTER, QDLookup("fi_married_to", "tkey_character", "id_character = " & l_character)), False, False, False, False)
+  
+  If b_consumate Then
+    ' character should consumate his or her marriage
+         
+    If QDLookup("db_consumate_marriage", "tkey_character") Then
+      ' already set
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_ALREADY_SET), _
+        Array(txt_date.text, txt_name.text), _
+        Array(txt_date.text_german, txt_name.text_german))
+      Consumate_Marriage = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+         
+    If d_dislike <= gci_DISLIKE_INDIFFERENT Then
+      ' character does like husband/wife
+      
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_LIKING), _
+        Array(txt_date.text, txt_name.text), _
+        Array(txt_date.text_german, txt_name.text_german))
+      Consumate_Marriage = gci_EXE_FINISHED_SUCCESSFUL
+      Exit Function
+    Else
+      
+      ' character does not like husband/wife
+        
+      If Random_Roll < Opposed_Skill_Test(QDLookup("dn_loyalty", "tkey_character", "tkey_character"), Consumate_Marriage_Test(l_character, d_dislike)) Then
+        ' accepts order
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_ACCEPT), _
+          Array(txt_date.text, txt_name.text), _
+          Array(txt_date.text_german, txt_name.text_german))
+        Consumate_Marriage = gci_EXE_FINISHED_SUCCESSFUL
+        Exit Function
+        
+      Else
+        
+        If b_force_loyalty_check Then
+          
+          If Not Loyalty_Check(l_character, gci_DANGER_LEVEL_NONE, gcd_MORAL_NEUTRAL, gci_LEGALITY_LEGAL, 0, 0, b_urgent_order, Empty_Text_List, Empty_Text_List, b_still_follower, , , , Dislike_To_Loyalty_Factor(d_dislike)) Then
+            ' failed loyalty check
+            
+            If Not b_still_follower Then
+              ' character is very upset
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_NOT_FOLLOWER), _
+                Array(txt_date.text, txt_name.text), _
+                Array(txt_date.text_german, txt_name.text_german))
+                
+              Consumate_Marriage = gci_EXE_FINISHED_UNSUCCESSFUL
+              Exit Function
+            
+            Else
+              ' just disagrees
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_FAILED), _
+                Array(txt_date.text, txt_name.text), _
+                Array(txt_date.text_german, txt_name.text_german))
+              
+              Consumate_Marriage = gci_EXE_FINISHED_UNSUCCESSFUL
+              Exit Function
+            End If
+            
+          Else
+            ' check not failed
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_ACCEPT), _
+              Array(txt_date.text, txt_name.text), _
+              Array(txt_date.text_german, txt_name.text_german))
+              
+            Consumate_Marriage = gci_EXE_FINISHED_SUCCESSFUL
+            Exit Function
+          
+          End If
+              
+        Else
+          ' no check, thus disagrees
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_FAILED), _
+            Array(txt_date.text, txt_name.text), _
+            Array(txt_date.text_german, txt_name.text_german))
+          
+          Consumate_Marriage = gci_EXE_FINISHED_UNSUCCESSFUL
+          Exit Function
+        
+        End If
+      End If
+    End If
+    
+  Else
+    ' the character should not consumate his or her marriage
+   
+    If Not QDLookup("db_consumate_marriage", "tkey_character") Then
+      ' already set
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_ALREADY_SET), _
+        Array(txt_date.text, txt_name.text), _
+        Array(txt_date.text_german, txt_name.text_german))
+      Consumate_Marriage = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+       
+    If d_dislike > gci_DISLIKE_INDIFFERENT Then
+      ' character does not like husband/wife
+      
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_CONSUMATE_DISLIKING), _
+        Array(txt_date.text, txt_name.text), _
+        Array(txt_date.text_german, txt_name.text_german))
+      Consumate_Marriage = gci_EXE_FINISHED_SUCCESSFUL
+      Exit Function
+    Else
+    
+      ' character does like husband/wife
+        
+      If Random_Roll < Opposed_Skill_Test(QDLookup("dn_loyalty", "tkey_character", "tkey_character"), Consumate_Marriage_Test(l_character, -d_dislike)) Then
+        ' accepts order
+        
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_NO_CONSUMATE_ACCEPT), _
+          Array(txt_date.text, txt_name.text), _
+          Array(txt_date.text_german, txt_name.text_german))
+        Consumate_Marriage = gci_EXE_FINISHED_SUCCESSFUL
+        Exit Function
+        
+      Else
+        
+        If b_force_loyalty_check Then
+          
+          If Not Loyalty_Check(l_character, gci_DANGER_LEVEL_NONE, gcd_MORAL_NEUTRAL, gci_LEGALITY_LEGAL, 0, 0, b_urgent_order, Empty_Text_List, Empty_Text_List, b_still_follower, , , , Dislike_To_Loyalty_Factor(-d_dislike)) Then
+            ' failed loyalty check
+            
+            If Not b_still_follower Then
+              ' character is very upset
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_NO_CONSUMATE_NOT_FOLLOWER), _
+                Array(txt_date.text, txt_name.text), _
+                Array(txt_date.text_german, txt_name.text_german))
+                
+              Consumate_Marriage = gci_EXE_FINISHED_UNSUCCESSFUL
+              Exit Function
+            
+            Else
+              ' just disagrees
+              Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_NO_CONSUMATE_FAILED), _
+                Array(txt_date.text, txt_name.text), _
+                Array(txt_date.text_german, txt_name.text_german))
+              
+              Consumate_Marriage = gci_EXE_FINISHED_UNSUCCESSFUL
+              Exit Function
+            End If
+            
+          Else
+            ' check not failed
+            Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_NO_CONSUMATE_ACCEPT), _
+              Array(txt_date.text, txt_name.text), _
+              Array(txt_date.text_german, txt_name.text_german))
+              
+            Consumate_Marriage = gci_EXE_FINISHED_SUCCESSFUL
+            Exit Function
+          
+          End If
+              
+        Else
+              
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_CONSUMATE_MARRIAGE_NO_CONSUMATE_FAILED), _
+            Array(txt_date.text, txt_name.text), _
+            Array(txt_date.text_german, txt_name.text_german))
+          
+          Consumate_Marriage = gci_EXE_FINISHED_UNSUCCESSFUL
+          Exit Function
+        
+        End If
+      
+              
+      End If
+   
+    
+    
+    End If
+  
+  End If
+  
+Consumate_Marriage_Exit:
+  Exit Function
+
+Consumate_Marriage_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Consumate_Marriage", , , err.Number
+  Resume Consumate_Marriage_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Consumate_Marriage_Test>
+'
+' in: <l_character>  a character
+'     <d_dislike>    the dislike the character feels towards another one
+'
+' out: a Single value, the diffuculty of an upcoming test
+'
+' purpose: to check whether a character will consumate his or her marriage
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Private Function Consumate_Marriage_Test(l_character As Long, d_dislike As Double) As Single
+On Local Error GoTo Consumate_Marriage_Test_Err
+
+  If Is_Of_Dominant_Sex(l_character) Then
+    Consumate_Marriage_Test = d_dislike
+  Else
+    Consumate_Marriage_Test = d_dislike * cd_CONSUMATE_MARRIAGE_UNDOMINANT_SEX
+  End If
+  'maybe more?
+
+Consumate_Marriage_Test_Exit:
+  Exit Function
+
+Consumate_Marriage_Test_Err:
+  Simulation_Warning Error, "msim_birth_and_marriage: Consumate_Marriage_Test", , , err.Number
+  Resume Consumate_Marriage_Test_Exit
+
+End Function
+
+Private Function Set_Consumate_Flag(l_character As Long, b_flag As Boolean) As Boolean
+
+End Function

@@ -1,0 +1,136 @@
+Attribute VB_Name = "Form_fmnu_hab_bld_new_group"
+Attribute VB_Base = "0{5380D7DA-74B2-443F-826A-9BE7233D7D11}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cs_FORM_PREFIX = "fdlg_"
+
+Private Sub cmd_cancel_Click()
+On Local Error GoTo cmd_cancel_Click_Err
+
+    DoCmd.Close
+
+cmd_cancel_Click_Exit:
+  Exit Sub
+cmd_cancel_Click_Err:
+  Warning Error, "Form_fmnu_hab_est_new_group: cmd_cancel_Click"
+  Resume cmd_cancel_Click_Exit
+End Sub
+
+Private Sub cmd_ok_Click()
+On Local Error GoTo cmd_ok_Click_Err
+
+
+Dim rs As DAO.Recordset
+Dim frm As Form
+Dim ctl As Control
+Dim i_type As Integer 'the game object id
+
+    Set frm = Forms(cs_FORM_PREFIX & Location)
+    
+    If frm("txt_id_" & Location) = 0 Then GoTo cmd_ok_Click_Exit
+    
+    Select Case Location
+    Case Gobject_Type_Name(gci_HABITATION)
+      i_type = gci_HABITATION
+    Case Gobject_Type_Name(gci_BUILDING)
+      i_type = gci_BUILDING
+    Case Else
+      Exit Sub
+    End Select
+    
+    Set ctl = Me!lst_groups
+    If ctl.ItemsSelected.count <= 0 Then GoTo cmd_ok_Click_Exit
+    
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT id_group FROM tkey_group WHERE id_group = " & ctl, dbOpenSnapshot)
+
+    ' -- goto the distinct row --
+    If Not rs.EOF Then
+      If Not Relocate_GObject(Cvt_Gobject(gci_GROUP, ctl), Cvt_Gobject(i_type, frm("txt_id_" & Location))) Then
+        MsgBox "Could not relocate group", vbOKOnly, gcs_PROGRAMNAME
+      Else
+        frm!lst_groups.Requery
+      End If
+    End If
+    
+    rs.Close
+
+    DoCmd.OpenForm frm.name
+    
+cmd_ok_Click_Exit:
+  Exit Sub
+cmd_ok_Click_Err:
+  Warning Error, "Form_fmnu_hab_est_new_group: cmd_ok_Click"
+  Resume cmd_ok_Click_Exit
+End Sub
+
+Private Sub cmd_new_Click()
+
+Static l_new_group_id As Long 'starting range for group id
+Dim gob_location As Game_Object
+Dim gob_new_group As Game_Object
+Dim txt_location_name As Text_List
+Dim frm As Form
+Dim i_type As Integer
+
+    Set frm = Forms(cs_FORM_PREFIX & Location)
+    
+    Select Case Location
+    Case Gobject_Type_Name(gci_HABITATION)
+      i_type = gci_HABITATION
+    Case Gobject_Type_Name(gci_ESTATE)
+      i_type = gci_ESTATE
+    Case Else
+      Exit Sub
+    End Select
+    
+    l_new_group_id = Null_to_Zero(InputBox("Enter new id for group:" & vbCrLf & "(if already taken a the next free id above this one will be taken)", gcs_PROGRAMNAME, l_new_group_id))
+    gob_location = Cvt_Gobject(i_type, frm("txt_id_" & Location))
+    txt_location_name = Name_Of(gob_location)
+    gob_new_group = Create_GOB(gci_GROUP, Cvt_Text_List("Group in " & txt_location_name.text, "Gruppe in " & txt_location_name.text_german), gob_location, Owner_Of(gob_location, False), l_new_group_id, False)
+    
+    frm!lst_groups.Requery
+    DoCmd.OpenForm frm.name
+    
+End Sub
+
+Private Sub Form_Activate()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_groups
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub
+
+Private Function Location() As String
+
+Const cs_DEFAULT_LOCATION = "habitation"
+
+  If Null_to_Empty_String(Me.OpenArgs) = "" Then
+    Location = cs_DEFAULT_LOCATION
+  Else
+    Location = Me.OpenArgs
+  End If
+  
+End Function
+
+Private Sub Form_Open(Cancel As Integer)
+
+
+  Me!txt_groups_in = "Groups not in " & Capitalize(Location) & ":"
+  
+  Me!lst_groups.RowSource = "SELECT tkey_group.id_group AS id, tkey_group.ds_group_name AS name, tkey_group.ds_group_name_german AS [german name], [fi_habitation] & "" / "" & [fi_parent_group] & "" / "" & [fi_dungeon] AS [hab/grp/dun], [fi_map] & "" / "" & [fi_x_coord] & "" / "" & [fi_y_coord] AS [m/x/y] " & _
+                               "FROM tkey_group WHERE (((tkey_group.id_group)<>0) AND ((tkey_group.fi_" & Location & ")<>[Forms]![" & cs_FORM_PREFIX & Location & "]![txt_id_" & Location & "]))" & _
+                               "ORDER BY id_group;"
+
+
+
+End Sub

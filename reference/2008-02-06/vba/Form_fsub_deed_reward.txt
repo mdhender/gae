@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_deed_reward"
+Attribute VB_Base = "0{CD9B0CF1-4DF5-4AF5-8630-59CCF774C0F4}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+Me.Parent!lst_fi_item.Requery
+End Sub
+

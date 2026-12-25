@@ -1,0 +1,80 @@
+Attribute VB_Name = "mstd_estate"
+Option Compare Database
+Option Explicit
+
+'*****************************************************************************
+' name: <Rural_Pop_Groups_Of_Estate>
+'
+' in: <l_estate>
+'
+' out: a Game_Object_List value,
+'
+' purpose:
+'
+' history:  29.01.2003 Alexis - created
+'
+'*****************************************************************************
+Public Function Rural_Pop_Groups_Of_Estate(l_estate As Long) As Game_Object_List
+On Local Error GoTo Rural_Pop_Groups_Of_Estate_Err
+
+  Rural_Pop_Groups_Of_Estate = Cvt_GObject_List(Cvt_Gobject(gci_RURAL_POP_GROUP, _
+              QDLookup("fi_estate", "tkey_rural_pop_group", "fi_estate = " & l_estate, 0)))
+
+'Dim rs_pop_group As DAO.Recordset
+'
+'  Rural_Pop_Groups_Of_Estate = Empty_GOL
+'  Set rs_pop_group = Sim_DB.OpenRecordset("SELECT fi_estate FROM tkey_rural_pop_group WHERE fi_estate = " & l_estate, dbOpenSnapshot)
+'  While Not rs_pop_group.EOF
+'    Rural_Pop_Groups_Of_Estate = Combine_GObject_List(Rural_Pop_Groups_Of_Estate, Cvt_GObject_List(Cvt_Gobject(gci_RURAL_POP_GROUP, rs_pop_group!fi_estate)))
+'    rs_pop_group.MoveNext
+'  Wend
+'  rs_pop_group.Close
+
+Rural_Pop_Groups_Of_Estate_Exit:
+  Exit Function
+
+Rural_Pop_Groups_Of_Estate_Err:
+  Simulation_Warning Error, "mstd_estate: Rural_Pop_Groups_Of_Estate", , , err.Number
+  Resume Rural_Pop_Groups_Of_Estate_Exit
+End Function
+'*****************************************************************************
+' name: <Estate_Area>
+'
+' in: <l_estate_id> the estate id
+'
+' out: a Double value, area of the estate in square meters
+'
+' purpose: calculate the area of a estate in square meters
+'
+' history:  23.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Estate_Area(l_estate_id As Long) As Double
+On Local Error GoTo Estate_Area_Err
+
+  Estate_Area = QDLookup("dn_size", "tkey_estate", "id_estate=" & l_estate_id) * Area_Size(Location_Of(Cvt_Gobject(gci_ESTATE, l_estate_id))) * (gcn_METERS_PER_KM ^ 2)
+  
+Estate_Area_Exit:
+  Exit Function
+
+Estate_Area_Err:
+  Simulation_Warning Error, "mstd_habitation: Estate_Area", , , err.Number
+  Resume Estate_Area_Exit
+
+End Function
+
+Public Function Estates_Of_Region(l_region As Long) As Game_Object_List
+Dim rs_estates As DAO.Recordset
+  
+    Estates_Of_Region = Empty_GOL
+    Set rs_estates = Sim_DB.OpenRecordset("SELECT id_estate FROM tkey_estate WHERE id_estate > 0", dbOpenSnapshot)
+    While Not rs_estates.EOF
+      If Region_Of(Cvt_Gobject(gci_ESTATE, rs_estates!id_estate)).id = l_region Then
+        Estates_Of_Region = Combine_GObject_List(Estates_Of_Region, Cvt_GObject_List(Cvt_Gobject(gci_ESTATE, rs_estates!id_estate)))
+      End If
+      rs_estates.MoveNext
+    Wend
+    
+End Function
+
+

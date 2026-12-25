@@ -1,0 +1,477 @@
+Attribute VB_Name = "Form_fdlg_text"
+Attribute VB_Base = "0{1F4F530B-FF50-474B-9EF6-654874AA1885}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cs_NO_FILTER_STRING = "[id_text]>=0 AND [id_text]<=9999999"
+
+Dim obj_word_application As Object 'used to create a reference to the Word Automation Object
+Dim b_new_record_added As Boolean
+
+Private Sub cbo_current_filter_AfterUpdate()
+
+    If Nz(Me!cbo_current_filter, "") <> "" Then
+      DoCmd.ShowAllRecords
+      DoCmd.ApplyFilter , Me!cbo_current_filter
+    End If
+
+End Sub
+
+Private Sub cmd_add_Click()
+
+Dim l_new_id As Long
+Dim l_last_id As Long
+Dim b_empty_record_collection As Boolean
+
+  b_empty_record_collection = False
+  If Me.FilterOn Then 'if a filter is being applied then automatically generate a new record id
+    If Me!fra_new_id_method <> 0 Then
+      If Me.Dirty Then
+        If Not Rec_Save(True) Then
+          Exit Sub 'save record first
+        End If
+      End If
+      Me.Requery 'make sure records are sorted
+      If Rec_Goto_Last(True) Then
+        l_last_id = Me!txt_id_text
+        If Rec_Goto_First Then
+          l_new_id = Me!txt_id_text + 1
+          Do While l_new_id <= l_last_id 'do while end of recordset not reached
+            If Not Rec_Goto_Next(True) Then
+              'could not go to the next record
+              Exit Do
+            Else
+              If l_new_id <> Me!txt_id_text Then
+                'found a gap in the id numbers
+                Exit Do
+              ElseIf Null_to_Empty_String(Me!txt_dm_text) = "" And Null_to_Empty_String(Me!txt_dm_text_german) = "" Then
+                'use this empty text
+                Exit Sub
+              Else
+                'proceed to next record
+                l_new_id = Me!txt_id_text + 1
+              End If
+            End If
+          Loop
+        End If
+      Else
+        b_empty_record_collection = True
+      End If
+    Else
+      If Rec_Goto_Last(True) Then
+        l_new_id = Me!txt_id_text + 1
+      Else
+        GoSub Determine_New_ID_for_Empty_Recordset
+      End If
+    End If
+    If b_empty_record_collection Then
+      GoSub Determine_New_ID_for_Empty_Recordset
+    Else
+      If Rec_AddNew(True) Then
+        Me!txt_id_text = l_new_id
+      Else
+        GoSub Determine_New_ID_for_Empty_Recordset
+      End If
+    End If
+  Else
+    Rec_AddNew True 'use standard method to add new records
+  End If
+  b_new_record_added = True
+  
+  Exit Sub
+  
+Determine_New_ID_for_Empty_Recordset:
+  If Left(Nz(Me.Filter, ""), Len("[id_text]>=")) = "[id_text]>=" Then
+    Me!txt_id_text = Val(Mid(Me.Filter, Len("[id_text]>=") + 1))
+  Else
+    If Val(Nz(Me!txt_id_text, "")) = 0 Then
+      Me!txt_id_text = Nz(InputBox("Enter id of new text:", gcs_PROGRAMNAME, ""), "")
+    End If
+  End If
+  Return
+  
+End Sub
+
+Private Sub cmd_copy_from_other_text_Click()
+
+Dim v_text_to_copy_from As Variant
+Dim txt As Text_List
+
+  v_text_to_copy_from = InputBox("Number of text to copy from:", , Me!txt_id_text)
+  If Val(v_text_to_copy_from) > 0 Then
+    txt = Get_Text(CLng(v_text_to_copy_from))
+    If txt.text <> "" Then
+      Me!txt_dm_text = Me!txt_dm_text & txt.text
+    End If
+    If txt.text_german <> "" Then
+      Me!txt_dm_text_german = Me!txt_dm_text_german & txt.text_german
+    End If
+  End If
+  
+End Sub
+
+Private Sub cmd_default_filter_Click()
+
+Dim rs_settings As DAO.Recordset
+Dim rs_interval As DAO.Recordset
+Dim s_filter As String
+
+  Set rs_settings = Sim_DB.OpenRecordset("SELECT * FROM tdta_author_settings WHERE fi_Mitarbeiter=" & Current_Author & ";", dbOpenSnapshot)
+  If Not rs_settings.EOF Then
+    If rs_settings!fi_default_text_id_interval > 0 Then
+      Set rs_interval = Sim_DB.OpenRecordset("SELECT * FROM tdta_text_id_interval WHERE id_text_id_interval=" & rs_settings!fi_default_text_id_interval & ";", dbOpenSnapshot)
+        s_filter = "[id_text]>=" & rs_interval!dl_lower_bound & " AND " & "[id_text]<=" & rs_interval!dl_upper_bound
+        DoCmd.ApplyFilter , s_filter
+        Filter_List_Add s_filter
+      rs_interval.Close
+    End If
+  End If
+  rs_settings.Close
+  
+End Sub
+
+Private Sub cmd_my_interval_to_filter_Click()
+
+Dim s_filter As String
+
+  If Val(Nz(Me.cbo_my_text_id_intervals.Column(1), 0)) > 0 And Val(Nz(Me.cbo_my_text_id_intervals.Column(2), 0)) > 0 Then
+    s_filter = "[id_text]>=" & Me.cbo_my_text_id_intervals.Column(1) & " AND " & "[id_text]<=" & Me.cbo_my_text_id_intervals.Column(2)
+    DoCmd.ApplyFilter , s_filter
+    Filter_List_Add s_filter
+  End If
+  
+End Sub
+
+Private Sub cmd_remove_filter_Click()
+
+  Me.Filter = cs_NO_FILTER_STRING
+  DoCmd.ShowAllRecords
+  Filter_List_Add Me.Filter
+  
+End Sub
+
+Private Sub cmd_set_text_pointer_Click()
+On Error Resume Next
+
+  Rec_Save 'save the current record
+  Set_Pointer_Text True 'update the foreign index from which this was called
+  
+End Sub
+
+Private Sub cmd_spell_check_english_Click()
+
+  Check_Spelling gcs_ENGLISH, Me!chk_check_grammar_english.Value
+
+End Sub
+
+Private Sub cmd_spell_check_german_Click()
+
+  Check_Spelling gcs_GERMAN, Me!chk_check_grammar_german.Value
+
+End Sub
+
+Private Sub cmd_word_search_Click()
+
+Static s_search_string As String
+Static s_search_string_prev As String
+Static l_search_start_id As Long
+
+Dim s_sql As String
+Dim qdf As QueryDef
+Dim rs As DAO.Recordset
+
+  s_search_string = InputBox("Please enter the word to search for:", gcs_PROGRAMNAME, Nz(s_search_string, ""))
+  If Nz(s_search_string, "") <> "" Then
+    If s_search_string_prev <> s_search_string Then
+      l_search_start_id = 0
+    Else
+      l_search_start_id = Me!txt_id_text + 1
+    End If
+    s_search_string_prev = s_search_string
+    s_sql = "SELECT tkey_text.id_text, tkey_text.dm_text, tkey_text.dm_text_german From tkey_text " & _
+      "WHERE (((tkey_text.id_text)>=" & l_search_start_id & ") AND ((tkey_text.dm_text) Like '*" & s_search_string & "*')) OR (((tkey_text.dm_text_german) " & _
+      "Like '*" & s_search_string & "*'));"
+    Set qdf = Sim_DB.CreateQueryDef("", s_sql) 'create temporary query-def
+    Set rs = qdf.OpenRecordset(dbOpenSnapshot, dbSQLPassThrough)
+    If rs.EOF Then 'could not find
+      MsgBox "Could not find '" & s_search_string & "'.", vbOKOnly, gcs_PROGRAMNAME
+    Else 'find successful
+      DoCmd.GoToControl "txt_id_text"
+      If l_search_start_id = 0 Then
+        DoCmd.FindRecord rs!id_text, acEntire, , acSearchAll, , acCurrent
+      Else
+        DoCmd.FindRecord rs!id_text, acEntire, , acUp, , acCurrent
+      End If
+      If Me!txt_dm_text Like "*" & s_search_string & "*" Then
+        DoCmd.GoToControl "txt_dm_text"
+      Else
+        DoCmd.GoToControl "txt_dm_text_german"
+      End If
+    End If
+    rs.Close
+  End If
+  Set qdf = Nothing
+  Set rs = Nothing
+  
+End Sub
+
+Private Sub cmd_apply_prev_filter_Click()
+
+  If Not Me.FilterOn Then
+    If Null_to_Empty_String(Me.Filter) <> "" Then
+      DoCmd.ShowAllRecords
+      DoCmd.ApplyFilter , Me.Filter
+      Filter_List_Add Me.Filter
+    End If
+  End If
+  
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+'On Local Error GoTo Err_cmd_apply_filter_Click
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+Dim l_current_text As Long
+Dim s_filter As String
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  If Not IsNumeric(v) Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL_FOR_TEXT))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    If Not IsNumeric(v) Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+  
+  l_current_text = Null_to_Zero(Me!txt_id_text)
+  
+  DoCmd.SelectObject acForm, Me.name
+  DoCmd.ShowAllRecords
+  s_filter = "[id_text]>=" & l_lower_bound & " AND " & "[id_text]<=" & l_upper_bound
+  DoCmd.ApplyFilter , s_filter
+  Filter_List_Add s_filter
+  
+  'return focus to previously selected record
+  If l_current_text >= l_lower_bound And l_current_text <= l_upper_bound Then
+    DoCmd.GoToControl "txt_id_text"
+    DoCmd.FindRecord l_current_text
+  End If
+  
+Exit_cmd_apply_filter_Click:
+    Exit Sub
+
+Err_cmd_apply_filter_Click:
+    Warning err.description, "fdlg_text: cmd_apply_filter_Click"
+    Resume Exit_cmd_apply_filter_Click
+
+End Sub
+
+Private Sub Form_AfterUpdate()
+
+  If b_new_record_added Then
+    Refresh_All_Combo_Boxes "tkey_text"
+    b_new_record_added = False
+  End If
+  
+End Sub
+
+Private Sub Form_Close()
+
+  Filter_List_Save 'save list of most recently used filters
+  
+End Sub
+
+Private Sub Form_Load()
+
+  If Current_Programmer(True) <> "" Then
+    Me!lbl_my_test_id_intervals.Caption = Replace_Str(Me!lbl_my_test_id_intervals.Caption, "my", Possessive_Form_of_Noun(Current_Programmer(True), gcs_ENGLISH))
+  End If
+  
+End Sub
+
+Private Sub Form_Open(Cancel As Integer)
+
+Dim rs_settings As DAO.Recordset
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+Dim s_filter As String
+Dim i_pos1 As Integer
+Dim i_pos2 As Integer
+Dim b_prompt_filter As Boolean
+Dim b_default_filter As Boolean
+Dim b_apply_filter As Boolean
+ 
+Static v_unlock_text_id_field As Variant
+
+  If IsEmpty(v_unlock_text_id_field) Then
+    v_unlock_text_id_field = QDLookup("db_modify_text_id", "tdta_author_settings", "fi_Mitarbeiter=" & Current_Author, False)
+  End If
+  Me!txt_id_text.locked = Not CBool(v_unlock_text_id_field)
+  
+  Filter_List_Load
+  s_filter = Null_to_Empty_String(Me.Filter)
+  
+  If Me.FilterOn And s_filter <> "" Then
+    Filter_List_Add s_filter
+  ElseIf Not Me.FilterOn And s_filter <> "" Then
+    i_pos1 = InStr(1, s_filter, ">=") + 2
+    i_pos2 = InStr(i_pos1, s_filter, " ")
+    l_lower_bound = CLng(Mid(s_filter, i_pos1, i_pos2 - i_pos1))
+    i_pos1 = InStr(1, s_filter, "<=") + 2
+    l_upper_bound = CLng(Mid(s_filter, i_pos1))
+    If Me.OpenArgs = "" Or Not IsNumeric(Me.OpenArgs) Then
+      b_apply_filter = True
+    ElseIf l_lower_bound <= CLng(Me.OpenArgs) And CLng(Me.OpenArgs) <= l_upper_bound Then
+      b_apply_filter = True
+    Else
+      b_apply_filter = False
+    End If
+    If b_apply_filter Then
+      b_prompt_filter = True
+      b_default_filter = False
+      Set rs_settings = Sim_DB.OpenRecordset("SELECT * FROM tdta_author_settings WHERE fi_Mitarbeiter=" & Current_Author & ";", dbOpenSnapshot)
+      If Not rs_settings.EOF Then
+        b_prompt_filter = rs_settings!db_text_form_filter_prompt
+        b_default_filter = rs_settings!db_text_form_filter_default_interval
+      End If
+      If b_prompt_filter And s_filter <> cs_NO_FILTER_STRING And s_filter <> "((tkey_text.id_text=0))" Then
+        If MsgBox("Apply previous text id filter: " & l_lower_bound & " to " & l_upper_bound & " ?", vbQuestion + vbYesNo + vbDefaultButton1, gcs_PROGRAMNAME) = vbYes Then
+          cmd_apply_prev_filter_Click
+        End If
+      ElseIf s_filter = cs_NO_FILTER_STRING Or s_filter = "((tkey_text.id_text=0))" Then
+        cmd_default_filter_Click
+      End If
+    End If
+  End If
+
+End Sub
+
+Private Sub Check_Spelling(s_language As String, b_check_grammar As Boolean)
+
+Dim obj_word As Word.Application
+Dim s_buffer As String
+Dim ctl_textbox As Control
+
+  'get control
+  If s_language = gcs_GERMAN Then
+    Set ctl_textbox = Me!txt_dm_text_german
+  Else
+    Set ctl_textbox = Me!txt_dm_text
+  End If
+  
+  Set obj_word = CreateObject("Word.Application")
+  
+  obj_word.Visible = True 'Word to front
+  obj_word.Documents.Add 'new document
+  
+  With obj_word.Selection
+    ' Text aus Textbox ins Word-Dokument übernehmen:
+    .text = ctl_textbox.Value 'text from text-box into word
+    .WholeStory 'mark everything
+    'select language
+    If s_language = gcs_GERMAN Then
+      .LanguageID = wdGerman
+    Else
+      .LanguageID = wdEnglishUS
+    End If
+  End With
+  
+  '-- check spelling --
+  obj_word.ActiveDocument.CheckSpelling
+  If b_check_grammar Then obj_word.ActiveDocument.CheckGrammar
+  obj_word.Selection.WholeStory 'mark everything
+  s_buffer = obj_word.Selection.text
+  s_buffer = Left(s_buffer, Len(s_buffer) - 1) 'copy text without document-end-character back into text-box
+  If StrComp(s_buffer, ctl_textbox.Value, vbBinaryCompare) <> 0 Then
+    ctl_textbox.Value = s_buffer
+  End If
+  obj_word.ActiveDocument.Close SaveChanges:=wdDoNotSaveChanges 'close without saving
+  obj_word.Quit 'exit Word
+  Set obj_word = Nothing 'release memory
+
+End Sub
+
+Private Sub Filter_List_Add(s_filter As String)
+
+  With Me!cbo_current_filter
+    If Nz(.Value, "") <> s_filter And Nz(s_filter, "") <> "" Then 'add to list if not equal to most recently used one
+      .RowSource = s_filter & ";" & .RowSource
+      .Requery
+      .Value = s_filter
+    End If
+  End With
+    
+End Sub
+
+Private Sub Filter_List_Load()
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_author_settings WHERE fi_Mitarbeiter=" & Current_Author(), dbOpenSnapshot)
+  If Not rs.EOF Then
+    With Me!cbo_current_filter
+      .RowSource = ""
+      .RowSource = .RowSource & rs!ds_recently_used_text_filter1 & ";"
+      .RowSource = .RowSource & rs!ds_recently_used_text_filter2 & ";"
+      .RowSource = .RowSource & rs!ds_recently_used_text_filter3
+      .Requery
+    End With
+  End If
+  rs.Close
+  
+End Sub
+
+Private Sub Filter_List_Save()
+
+Dim rs As DAO.Recordset
+Dim i_filter_list_element As Integer
+Dim i_filter_to_save As Integer
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_author_settings WHERE fi_Mitarbeiter=" & Current_Author(), dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    rs.Edit
+    With Me!cbo_current_filter
+      i_filter_list_element = 0
+      
+      For i_filter_to_save = 1 To 3
+        Do While i_filter_list_element < .ListCount
+          If Nz(.ItemData(i_filter_list_element), "") <> "" Then
+            If .ItemData(i_filter_list_element) <> cs_NO_FILTER_STRING Then
+            
+              'avoid double entries
+              If i_filter_to_save > 1 Then
+                Do While i_filter_list_element < .ListCount - 1
+                  If rs("ds_recently_used_text_filter" & i_filter_to_save - 1) = .ItemData(i_filter_list_element) Then
+                    i_filter_list_element = i_filter_list_element + 1
+                  Else
+                    Exit Do
+                  End If
+                Loop
+              End If
+              
+              rs("ds_recently_used_text_filter" & i_filter_to_save) = .ItemData(i_filter_list_element)
+              i_filter_list_element = i_filter_list_element + 1
+              Exit Do
+              
+            End If
+          End If
+          i_filter_list_element = i_filter_list_element + 1
+        Loop
+      Next
+      
+    End With
+    rs.Update
+  End If
+  rs.Close
+End Sub

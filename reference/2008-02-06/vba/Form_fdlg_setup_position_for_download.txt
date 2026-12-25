@@ -1,0 +1,111 @@
+Attribute VB_Name = "Form_fdlg_setup_position_for_download"
+Attribute VB_Base = "0{B7024C94-1DA1-413C-9AF7-1F5EC755213F}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const ci_DOWNLOAD_STATUS_NOT_DONE = 0
+Const ci_DOWNLOAD_STATUS_RELEASED = 1
+Const ci_DOWNLOAD_STATUS_SUCCESSFUL = 2
+Const ci_DOWNLOAD_STATUS_REJECTED_MANDATORY_DATA = 3
+Const ci_DOWNLOAD_STATUS_REJECTED_OTHER = 4
+
+Private Sub cmd_goto_account_Click()
+
+  DoCmd.OpenForm "fdlg_setup_account_for_download", , , "id_account=" & Me!txt_fi_setup_account
+  
+End Sub
+
+Private Sub cmd_goto_map_Click()
+
+Dim gob_area As Game_Object
+
+  If Nz(Me!cbo_fi_setup_area_map, 0) > 0 Then
+    Open_Map_Editor_at_XY Me!txt_fi_setup_area_x_coord, Me!txt_fi_setup_area_y_coord, Me!cbo_fi_setup_area_map
+  ElseIf Nz(Me!cbo_fi_setup_habitation, 0) > 0 Then 'goto coordinates of habitation
+    gob_area = Coords_Of(Cvt_Gobject(gci_HABITATION, Me!cbo_fi_setup_habitation))
+    Open_Map_Editor_at_XY CInt(gob_area.id2), CInt(gob_area.id3), CInt(gob_area.id)
+  End If
+  
+End Sub
+
+Private Sub cmd_reject_Click()
+On Error GoTo Err_
+
+Dim s As String
+
+  If Nz(Me!txt_ds_download_rejection_reason, "") = "" Then
+    s = InputBox("Enter reason for rejection:", gcs_PROGRAMNAME)
+    If Nz(s, "") = "" Then
+      Me!cbo_fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_MANDATORY_DATA
+    Else
+      Me!txt_ds_download_rejection_reason = s
+      Me!cbo_fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_OTHER
+    End If
+  Else
+    Me!cbo_fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_OTHER
+  End If
+  DoCmd.GoToRecord , , acNext
+  
+Exit_:
+  Exit Sub
+  
+Err_:
+  If err.Number = 2105 Then 'at end of recordset
+    RunCommand acCmdSaveRecord
+    DoCmd.Close acForm, Me.name
+  Else
+    Warning err.description, "fdlg_setup_position_for_download: cmd_reject_click"
+  End If
+  Resume Exit_
+  
+End Sub
+
+Private Sub cmd_release_setup_Click()
+On Error GoTo Err_
+
+  If (Me!txt_di_estate_count > 0 Or Me!txt_di_habitation_count > 0) And Me!cbo_fi_setup_habitation > 0 Then
+    MsgBox "Please select an area for setup (player has chosen an estate or habitation)."
+    Exit Sub
+  End If
+
+  If (Me!cbo_fi_setup_area_map > 0) Xor (Me!cbo_fi_setup_habitation > 0) Then
+    Me!txt_ds_download_rejection_reason = Null
+    Me!cbo_fi_download_status = ci_DOWNLOAD_STATUS_RELEASED 'released for download
+    'DoCmd.GoToRecord , , acNext
+  Else
+    If (Me!cbo_fi_setup_area_map > 0) And (Me!cbo_fi_setup_habitation > 0) Then
+      MsgBox "You must select *either* an area or a habitation for setup - not both."
+    Else
+      MsgBox "Please select either an area or a habitation for setup."
+    End If
+  End If
+  
+Exit_:
+  Exit Sub
+  
+Err_:
+  If err.Number = 2105 Then 'at end of recordset
+    RunCommand acCmdSaveRecord
+    DoCmd.Close acForm, Me.name
+  Else
+    Warning err.description, "fdlg_setup_position_for_download: cmd_release_setup_click"
+  End If
+  Resume Exit_
+  
+End Sub
+
+Private Sub Form_Current()
+  Me!cbo_fi_setup_habitation.Requery
+End Sub
+
+Private Sub Form_Load()
+
+  Me.Filter = "fi_download_status=0"
+  Me.FilterOn = True
+  
+End Sub

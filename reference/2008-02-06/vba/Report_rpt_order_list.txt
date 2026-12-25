@@ -1,0 +1,27 @@
+Attribute VB_Name = "Report_rpt_order_list"
+Attribute VB_Base = "0{9F8E9D3F-4792-4921-97CB-8CB4BACC65E5}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim l_detail_count As Long
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+  If (l_detail_count Mod 2) = 0 Then
+  
+    Me.Detail.BackColor = RGB(255, 255, 255) 'make background white
+    
+  Else
+  
+    Me.Detail.BackColor = RGB(224, 224, 224) 'make background light-gray
+    
+  End If
+
+  l_detail_count = l_detail_count + 1
+  
+End Sub

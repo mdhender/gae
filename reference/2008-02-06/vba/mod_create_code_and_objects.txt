@@ -1,0 +1,3419 @@
+Attribute VB_Name = "mod_create_code_and_objects"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_create_code_and_objects
+'
+' PURPOSE: contains routines for automatic manipulation
+'          of the the VB-code or other database objects
+'
+' HISTORY: 14.08.1998 Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          25.07.2000 Alexis - started with Generate_Player_Order
+'          26.07.2000 Alexis - extended Generate_Player_Order
+'          03.08.2000 Alexis - extended Generate_Player_Order
+'          07.08.2000 Alexis - extended Generate_Player_Order
+'          14.08.2000 Alexis - changed Generate_Player_Order
+'          28.08.2000 Alexis - extended Generate_Player_Order
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- constants for insert procedure template --
+Const cs_INSERT_PROCEDURE_TEMPLATE_TITLE = gcs_PROGRAMNAME & ": Insert Procedure Template"
+Const cs_INSERT_PROCEDURE_TEMPLATE_FUNCTION_KEYWORD = "Function "
+Const cs_INSERT_PROCEDURE_TEMPLATE_SUB_KEYWORD = "Sub "
+Const cs_INSERT_PROCEDURE_TEMPLATE_UNKNOWN_PARAMETER = "??"
+
+'-- constants for Generate_Player_Order --
+Const cs_GENERATE_PLAYER_ORDER_TITLE = gcs_PROGRAMNAME & ": Generate Player Order"
+Const cs_GENERATE_PLAYER_ORDER_MODULE = "morg_player_order_code"
+#Const cb_GENERATE_PLAYER_ORDER_DEBUG = True
+'-- constants for formatting an inserted SQL string --
+Const cs_SQL_CODE_LINE_FIRST = "Set rs = Sim_DB.OpenRecordset("""
+Const cs_SQL_CODE_LINE_END = " "" & _"
+Const cs_SQL_CODE_LINE_TAB = "  """
+Const cs_SQL_CODE_LINE_LAST = """, dbOpenSnapshot)"
+
+'-- generation of player report tables --
+Const cs_RELATIONS_DATABASE_PATHNAME = "F:\Mysproj\Backup\Myr_NM1.mdb"
+Const cs_REFERENCE_FIELD_AREA_COORDINATES_SIZE = 20
+Const cs_REFERENCE_FIELD_CHARACTER_NAME_SIZE = 50
+Const cs_REFERENCE_FIELD_DEFAULT_TYPE = dbText
+Const cs_REFERENCE_FIELD_DEFAULT_SIZE = 50
+
+'-- used in Table_Set_Boolean_Field_Display_to_Checkbox --
+Const ci_DISPLAY_CONTROL_CHECKBOX = 106
+
+Const ci_DEFAULT_NUMBER_OF_LINES_BETWEEN_PROCS = 1
+
+'*****************************************************************************
+' name: <Insert_Procedure_Template>
+'
+' in: <s_programmer_name> the name of the programmer,
+'                         if ="" or =CurrentUser then the program will prompt the user again for the name
+'
+'     the following are optional:
+'     <s_procedure_name> the name of the procedure to insert a code template for
+'                        if it does not exist yet a new procedure will be inserted
+'
+' out:  a Boolean value, TRUE if the code template was inserted FALSE if not
+'       the code template is outputted to the current module window (Debug Window also possible if it is current)
+'
+' purpose: generate a code template with header and error trapping according to the project programming conventions
+'          note: this procedure does NOT work with function headers that go over more than one line using the underscore
+'
+' history:  14.08.1998 Channing - created
+'           23.02.2000 Channing - uses fixed date format of dd.mm.yyyy
+'
+'*****************************************************************************
+Public Function Insert_Procedure_Template(ByVal s_programmer_name As String, Optional ByVal s_procedure_name As String = "", Optional ByVal s_module_name As String = "") As Boolean
+On Local Error GoTo Insert_Procedure_Template_Err
+
+'object to output/edit
+Dim mod_to_edit As module
+
+'building the code lines
+Dim s_header_lines As String
+Dim s_function_definition_line As String
+Dim s_top_error_line As String
+Dim s_bottom_error_lines As String
+Dim s_procedure_type As String
+
+'finding a procedure
+Dim l_start_line As Long, l_start_col As Long
+Dim l_end_line As Long, l_end_col As Long
+Dim l_body_line As Long, l_line_count As Long
+ 
+'parameter list
+Dim b_has_parameters As Boolean
+Dim s_parameter() As String
+Dim b_has_optional_parameters As Boolean
+Dim s_optional_parameter() As String
+Dim s_return_type As String
+
+'temporary
+Dim i As Integer
+Dim s As String
+
+  Insert_Procedure_Template = False 'default value
+  
+  'first attempt to determine module
+  If s_module_name = "" And Application.CurrentObjectType = acModule Then 'take current module as default
+    s_module_name = Application.CurrentObjectName
+    Set mod_to_edit = Application.Modules(s_module_name)
+  ElseIf s_module_name <> "" Then
+    DoCmd.OpenModule s_module_name
+    Set mod_to_edit = Application.Modules(s_module_name)
+  End If
+
+  'get name of procedure to insert
+  If s_procedure_name = "" Then
+    s_procedure_name = Null_to_Empty_String(InputBox("Enter the name of the procedure:", cs_INSERT_PROCEDURE_TEMPLATE_TITLE))
+    If s_procedure_name = "" Then Exit Function
+  End If
+  
+  'find module if still missing by searching for procedure name
+  If s_module_name = "" Then
+    For Each mod_to_edit In Application.Modules
+      If mod_to_edit.Find(s_procedure_name & "(", l_start_line, l_start_col, l_end_line, l_end_col) Then
+        s_module_name = mod_to_edit.name
+        Exit For
+      End If
+    Next
+    If s_module_name = "" Then 'if still not found then error
+      Warning "Could not find the module for procedure <" & s_procedure_name & ">." & vbCrLf & "Please have the module wherein this procedure lies opened when executing this function.", "mod_misc: Insert_Procedure_Template"
+      Exit Function
+    Else
+      DoCmd.OpenModule s_module_name, s_procedure_name
+      Set mod_to_edit = Application.Modules(s_module_name)
+    End If
+  End If
+  
+  'get name of programmer who created procedure
+  If s_programmer_name = "" Or s_programmer_name = "Admin" Then
+    s_programmer_name = Capitalize(Null_to_Empty_String(Trim(InputBox("Enter your name:", cs_INSERT_PROCEDURE_TEMPLATE_TITLE, CurrentUser))))
+    If s_programmer_name = "" Then Exit Function
+  End If
+  
+  If s_module_name = "Debug Window" Then 'output to debug window
+    s_procedure_name = Capitalize(s_procedure_name)
+    s_module_name = "msim_??"
+    s_procedure_type = cs_INSERT_PROCEDURE_TEMPLATE_FUNCTION_KEYWORD
+    b_has_parameters = True
+    ReDim s_parameter(0 To 0)
+    s_parameter(0) = cs_INSERT_PROCEDURE_TEMPLATE_UNKNOWN_PARAMETER
+    b_has_optional_parameters = True
+    ReDim s_optional_parameter(0 To 0)
+    s_optional_parameter(0) = cs_INSERT_PROCEDURE_TEMPLATE_UNKNOWN_PARAMETER
+    GoSub Build_Header
+    GoSub Build_Function_Definition_Line
+    GoSub Build_Top_Error_Line
+    GoSub Build_Bottom_Error_Lines
+    Debug.Print s_header_lines & vbCrLf & s_function_definition_line & s_top_error_line & vbCrLf & vbCrLf & vbCrLf & s_bottom_error_lines & vbCrLf & "End " & s_procedure_type & vbCrLf
+    
+  Else 'edit proper basic module
+    
+    'find if procedure exists
+    If mod_to_edit.Find(s_procedure_name & "(", l_start_line, l_start_col, l_end_line, l_end_col) Then
+      'get real procedure name
+      s_procedure_name = Mid(mod_to_edit.lines(l_start_line, 1), l_start_col, l_end_col - l_start_col - 1)
+      
+      'get procedure type
+      l_body_line = mod_to_edit.ProcBodyLine(s_procedure_name, vbext_pk_Proc)
+      s_function_definition_line = mod_to_edit.lines(l_body_line, 1)
+      If Null_to_Zero(InStr(1, s_function_definition_line, cs_INSERT_PROCEDURE_TEMPLATE_FUNCTION_KEYWORD, vbTextCompare)) > 0 Then
+        s_procedure_type = cs_INSERT_PROCEDURE_TEMPLATE_FUNCTION_KEYWORD
+      Else
+        If Null_to_Zero(InStr(1, s_function_definition_line, cs_INSERT_PROCEDURE_TEMPLATE_SUB_KEYWORD, vbTextCompare)) > 0 Then
+          s_procedure_type = cs_INSERT_PROCEDURE_TEMPLATE_SUB_KEYWORD
+        Else
+          Warning "Could not determine procedure type of " & s_procedure_name, "mod_misc: Insert_Procedure_Template"
+          Exit Function
+        End If
+      End If
+      
+      'get parameters
+      b_has_parameters = False
+      b_has_optional_parameters = False
+      l_start_col = Null_to_Zero(InStr(1, s_function_definition_line, "(", vbTextCompare)) + 1 'go to start of parameters
+      Do
+        l_end_col = Null_to_Zero(InStr(l_start_col, s_function_definition_line, ",", vbTextCompare))
+        If l_end_col = 0 Then l_end_col = Null_to_Zero(InStr(l_start_col, s_function_definition_line, ")", vbTextCompare)) 'if no more commas then try a close parenthesis instead
+        If l_end_col = 0 Or l_end_col - 1 <= l_start_col Then 'no more parameters
+          Exit Do
+        Else 'add another parameter
+          'determine if mandatory or optional and resize dynamic array
+          s = Mid(s_function_definition_line, l_start_col, l_end_col - l_start_col)
+          If Null_to_Zero(InStr(1, s, "Optional ", vbTextCompare)) > 0 Then 'add an optional parameter
+            GoSub Extract_Parameter_Name
+            If Not b_has_optional_parameters Then
+              ReDim s_optional_parameter(0 To 0)
+              s_optional_parameter(0) = s
+              b_has_optional_parameters = True
+            Else
+              ReDim Preserve s_optional_parameter(0 To UBound(s_optional_parameter) + 1)
+              s_optional_parameter(UBound(s_optional_parameter)) = s
+            End If
+          Else 'add a mandatory parameter
+            GoSub Extract_Parameter_Name
+            If Not b_has_parameters Then
+              ReDim s_parameter(0 To 0)
+              s_parameter(0) = s
+              b_has_parameters = True
+            Else
+              ReDim Preserve s_parameter(0 To UBound(s_parameter) + 1)
+              s_parameter(UBound(s_parameter)) = s
+            End If
+          End If
+          l_start_col = l_end_col + 1 'move foward to next parameter
+        End If
+      Loop
+      
+      'get return type
+      If s_procedure_type = cs_INSERT_PROCEDURE_TEMPLATE_FUNCTION_KEYWORD Then
+        l_start_col = Null_to_Zero(InStr(1, s_function_definition_line, ")", vbTextCompare)) 'go to end of parameters
+        While Null_to_Zero(InStr(l_start_col + 1, s_function_definition_line, ")", vbTextCompare)) > 0 'search for final end of parameters
+          l_start_col = Null_to_Zero(InStr(l_start_col + 1, s_function_definition_line, ")", vbTextCompare))
+        Wend
+        s_return_type = Mid(s_function_definition_line, l_start_col + 1)
+        s_return_type = Replace_Str(s_return_type, "As ", "")
+        s_return_type = Trim(s_return_type)
+      Else
+        s_return_type = ""
+      End If
+      
+      'delete existing header
+      l_start_line = mod_to_edit.ProcStartLine(s_procedure_name, vbext_pk_Proc)
+      If (l_body_line - l_start_line) > 0 Then mod_to_edit.DeleteLines l_start_line, l_body_line - l_start_line
+      
+      'insert new header
+      GoSub Build_Header
+      mod_to_edit.InsertLines mod_to_edit.ProcStartLine(s_procedure_name, vbext_pk_Proc), s_header_lines
+      
+      'insert on error line below function definition
+      GoSub Build_Top_Error_Line
+      mod_to_edit.InsertLines mod_to_edit.ProcBodyLine(s_procedure_name, vbext_pk_Proc) + 1, s_top_error_line
+      
+      'insert error trapping before end of function
+      GoSub Build_Bottom_Error_Lines
+      mod_to_edit.InsertLines mod_to_edit.ProcStartLine(s_procedure_name, vbext_pk_Proc) + mod_to_edit.ProcCountLines(s_procedure_name, vbext_pk_Proc) - 1, s_bottom_error_lines
+  
+    Else 'if does not exist then create new function
+      s_procedure_name = Capitalize(s_procedure_name)
+      s_procedure_type = cs_INSERT_PROCEDURE_TEMPLATE_FUNCTION_KEYWORD
+      b_has_parameters = True
+      ReDim s_parameter(0 To 0)
+      s_parameter(0) = cs_INSERT_PROCEDURE_TEMPLATE_UNKNOWN_PARAMETER
+      b_has_optional_parameters = True
+      ReDim s_optional_parameter(0 To 0)
+      s_optional_parameter(0) = cs_INSERT_PROCEDURE_TEMPLATE_UNKNOWN_PARAMETER
+      GoSub Build_Header
+      GoSub Build_Function_Definition_Line
+      GoSub Build_Top_Error_Line
+      GoSub Build_Bottom_Error_Lines
+      mod_to_edit.InsertText s_header_lines & vbCrLf & s_function_definition_line & s_top_error_line & vbCrLf & vbCrLf & vbCrLf & s_bottom_error_lines & vbCrLf & "End " & s_procedure_type & vbCrLf
+    
+    End If
+  End If
+    
+  Insert_Procedure_Template = True 'successfully inserted the code
+  GoTo Insert_Procedure_Template_Exit
+  
+Extract_Parameter_Name:
+  'get rid of keywords
+  s = Replace_Str(s, "Optional ", "")
+  s = Replace_Str(s, "ByRef ", "")
+  s = Replace_Str(s, "ByVal ", "")
+  s = Replace_Str(s, "ParamArray ", "")
+  s = Replace_Str(s, "()", "")
+  s = Trim(s)
+  
+  If Null_to_Zero(InStr(1, s, " ")) > 0 Then 'if present, a space delimits the parameter name
+    s = Left(s, InStr(1, s, " ") - 1)
+  End If
+  Return
+
+Build_Header:
+  s_header_lines = vbCrLf & "'*****************************************************************************" & vbCrLf & _
+                    "' name: <" & s_procedure_name & ">" & vbCrLf & _
+                    "'" & vbCrLf & _
+                    "' in: "
+  If b_has_parameters Then
+    For i = LBound(s_parameter) To UBound(s_parameter)
+      If i > LBound(s_parameter) Then s_header_lines = s_header_lines & "'     "
+      s_header_lines = s_header_lines & "<" & s_parameter(i) & ">" & vbCrLf
+    Next
+  Else
+    s_header_lines = s_header_lines & "--" & vbCrLf
+  End If
+  s_header_lines = s_header_lines & "'" & vbCrLf
+  If b_has_optional_parameters Then
+    s_header_lines = s_header_lines & "'     the following are optional:" & vbCrLf
+    For i = LBound(s_optional_parameter) To UBound(s_optional_parameter)
+      s_header_lines = s_header_lines & "'     " & "<" & s_optional_parameter(i) & ">" & vbCrLf
+    Next
+    s_header_lines = s_header_lines & "'" & vbCrLf
+  End If
+  If Null_to_Empty_String(s_return_type) = "" Then
+    s_return_type = "--"
+  Else
+    s_return_type = "a " & s_return_type & " value, "
+  End If
+  s_header_lines = s_header_lines & "' out: " & s_return_type & vbCrLf & _
+                    "'" & vbCrLf & _
+                    "' purpose:" & vbCrLf & _
+                    "'" & vbCrLf & _
+                    "' history:  " & Format(Date, "dd.mm.yyyy") & " " & s_programmer_name & " - created" & vbCrLf & _
+                    "'" & vbCrLf & _
+                    "'*****************************************************************************"
+  Return
+
+
+Build_Function_Definition_Line:
+  s_function_definition_line = "Public " & s_procedure_type & s_procedure_name & "()" & vbCrLf
+  Return
+  
+Build_Top_Error_Line:
+  s_top_error_line = "On Local Error GoTo " & s_procedure_name & "_Err"
+  Return
+  
+Build_Bottom_Error_Lines:
+  s_bottom_error_lines = s_procedure_name & "_Exit:" & vbCrLf & _
+                          "  Exit " & s_procedure_type & vbCrLf & vbCrLf & _
+                          s_procedure_name & "_Err:" & vbCrLf
+  If Value_In_Set(Left(s_module_name, 4), "mod_", "Form") Then  'if standard basic module or Form use standard warning procedure
+    s_bottom_error_lines = s_bottom_error_lines & "  Warning error, """
+    s_bottom_error_lines = s_bottom_error_lines & s_module_name & ": " & s_procedure_name & """" & vbCrLf & _
+                            "  Resume " & s_procedure_name & "_Exit" & vbCrLf
+  Else 'use simulation warning procedure because assume it is a simulation module
+    s_bottom_error_lines = s_bottom_error_lines & "  Simulation_Warning error, """
+    s_bottom_error_lines = s_bottom_error_lines & s_module_name & ": " & s_procedure_name & """" & ", , , Err.number" & vbCrLf & _
+                            "  Resume " & s_procedure_name & "_Exit" & vbCrLf
+  End If
+  
+  Return
+
+Insert_Procedure_Template_Exit:
+  Exit Function
+
+Insert_Procedure_Template_Err:
+  Warning Error, "mod_misc: Insert_Procedure_Template"
+  Resume Insert_Procedure_Template_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Constant_List_Creation>
+'
+' in: <s_table_name> the name of the table from which to create a list of constants
+'     <s_name_field> this field contains the individual name of the constant
+'     <s_id_field>   this field contains the value that will be given to the constant
+'     <s_global>     set to TRUE for creating global consants, FALSE for creating local ones
+'
+' out: list printed to the direct execution window
+'
+' purpose: automatically creates a list of constants (printed to the direct execution window)
+'          which then can be inserted into a basic module
+'
+' history: 23.01.1998 Channing - created
+'
+'*****************************************************************************
+Public Sub Constant_List_Creation(s_table_name As String, Optional s_name_field As String = "", Optional s_id_field As String = "", Optional b_global As Boolean = True)
+
+Dim rs As DAO.Recordset
+Dim s_constant_name_part1 As String
+Dim s_constant_name_part2 As String
+
+  Set rs = Sim_DB.OpenRecordset(s_table_name)
+  If rs.EOF Then Exit Sub
+  s_constant_name_part1 = Right(s_table_name, Len(s_table_name) - 5)
+  If s_name_field = "" Then s_name_field = "ds_" & s_constant_name_part1 & "_name"
+  If s_id_field = "" Then s_id_field = "id_" & s_constant_name_part1
+  s_constant_name_part1 = UCase(s_constant_name_part1)
+  
+  While Not rs.EOF
+    s_constant_name_part2 = Replace_Str(UCase(rs.Fields(s_name_field)), " ", "_")
+    If b_global Then
+      Debug.Print Replace_Str("Global Const gci_" & s_constant_name_part1 & "_" & s_constant_name_part2 & " = " & rs.Fields(s_id_field), "/", "_")
+    Else
+      Debug.Print Replace_Str("Const ci_" & s_constant_name_part1 & "_" & s_constant_name_part2 & " = " & rs.Fields(s_id_field), "/", "_")
+    End If
+    rs.MoveNext
+  Wend
+  
+End Sub
+
+'*****************************************************************************
+' name: <Table_Caption_Creation>
+'
+' in: <s_table_name> the database table needing captions for its fields
+'
+' out: a Boolean value, TRUE if captions were created for all fields, FALSE if not
+'
+' purpose: automatic generate of captions by removing the prefixes and replacing underscores with spaces
+'
+' history:  14.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Table_Caption_Creation(s_table_name As String, Optional b_output_result As Boolean = True) As Boolean
+On Local Error GoTo Table_Caption_Creation_Err
+
+Dim tbf As TableDef
+Dim fld As Field
+Dim prp As Property
+Dim s_caption As String
+
+  Set tbf = Sim_DB.TableDefs(s_table_name)
+  For Each fld In tbf.Fields
+    s_caption = fld.name
+    s_caption = Right(s_caption, Len(s_caption) - 3)
+    s_caption = Replace_Str(s_caption, "_", " ")
+    If Left(fld.name, 3) = "db_" Then
+      s_caption = s_caption & "?"
+    End If
+    If b_output_result Then
+      Debug.Print fld.name, "-->", s_caption
+    End If
+    fld.Properties!Caption = s_caption
+  Next
+  
+  Table_Caption_Creation = True
+  
+Table_Caption_Creation_Exit:
+  Exit Function
+
+Table_Caption_Creation_Err:
+  If err.Number = 3270 Then
+    Set prp = fld.CreateProperty("Caption", dbText, s_caption)
+    fld.Properties.Append prp
+    fld.Properties.Refresh
+    Resume Next
+  Else
+    Warning Error, "mod_create_code_and_objects: Table_Caption_Creation"
+    Resume Table_Caption_Creation_Exit
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Translate_Captions>
+'
+' in: <s_table_name>  the name of the table whose captions are to be translated
+'
+'     the following are optional:
+'     <b_output_failures> lists all fields whose captions where not translated
+'     <b_english_into_german> whether to translate from english into german of vice versa
+'
+' out: a Boolean value, TRUE if all captions were sucessfully translated
+'
+' purpose: used for the automatic generation of player report tables
+'
+' history:  03.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Translate_Captions(s_table_name As String, Optional b_output_failures As Boolean = True, Optional b_english_into_german As Boolean = True) As Boolean
+On Local Error GoTo Translate_Captions_Err
+
+Dim tbf As TableDef
+Dim fld As Field
+Dim prp As Property
+Dim s_caption As String
+Dim s_translation As String
+Dim b_has_quotation_mark As Boolean
+Dim b_success As Boolean
+
+  Set tbf = Sim_DB.TableDefs(s_table_name)
+  Translate_Captions = True 'default value
+  
+  For Each fld In tbf.Fields
+    s_caption = fld.Properties!Caption
+    
+    If Right(s_caption, 1) = "?" Then 'cut out question mark and remember this
+      b_has_quotation_mark = True
+      s_caption = Left(s_caption, Len(s_caption) - 1)
+    Else
+      b_has_quotation_mark = False
+    End If
+    
+    If b_english_into_german Then
+      s_translation = Translate_from_English_into_German(s_caption, b_success, True)
+    Else
+      s_translation = Translate_from_German_into_English(s_caption, b_success, True)
+    End If
+    
+    If b_success Then
+      fld.Properties!Caption = s_translation & IIf(b_has_quotation_mark, "?", "")
+    Else
+      If b_output_failures Then
+        Debug.Print "Failed to translate '" & s_caption & "'."
+      End If
+      Translate_Captions = False
+    End If
+  Next
+  
+Translate_Captions_Exit:
+  Exit Function
+
+Translate_Captions_Err:
+  Translate_Captions = False
+  Warning Error, "mod_create_code_and_objects: Translate_Captions"
+  Resume Translate_Captions_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Missing_Record>
+'
+' in: <s_larger_table>
+'     <s_smaller_table>
+'     <s_larger_table_id_field_name>
+'     <s_smaller_table_id_field_name>
+'
+' out: --
+'
+' purpose: compare two tables with a 1:1 relation to see if any records are missing
+'
+' history:  14.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Sub Missing_Record(s_larger_table As String, s_smaller_table As String, s_larger_table_id_field_name As String, s_smaller_table_id_field_name As String)
+On Local Error GoTo Missing_Record_Err
+
+Dim rs1 As DAO.Recordset
+Dim rs2 As DAO.Recordset
+
+  Set rs1 = Sim_DB.OpenRecordset("SELECT " & s_larger_table_id_field_name & " AS id FROM " & s_larger_table, dbOpenSnapshot)
+  Set rs2 = Sim_DB.OpenRecordset("SELECT " & s_smaller_table_id_field_name & " AS id FROM " & s_smaller_table, dbOpenSnapshot)
+  
+  Debug.Print "--- beginning search for missing records ---"
+  While Not rs1.EOF
+    rs2.FindFirst "[id] = " & rs1!id
+    If rs2.NoMatch Then
+      Debug.Print "Record #" & rs1!id & " missing in table " & s_smaller_table
+    End If
+    rs1.MoveNext
+  Wend
+  Debug.Print "--- search for missing records finished ---"
+  
+Missing_Record_Exit:
+  Exit Sub
+
+Missing_Record_Err:
+  Warning Error, "mod_misc: Missing_Record"
+  Resume Missing_Record_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Format_SQL_String>
+'
+' in: <b_multiple_insert> if TRUE then check for multiple SQL strings to be reformatted
+'                         otherwise just do the first one found and then finish
+'
+'     the following are optional:
+'     <i_format_width> if =0 then the widths of the lines will remain as pasted
+'                      otherwise they will be regrouped to fit this line width
+'     <s_module_name>  the name of the module to search for unformatted SQL strings
+'                      if left empty then the currently opened module will be searched
+'
+' out: --
+'
+' purpose: reformat an SQL string that was directly pasted from a query into a code module
+'          so that it can be read as a string expression and does not cause syntax errors
+'
+' history:  16.01.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Format_SQL_String(b_multiple_insert As Boolean, Optional i_format_width As Integer = 0, Optional ByVal s_module_name As String = "")
+On Local Error GoTo Format_SQL_String_Err
+
+'object to output/edit
+Dim mod_to_edit As module
+
+'building the code lines
+Dim s_new_code As String
+Dim s_new_code2 As String
+Dim i_break_col As Integer
+
+'finding the SQL section
+Dim l_start_line As Long, l_start_col As Long
+Dim l_end_line As Long, l_end_col As Long
+Dim l_prev_line As Long
+Dim l1 As Long, l2 As Long, l3 As Long, l4 As Long
+
+'other
+Dim l_loop As Long
+Dim i_break_point As Integer
+Dim i_prev_break_point As Integer
+Dim b_done As Boolean
+
+  b_done = False 'default
+  
+  'first attempt to determine module
+  If s_module_name = "" And Application.CurrentObjectType = acModule Then 'take current module as default
+    s_module_name = Application.CurrentObjectName
+    Set mod_to_edit = Application.Modules(s_module_name)
+  ElseIf s_module_name <> "" Then
+    DoCmd.OpenModule s_module_name
+    Set mod_to_edit = Application.Modules(s_module_name)
+  Else
+    MsgBox "Please have a code module opened.", vbExclamation
+    Exit Function
+  End If
+
+  '-- find line where SQL string needs to be formatted --
+  Do
+    l_prev_line = l_start_line
+    l_start_line = l_start_line + 1
+    If mod_to_edit.Find("SELECT", l_start_line, l_start_col, l1, l2, False, True) Then
+      If l_start_col = 1 Then 'found place to reformat
+        '-- get new line format --
+        l_end_line = l_start_line
+        If mod_to_edit.Find(";", l_end_line, l_end_col, l3, l4, False, True) Then 'found trailing ";" that marks end of SQL-string
+          'do formatting run
+          s_new_code = mod_to_edit.lines(l_start_line, l_end_line - l_start_line + 1)
+          If i_format_width > 0 Then
+            'put all lines together
+            s_new_code = Replace_Str(s_new_code, vbCrLf, " ")
+            i_break_point = Null_to_Zero(InStr(1 + i_format_width, s_new_code, " "))
+            Do While i_break_point > 0 And i_break_point < Len(s_new_code)
+              s_new_code = Left(s_new_code, i_break_point - 1) & vbCrLf & Right(s_new_code, Len(s_new_code) - i_break_point)
+              i_break_point = Null_to_Zero(InStr(i_break_point + i_format_width - Len(vbCrLf) + 1, s_new_code, " "))
+            Loop
+          End If
+          If Not Right(s_new_code, Len(vbCrLf)) = vbCrLf Then s_new_code = s_new_code & vbCrLf
+          
+          'go through each line
+          i_prev_break_point = 1
+          i_break_point = Null_to_Zero(InStr(i_prev_break_point, s_new_code, vbCrLf))
+          Do
+            If i_prev_break_point = 1 Then
+              s_new_code2 = cs_SQL_CODE_LINE_FIRST & Mid(s_new_code, 1, i_break_point - Len(vbCrLf) + 1)
+            Else
+              s_new_code2 = s_new_code2 & cs_SQL_CODE_LINE_TAB & Mid(s_new_code, i_prev_break_point + Len(vbCrLf), i_break_point - i_prev_break_point - Len(vbCrLf))
+            End If
+            If i_break_point < Len(s_new_code) + 1 - Len(vbCrLf) Then
+              s_new_code2 = s_new_code2 & cs_SQL_CODE_LINE_END & vbCrLf
+            End If
+            i_prev_break_point = i_break_point
+            i_break_point = Null_to_Zero(InStr(i_break_point + 1, s_new_code, vbCrLf))
+          Loop While i_break_point > 0
+          s_new_code2 = s_new_code2 & cs_SQL_CODE_LINE_LAST
+          
+          '-- insert new lines --
+          mod_to_edit.DeleteLines l_start_line, l_end_line - l_start_line + 1
+          mod_to_edit.InsertLines l_start_line, s_new_code2
+          
+          b_done = True 'suppress error message
+          If Not b_multiple_insert Then Exit Do
+        End If
+      End If
+    End If
+  Loop While l_start_line > 0 And l_prev_line < l_start_line
+  
+  If Not b_done Then MsgBox "No SQL string found to reformat in <" & s_module_name & ">", vbExclamation
+  
+Format_SQL_String_Exit:
+  Exit Function
+
+Format_SQL_String_Err:
+  Warning Error, "mod_create_code_and_objects: Format_SQL_String"
+  Resume Format_SQL_String_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <SQL_Format_Width>
+'
+' in: --
+'
+' out: a Integer value, the width to be used for auto-format of SQL strings
+'      inserted into code (see Format_SQL_String)
+'
+' purpose: either get a value from the toolbar or return the "no-format" value
+'
+' history:  16.01.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Current_SQL_Format_Width() As Integer
+On Local Error GoTo SQL_Format_Width_Err
+
+  Current_SQL_Format_Width = CInt(CommandBars("BasicUtility").Controls(9).text)
+  
+SQL_Format_Width_Exit:
+  Exit Function
+
+SQL_Format_Width_Err:
+  Current_SQL_Format_Width = 0 'just return 0 to disable formatting
+  Resume SQL_Format_Width_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <SQL_Insert_for_Table>
+'
+' in: <s_table_name>            the name of the table
+'     <v_literal_expressions(>  any literals that are to be concatenated into the SQL-string, usually as strings
+'
+' out: a String value, the SQL string to be pasted into the Code
+'
+' purpose: create insert SQL string for inserting records into a table
+'          example: Debug.Print SQL_Insert_for_Table("trel_urban_pop_group_dislike","Me!lst_urban_pop_group")
+'          resulting code: Sim_DB.Execute "INSERT INTO trel_urban_pop_group_dislike ( fi_urban_pop_group, fi_character, fi_background_text ) SELECT " & Me!lst_urban_pop_group & " AS Expr1, 0 AS Expr2, 0 AS Expr3;"
+'
+' history:  10.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function SQL_Insert_for_Table(s_table_name As String, ParamArray v_literal_expressions()) As String
+On Local Error GoTo SQL_Insert_for_Table_Err
+
+Dim td As TableDef
+Dim fi As Field
+Dim i_count As Integer
+Dim s_part1 As String
+Dim s_part2 As String
+
+  i_count = 0
+  Set td = Sim_DB.TableDefs(s_table_name)
+  For Each fi In td.Fields
+    If Left(fi.name, 3) = "fi_" Or Left(fi.name, 3) = "id_" Then
+      s_part1 = s_part1 & fi.name & ", "
+      i_count = i_count + 1
+      If Not IsMissing(v_literal_expressions) Then
+        If UBound(v_literal_expressions) >= i_count - 1 Then
+          s_part2 = s_part2 & """ & " & v_literal_expressions(i_count - 1) & " & "" AS Expr" & i_count & ", "
+        Else
+          s_part2 = s_part2 & "0 AS Expr" & i_count & ", "
+        End If
+      Else
+        s_part2 = s_part2 & "0 AS Expr" & i_count & ", "
+      End If
+    End If
+  Next
+  'remove final commas
+  s_part1 = Left(s_part1, Len(s_part1) - 2)
+  s_part2 = Left(s_part2, Len(s_part2) - 2)
+  SQL_Insert_for_Table = "INSERT INTO " & s_table_name & " ( " & s_part1 & " ) SELECT " & s_part2 & ";"
+  
+SQL_Insert_for_Table_Exit:
+  Exit Function
+
+SQL_Insert_for_Table_Err:
+  Warning Error, "mod_create_code_and_objects: SQL_Insert_for_Table"
+  Resume SQL_Insert_for_Table_Exit
+
+End Function
+
+Private Function SubFunc_Name(ByVal s As String) As String
+  Dim b As Boolean
+
+  SubFunc_Name = ""
+  
+  If InStr(s, "'") > 0 Then s = Left$(s, InStr(s, "'") - 1) ' get rid of remarks
+  s = Trim$(s)                                              ' trim spaces
+  b = False
+  If UCase$(Left$(s, 7)) = "PUBLIC " Then
+    b = True
+    s = Mid$(s, 8)
+  ElseIf UCase$(Left$(s, 8)) = "PRIVATE " Then
+    b = True
+    s = Mid$(s, 9)
+  End If
+  If b Then
+    If UCase$(Left$(s, 9)) = "FUNCTION " Then
+      b = False
+      s = Mid$(s, 10)
+    ElseIf UCase$(Left$(s, 4)) = "SUB " Then
+      b = False
+      s = Mid$(s, 5)
+    End If
+    If Not b Then       ' next word is name of function or sub
+      SubFunc_Name = Trim$(Left$(s, Minimum(Len(s), InStr(s, "(") - 1)))
+    End If
+  End If
+End Function
+
+Private Function Line_Of_Sub(mdl As module, ByVal s_sub As String) As Integer
+  Dim i As Integer
+  i = 1 ' find position of sub
+  Do Until (i > mdl.CountOfLines) Or (UCase$(SubFunc_Name(mdl.lines(i, 1))) = s_sub)
+    i = i + 1
+  Loop
+  If i > mdl.CountOfLines Then i = 0  ' did not found
+  Line_Of_Sub = i
+End Function
+
+Private Function List_Calls_In_Sub(mdl As module, ByVal s_sub As String, s_subs() As String) As Variant
+On Local Error GoTo List_Calls_In_Sub_Err
+  Dim i As Integer, j As Integer, i2 As Integer
+  Dim s As String, b As Boolean, s1 As String
+  Dim v As Variant
+  Dim s_temp As String, i_pos As Integer
+
+  v = Array()
+  List_Calls_In_Sub = v
+  s_sub = UCase$(Trim$(s_sub))
+  
+  i = Line_Of_Sub(mdl, s_sub)
+  If i = 0 Then Exit Function
+  
+  
+  s = ""
+  i = i + 1
+  Do Until Value_In_Set(UCase$(Trim$(mdl.lines(i, 1))), "END SUB", "END FUNCTION")
+    ' is another function called here?
+    s1 = mdl.lines(i, 1)
+    i_pos = InStr(s1, "'")
+    If i_pos > 0 Then s1 = Left$(s1, i_pos - 1) ' get rid of remarks
+    s = s + " " + s1
+    ' go to next line
+    i = i + 1
+  Loop
+    
+    For j = 1 To UBound(s_subs)
+      i_pos = InStr(1, s, s_subs(j), vbTextCompare)
+      If (i_pos > 0) And (Not (s_sub = UCase$(s_subs(j)))) Then
+        ' check whether is wasn't just part of another function name
+        s_temp = Mid$(s, i_pos + Len(s_subs(j)), 1)
+        If s_temp <> "_" Then
+          ' check whether function was already called from this sub
+          b = False
+          For i2 = LBound(v) To UBound(v)
+            b = b Or (UCase$(v(i2)) = UCase$(s_subs(j)))
+          Next
+          If Not b Then ' add to list of called subs
+            ReDim Preserve v(LBound(v) To UBound(v) + 1)
+            v(UBound(v)) = s_subs(j)
+          End If
+        End If
+      End If
+    Next
+  
+  List_Calls_In_Sub = v
+
+List_Calls_In_Sub_Exit:
+  Exit Function
+
+List_Calls_In_Sub_Err:
+  Simulation_Warning Error, "mod_create_code_and_objects: List_Calls_In_Sub", , , err.Number
+  Resume List_Calls_In_Sub_Exit
+
+End Function
+
+Private Sub Display_Tree(mdl As module, ByVal s_sub As String, s_subs() As String, i_depth As Integer, l_max_depth As Long, s_file_name As String)
+  Dim v As Variant
+  Dim i As Integer
+    
+  Debug.Print Space(i_depth * 4) & s_sub, s_file_name
+  
+  If i_depth < l_max_depth Then
+    v = List_Calls_In_Sub(mdl, s_sub, s_subs())
+    For i = LBound(v) To UBound(v)
+      Display_Tree mdl, v(i), s_subs(), i_depth + 1, l_max_depth, s_file_name
+    Next
+  End If
+End Sub
+
+'*****************************************************************************
+' name: <AnalyseDependency>
+'
+' in: <s_module_name>
+'
+'     the following are optional:
+'     <s_main_sub>
+'     <l_max_depth>     CALL WITH 1 to get all MAIN functions in this modules
+'
+' purpose: this function analyses a module (starting from a certain function or sub) and shows a tree of
+'          functions/subs called, up to a given maximum depth
+'
+' history:  14.11.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub AnalyseDependency(s_module_name, Optional s_main_sub As String = "", Optional l_max_depth As Long = 5, Optional s_file_name As String = "")
+On Local Error GoTo AnalyseDependency_Err
+
+  Dim mdl As module
+  Dim doc As Document
+
+  Dim s_subs() As String    ' start by index 1
+  Dim i_depth() As Integer
+  Dim v As Variant
+  Dim s As String
+  Dim i As Integer, j As Integer, i2 As Integer
+  
+
+  If Not IsArray(s_module_name) Then s_module_name = Array(s_module_name)
+  
+  ' read name of all subs/functions
+  ReDim s_subs(0 To 0)
+  For Each doc In Sim_DB.Containers!Modules.Documents
+    If Value_In_Variant_Set(doc.name, s_module_name) Then
+      DoCmd.OpenModule doc.name
+      Set mdl = Application.Modules(doc.name)
+        For i = 1 To mdl.CountOfLines
+          s = SubFunc_Name(mdl.lines(i, 1))
+          If s <> "" Then
+            ReDim Preserve s_subs(0 To UBound(s_subs) + 1)
+            s_subs(UBound(s_subs)) = s
+          End If
+        Next
+      Set mdl = Nothing
+      DoCmd.Close acModule, doc.name, acSavePrompt
+    End If
+  Next
+  
+  ' now find main functions
+  ReDim i_depth(0 To UBound(s_subs))
+  For i = 0 To UBound(s_subs)
+    i_depth(i) = 0
+  Next
+  For Each doc In Sim_DB.Containers!Modules.Documents
+    If Value_In_Variant_Set(doc.name, s_module_name) Then
+      DoCmd.OpenModule doc.name
+      Set mdl = Application.Modules(doc.name)
+        For i = 0 To UBound(s_subs)
+          v = List_Calls_In_Sub(mdl, s_subs(i), s_subs())
+          For j = 1 To UBound(s_subs)
+            If Value_In_Variant_Set(s_subs(j), v) Then i_depth(j) = 1
+          Next
+        Next
+      Set mdl = Nothing
+      DoCmd.Close acModule, doc.name, acSavePrompt
+    End If
+  Next
+  
+  ' now analyse the structure
+  For Each doc In Sim_DB.Containers!Modules.Documents
+    If Value_In_Variant_Set(doc.name, s_module_name) Then
+      Debug.Print "--- Procs in " & doc.name
+      DoCmd.OpenModule doc.name
+      Set mdl = Application.Modules(doc.name)
+        For i = 1 To UBound(s_subs)
+          If (Line_Of_Sub(mdl, s_subs(i)) > 0) And _
+                ((((i_depth(i) = 0) And (s_main_sub = ""))) Or _
+                  (UCase$(s_main_sub) = UCase$(s_subs(i)))) Then
+            Display_Tree mdl, s_subs(i), s_subs(), 0, l_max_depth, s_file_name
+          End If
+        Next
+      Set mdl = Nothing
+      DoCmd.Close acModule, doc.name, acSavePrompt
+    End If
+  Next
+  
+  Erase s_subs
+
+AnalyseDependency_Exit:
+  Exit Sub
+
+AnalyseDependency_Err:
+  Warning Error, "mod_create_code_and_objects: AnalyseDependency"
+  Resume AnalyseDependency_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Report_Table_Generation>
+'
+' in: <s_base_table>  the table for which a report table shall be generated
+'
+'     the following are optional:
+'     <s_language>                the report table language
+'     <b_output_reference_fields> whether results shall be printed in debug window or not
+'
+' out: --
+'
+' purpose: automatically create the player report tables,
+'          finishing touches may need to be done manually though
+'
+' history:  04.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Sub Report_Table_Generation(ByVal s_base_table As String, Optional s_language As String = gcs_ENGLISH, Optional b_output_reference_fields As Boolean = True)
+On Local Error GoTo Report_Table_Generation_Err
+
+Dim td_base As TableDef
+Dim td_new As TableDef
+Dim db_with_relations As Database 'Database containing relation between tables
+Dim fi_base As Field
+Dim b_multiple_tables As Boolean
+Dim i_multiple_table_index As Integer
+Dim s_new_field_name As String
+Dim v_new_field_type As Variant
+Dim i_new_field_size As Integer
+Dim s_primary_table_name As String
+Dim s_primary_table_field_name As String
+Dim s_primary_table_primary_key_field_name As String
+Dim b_generate_field As Boolean
+Dim s_format As String
+
+  'if a multiple table game object then prepare variables
+  If Left(s_base_table, 4) = "qsel" Then
+    b_multiple_tables = True
+    i_multiple_table_index = 0
+    s_base_table = "tkey" & Mid(s_base_table, 5)
+  ElseIf Right(s_base_table, 1) Like "[1-9]" Then
+    b_multiple_tables = True
+    i_multiple_table_index = 0
+    s_base_table = "tkey" & Mid(s_base_table, 5, Len(s_base_table) - 5)
+  Else
+    b_multiple_tables = False
+  End If
+    
+  Set td_new = Sim_DB.CreateTableDef(Report_Table_Name(s_language, s_base_table))
+  Set db_with_relations = OpenDatabase(cs_RELATIONS_DATABASE_PATHNAME, , True)
+  
+  If b_output_reference_fields Then
+    Debug.Print "creating table [" & td_new.name & "]"
+  End If
+  
+  Do
+    If b_multiple_tables Then
+      i_multiple_table_index = i_multiple_table_index + 1
+      If Not Table_Exists(s_base_table & i_multiple_table_index) Then Exit Do
+      Set td_base = Sim_DB.TableDefs(s_base_table & i_multiple_table_index)
+    Else
+      Set td_base = Sim_DB.TableDefs(s_base_table)
+    End If
+      
+    For Each fi_base In td_base.Fields
+      If Not ((Left(fi_base.name, 3) = "fi_" And Right(fi_base.name, 1) Like "[1-9]") Or Value_In_Set(fi_base.name, "dy_half_axis", "dd_traverse_point")) Then 'exclude 1:1 foreign index fields for multiple tables and subarea location information
+        
+        b_generate_field = True
+        
+        'if field is a foreign index, then use reference field from primary table as basis
+        If Left(fi_base.name, 3) = "fi_" Then
+          s_primary_table_name = ""
+          If Reference_Field(db_with_relations, s_language, td_base.name, fi_base.name, s_primary_table_name, s_primary_table_field_name, v_new_field_type, i_new_field_size, s_primary_table_primary_key_field_name) Then
+            If b_output_reference_fields Then
+              'use Report_GOB_Name if a proper game object
+              If s_primary_table_name = "tkey_area" Then
+                Debug.Print "rs_report_table!ds_location = Report_Location_Name(s_language, !fi_map, !fi_x_coord, !fi_y_coord, !fi_building, !fi_dungeon, !fi_dungeon_level, !fi_estate, !fi_group, !fi_habitation)"
+              ElseIf Value_In_Set(Left(s_primary_table_name, 5), "tkey_", "qsel_") And Not Value_In_Set(s_primary_table_name, "tkey_text", "tkey_picture", "tkey_spell_effect", "tkey_online_simulation_site") Then
+                Debug.Print "rs_report_table!" & fi_base.name & " = " & "Report_GOB_Name(Cvt_GObject(gci_" & UCase(Extract_GOB_from_Primary_Key_Name(s_primary_table_primary_key_field_name)) & ", !" & fi_base.name & "), s_language)"
+              Else
+                Debug.Print "rs_report_table!" & fi_base.name & " = " & "QDLookup(""" & s_primary_table_field_name & """, """ & Replace_Multiple_Table_with_Query(s_primary_table_name) & """, """ & s_primary_table_primary_key_field_name & "="" & !" & fi_base.name & ")"
+              End If
+            End If
+          Else
+            Select Case MsgBox("No reference field found for field [" & fi_base.name & "]" & vbCrLf & "Generate this field?", vbYesNoCancel + vbDefaultButton2, gcs_PROGRAMNAME)
+            Case vbCancel
+              Exit Sub
+            Case vbNo
+              b_generate_field = False
+            Case Else
+              v_new_field_type = cs_REFERENCE_FIELD_DEFAULT_TYPE
+              i_new_field_size = cs_REFERENCE_FIELD_DEFAULT_SIZE
+            End Select
+          End If
+        Else
+          v_new_field_type = fi_base.type
+          i_new_field_size = fi_base.Size
+        End If
+        
+        If b_generate_field Then
+          'if text field then use same size
+          If v_new_field_type = dbText Then
+            td_new.Fields.Append td_new.CreateField(fi_base.name, v_new_field_type, i_new_field_size)
+          Else
+            td_new.Fields.Append td_new.CreateField(fi_base.name, v_new_field_type)
+          End If
+        End If
+        
+      End If
+    Next
+  Loop While b_multiple_tables
+  
+  Sim_DB.TableDefs.Append td_new
+  
+  'create captions and then translate them if necessary
+  If Table_Caption_Creation(td_new.name, False) And s_language = gcs_GERMAN Then
+    Translate_Captions td_new.name, True, True
+  End If
+    
+  'set display of all yes/no fields to "checkbox"
+  Table_Set_Boolean_Field_Display_to_Checkbox td_new.name
+  
+  'copy the field formats from the base table
+  Table_Copy_Field_Formats td_base.name, td_new.name
+  
+  'copy the field descriptions from the base table
+  Table_Copy_Field_Descriptions td_base.name, td_new.name
+  
+Report_Table_Generation_Exit:
+  Exit Sub
+
+Report_Table_Generation_Err:
+  Warning Error, "mod_create_code_and_objects: Report_Table_Generation"
+  Resume Report_Table_Generation_Exit
+
+End Sub
+
+Private Function Extract_GOB_from_Primary_Key_Name(s_table_name As String) As String
+
+  Extract_GOB_from_Primary_Key_Name = Mid(s_table_name, 4)
+  If Right(Extract_GOB_from_Primary_Key_Name, 1) Like "[1-9]" Then
+    Extract_GOB_from_Primary_Key_Name = Left(Extract_GOB_from_Primary_Key_Name, Len(Extract_GOB_from_Primary_Key_Name) - 1)
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Report_Table_Name>
+'
+' in: <s_language>        either english or german
+'     <s_base_table_name> the table which data will be given to the player in a separate table
+'
+' out: a String value, the standard name for the equivalent report table name
+'
+' purpose: have standardized names for report tables of game object tables,
+'          used for both table generation and table filling
+'
+' history:  08.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Report_Table_Name(s_language As String, s_base_table_name) As String
+On Local Error GoTo Report_Table_Name_Err
+
+  Report_Table_Name = gcs_REPORT_TABLE_NAME_PREFIX & Mid(s_base_table_name, 5) & IIf(s_language = gcs_GERMAN, gcs_GERMAN_POSTFIX, "")
+  
+Report_Table_Name_Exit:
+  Exit Function
+
+Report_Table_Name_Err:
+  Warning Error, "mod_create_code_and_objects: Report_Table_Name"
+  Resume Report_Table_Name_Exit
+
+End Function
+
+Private Function Replace_Multiple_Table_with_Query(s_table_name) As String
+
+  If Right(s_table_name, 1) Like "[1-9]" Then
+    Replace_Multiple_Table_with_Query = "qsel" & Mid(s_table_name, 5, Len(s_table_name) - 5)
+  Else
+    Replace_Multiple_Table_with_Query = s_table_name
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Reference_Field>
+'
+' in: <s_language>                              either german or english
+'     <s_foreign_table>                         the table on which the report table is base
+'     <s_foreign_index_field>                   the field in this table that is a foreign index
+'     <s_primary_table_name>                    returns the primary table
+'     <s_reference_field_name>                  returns the field in the primary to which the field refers
+'     <v_reference_field_type>                  returns the type of this field
+'     <i_reference_field_size>                  returns the size of this field
+'     <s_primary_table_primary_key_field_name>  returns the primary key field name of the primary table
+'
+' out: a Boolean value, whether a primary table field was found or not
+'
+' purpose: used in Report_Table_Generation for foreign index fields
+'
+' history:  04.02.2000 Channing - created
+'
+'*****************************************************************************
+Private Function Reference_Field(db As Database, s_language As String, s_foreign_table As String, s_foreign_index_field As String, ByRef s_primary_table_name As String, ByRef s_reference_field_name As String, ByRef v_reference_field_type As Variant, ByRef i_reference_field_size As Integer, ByRef s_primary_table_primary_key_field_name As String) As Boolean
+On Local Error GoTo Reference_Field_Err
+
+Dim re As Relation
+Dim td_primary As TableDef
+Dim fi_reference_field As Field
+Dim in_primary As index
+Dim s_game_object_name As String
+Dim s_language_postfix As String
+
+  If s_language = gcs_GERMAN Then
+    s_language_postfix = gcs_GERMAN_POSTFIX
+  Else
+    s_language_postfix = ""
+  End If
+  
+  Reference_Field = False 'default value
+
+  
+  For Each re In Sim_DB.Relations
+    If re.ForeignTable = s_foreign_table Then
+      If re.Fields(0).ForeignName = s_foreign_index_field Then
+      
+        'get no. 1 table if multiple table object
+        s_primary_table_name = re.Table
+        If Right(s_primary_table_name, 1) Like "[1-9]" Then
+          s_primary_table_name = Left(s_primary_table_name, Len(s_primary_table_name) - 1) & "1"
+        End If
+        
+        'various special tables
+        Select Case s_primary_table_name
+        Case "tkey_text"
+          Set fi_reference_field = Sim_DB.TableDefs(s_primary_table_name).Fields("dm_text" & s_language_postfix)
+          s_primary_table_primary_key_field_name = "id_text"
+          Reference_Field = True 'found reference field
+          
+        Case "tkey_picture"
+          Set fi_reference_field = Sim_DB.TableDefs(s_primary_table_name).Fields("do_bmp_picture")
+          s_primary_table_primary_key_field_name = "id_picture"
+          Reference_Field = True 'found reference field
+          
+        Case "tkey_character"
+          s_reference_field_name = "Character Name"
+          v_reference_field_type = dbText
+          i_reference_field_size = cs_REFERENCE_FIELD_CHARACTER_NAME_SIZE
+          s_primary_table_primary_key_field_name = "id_character"
+          Reference_Field = True
+          Exit Function
+          
+        Case "tkey_area"
+          s_reference_field_name = "Area Coordinates"
+          v_reference_field_type = dbText
+          i_reference_field_size = cs_REFERENCE_FIELD_AREA_COORDINATES_SIZE
+          s_primary_table_primary_key_field_name = "Area_Name(Cvt_GObject(gci_AREA, [fi_map], [id_x_coord], [id_y_coord]))"
+          Reference_Field = True
+          Exit Function
+          
+        'standard tables
+        Case Else
+          'get name of primary index field
+          For Each in_primary In Sim_DB.TableDefs(s_primary_table_name).Indexes
+            If in_primary.Primary Then
+              s_primary_table_primary_key_field_name = in_primary.Fields(0).name
+              Exit For
+            End If
+          Next
+          s_game_object_name = Mid(in_primary.Fields(0).name, 4, Len(in_primary.Fields(0).name))
+          
+          'search for "name" field
+          Set td_primary = Sim_DB.TableDefs(s_primary_table_name)
+          For Each fi_reference_field In td_primary.Fields
+            If fi_reference_field.name Like "ds_" & s_game_object_name & "_name" & s_language_postfix Then
+              Reference_Field = True
+              Exit For
+            End If
+          Next
+          '2nd attempt to search for "name" field
+          If Not Reference_Field Then
+            For Each fi_reference_field In td_primary.Fields
+              If fi_reference_field.name Like "*_name" & s_language_postfix Or _
+               fi_reference_field.name Like "*_name_*" & s_language_postfix Or _
+               fi_reference_field.name Like "*_description" & s_language_postfix Or _
+               fi_reference_field.name Like "ds_" & s_game_object_name & "*" & s_language_postfix Then
+               
+                Reference_Field = True
+                Exit For
+              End If
+            Next
+          End If
+          '3rd attempt to search for "name" field (in case there is no german version)
+          If Not Reference_Field And s_language_postfix <> "" Then
+            For Each fi_reference_field In td_primary.Fields
+              If fi_reference_field.name Like "*_name" Or _
+               fi_reference_field.name Like "*_name_*" Or _
+               fi_reference_field.name Like "*_description" Or _
+               fi_reference_field.name Like "ds_" & s_game_object_name & "*" Then
+                Reference_Field = True
+                Exit For
+              End If
+            Next
+          End If
+        End Select
+        
+        If Reference_Field Then
+          'use values of this field
+          s_reference_field_name = fi_reference_field.name
+          v_reference_field_type = fi_reference_field.type
+          i_reference_field_size = fi_reference_field.Size
+        End If
+        Exit For
+      End If
+    End If
+  Next re
+    
+Reference_Field_Exit:
+  Exit Function
+
+Reference_Field_Err:
+  Warning Error, "mod_create_code_and_objects: Reference_Field"
+  Resume Reference_Field_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Table_Set_Boolean_Field_Display_to_Checkbox>
+'
+' in: <s_table_name> the name of the table to be done
+'
+' out: a Boolean value, whether or not all Boolean fields were set properly
+'
+' purpose: set the display of all yes/no-fields to "checkbox",
+'          used in the generation of player report tables
+'
+' history:  03.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Table_Set_Boolean_Field_Display_to_Checkbox(s_table_name As String) As Boolean
+On Local Error GoTo Table_Set_Boolean_Field_Display_to_Checkbox_Err
+
+Dim tbf As TableDef
+Dim fld As Field
+Dim prp As Property
+
+  Set tbf = Sim_DB.TableDefs(s_table_name)
+  For Each fld In tbf.Fields
+    If fld.type = dbBoolean Then
+      fld.Properties("DisplayControl").Value = ci_DISPLAY_CONTROL_CHECKBOX
+    End If
+  Next
+  
+  Table_Set_Boolean_Field_Display_to_Checkbox = True
+  
+Table_Set_Boolean_Field_Display_to_Checkbox_Exit:
+  Exit Function
+
+Table_Set_Boolean_Field_Display_to_Checkbox_Err:
+  If err.Number = 3270 Then
+    Set prp = fld.CreateProperty("DisplayControl", dbInteger, ci_DISPLAY_CONTROL_CHECKBOX)
+    fld.Properties.Append prp
+    fld.Properties.Refresh
+    Resume Next
+  Else
+    Warning Error, "mod_create_code_and_objects: Table_Set_Boolean_Field_Display_to_Checkbox"
+    Resume Table_Set_Boolean_Field_Display_to_Checkbox_Exit
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Table_Copy_Field_Formats>
+'
+' in: <s_base_table_name>
+'     <s_report_table_name>
+'
+' out: a Boolean value, whether successful or not
+'
+' purpose: use to generate player report tables
+'
+' history:  06.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Table_Copy_Field_Formats(s_base_table_name, s_report_table_name) As Boolean
+On Local Error GoTo Table_Copy_Field_Formats_Err
+
+Dim td_base As TableDef, td_report As TableDef
+Dim fi_base As Field, fi_report As Field
+Dim prp As Property
+Dim s_format As String
+
+
+  Set td_base = Sim_DB.TableDefs(s_base_table_name)
+  Set td_report = Sim_DB.TableDefs(s_report_table_name)
+  For Each fi_base In td_base.Fields
+    For Each fi_report In td_report.Fields
+      If fi_base.name = fi_report.name Then
+        If Left(fi_report.name, 3) <> "fi_" Then
+          s_format = ""
+          s_format = fi_base.Properties("Format")
+          fi_report.Properties("Format") = s_format
+        End If
+        Exit For
+      End If
+    Next
+  Next
+  
+  Table_Copy_Field_Formats = True
+  
+Table_Copy_Field_Formats_Exit:
+  Exit Function
+
+Table_Copy_Field_Formats_Err:
+  If err.Number = 3270 Then
+    If s_format <> "" Then
+      Set prp = fi_report.CreateProperty("Format", dbText, s_format)
+      fi_report.Properties.Append prp
+      fi_report.Properties.Refresh
+    End If
+    Resume Next
+  Else
+    Warning Error, "mod_create_code_and_objects: Table_Copy_Field_Formats"
+    Resume Table_Copy_Field_Formats_Exit
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Table_Copy_Field_Descriptions>
+'
+' in: <s_base_table_name>
+'     <s_report_table_name>
+'
+' out: a Boolean value, whether successful or not
+'
+' purpose: use to generate player report tables
+'
+' history:  06.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Table_Copy_Field_Descriptions(s_base_table_name, s_report_table_name) As Boolean
+On Local Error GoTo Table_Copy_Field_Descriptions_Err
+
+Dim td_base As TableDef, td_report As TableDef
+Dim fi_base As Field, fi_report As Field
+Dim prp As Property
+Dim s_format As String
+
+
+  Set td_base = Sim_DB.TableDefs(s_base_table_name)
+  Set td_report = Sim_DB.TableDefs(s_report_table_name)
+  For Each fi_base In td_base.Fields
+    For Each fi_report In td_report.Fields
+      If fi_base.name = fi_report.name Then
+        s_format = ""
+        s_format = fi_base.Properties("Description")
+        fi_report.Properties("Description") = s_format
+        Exit For
+      End If
+    Next
+  Next
+  
+  Table_Copy_Field_Descriptions = True
+  
+Table_Copy_Field_Descriptions_Exit:
+  Exit Function
+
+Table_Copy_Field_Descriptions_Err:
+  If err.Number = 3270 Then
+    If s_format <> "" Then
+      Set prp = fi_report.CreateProperty("Description", dbText, s_format)
+      fi_report.Properties.Append prp
+      fi_report.Properties.Refresh
+    End If
+    Resume Next
+  Else
+    Warning Error, "mod_create_code_and_objects: Table_Copy_Field_Descriptions"
+    Resume Table_Copy_Field_Descriptions_Exit
+  End If
+
+End Function
+
+'*****************************************************************************
+' name: <Adjust_Lines_between_Procs>
+'
+' in: --
+'
+'     the following are optional:
+'     <i_number_of_lines>
+'     <s_module_name>
+'
+' out: --
+'
+' purpose: adjusts the number of lines between modules,
+'          WARNING! for some unknown reason the routine crashes with some modules
+'          (among those are: mod_map_routines, morg_generate_game_data)
+'
+' history:  23.03.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Adjust_Lines_between_Procs(Optional ByVal i_number_of_lines As Integer = -1, Optional ByVal s_module_name As String = "")
+On Local Error GoTo Adjust_Lines_between_Procs_Err
+
+'object to output/edit
+Dim mod_to_edit As module
+
+'finding the code section
+Dim s_search_keyword As String
+Dim l_start_line As Long, l_start_col As Long
+Dim l_end_line As Long, l_end_col As Long
+Dim l_start_proc_line As Long, l_pprockind As Long
+Dim s_procedure As String
+Dim s_line As String
+Dim l_empty_line_count As Long
+Dim i As Integer
+
+  If i_number_of_lines < 0 Then
+    i_number_of_lines = CInt(Null_to_Zero(InputBox("Enter number of empty lines to have between procedures:", gcs_PROGRAMNAME, ci_DEFAULT_NUMBER_OF_LINES_BETWEEN_PROCS)))
+  End If
+  
+  'first attempt to determine module
+  If s_module_name = "" And Application.CurrentObjectType = acModule Then 'take current module as default
+    s_module_name = Application.CurrentObjectName
+    Set mod_to_edit = Application.Modules(s_module_name)
+  ElseIf s_module_name <> "" Then
+    DoCmd.OpenModule s_module_name
+    Set mod_to_edit = Application.Modules(s_module_name)
+  Else
+    MsgBox "Please have a code module opened.", vbExclamation
+    Exit Function
+  End If
+
+  '-- find line where SQL string needs to be formatted --
+  s_search_keyword = "Public "
+  l_start_line = 0
+  Do
+    l_start_line = l_start_line + 1
+    l_start_col = 1
+    l_end_line = mod_to_edit.CountOfLines
+    l_end_col = 7
+    If mod_to_edit.Find(s_search_keyword, l_start_line, l_start_col, l_end_line, l_end_col, False, True) Then
+      s_procedure = mod_to_edit.ProcOfLine(l_start_line, l_pprockind)
+      l_start_proc_line = mod_to_edit.ProcStartLine(s_procedure, l_pprockind)
+      l_empty_line_count = 0
+      Do While l_start_proc_line + l_empty_line_count < l_start_line
+        s_line = mod_to_edit.lines(l_start_proc_line + l_empty_line_count, 1)
+        If s_line = "" Then
+          l_empty_line_count = l_empty_line_count + 1
+        Else
+          Exit Do
+        End If
+      Loop
+      'delete empty lines
+      If l_empty_line_count > 0 Then mod_to_edit.DeleteLines l_start_proc_line, l_empty_line_count
+      'insert new lines
+      If i_number_of_lines > 0 Then
+        s_line = ""
+        For i = 1 To i_number_of_lines - 1
+          s_line = s_line & vbCrLf
+        Next
+        mod_to_edit.InsertLines l_start_proc_line, s_line
+      End If
+    Else
+      If s_search_keyword = "Private " Then
+        Exit Do
+      Else
+        s_search_keyword = "Private "
+        l_start_line = 0
+      End If
+    End If
+  Loop
+  
+Adjust_Lines_between_Procs_Exit:
+  Exit Function
+
+Adjust_Lines_between_Procs_Err:
+  Warning Error, "mod_create_code_and_objects: Adjust_Lines_between_Procs"
+  Resume Adjust_Lines_between_Procs_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Generate_Player_Order>
+'
+' in:  the following are optional:
+'      <s_order>         the abbreviation of the order function (like tfix_order.id_order_code)
+'
+' purpose: used to create a function in the morg_player_order_code modul for a order.
+'
+' history:  25.07.2000 Alexis - created
+'           26.07.2000 Alexis - extended
+'           03.08.2000 Alexis - added generating of ds_basic_routine, translation to ds_additional_parameters_german
+'                               and moved type determination of parameters from code to database etc etc etc
+'           04.08.2000 Alexis - made more up-to-date
+'           07.08.2000 Alexis - executing gob type "char or group"
+'           07.08.2000 Channing - preparation days parameters may have zero amount
+'           08.08.2000 Alexis - improved to organizational actions
+'           11.08.2000 Alexis - added functionality of reporting user error
+'           14.08.2000 Alexis - removed checks generating user errors - handling is now done by sub routines
+'           17.08.2000 Alexis - inserted use of Check_Earlimost_Order_Date, data type of date
+'           23.08.2000 Alexis - makes use of Report_Type_for_GOB()
+'           28.08.2000 Alexis - correct handling of complex optional parameters (any GOB)
+'           29.08.2000 Alexis - added type habitation
+'           12.12.2000 Alexis - debugged
+'           19.12.2000 Alexis - now the field tdta_orders_to_be_executed.fi_execution_report is used
+'           21.12.2000 Alexis - debugged field's usage
+'           14.01.2001 Alexis - debugged compilation of date variables
+'           21.02.2001 Alexis - changed way of saving report of acting gob's wrong game position
+'           19.02.2001 Alexis - now reports are unlinked from the acting character if not from own position
+'           10.05.2001 Alexis - debugged
+'           19.05.2001 Alexis - adapted to changes
+'           21.08.2001 Alexis - updated to newest changes
+'           17.09.2001 Alexis - updated to newest changes
+'           19.10.2001 Alexis - debugged
+'
+'*****************************************************************************
+Public Sub Generate_Player_Order(Optional s_order As String = "")
+On Local Error GoTo Generate_Player_Order_Err
+  
+  Dim rs As DAO.Recordset
+  
+  'object to output/edit
+  Dim mod_to_edit As module
+
+  ' some informations for the header
+  Dim s_programmer_name As String
+  Dim s_function_name As String
+  Dim s_parameter() As String
+  Dim s_param_var_name() As String
+  Dim l_parameter_type() As Long
+  Dim i_non_optional_parameters As Integer
+  Dim b_started_optional As Boolean
+  Dim b_there_is_a_prep_time As Boolean
+  
+  Dim l_executing_type As Long
+  
+  ' parts of the function. concatenate together and receive the function
+  Dim s_header As String
+  Dim s_declaration As String
+  Dim s_compile_part As String
+  Dim s_get_executor_part As String
+  Dim s_main_function As String
+  Dim s_lower_part As String
+  
+  Dim i As Integer
+  Dim i_pos As Integer
+  Dim i_parse As Integer
+  
+  s_header = ""
+  s_declaration = ""
+  s_compile_part = ""
+  s_get_executor_part = ""
+  s_main_function = ""
+  s_lower_part = ""
+  
+  ' get order
+  If s_order = "" Then
+    s_order = Null_to_Empty_String(InputBox("Enter the name of the order:", cs_GENERATE_PLAYER_ORDER_TITLE))
+    If s_order = "" Then Exit Sub
+  End If
+  If DCount("id_order_code", "tfix_order", "id_order_code='" & s_order & "'") = 0 Then Exit Sub
+  If QDLookup("db_executor_parameter", "tfix_order", "id_order_code='" & s_order & "'") = 0 Then
+    MsgBox "Up to now only function that have an executing GOB may be generated this way!", , cs_GENERATE_PLAYER_ORDER_TITLE
+    Exit Sub
+  End If
+  
+  #If Not cb_GENERATE_PLAYER_ORDER_DEBUG Then
+    DoCmd.OpenModule cs_GENERATE_PLAYER_ORDER_MODULE
+    Set mod_to_edit = Application.Modules(cs_GENERATE_PLAYER_ORDER_MODULE)
+  #End If
+
+  'get name of programmer who created procedure
+  s_programmer_name = Current_Programmer(True)
+  
+  ' create function name
+  GoSub Create_Function_Name    ' prepare stuff
+  GoSub Parse_Parameters
+  'GoSub Translate_Parameters
+  GoSub Build_Header            ' start building
+  GoSub Create_Declaration
+  GoSub Create_Compile_Part
+  GoSub Create_Get_Executor_Part
+  GoSub Create_Main_Part
+  GoSub Create_Lower_Part
+  Erase s_parameter
+  Erase l_parameter_type
+  
+  #If Not cb_GENERATE_PLAYER_ORDER_DEBUG Then
+    mod_to_edit.InsertText s_header & s_declaration & s_compile_part & s_get_executor_part & s_main_function & s_lower_part
+  #Else
+    Debug.Print s_header & s_declaration & s_compile_part & s_get_executor_part & s_main_function & s_lower_part
+  #End If
+  
+  GoTo Generate_Player_Order_Exit
+  '------------ finished
+Create_Function_Name: '--------- creates the function name
+    s_function_name = Trim$(QDLookup("ds_basic_routine", "tfix_order", "id_order_code='" & s_order & "'", ""))
+    If s_function_name = "" Then
+      ' get name
+      s_function_name = LCase$(Trim$(QDLookup("ds_order_name", "tfix_order", "id_order_code='" & s_order & "'")))
+      ' capitalize some characters to make point out abbreviation
+      i_pos = 1
+      For i_parse = 1 To Len(s_order)
+        ' look for next characters
+        Do Until UCase$(Mid$(s_order, i_parse, 1)) = UCase$(Mid$(s_function_name, i_pos, 1))
+          i_pos = i_pos + 1
+        Loop
+        s_function_name = Left$(s_function_name, i_pos - 1) & UCase$(Mid$(s_function_name, i_pos, 1)) & Mid$(s_function_name, i_pos + 1)
+        i_pos = i_pos + 1
+      Next
+      ' add prefix
+      s_function_name = gcs_MYR_ORDER_PREFIX & s_function_name
+      ' save new prefix
+      Set rs = Sim_DB.OpenRecordset("SELECT ds_basic_routine FROM tfix_order WHERE id_order_code='" & s_order & "'", dbOpenDynaset, dbSeeChanges)
+      rs.Edit
+      rs!ds_basic_routine = s_function_name
+      rs.Update
+      rs.Close
+    End If
+  Return
+Parse_Parameters: '-------------- parses the parameter list
+    Dim s_param_types As String
+    ReDim s_parameter(0 To 0)
+    ReDim l_parameter_type(0 To 0)
+    Dim v_delimiters
+    
+    l_executing_type = QDLookup("fi_executor_parameter_type", "tfix_order", "id_order_code='" & s_order & "'", gcl_ORDER_PARAMETER_TYPE_UNKNOWN)
+    
+    ' read parameters
+    b_there_is_a_prep_time = False
+    v_delimiters = Array(",", "[", "]", ".", "<", ">")
+    s_parameter(0) = LCase$(QDLookup("ds_additional_parameters", "tfix_order", "id_order_code='" & s_order & "'", ""))
+    s_parameter(0) = Replace_Str(s_parameter(0), "  ", " ")   ' remove double spaces
+    For i = LBound(v_delimiters) To UBound(v_delimiters)      ' make everything tight
+      s_parameter(0) = Replace_Str(s_parameter(0), v_delimiters(i) & " ", CStr(v_delimiters(i)))
+      s_parameter(0) = Replace_Str(s_parameter(0), " " & v_delimiters(i), CStr(v_delimiters(i)))
+    Next
+    s_parameter(0) = Replace_Str(s_parameter(0), "/", "_")    ' remove unallowed characters
+    s_parameter(0) = Replace_Str(s_parameter(0), ",[", "[,")  ' correct order of start of optional parameters
+    i_non_optional_parameters = 0
+    ' start to parse
+    b_started_optional = False
+    i_pos = 1     ' string position
+    If Left$(s_parameter(0), 1) = "," Then i_pos = 2
+    i_parse = 0   ' already done
+    Do Until i_pos > Len(s_parameter(0))
+      ' found new parameter?
+      If Mid$(s_parameter(0), i_pos, 1) = "<" Then
+        If Not b_started_optional Then i_non_optional_parameters = i_non_optional_parameters + 1
+        ' get memory
+        i_pos = i_pos + 1
+        i_parse = i_parse + 1
+        ReDim Preserve s_parameter(0 To i_parse)
+        ReDim Preserve l_parameter_type(0 To i_parse)
+        s_parameter(i_parse) = ""
+        l_parameter_type(i_parse) = gcl_ORDER_PARAMETER_TYPE_UNKNOWN
+        ' get end of parameters name
+        i = InStr(i_pos, s_parameter(0), ">") - i_pos
+        If i = 0 Then
+          Warning "Parse error at position " & i_pos & " in " & s_parameter(0) & "( means here: " & Mid$(s_parameter(0), i_pos) & ")", "mod_create_code_and_objects: Generate_Player_Order"
+          Return
+        Else
+          ' read parameter name
+          s_parameter(i_parse) = Mid$(s_parameter(0), i_pos, i)
+          i_pos = i_pos + i + 1
+          If Mid$(s_parameter(0), i_pos, 1) = "," Then i_pos = i_pos + 1
+          ' try to get parameters type
+          l_parameter_type(i_parse) = QDLookup("fi_order_additional_parameter_type", "tfix_order_additional_parameter", "id_order_additional_parameter='" & s_parameter(i_parse) & "'", 0)
+          If l_parameter_type(i_parse) = 0 Then
+            s_param_types = ""
+            Set rs = Sim_DB.OpenRecordset("SELECT * FROM tfix_order_additional_parameter_type WHERE id_order_additional_parameter_type>0 ORDER BY id_order_additional_parameter_type", dbOpenSnapshot)
+            Do Until rs.EOF
+              s_param_types = s_param_types & "(" & rs!id_order_additional_parameter_type & "  -  " & rs!ds_order_additional_parameter_type & ")   "
+              rs.MoveNext
+            Loop
+            rs.Close
+            l_parameter_type(i_parse) = Val(InputBox("No type given for parameter """ & s_parameter(i_parse) & """. " & "Enter one of the below:" & vbCrLf & s_param_types, "Generate_Player_Order"))
+            ' check for correct input
+            l_parameter_type(i_parse) = QDLookup("id_order_additional_parameter_type", "tfix_order_additional_parameter_type", "id_order_additional_parameter_type=" & l_parameter_type(i_parse), 0)
+            If l_parameter_type(i_parse) = 0 Then Exit Sub
+            ' save input
+            Set rs = Sim_DB.OpenRecordset("SELECT * FROM tfix_order_additional_parameter", dbOpenDynaset, dbSeeChanges)
+            rs.AddNew
+            rs!id_order_additional_parameter = s_parameter(i_parse)
+            rs!fi_order_additional_parameter_type = l_parameter_type(i_parse)
+            rs!ds_default_value = InputBox("Enter default value for parameter """ & s_parameter(i_parse) & """. Press <Enter> for none.", "Generate_Player_Order")
+            rs.Update
+            rs.Close
+          End If
+          ' set flag
+          b_there_is_a_prep_time = b_there_is_a_prep_time Or (l_parameter_type(i_parse) = gcl_ORDER_PARAMETER_TYPE_PREP_TIME)
+          ' convert spaces away
+          s_parameter(i_parse) = Replace_Str(s_parameter(i_parse), " ", "_")
+        End If
+      ' start of optional parameters found
+      ElseIf Mid$(s_parameter(0), i_pos, 1) = "[" Then
+        b_started_optional = True
+        i_pos = i_pos + 1
+        If Mid$(s_parameter(0), i_pos, 1) = "," Then i_pos = i_pos + 1
+      ElseIf (Mid$(s_parameter(0), i_pos, 1) = "]") And (i_pos = Len(s_parameter(0))) Then
+        i_pos = i_pos + 1
+      ElseIf Mid$(s_parameter(0), i_pos, 3) = "..." Then
+        ' no error, end of line
+        i_pos = i_pos + 3
+      Else
+        Warning "Parse error at position " & i_pos & " in " & s_parameter(0) & "( means here: " & Mid$(s_parameter(0), i_pos) & ")", "mod_create_code_and_objects: Generate_Player_Order"
+        i_pos = i_pos + 1
+      End If
+    Loop
+  Return
+Translate_Parameters:
+    Dim s_parameters_german As String
+    s_parameters_german = ""
+    For i = 1 To UBound(s_parameter)
+      If i = i_non_optional_parameters + 1 Then s_parameters_german = s_parameters_german & "["
+      If i > 1 Then s_parameters_german = s_parameters_german & ","
+      s_parameters_german = s_parameters_german & "<" & Trim$(Translate_from_English_into_German(Replace_Str(s_parameter(i), "_", " "), , True)) & ">"
+    Next
+    If i_non_optional_parameters < UBound(s_parameter) Then s_parameters_german = s_parameters_german & "]"
+    ' save translation to database
+    If Len(s_parameters_german) > 0 Then
+      Set rs = Sim_DB.OpenRecordset("SELECT ds_additional_parameters_german FROM tfix_order WHERE id_order_code='" & s_order & "'", dbOpenDynaset, dbSeeChanges)
+      rs.Edit
+      rs!ds_additional_parameters_german = s_parameters_german
+      rs.Update
+      rs.Close
+    End If
+  Return
+Build_Header:
+    s_header = "'*****************************************************************************" & vbCrLf & _
+             "' name: <" & s_function_name & ">" & vbCrLf & _
+             "'" & vbCrLf & _
+             "' in: <v_params>    the param array" & vbCrLf & _
+             "'" & vbCrLf & _
+             "' out: as Boolean, set to TRUE if everything was OK" & vbCrLf & _
+             "'" & vbCrLf & _
+             "' purpose: a shell function to call the real function from the player orders" & vbCrLf & _
+             "'" & vbCrLf & _
+             "' history:  " & Format$(Now, "dd.mm.yyyy") & " " & s_programmer_name & " - created" & vbCrLf & _
+             "'" & vbCrLf & _
+             "'*****************************************************************************" & vbCrLf
+  Return
+Create_Declaration:
+    Dim s_type As String
+    s_declaration = "Public Function " & s_function_name & "(ParamArray v_param() As Variant) As Boolean" & vbCrLf & _
+                    "On Local Error GoTo " & s_function_name & "_Err" & vbCrLf & vbCrLf & _
+                    "'the order code of this function" & vbCrLf & _
+                    "Const cs_MY_ORDER_ID = """ & s_order & """" & vbCrLf & vbCrLf & _
+                    "'standard variables" & vbCrLf & _
+                    "Dim i_index As Integer" & vbCrLf & _
+                    "Dim i_result As Integer" & vbCrLf & _
+                    "Dim l_report As Long" & vbCrLf & _
+                    "Dim gob_temp As Game_Object" & vbCrLf & _
+                    "Dim gob_acting As Game_Object" & vbCrLf & _
+                    "Dim txt_name as Text_List" & vbCrLf & _
+                    "Dim d_days As Double" & vbCrLf & _
+                    "Dim d_time As Double" & vbCrLf & _
+                    "Dim d_current_day As Double" & vbCrLf & _
+                    "Dim v_param_array() As Variant" & vbCrLf & _
+                    "Dim i As Integer" & vbCrLf & _
+                    "Dim l_position As Long" & vbCrLf & vbCrLf & _
+                    "'order-specific variables" & vbCrLf
+    ReDim s_param_var_name(0 To UBound(s_parameter))
+    For i = 1 To UBound(s_parameter)
+      s_param_var_name(i) = QDLookup("ds_variable_prefix", "tfix_order_additional_parameter_type", "id_order_additional_parameter_type = " & l_parameter_type(i)) & "_" & s_parameter(i)
+      s_declaration = s_declaration & "Dim " & s_param_var_name(i) & " As " & QDLookup("ds_variable_name", "tfix_order_additional_parameter_type", "id_order_additional_parameter_type = " & l_parameter_type(i)) & vbCrLf
+    Next
+    s_declaration = s_declaration & vbCrLf
+  Return
+Create_Compile_Part:
+    s_compile_part = "  '-- compile order --" & vbCrLf & _
+                     "  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_COMPILE Then" & vbCrLf & _
+                     "  '-------------- compile code begin --------------" & vbCrLf & vbCrLf & _
+                     "    ReDim v_param_array(Maximum(ci_NO_OF_COMPILETIME_PARAMETERS, UBound(v_param)))" & vbCrLf & vbCrLf & _
+                     "    For i = LBound(v_param) To UBound(v_param)" & vbCrLf & _
+                     "      v_param_array(i) = v_param(i)" & vbCrLf & _
+                     "    Next i" & vbCrLf & _
+                     "    Get_Compiletime_Params cs_MY_ORDER_ID, v_param_array()" & vbCrLf & _
+                     "    i_index = gi_Order_First_Runtime_Param" & vbCrLf
+    ' *** check the syntax of the vars
+    s_compile_part = s_compile_part & "    GOB_by_Name v_param_array(i_index ), , , , " & Order_Parameter_GOB_Type_Array(l_executing_type) & ", True, gb_Order_Syntax_OK" & vbCrLf
+    Dim s_read As String
+    For i = 1 To UBound(s_parameter)
+      s_read = ""
+      If (Value_In_Set(l_parameter_type(i), gcl_ORDER_PARAMETER_TYPE_GOB, gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP, gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING, gcl_ORDER_PARAMETER_TYPE_BUILDING, gcl_ORDER_PARAMETER_TYPE_HABITATION, _
+                                            gcl_ORDER_PARAMETER_TYPE_GROUP, gcl_ORDER_PARAMETER_TYPE_DUNGEON, gcl_ORDER_PARAMETER_TYPE_ITEM, gcl_ORDER_PARAMETER_TYPE_CHARACTER, gcl_ORDER_PARAMETER_TYPE_SKILL, _
+                                            gcl_ORDER_PARAMETER_TYPE_GOL, gcl_ORDER_PARAMETER_TYPE_POL, gcl_ORDER_PARAMETER_TYPE_SKILL_OR_LANGUAGE, gcl_ORDER_PARAMETER_TYPE_CHARACTER_CLASS, _
+                                            gcl_ORDER_PARAMETER_TYPE_ESTATE_HABITATION_REGION, gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD_ESTATE_HAB, gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD, gcl_ORDER_PARAMETER_TYPE_SOLDIER_UNIT)) Then
+        ' convert the name into a variable
+        If l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_GOB Then
+          s_read = "    GOB_by_Name v_param_array(i_index + " & i & "), , , , , True, gb_Order_Syntax_OK"
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP Then
+          s_read = "    GOB_by_Name v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER, gci_GROUP) , True, gb_Order_Syntax_OK"
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING Then
+          s_read = "    GOB_by_Name v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER, gci_BUILDING) , True, gb_Order_Syntax_OK"
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_SKILL_OR_LANGUAGE Then
+          s_read = "    GOB_by_Name v_param_array(i_index + " & i & "), , , , Array(gci_SKILL,gci_LANGUAGE) , True, gb_Order_Syntax_OK"
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHARACTER_CLASS Then
+          s_read = "    GOB_by_Name v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER_CLASS ) , True, gb_Order_Syntax_OK"
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_ESTATE_HABITATION_REGION Then
+          s_read = "    GOB_by_Name v_param_array(i_index + " & i & "), , , , Array(gci_ESTATE,gci_HABITATION,gci_REGION) , True, gb_Order_Syntax_OK"
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD_ESTATE_HAB Then
+          s_read = "    GOB_by_Name v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER,gci_GROUP,gci_BUILDING,gci_HABITATION,gci_ESTATE) , True, gb_Order_Syntax_OK"
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD Then
+          s_read = "    GOB_by_Name v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER,gci_GROUP,gci_BUILDING) , True, gb_Order_Syntax_OK"
+        ElseIf Value_In_Set(l_parameter_type(i), gcl_ORDER_PARAMETER_TYPE_BUILDING, gcl_ORDER_PARAMETER_TYPE_GROUP, gcl_ORDER_PARAMETER_TYPE_DUNGEON, gcl_ORDER_PARAMETER_TYPE_ITEM, gcl_ORDER_PARAMETER_TYPE_CHARACTER, gcl_ORDER_PARAMETER_TYPE_SKILL, gcl_ORDER_PARAMETER_TYPE_HABITATION) Then
+          Select Case l_parameter_type(i)
+            Case gcl_ORDER_PARAMETER_TYPE_ITEM: s_type = "ITEM"
+            Case gcl_ORDER_PARAMETER_TYPE_CHARACTER: s_type = "CHARACTER"
+            Case gcl_ORDER_PARAMETER_TYPE_SOLDIER_UNIT: s_type = "SOLDIER_UNIT"
+            Case gcl_ORDER_PARAMETER_TYPE_SKILL: s_type = "SKILL"
+            Case gcl_ORDER_PARAMETER_TYPE_GROUP: s_type = "GROUP"
+            Case gcl_ORDER_PARAMETER_TYPE_DUNGEON: s_type = "DUNGEON"
+            Case gcl_ORDER_PARAMETER_TYPE_BUILDING: s_type = "BUILDING"
+            Case gcl_ORDER_PARAMETER_TYPE_HABITATION: s_type = "HABITATION"
+          End Select
+          s_read = "    GOB_by_Name v_param_array(i_index + " & i & "), , , , Array(gci_" & s_type & "), True, gb_Order_Syntax_OK"
+        ' read a GOL
+        ElseIf Value_In_Set(l_parameter_type(i), gcl_ORDER_PARAMETER_TYPE_GOL, gcl_ORDER_PARAMETER_TYPE_POL) Then
+          s_read = "    ' to do: how to read in a POL/GOL value?"
+        End If
+      ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_DATE Then
+          s_read = "    gb_Order_Syntax_OK = gb_Order_Syntax_OK And Check_Parameters_Correctness(v_param_array(), i_index + " & i & ", vbDate, " & IIf(i <= i_non_optional_parameters, "False", "True") & ")"
+      Else
+        ' just read plain value
+        If l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_PREP_TIME Then  ' amount is allowed to be zero
+          s_read = "    gb_Order_Syntax_OK = gb_Order_Syntax_OK And Check_Parameters_Correctness(v_param_array(), i_index + " & i & ", vb" & QDLookup("ds_variable_name", "tfix_order_additional_parameter_type", "id_order_additional_parameter_type = " & l_parameter_type(i)) & ", " & IIf(i <= i_non_optional_parameters, "False", "True") & ", True)"
+        ElseIf InStr(UCase$(s_parameter(i)), "AMOUNT") = 0 Then
+          s_read = "    gb_Order_Syntax_OK = gb_Order_Syntax_OK And Check_Parameters_Correctness(v_param_array(), i_index + " & i & ", vb" & QDLookup("ds_variable_name", "tfix_order_additional_parameter_type", "id_order_additional_parameter_type = " & l_parameter_type(i)) & ", " & IIf(i <= i_non_optional_parameters, "False", "True") & ")"
+        Else              ' amount is allowed to be zero or negative
+          s_read = "    gb_Order_Syntax_OK = gb_Order_Syntax_OK And Check_Parameters_Correctness(v_param_array(), i_index + " & i & ", vb" & QDLookup("ds_variable_name", "tfix_order_additional_parameter_type", "id_order_additional_parameter_type = " & l_parameter_type(i)) & ", " & IIf(i <= i_non_optional_parameters, "False", "True") & ", True, True)"
+        End If
+      End If
+      s_compile_part = s_compile_part & s_read & "     ' " & s_param_var_name(i) & vbCrLf
+    Next
+                          
+    s_compile_part = s_compile_part & vbCrLf & "'--------------- compile code end ---------------" & vbCrLf
+  Return
+Create_Get_Executor_Part:
+    s_get_executor_part = "  ElseIf gi_Execute_Order_Mode = gci_ORDER_EXECUTION_GET_EXECUTOR Then" & vbCrLf & _
+                          "  '----------- get coords of order begin ----------" & vbCrLf & _
+                          "    gob_Order_Returned_Executor = GOB_by_Name(v_param(Get_First_Runtime_Parameter()), , Get_Executing_Orders_Property(""fi_position"")" & Order_Parameter_GOB_Type_Array(l_executing_type, , ", , ") & ")" & vbCrLf & _
+                          "  '----------- get coords of order end ------------" & vbCrLf & _
+                          "  Else" & vbCrLf
+  Return
+Create_Lower_Part:
+    s_lower_part = "  End If" & vbCrLf & vbCrLf & _
+                   "" & s_function_name & "_Exit:" & vbCrLf & _
+                   "  gb_Nonexpression_Order_Entered = True  'set flag whenever function was a non-expression routine" & vbCrLf & _
+                   "  gb_Order_Code_Entered = True  'set flag whenever function was a non-expression routine" & vbCrLf & _
+                   "  Exit Function" & vbCrLf & vbCrLf & _
+                   "" & s_function_name & "_Err:" & vbCrLf & _
+                   "  If gi_Execute_Order_Mode = gci_ORDER_EXECUTION_EXECUTE Then" & vbCrLf & _
+                   "    gb_Order_Executed_OK = False" & vbCrLf & _
+                   "  Else" & vbCrLf & _
+                   "    gb_Order_Syntax_OK = False" & vbCrLf & _
+                   "  End If" & vbCrLf & _
+                   "  Simulation_Warning error, ""morg_player_order_code: " & s_function_name & """, , , Err.number" & vbCrLf & _
+                   "  Resume " & s_function_name & "_Exit" & vbCrLf & _
+                   "End Function" & vbCrLf
+  Return
+Create_Main_Part:
+    Dim s_optionals_default As String
+    s_main_function = "  '-- execute order --" & vbCrLf & _
+                      "  '------------- execution code begin -------------" & vbCrLf & _
+                      "    gi_Order_Returned_Result = gci_EXE_USER_ERROR 'default value" & vbCrLf & _
+                      "    ' copy the paramarry into a new array to use it in other functions, too" & vbCrLf & _
+                      "    If UBound(v_param) >= LBound(v_param) Then" & vbCrLf & _
+                      "      ReDim v_param_array(LBound(v_param) To UBound(v_param))" & vbCrLf & _
+                      "      For i = LBound(v_param) To UBound(v_param)" & vbCrLf & _
+                      "        v_param_array(i) = v_param(i)" & vbCrLf & _
+                      "      Next" & vbCrLf & _
+                      "    End If" & vbCrLf & _
+                      "    l_position = Get_Executing_Orders_Property( ""fi_position"")" & vbCrLf & _
+                      "    i_index = Get_First_Runtime_Parameter()" & vbCrLf & _
+                      "    ' read the acting gob and check for correct position" & vbCrLf
+                      
+    s_main_function = s_main_function & "    gob_acting = GOB_by_Name(v_param_array(i_index), , l_position" & Order_Parameter_GOB_Type_Array(l_executing_type, , ", , ") & ")" & vbCrLf
+    s_main_function = s_main_function & "    gob_Order_Returned_Executor = gob_acting" & vbCrLf & _
+                                        "    If (Game_Position_Of(gob_acting, True) <> l_position) Then " & vbCrLf & _
+                                        "      l_report = Get_Current_Orders_Report( gob_acting, l_position) " & vbCrLf & _
+                                        "      Unlink_Report gob_acting, l_report" & vbCrLf & _
+                                        "      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_USER_ERROR_ACTING_GOB_HAS_WRONG_POSITION), _ " & vbCrLf & _
+                                        "                                   Array(Datenumber_to_Fancystring(Current_Date, gcs_ENGLISH)), _ " & vbCrLf & _
+                                        "                                   Array(Datenumber_to_Fancystring(Current_Date, gcs_GERMAN))) " & vbCrLf & _
+                                        "      GoTo " & s_function_name & "_Exit " & vbCrLf & _
+                                        "    End If " & vbCrLf
+    s_main_function = s_main_function & "    'If Not Check_Earlimost_Order_Date(gob_acting, l_position) Then i_result = gci_EXE_REVOKED: GoTo " & s_function_name & "_Exit" & vbCrLf & _
+                                        "    If Not Is_GOB_Available(gob_acting) Then GoTo " & s_function_name & "_Exit" & vbCrLf & _
+                                        "    ' d_days=... (time available, must be >0)" & vbCrLf & _
+                                        "    d_days = Get_GOBs_Time_Left(gob_acting)" & vbCrLf & _
+                                        "    If d_days <= 0 Then gi_Order_Returned_Result = gci_EXE_USER_ERROR: gi_Order_Returned_Error_Code = gci_EXE_USER_ERROR_NOT_ENOUGH_TIME: GoTo " & s_function_name & "_Exit" & vbCrLf & _
+                                        "    d_current_day = d_days" & vbCrLf
+    ' *** read the values of the vars
+    For i = 1 To UBound(s_parameter)
+      s_read = ""
+      'If i <= i_non_optional_parameters Then
+      If Value_In_Set(l_parameter_type(i), gcl_ORDER_PARAMETER_TYPE_GOB, gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP, gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING, gcl_ORDER_PARAMETER_TYPE_SKILL_OR_LANGUAGE, gcl_ORDER_PARAMETER_TYPE_BUILDING, gcl_ORDER_PARAMETER_TYPE_GROUP, gcl_ORDER_PARAMETER_TYPE_DUNGEON, gcl_ORDER_PARAMETER_TYPE_ITEM, gcl_ORDER_PARAMETER_TYPE_CHARACTER, gcl_ORDER_PARAMETER_TYPE_SKILL, gcl_ORDER_PARAMETER_TYPE_GOL, gcl_ORDER_PARAMETER_TYPE_POL, gcl_ORDER_PARAMETER_TYPE_DATE, gcl_ORDER_PARAMETER_TYPE_HABITATION, gcl_ORDER_PARAMETER_TYPE_SOLDIER_UNIT) Then
+        s_main_function = s_main_function & "    ' " & s_param_var_name(i) & "= ..." & vbCrLf
+        ' convert the name into a variable
+        If l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_GOB Then
+          s_read = "    " & s_param_var_name(i) & " = GOB_by_Name(v_param_array(i_index + " & i & "))"
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP Then
+          s_read = "    " & s_param_var_name(i) & " = GOB_by_Name(v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER,gci_GROUP))" & vbCrLf
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING Then
+          s_read = "    " & s_param_var_name(i) & " = GOB_by_Name(v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER,gci_BUILDING))" & vbCrLf
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_SKILL_OR_LANGUAGE Then
+          s_read = "    " & s_param_var_name(i) & " = GOB_by_Name(v_param_array(i_index + " & i & "), , , , Array(gci_SKILL,gci_LANGUAGE))" & vbCrLf
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHARACTER_CLASS Then
+          s_read = "    " & s_param_var_name(i) & " = GOB_by_Name(v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER_CLASS ))" & vbCrLf
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_ESTATE_HABITATION_REGION Then
+          s_read = "    " & s_param_var_name(i) & " = GOB_by_Name(v_param_array(i_index + " & i & "), , , , Array(gci_ESTATE,gci_HABITATION,gci_REGION))" & vbCrLf
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD_ESTATE_HAB Then
+          s_read = "    " & s_param_var_name(i) & " = GOB_by_Name(v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER,gci_GROUP,gci_BUILDING,gci_HABITATION,gci_ESTATE))" & vbCrLf
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD Then
+          s_read = "    " & s_param_var_name(i) & " = GOB_by_Name(v_param_array(i_index + " & i & "), , , , Array(gci_CHARACTER,gci_GROUP,gci_BUILDING))" & vbCrLf
+        ElseIf Value_In_Set(l_parameter_type(i), gcl_ORDER_PARAMETER_TYPE_BUILDING, gcl_ORDER_PARAMETER_TYPE_GROUP, gcl_ORDER_PARAMETER_TYPE_DUNGEON, gcl_ORDER_PARAMETER_TYPE_ITEM, gcl_ORDER_PARAMETER_TYPE_CHARACTER, gcl_ORDER_PARAMETER_TYPE_SKILL, gcl_ORDER_PARAMETER_TYPE_HABITATION) Then
+          Select Case l_parameter_type(i)
+            Case gcl_ORDER_PARAMETER_TYPE_ITEM: s_type = "ITEM"
+            Case gcl_ORDER_PARAMETER_TYPE_CHARACTER: s_type = "CHARACTER"
+            Case gcl_ORDER_PARAMETER_TYPE_SOLDIER_UNIT: s_type = "SOLDIER_UNIT"
+            Case gcl_ORDER_PARAMETER_TYPE_SKILL: s_type = "SKILL"
+            Case gcl_ORDER_PARAMETER_TYPE_GROUP: s_type = "GROUP"
+            Case gcl_ORDER_PARAMETER_TYPE_DUNGEON: s_type = "DUNGEON"
+            Case gcl_ORDER_PARAMETER_TYPE_BUILDING: s_type = "BUILDING"
+            Case gcl_ORDER_PARAMETER_TYPE_HABITATION: s_type = "HABITATION"
+          End Select
+          s_read = "    gob_temp = GOB_by_Name(v_param_array(i_index + " & i & "), , , , Array(gci_" & s_type & "))" & vbCrLf & _
+                   "    " & s_param_var_name(i) & " = gob_temp.id"
+        ' read a GOL
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_GOL Then
+          s_read = "    ' to do: how to read in a GOL value?" & vbCrLf & _
+                   "    " & s_param_var_name(i) & " = Empty_GOL"
+        ' read a POL
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_POL Then
+          s_read = "    ' to do: how to read in a POL value?" & vbCrLf & _
+                   "    " & s_param_var_name(i) & " = Empty_Pol"
+        ' read a date
+        ElseIf l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_DATE Then
+          s_read = "    " & s_param_var_name(i) & " = Datestring_to_Number(CStr(v_param_array(i_index + " & i & ")))"
+        End If
+        ' add lines for optional parameters
+        If i > i_non_optional_parameters Then
+          s_optionals_default = QDLookup("ds_default_value", "tfix_order_additional_parameter", "id_order_additional_parameter='" & Replace_Str(s_parameter(i), "_", " ") & "'", "")
+          s_read = "    If UBound(v_param_array) <= (i_index + " & i & ") Then" & vbCrLf & _
+                   "  " & s_read & vbCrLf & _
+                   "    Else" & vbCrLf & _
+                   "      " & s_param_var_name(i) & " = " & s_optionals_default & "" & vbCrLf & _
+                   "    End If"
+        End If
+      Else
+        ' read optional's value
+        If i = i_non_optional_parameters + 1 Then s_main_function = s_main_function & vbCrLf & "    ' set optional values: ( read defaults from procedure!)" & vbCrLf
+        ' read default value
+        s_optionals_default = QDLookup("ds_default_value", "tfix_order_additional_parameter", "id_order_additional_parameter='" & Replace_Str(s_parameter(i), "_", " ") & "'", "")
+        If l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_DATE Then
+          s_read = "    " & s_param_var_name(i) & " = Datestring_to_Number(Get_Optional_Parameters(v_param_array(), i_index + " & i & ", " & s_optionals_default & ", vbString))"
+        Else
+          ' create code line
+          s_read = "    " & s_param_var_name(i) & " = Get_Optional_Parameters(v_param_array(), i_index + " & i & ", " & s_optionals_default & ", vb" & QDLookup("ds_variable_name", "tfix_order_additional_parameter_type", "id_order_additional_parameter_type = " & l_parameter_type(i)) & ")"
+        End If
+      End If
+      s_main_function = s_main_function & s_read & vbCrLf
+      If l_parameter_type(i) = gcl_ORDER_PARAMETER_TYPE_PREP_TIME Then GoSub Check_Preparation_Days
+    Next
+    
+    s_main_function = s_main_function & vbCrLf & "    ' finally: execute" & vbCrLf & _
+                      "    l_report = Get_Current_Orders_Report(gob_acting)" & vbCrLf
+    ' execute function & return returned value
+    s_main_function = s_main_function & "    'i_result = " & Capitalize(LCase$(Mid$(s_function_name, Len(gcs_MYR_ORDER_PREFIX) + 1))) & "(l_report,"
+    If l_executing_type = gcl_ORDER_PARAMETER_TYPE_CHARACTER Then s_main_function = s_main_function & "gob_acting.id" Else s_main_function = s_main_function & "gob_acting"
+    For i = 1 To UBound(s_parameter)
+      If l_parameter_type(i) <> gcl_ORDER_PARAMETER_TYPE_PREP_TIME Then
+        s_main_function = s_main_function & "," & s_param_var_name(i)
+      Else
+        s_main_function = s_main_function & ", d_days"
+      End If
+    Next
+    s_main_function = s_main_function & ")" & vbCrLf
+    ' the rest of that part
+    s_main_function = s_main_function & vbCrLf & "Quit_" & s_function_name & ":" & vbCrLf & _
+                      "    gi_Order_Returned_Result = i_result" & vbCrLf & _
+                      "    ' (subtract time used up)" & vbCrLf
+    If b_there_is_a_prep_time Then
+      s_main_function = s_main_function & "    Reduce_GOBs_Time_Left gob_acting, d_time - d_days, d_current_day " & vbCrLf & vbCrLf
+    Else
+      s_main_function = s_main_function & "    Reduce_GOBs_Time_Left gob_acting, d_current_day - d_days, d_current_day " & vbCrLf & vbCrLf
+    End If
+    s_main_function = s_main_function & "    " & s_function_name & " = (i_result = gci_EXE_FINISHED_SUCCESSFUL)" & vbCrLf & _
+                      "    gb_Order_Executed_OK = True" & vbCrLf & _
+                      "  '-------------- execution code end --------------" & vbCrLf
+  Return
+Check_Preparation_Days:   ' add code to s_main_function
+    Dim s_gob_target As String
+    s_gob_target = "Cvt_GObject(gci_NO_GAME_OBJECT, 0)"
+    ' get target GOB
+    i_pos = 0
+    Do Until i_pos > UBound(s_parameter)
+      If (InStr(s_parameter(i_pos), "target") > 0) And _
+         (Value_In_Set(l_parameter_type(i_pos), gcl_ORDER_PARAMETER_TYPE_SKILL_OR_LANGUAGE, gcl_ORDER_PARAMETER_TYPE_BUILDING, gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP, gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING, gcl_ORDER_PARAMETER_TYPE_GROUP, gcl_ORDER_PARAMETER_TYPE_DUNGEON, gcl_ORDER_PARAMETER_TYPE_CHARACTER, gcl_ORDER_PARAMETER_TYPE_SKILL, gcl_ORDER_PARAMETER_TYPE_ITEM, gcl_ORDER_PARAMETER_TYPE_GOB, gcl_ORDER_PARAMETER_TYPE_HABITATION, gcl_ORDER_PARAMETER_TYPE_SOLDIER_UNIT)) Then Exit Do
+      i_pos = i_pos + 1
+    Loop
+    If (i_pos <= UBound(s_parameter)) Then
+      Select Case l_parameter_type(i_pos)
+        Case gcl_ORDER_PARAMETER_TYPE_GOB, gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP, gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING, gcl_ORDER_PARAMETER_TYPE_SKILL_OR_LANGUAGE, gcl_ORDER_PARAMETER_TYPE_ESTATE_HABITATION_REGION, gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD_ESTATE_HAB, gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD:
+                                                 s_gob_target = s_param_var_name(i_pos)
+        Case gcl_ORDER_PARAMETER_TYPE_ITEM:      s_gob_target = "Cvt_GObject(gci_ITEM," & s_param_var_name(i_pos) & ")"
+        Case gcl_ORDER_PARAMETER_TYPE_SKILL:     s_gob_target = "Cvt_GObject(gci_SKILL," & s_param_var_name(i_pos) & ")"
+        Case gcl_ORDER_PARAMETER_TYPE_CHARACTER: s_gob_target = "Cvt_GObject(gci_CHARACTER," & s_param_var_name(i_pos) & ")"
+        Case gcl_ORDER_PARAMETER_TYPE_SOLDIER_UNIT: s_gob_target = "Cvt_GObject(gci_SOLDIER_UNIT," & s_param_var_name(i_pos) & ")"
+        Case gcl_ORDER_PARAMETER_TYPE_GROUP:     s_gob_target = "Cvt_GObject(gci_GROUP," & s_param_var_name(i_pos) & ")"
+        Case gcl_ORDER_PARAMETER_TYPE_DUNGEON:   s_gob_target = "Cvt_GObject(gci_DUNGEON," & s_param_var_name(i_pos) & ")"
+        Case gcl_ORDER_PARAMETER_TYPE_BUILDING:  s_gob_target = "Cvt_GObject(gci_BUILDING," & s_param_var_name(i_pos) & ")"
+        Case gcl_ORDER_PARAMETER_TYPE_HABITATION: s_gob_target = "Cvt_GObject(gci_HABITATION," & s_param_var_name(i_pos) & ")"
+        Case gcl_ORDER_PARAMETER_TYPE_CHARACTER_CLASS: s_gob_target = "Cvt_GObject(gci_CHARACTER_CLASS," & s_param_var_name(i_pos) & ")"
+      End Select
+    End If
+    ' call function
+    s_main_function = s_main_function & "    If Not Preparation_Days_Over(d_days, d_preparation_days, d_time, gob_acting, " & s_gob_target & ") Then i_result = gci_EXE_BEGUN_BUT_NOT_FINISHED: GoTo Quit_" & s_function_name & vbCrLf
+  Return
+Generate_Player_Order_Exit:
+  Exit Sub
+
+Generate_Player_Order_Err:
+  Warning Error, "mod_create_code_and_objects: Generate_Player_Order"
+  Resume Generate_Player_Order_Exit
+
+End Sub
+
+Private Function Order_Parameter_GOB_Type_Array(l_order_parameter_type As Long, Optional s_result_if_no_fitting_type As String = "", Optional s_prefix_if_fitting_type As String = "") As String
+
+  Select Case l_order_parameter_type
+  Case gcl_ORDER_PARAMETER_TYPE_CHARACTER
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_CHARACTER)"
+  Case gcl_ORDER_PARAMETER_TYPE_SOLDIER_UNIT
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_SOLDIER_UNIT)"
+  Case gcl_ORDER_PARAMETER_TYPE_GROUP
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_GROUP)"
+  Case gcl_ORDER_PARAMETER_TYPE_BUILDING
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_BUILDING)"
+  Case gcl_ORDER_PARAMETER_TYPE_HABITATION
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_HABITATION)"
+  Case gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_CHARACTER, gci_GROUP)"
+  Case gcl_ORDER_PARAMETER_TYPE_CHAR_OR_GROUP_OR_SOLDIER_UNIT
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_CHARACTER, gci_GROUP, gci_SODLIER_UNIT)"
+  Case gcl_ORDER_PARAMETER_TYPE_CHAR_OR_BUILDING
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_CHARACTER, gci_BUILDING)"
+  Case gcl_ORDER_PARAMETER_TYPE_ESTATE_HABITATION_REGION
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_ESTATE, gci_HABITATION, gci_REGION)"
+  Case gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD_ESTATE_HAB
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_CHARACTER, gci_GROUP, gci_BUILDING, gci_HABITATION, gci_ESTATE)"
+  Case gcl_ORDER_PARAMETER_TYPE_CHAR_GROUP_BUILD
+    Order_Parameter_GOB_Type_Array = s_prefix_if_fitting_type & "Array(gci_CHARACTER, gci_GROUP, gci_BUILDING)"
+  Case Else
+    Order_Parameter_GOB_Type_Array = s_result_if_no_fitting_type
+  End Select
+
+End Function
+
+'*****************************************************************************
+' name: <Determine_All_Public_Subs_And_Functions>
+'
+' purpose: write a list of all public subs and functions to a file.
+'
+' history:  14.11.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub Determine_All_Public_Subs_And_Functions()
+On Local Error GoTo Determine_All_Public_Subs_And_Functions_Err
+  Const s_file = "U:\Public Subs And Functions For Characters.txt"
+  
+  Dim mdl As module
+  Dim doc As Document
+  Dim l_line As Long
+  Dim s_line As String
+  
+  For Each doc In Sim_DB.Containers!Modules.Documents
+    If UCase$(Left$(doc.name, 5)) = "MSIM_" Then
+      DoCmd.OpenModule doc.name
+      Set mdl = Application.Modules(doc.name)
+      For l_line = 1 To mdl.CountOfLines
+        s_line = LTrim$(mdl.lines(l_line, 1))
+        If (UCase$(Left$(s_line, 7)) = "PUBLIC ") Then
+          If (InStr(UCase$(s_line), "L_REPORT") > 0 Or (InStr(UCase$(s_line), "TXT_") > 0)) And _
+             (InStr(UCase$(s_line), "L_") > 0 Or InStr(UCase$(s_line), "GOB_") > 0) Then
+            If UCase$(Mid$(s_line, 8, 3)) = "SUB" Then
+              s_line = Mid$(s_line, 12)
+              s_line = Left$(s_line, InStr(s_line, "(") - 1)
+              Debug.Print doc.name & "." & s_line, s_file, True
+            ElseIf UCase$(Mid$(s_line, 8, 8)) = "FUNCTION" Then
+              s_line = Mid$(s_line, 17)
+              s_line = Left$(s_line, InStr(s_line, "(") - 1)
+              Debug.Print doc.name & "." & s_line, s_file, True
+            End If
+          End If
+        End If
+      Next
+      Set mdl = Nothing
+      DoCmd.Close acModule, doc.name, acSavePrompt
+    End If
+  Next
+Determine_All_Public_Subs_And_Functions_Exit:
+  Exit Sub
+
+Determine_All_Public_Subs_And_Functions_Err:
+  Warning Error, "mod_create_code_and_objects: Determine_All_Public_Subs_And_Functions"
+  Resume Determine_All_Public_Subs_And_Functions_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Change_Something_In_Modules>
+'
+' in: --
+'
+'     the following are optional:
+'     <s_mod>
+'
+' out: --
+'
+' purpose: to avoid the stupid behaviour of standard find-and-replace this function can do the
+'          job better, but needs to be re-programmed for every job it has to do.
+'          So some lines of this sub can be replaced.
+'
+' history:  14.11.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub Change_Something_In_Modules(Optional s_mod As String = "morg_player_order_code")
+On Local Error GoTo Change_Something_In_Modules_Err
+  Dim doc As Document
+  Dim mdl As module
+  
+  Dim i As Integer, i2 As Integer
+  Dim s As String
+  Dim s_exit As String
+  Dim b_changed As Boolean
+  Dim b_module_changed As Boolean
+
+  Dim i_c1 As Integer, i_c2 As Integer
+
+  i_c1 = 0
+  i_c2 = 0
+
+  For Each doc In Sim_DB.Containers!Modules.Documents
+    If doc.name Like s_mod Then
+      DoCmd.OpenModule doc.name
+      
+      Set mdl = Application.Modules(doc.name)
+      b_module_changed = False
+      For i = 1 To mdl.CountOfLines
+        s = mdl.lines(i, 1)
+        b_changed = False
+        ' insert here what is to be changed
+        '*** insert an additional line
+        If (s Like "*gob_acting = GOB_by_Name*") Then
+          'mdl.InsertLines i + 1, "    If d_days <= 0 Then gi_Order_Returned_Result = gci_EXE_USER_ERROR: gi_Order_Returned_Error_Code = gci_EXE_USER_ERROR_NOT_ENOUGH_TIME: GoTo myr_"
+          mdl.InsertLines i + 1, "    gob_Order_Returned_Executor = gob_acting"
+        End If
+        ''*** insert an additional line
+        'If (s Like "*Unlink_Report gob_acting") Then
+        '  'mdl.InsertLines i, "      Unlink_Report gob_acting"
+        '  mdl.DeleteLines i, 1
+        'End If
+        '***** insert qdlookup everywhere
+        'i2 = InStr(1, s, "dlookup")
+        'Do Until (i2 = 0) Or (i2 > InStr(s, " '"))
+        '  If Not Value_In_Set(UCase$(Mid$(s, i2 - 1, 1)), "Q", """") Then
+        '    s = Left$(s, i2 - 1) & "Q" & Mid$(s, i2)
+        '    b_changed = True
+        '    i2 = InStr(i2 + 2, s, "dlookup")
+        '  Else
+        '    i2 = InStr(i2 + 1, s, "dlookup")
+        '  End If
+        'Loop
+        'If b_changed Then
+        '  mdl.DeleteLines i, 1
+        '  mdl.InsertLines i, s
+        '  b_module_changed = True
+        'End If
+        'If (s Like "*If Not Check_Earlimost_Order_Date*") Then
+        '  's = Replace_Str(s, "_Err", "_Exit")
+        '
+        '  '' get last word of string
+        '  'i2 = Len(s)
+        '  'Do Until Mid$(s, i2, 1) = " "
+        '  '  i2 = i2 - 1
+        '  'Loop
+        '  's_exit = Mid$(s, i2)
+        '
+        '  mdl.InsertLines i + 1, "    If Not Is_GOB_Available(gob_acting) Then GoTo " & s_exit
+        'End If
+      Next
+      Set mdl = Nothing
+      If Not b_module_changed Then DoCmd.Close acModule, doc.name, acSavePrompt
+    End If
+  Next
+
+  Debug.Print i_c1, i_c2
+
+Change_Something_In_Modules_Exit:
+  Exit Sub
+
+Change_Something_In_Modules_Err:
+  Warning Error, "mod_create_code_and_objects: Change_Something_In_Modules"
+  Resume Change_Something_In_Modules_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Insert_Code_Block>
+'
+' in: <s_code_block>  the code to insert (lines separated by CR+LF)
+'
+' out: --
+'
+' purpose: inserts code into the currently active module window
+'
+' history:  09.02.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Insert_Code_Block(s_code_block As String)
+On Local Error GoTo Insert_Code_Block_Err
+
+Dim mdl As module
+
+Dim l_start_col As Long, l_start_row As Long
+Dim l_end_col As Long, l_end_row As Long
+Dim s_marker As String
+Dim s_line As String
+
+  If Application.CurrentObjectType = acModule Then
+    Set mdl = Application.Modules(Application.CurrentObjectName)
+    s_marker = Application.CommandBars("CodeInsert").Controls("mark with").text
+    If Nz(s_marker, "") = "" Then
+      MsgBox "You must enter a string into the toolbox that marks where the code is to be inserted." & vbCrLf & _
+              "Use one or more characters that don't occur anywhere else in the module."
+      Exit Function
+    End If
+    If mdl.Find(s_marker, l_start_row, l_start_col, l_end_row, l_end_col, False, False) Then
+      Add_Tab_Depth s_code_block, mdl, l_start_row - 1
+      s_line = mdl.lines(l_start_row, 1)
+      s_line = Left(s_line, l_start_col - 1) & Mid(s_line, l_end_col)
+      mdl.ReplaceLine l_start_row, s_line
+      mdl.InsertLines l_start_row, s_code_block
+    Else
+      MsgBox "Marker '" & s_marker & "' not found in this module."
+    End If
+  End If
+    
+Insert_Code_Block_Exit:
+  Exit Function
+
+Insert_Code_Block_Err:
+  Warning Error, "mod_create_code_and_objects: Insert_Code_Block"
+  Resume Insert_Code_Block_Exit
+
+End Function
+
+Private Sub Add_Tab_Depth(s_code As String, mdl As module, l_line As Long)
+
+Dim i1 As Integer, i2 As Integer
+Dim s_line_add As String
+Dim s_new_code As String
+
+  s_new_code = ""
+  s_line_add = Tab_Used(mdl, l_line)
+  i1 = 1
+  Do
+    i2 = i1
+    Do Until Mid(s_code, i2, 2) = vbCrLf Or i2 >= Len(s_code)
+      i2 = i2 + 1
+    Loop
+    If i2 >= Len(s_code) Then
+      s_new_code = s_new_code & s_line_add & Mid(s_code, i1)
+    Else
+      s_new_code = s_new_code & s_line_add & Mid(s_code, i1, i2 - i1 + 2)
+    End If
+    i1 = i2 + 2
+  Loop Until i1 >= Len(s_code)
+  s_code = s_new_code
+    
+End Sub
+
+Private Function Tab_Used(mdl As module, ByVal l_line As Long) As String
+    
+Dim i As Integer
+Dim s_line As String
+
+  'get non-empty line
+  s_line = Trim(mdl.lines(l_line, 1))
+  Do While s_line = "" And l_line > 0
+    l_line = l_line - 1
+    If l_line = 0 Then Exit Function
+    s_line = Trim(mdl.lines(l_line, 1))
+  Loop
+          
+  'count number of spaces at start of line
+  s_line = mdl.lines(l_line, 1)
+  For i = 1 To Len(s_line)
+    If Trim(Mid(s_line, 1, i)) <> "" Then
+      Tab_Used = Left(s_line, i - 1)
+      Exit Function
+    End If
+  Next
+    
+End Function
+
+Public Function Insert_Code_Block_If() As String
+
+Dim s_code As String
+
+  s_code = "If x Then" & vbCrLf & _
+           "End If"
+
+  Insert_Code_Block s_code
+    
+End Function
+
+Public Function Insert_Code_Block_If_Else() As String
+
+Dim s_code As String
+
+    s_code = "If x Then" & vbCrLf & _
+             "Else" & vbCrLf & _
+             "End If"
+
+    Insert_Code_Block s_code
+    
+End Function
+
+'*****************************************************************************
+' name: <Insert_Code_Block_Select>
+'
+' in: --
+'
+' out: a String value,
+'
+' purpose: insert an empty "select case..." code block into the current module
+'
+' history:  09.02.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Insert_Code_Block_Select() As String
+On Local Error GoTo Insert_Code_Block_Select_Err
+
+Dim s_code As String
+Dim i As Integer
+
+    s_code = "Select Case X" & vbCrLf
+    For i = 1 To Val(Nz(Application.CommandBars("CodeInsert").Controls("number cases").text, 1))
+        s_code = s_code & "Case " & i & vbCrLf
+    Next
+    s_code = s_code & "End Select"
+
+    Insert_Code_Block s_code
+    
+Insert_Code_Block_Select_Exit:
+  Exit Function
+
+Insert_Code_Block_Select_Err:
+  Warning Error, "mod_create_code_and_objects: Insert_Code_Block_Select"
+  Resume Insert_Code_Block_Select_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Insert_Code_Block_Combo>
+'
+' in: --
+'
+' out: --
+'
+' purpose: insert a standard code block as selected in the CodeInsert toolbox
+'
+' history:  09.02.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Insert_Code_Block_Combo()
+On Local Error GoTo Insert_Code_Block_Combo_Err
+
+Dim s_code As String
+Dim s_module As String
+Dim s_function As String
+
+    s_code = ""
+    Select Case Nz(Application.CommandBars("CodeInsert").Controls("Multi List").text, "")
+    Case "Recordset"
+            s_code = "dim rs as Recordset" & vbCrLf & "set rs = Sim_DB.openrecordset(s_sql,dbopensnapshot)"
+    Case "RecordsetLoop"
+      s_code = "dim rs as Recordset" & vbCrLf & "set rs = Sim_DB.openrecordset(s_sql,dbopensnapshot)"
+      s_code = s_code & vbCrLf & _
+              "While Not rs.EOF" & vbCrLf & _
+              vbTab & "rs.MoveNext" & vbCrLf & _
+              "Wend"
+    Case "SimRemark"
+      Current_Module_Info s_module, s_function
+      s_code = "Simulation_Remark """"," & """" & s_module & ": " & s_function & """"
+    Case "SimError"
+      Current_Module_Info s_module, s_function
+      s_code = "Simulation_Warning """"," & """" & s_module & ": " & s_function & """"
+    End Select
+    
+    If s_code <> "" Then
+      Insert_Code_Block s_code
+    End If
+    
+Insert_Code_Block_Combo_Exit:
+  Exit Function
+
+Insert_Code_Block_Combo_Err:
+  Warning Error, "mod_create_code_and_objects: Insert_Code_Block_Combo"
+  Resume Insert_Code_Block_Combo_Exit
+
+End Function
+
+Private Sub Current_Module_Info(s_module_name As String, s_function_name As String)
+
+Dim mdl As module
+Dim s_marker As String
+Dim l_start_col As Long, l_start_row As Long
+Dim l_end_col As Long, l_end_row As Long
+Dim l_tmp As Long
+
+  Set mdl = Application.Modules(Application.CurrentObjectName)
+  s_module_name = mdl.name
+  s_marker = Application.CommandBars("CodeInsert").Controls("mark with").text
+  If Nz(s_marker, "") = "" Then
+    MsgBox "You must enter a string into the toolbox that marks where the code is to be inserted." & vbCrLf & _
+            "Use one or more characters that don't occur anywhere else in the module."
+    Exit Sub
+  End If
+  If mdl.Find(s_marker, l_start_row, l_start_col, l_end_row, l_end_col, False, False) Then
+    s_function_name = mdl.ProcOfLine(l_start_row, l_tmp)
+  Else
+    MsgBox "Marker '" & s_marker & "' not found in this module."
+  End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Report_Rename_Controls>
+'
+' in: <s_report_name> the name of the report whose controls shall be renamed
+'
+' out: --
+'
+' purpose: add standard prefixes to names of controls of a report
+'
+' history:  15.05.2001 Channing - created
+'
+'*****************************************************************************
+Public Sub Report_Rename_Controls(s_report_name As String)
+On Local Error GoTo Report_Rename_Controls_Err
+
+Dim ctl As Control
+
+  For Each ctl In reports(s_report_name).Controls
+    Select Case ctl.ControlType
+    Case acLabel
+      If Left(ctl.name, 4) <> "lbl_" And Nz(InStr(1, ctl.name, "Bezeichnungsfeld"), 0) > 0 Then
+        ctl.name = Trim("lbl_" & Left(ctl.Caption, Nz(InStr(1, ctl.Caption, "Bezeichnungsfeld"), 0) - 1))
+      End If
+      If Left(ctl.name, 4) <> "lbl_" Then
+        ctl.name = Trim("lbl_" & Replace_Str(ctl.Caption, " ", ""))
+      End If
+    Case acTextBox
+      If Left(ctl.name, 4) <> "txt_" Then
+        ctl.name = Trim("txt_" & ctl.name)
+      End If
+    Case acCheckBox
+      If Left(ctl.name, 4) <> "chk_" Then
+        ctl.name = Trim("chk_" & ctl.name)
+      End If
+    End Select
+  Next
+    
+Report_Rename_Controls_Exit:
+  Exit Sub
+
+Report_Rename_Controls_Err:
+  Warning Error, "mod_create_code_and_objects: Report_Rename_Controls"
+  Resume Report_Rename_Controls_Exit
+
+End Sub
+
+Public Sub Report_Capitalize_Captions(s_report_name As String)
+On Local Error GoTo Report_Capitalize_Captions_Err
+
+Dim ctl As Control
+
+  For Each ctl In reports(s_report_name).Controls
+    If ctl.ControlType = acLabel Then
+      ctl.Caption = Capitalize_Words(ctl.Caption)
+    End If
+  Next
+    
+Report_Capitalize_Captions_Exit:
+  Exit Sub
+
+Report_Capitalize_Captions_Err:
+  Warning Error, "mod_create_code_and_objects: Report_Capitalize_Captions"
+  Resume Report_Capitalize_Captions_Exit
+
+End Sub
+
+Public Sub Report_Translate_Captions(s_report_name As String, Optional b_english_into_german As Boolean = True)
+On Local Error GoTo Report_Translate_Captions_Err
+
+Dim ctl As Control
+
+  For Each ctl In reports(s_report_name).Controls
+    If ctl.ControlType = acLabel Then
+      If b_english_into_german Then
+        ctl.Caption = Translate_from_English_into_German(ctl.Caption)
+      Else
+        ctl.Caption = Translate_from_German_into_English(ctl.Caption)
+      End If
+    End If
+  Next
+    
+Report_Translate_Captions_Exit:
+  Exit Sub
+
+Report_Translate_Captions_Err:
+  Warning Error, "mod_create_code_and_objects: Report_Translate_Captions"
+  Resume Report_Translate_Captions_Exit
+
+End Sub
+'*****************************************************************************
+' name: <Form_Rename_Controls>
+'
+' in: <s_report_name> the name of the form whose controls shall be renamed
+'
+' out: --
+'
+' purpose: add standard prefixes to names of controls of a form
+'
+' history:  28.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Sub Form_Rename_Controls(s_form_name As String)
+On Local Error GoTo Form_Rename_Controls_Err
+
+Dim ctl As Control
+Dim s_name As String
+
+  For Each ctl In Forms(s_form_name).Controls
+    Select Case ctl.ControlType
+    Case acLabel
+      If Left(ctl.name, 4) <> "lbl_" Then
+        s_name = Trim("lbl_" & Replace_Str(ctl.Caption, " ", "_"))
+        s_name = Trim(Replace_Str(s_name, "&", ""))
+        s_name = Trim(Replace_Str(s_name, ":", ""))
+        s_name = Trim(Replace_Str(s_name, "?", ""))
+        s_name = Left(LCase(s_name), 32)
+        ctl.name = s_name
+      End If
+    Case acTextBox
+      If Left(ctl.name, 4) <> "txt_" Then
+        ctl.name = Trim("txt_" & Replace_Str(ctl.ControlSource, " ", "_"))
+      End If
+    Case acCheckBox
+      If Left(ctl.name, 4) <> "chk_" Then
+        ctl.name = Trim("chk_" & Replace_Str(ctl.ControlSource, " ", "_"))
+      End If
+    Case acComboBox
+      If Left(ctl.name, 4) <> "cbo_" Then
+        ctl.name = Trim("cbo_" & ctl.name)
+      End If
+    Case acListBox
+      If Left(ctl.name, 4) <> "lst_" Then
+        ctl.name = Trim("cbo_" & ctl.name)
+      End If
+    Case acCommandButton
+      If Left(ctl.name, 4) <> "cmd_" Then
+        ctl.name = Trim("cmd_" & Replace_Str(ctl.Caption, " ", "_"))
+      End If
+    End Select
+  Next
+    
+Form_Rename_Controls_Exit:
+  Exit Sub
+
+Form_Rename_Controls_Err:
+  Warning Error, "mod_create_code_and_objects: Form_Rename_Controls"
+  Resume Next
+
+End Sub
+
+Public Sub Form_Reformat_Autocreated_Captions(s_form_name As String, Optional b_cut_prefix As Boolean = True)
+
+Dim ctl As Control
+Dim s_name As String
+
+  For Each ctl In Forms(s_form_name).Controls
+    If ctl.ControlType = acLabel Then
+      If b_cut_prefix Then
+        ctl.Caption = Trim(Replace_Str(Mid(ctl.Caption, 4), "_", " "))
+      Else
+        ctl.Caption = Trim(Replace_Str(ctl.Caption, "_", " "))
+      End If
+      If Not Value_In_Set(Right(ctl.Caption, 1), ":", "?") Then
+        ctl.Caption = ctl.Caption & ":"
+      End If
+    End If
+  Next
+  
+End Sub
+
+Public Sub Form_Rename_Captions()
+
+Dim s_name As String
+Dim i As Integer
+
+  For i = 0 To Sim_DB.Containers("forms").Documents.count - 1
+    DoCmd.Echo False
+    s_name = Sim_DB.Containers("forms").Documents(i).name
+    DoCmd.OpenForm s_name, acDesign
+    Forms(s_name).Caption = Forms(s_name).name
+    DoCmd.Close acForm, s_name, acSaveYes
+    DoCmd.Echo True
+  Next
+  
+End Sub
+
+'*****************************************************************************
+' name: <Form_Set_Defaults>
+'
+' in: --
+'
+'     the following are optional:
+'     <s_form_name>             if left empty then program will do this for ALL forms
+'     <s_table_name>            the name of the table that is the record-source, if left empty the
+'                               program will determine which tables these are
+'     <b_save_without_asking>   if yes, then all changed forms will be save without prompting
+'
+' out: --
+'
+' purpose: set default values for forms equal to the field defaults in the appropriate tables;
+'          note that this only works for forms on tables that are *not* ODBC-linked (i.e. Access-tables)
+'
+' history:  13.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Sub Form_Set_Defaults(Optional ByVal s_form_name As String = "", Optional ByVal s_table_name As String = "", Optional b_save_without_asking As Boolean = True)
+On Local Error GoTo Form_Set_Defaults_Err
+
+Dim v_form As Variant
+Dim frm As Form
+Dim ctl As Control
+
+Dim v_default_value As Variant
+Dim v_table_name_array As Variant
+
+  If s_form_name = "" Then
+    s_table_name = ""
+    For Each v_form In Sim_DB.Containers("Forms").Documents
+      s_form_name = v_form.name
+      GoSub Do_This_Form
+    Next
+  Else
+    GoSub Do_This_Form
+  End If
+  Exit Sub
+  
+Do_This_Form:
+  DoCmd.OpenForm s_form_name, acDesign
+  Set frm = Forms(s_form_name)
+  If s_table_name = "" Then
+    v_table_name_array = SQL_Extract_Table_Names_from(frm.RecordSource)
+  Else
+    v_table_name_array = s_table_name
+  End If
+  For Each ctl In frm.Controls
+    If Value_In_Set(ctl.ControlType, acTextBox, acComboBox, acCheckBox, acOptionGroup) Then
+      If Nz(ctl.DefaultValue, "") = "" Then
+        If Nz(ctl.ControlSource, "") <> "" And Left(Nz(ctl.ControlSource, ""), 1) <> "=" Then
+          v_default_value = Default_Value_of_Field(v_table_name_array, ctl.ControlSource)
+          If Not IsEmpty(v_default_value) Then
+            ctl.DefaultValue = v_default_value
+          End If
+        End If
+      End If
+    End If
+  Next
+  DoCmd.Close acForm, s_form_name, IIf(b_save_without_asking, acSaveYes, acSavePrompt)
+  Set frm = Nothing
+  Return
+  
+Form_Set_Defaults_Exit:
+  Exit Sub
+
+Form_Set_Defaults_Err:
+  Warning Error, "mod_create_code_and_objects: Form_Set_Defaults"
+  Resume Form_Set_Defaults_Exit
+
+End Sub
+
+Private Function Default_Value_of_Field(ByVal v_table_names As Variant, s_field_name As String) As Variant
+
+Dim tdf As TableDef
+Dim fld As Field
+Dim i As Integer
+  
+  If Not IsArray(v_table_names) Then v_table_names = Array(CStr(v_table_names))
+  For i = LBound(v_table_names) To UBound(v_table_names)
+    If Nz(v_table_names(i), "") <> "" Then
+      Set tdf = Sim_DB.TableDefs(v_table_names(i))
+      For Each fld In tdf.Fields
+        If fld.name = s_field_name Then
+          Default_Value_of_Field = fld.DefaultValue
+          Exit Function
+        End If
+      Next
+      Set tdf = Nothing
+    End If
+  Next
+  
+End Function
+
+Private Function SQL_Extract_Table_Names_from(s_sql As String) As Variant
+
+Dim v_prefix As Variant
+Dim v_result As Variant
+Dim v_query_subtable As Variant
+Dim s_query_table
+Dim s_table As String
+Dim i_pos As Integer
+Dim i_array_count As Integer
+Dim i As Integer
+Dim b_entry_exists As Boolean
+
+  For Each v_prefix In Array("tfix_", "tkey_", "tdta_", "trel_", "qsel_")
+    i_pos = InStr(1, s_sql, CStr(v_prefix))
+    Do While i_pos > 0
+      s_table = Mid(s_sql, i_pos, Next_Delimiter(s_sql, i_pos) - i_pos)
+      If Left(s_table, Len("qsel_")) = "qsel_" Then
+        s_query_table = s_table
+        For Each v_query_subtable In SQL_Extract_Table_Names_from(Sim_DB.QueryDefs(s_query_table).SQL)
+          s_table = CStr(v_query_subtable)
+          GoSub Do_Table
+        Next
+      Else
+        GoSub Do_Table
+      End If
+      i_pos = InStr(i_pos + 1, s_sql, CStr(v_prefix))
+    Loop
+  Next
+  
+  SQL_Extract_Table_Names_from = v_result
+  Exit Function
+  
+Do_Table:
+  If s_table <> "" Then
+    If Right(s_table, 2) Like "_#" Then 'remove auto-appends like '_1' for multiple instances of a single table
+      s_table = Left(s_table, Len(s_table) - 2)
+    End If
+    If i_array_count > 0 Then 'check if table exists
+      b_entry_exists = False
+      For i = LBound(v_result) To UBound(v_result)
+        If v_result(i) = s_table Then
+          b_entry_exists = True
+          Exit For
+        End If
+      Next
+      If Not b_entry_exists Then GoSub Add_Entry
+    Else
+      GoSub Add_Entry
+    End If
+  Else
+    Warning "Table " & s_table & " not found.", "mod_create_code_and_objects: SQL_Extract_Table_Names_from"
+  End If
+  Return
+  
+Add_Entry:
+  If i_array_count = 0 Then
+    ReDim v_result(0 To 0) As String
+  Else
+    ReDim Preserve v_result(0 To i_array_count)
+  End If
+  i_array_count = i_array_count + 1
+  v_result(i) = s_table
+  Return
+  
+End Function
+
+Private Function Next_Delimiter(s_sql As String, i_start As Integer) As Integer
+
+Dim i As Integer
+
+  i = InStr(i_start, s_sql, ".")
+  If (Next_Delimiter >= i And i > 0) Or Next_Delimiter = 0 Then
+    Next_Delimiter = i
+  End If
+  i = InStr(i_start, s_sql, ")")
+  If (Next_Delimiter >= i And i > 0) Or Next_Delimiter = 0 Then
+    Next_Delimiter = i
+  End If
+  i = InStr(i_start, s_sql, " ")
+  If (Next_Delimiter >= i And i > 0) Or Next_Delimiter = 0 Then
+    Next_Delimiter = i
+  End If
+  i = InStr(i_start, s_sql, "]")
+  If (Next_Delimiter >= i And i > 0) Or Next_Delimiter = 0 Then
+    Next_Delimiter = i
+  End If
+  If Next_Delimiter = 0 Then
+    Next_Delimiter = Len(s_sql) + 1
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <Table_Transfer_Properties>
+'
+' in: <s_origin_database_pathname>  file path-name to Access version of Myr_NM1
+'
+'     the following are optional:
+'     <s_table_name>                leave empty to do all tables
+'
+' out: --
+'
+' purpose: one-time transfer of properties Description, Caption, and Lookup-Properties from
+'          Access version of Myr_NM1 to new ODBC-linked tables
+'
+' history:  16.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Table_Transfer_Properties(s_origin_database_pathname As String, Optional ByVal s_table_name As String = "", Optional b_overwrite_target As Boolean = False)
+On Local Error GoTo Table_Transfer_Properties_Err
+
+Const cs_PROPERTY_DESCRIPTION = "Description"
+Const cs_PROPERTY_CAPTION = "Caption"
+Const cs_PROPERTY_LOOKUP = "DisplayControl"
+
+Dim db_origin As DAO.Database
+Dim td_origin As TableDef
+Dim td_target As TableDef
+Dim s_target_table_name As String
+Dim fi_origin As Field
+Dim fi_target As Field
+Dim s_property_name As String
+Dim v_property_value As Variant
+Dim prp As Property
+Dim s_caption As String
+Dim i As Integer
+
+  Set db_origin = OpenDatabase(s_origin_database_pathname, , True)
+  If Nz(s_table_name, "") <> "" Then
+    If Find_Target_Table(db_origin, s_table_name, s_table_name) Then 'copying real table name to s_table_name
+      Set td_origin = db_origin.TableDefs(s_table_name)
+      GoSub Do_Table
+    End If
+  Else
+    SysCmd acSysCmdInitMeter, "Updating table properties... ", db_origin.TableDefs.count
+    i = 0
+    For Each td_origin In db_origin.TableDefs
+      i = i + 1
+      SysCmd acSysCmdUpdateMeter, i
+      If td_origin.name Like "t*" And Nz(td_origin.Connect, "") = "" Then
+        GoSub Do_Table
+      End If
+    Next
+    SysCmd acSysCmdClearStatus
+  End If
+  
+  GoTo Table_Transfer_Properties_Exit
+  
+Do_Table:
+  If Find_Target_Table(Sim_DB, td_origin.name, s_target_table_name) Then
+    Set td_target = Sim_DB.TableDefs(s_target_table_name)
+    For Each fi_origin In td_origin.Fields
+      If Find_Target_Field(fi_origin.name, td_target, fi_target) Then
+        'target field found, now copy properties
+        s_property_name = cs_PROPERTY_CAPTION
+        GoSub Set_Property
+        s_property_name = cs_PROPERTY_DESCRIPTION
+        GoSub Set_Property
+        s_property_name = cs_PROPERTY_LOOKUP
+        If VarType(Property_Value(fi_origin, s_property_name)) <> vbString Then
+          Select Case Property_Value(fi_origin, s_property_name)
+          Case acTextBox, acCheckBox
+            s_property_name = cs_PROPERTY_LOOKUP
+            GoSub Set_Property
+          Case acComboBox
+            s_property_name = cs_PROPERTY_LOOKUP
+            GoSub Set_Property
+            s_property_name = "RowSourceType"
+            GoSub Set_Property
+            s_property_name = "RowSource"
+            GoSub Set_Property
+            s_property_name = "BoundColumn"
+            GoSub Set_Property
+            s_property_name = "ColumnCount"
+            GoSub Set_Property
+            s_property_name = "ColumnHeads"
+            GoSub Set_Property
+            s_property_name = "ColumnWidths"
+            GoSub Set_Property
+            s_property_name = "ListRows"
+            GoSub Set_Property
+            s_property_name = "ListWidth"
+            GoSub Set_Property
+            s_property_name = "LimitToList"
+            GoSub Set_Property
+          End Select
+        End If
+      End If
+    Next
+  End If
+  Return
+  
+Set_Property:
+  If Property_Value(fi_origin, s_property_name) <> "" And (Property_Value(fi_target, s_property_name) = "" Or b_overwrite_target) Then
+    v_property_value = Property_Value(fi_origin, s_property_name)
+    fi_target.Properties(s_property_name).Value = v_property_value
+  End If
+  Return
+
+Table_Transfer_Properties_Exit:
+  Set td_origin = Nothing
+  Set td_target = Nothing
+  Set prp = Nothing
+  db_origin.Close
+  Set db_origin = Nothing
+  Exit Function
+
+Table_Transfer_Properties_Err:
+  If err.Number = 3270 Then
+    Select Case VarType(Property_Value(fi_origin, s_property_name))
+    Case vbInteger
+      Set prp = fi_target.CreateProperty(s_property_name, dbInteger, CInt(v_property_value))
+    Case vbString
+      Set prp = fi_target.CreateProperty(s_property_name, dbText, CStr(v_property_value))
+    Case vbBoolean
+      Set prp = fi_target.CreateProperty(s_property_name, dbBoolean, CBool(v_property_value))
+    End Select
+    fi_target.Properties.Append prp
+    fi_target.Properties.Refresh
+    Set prp = Nothing
+    Resume Next
+  Else
+    Warning Error, "mod_create_code_and_objects: Table_Transfer_Properties"
+    Resume Table_Transfer_Properties_Exit
+  End If
+
+End Function
+
+Private Function Find_Target_Table(db As DAO.Database, ByVal s_origin_table_name As String, ByRef s_target_table_name As String) As Boolean
+
+Dim td As TableDef
+  
+  For Each td In db.TableDefs
+    If td.name = s_origin_table_name Or s_origin_table_name Like td.name & "#" Or td.name Like s_origin_table_name & "#" Then
+      s_target_table_name = td.name
+      Set td = Nothing
+      Find_Target_Table = True
+      Exit Function
+    End If
+  Next
+  Set td = Nothing
+  Find_Target_Table = False
+  
+End Function
+
+Private Function Find_Target_Field(s_origin_field_name As String, td_target As TableDef, ByRef fi_target As Field) As Boolean
+
+Dim fi As Field
+  
+  For Each fi In td_target.Fields
+    If fi.name = s_origin_field_name Then
+      Set fi_target = td_target.Fields(fi.name)
+      Set fi = Nothing
+      Find_Target_Field = True
+      Exit Function
+    End If
+  Next
+  Set fi = Nothing
+  Find_Target_Field = False
+
+End Function
+
+'*****************************************************************************
+' name: <Property_Value>
+'
+' in: <fi>
+'     <s_property_name>
+'
+' out: a Variant value, the value of the given property
+'
+' purpose: used for table property transfer/creation
+'
+' history:  16.08.2001 Channing - created
+'
+'*****************************************************************************
+Private Function Property_Value(fi As Field, s_property_name As String) As Variant
+On Local Error GoTo Property_Value_Err
+
+  Property_Value = "" 'default value
+  Property_Value = fi.Properties(s_property_name).Value
+  
+Property_Value_Exit:
+  Exit Function
+
+Property_Value_Err:
+  If err.Number = 3270 Then
+    GoTo Property_Value_Exit
+  Else
+    Warning Error, "mod_create_code_and_objects: Property_Value"
+    Resume Property_Value_Exit
+  End If
+
+End Function
+
+Public Sub Insert_Set_Nothing_All_Modules(b_auto_save_close As Boolean)
+
+Dim i1 As Integer
+Dim i2 As Integer
+
+  For i1 = 0 To Sim_DB.Containers.count - 1
+    If Sim_DB.Containers(i1).name = "Modules" Then
+      For i2 = 0 To Sim_DB.Containers(i1).Documents.count - 1
+        Debug.Print Sim_DB.Containers(i1).Documents(i2).name & " ..."
+        Insert_Code_Object_Vars_To_Nothing Sim_DB.Containers(i1).Documents(i2).name, b_auto_save_close
+      Next
+    End If
+  Next
+
+End Sub
+
+'*****************************************************************************
+' name: <Insert_Code_Object_Vars_To_Nothing>
+'
+' in: <s_module>
+'     <b_auto_save_close>
+'
+' out: --
+'
+' purpose: insert "set XX = nothing" at exit of routine; frees memory of those vars
+'
+' history:  28.07.2002 Channing - created
+'
+'*****************************************************************************
+Public Sub Insert_Code_Object_Vars_To_Nothing(s_module As String, b_auto_save_close As Boolean)
+On Local Error GoTo Insert_Code_Object_Vars_To_Nothing_Err
+
+Dim mdl As module
+Dim l_index_routine As Long
+Dim s_proc_name As String
+Dim s_procedure_type As String
+
+  DoCmd.OpenModule s_module
+  Set mdl = Modules(s_module)
+  s_procedure_type = "Function"
+  GoSub Do_All_For_Procedure_Type
+  s_procedure_type = "Sub"
+  GoSub Do_All_For_Procedure_Type
+  Set mdl = Nothing
+  If b_auto_save_close Then
+    DoCmd.Close acModule, s_module, acSaveYes
+  End If
+
+Exit_:
+  Exit Sub
+  
+Do_All_For_Procedure_Type:
+  'loop over all functions
+  l_index_routine = 1
+  Do While l_index_routine < mdl.CountOfLines  'loop over functions
+    s_proc_name = mdl.lines(l_index_routine, 1)
+    If InStr(1, s_proc_name, "Public " & s_procedure_type, vbBinaryCompare) > 0 Or InStr(1, s_proc_name, "Private " & s_procedure_type, vbBinaryCompare) > 0 Then
+      s_proc_name = Trim(Mid(s_proc_name, InStr(1, s_proc_name, s_procedure_type) + Len(s_procedure_type) + 1))
+      s_proc_name = Left(s_proc_name, InStr(1, s_proc_name, "(") - 1)
+      InsertCodeSetAllObjectsToNothing mdl, s_proc_name, l_index_routine, s_procedure_type
+    End If
+    l_index_routine = l_index_routine + 1
+  Loop
+  Return
+  
+Insert_Code_Object_Vars_To_Nothing_Exit:
+  Exit Sub
+
+Insert_Code_Object_Vars_To_Nothing_Err:
+  Warning Error, "mod_create_code_and_objects: Insert_Code_Object_Vars_To_Nothing"
+  Resume Insert_Code_Object_Vars_To_Nothing_Exit
+
+End Sub
+
+Private Sub InsertCodeSetAllObjectsToNothing(mdl As module, s_proc_name As String, lngProcStart As Long, s_procedure_type As String)
+'s_procedure_type is either 'Function' or 'Sub'
+
+Const ci_TAB_WIDTH = 2
+
+Dim s_line As String
+Dim l_line_index As Long
+Dim s_object_vars() As String
+Dim i As Integer
+
+  'look for object variables
+  l_line_index = lngProcStart
+  Do While l_line_index < lngProcStart + mdl.ProcCountLines(s_proc_name, vbext_pk_Proc)
+    s_line = mdl.lines(l_line_index, 1)
+    s_line = Trim(s_line)
+    If s_line Like "Dim * As *Recordset*" Or s_line Like "Dim * As *TableDef*" Or s_line Like "Dim * As *Field*" Or s_line Like "Dim * As *Index*" _
+      Or s_line Like "Dim * As *Database*" Or s_line Like "Dim * As *Form*" Or s_line Like "Dim * As *Control*" Then
+      ReDim Preserve s_object_vars(0 To UBoundExt(s_object_vars) + 1)
+      s_object_vars(UBound(s_object_vars)) = Trim(Mid(s_line, InStr(1, s_line, "Dim ", vbBinaryCompare) + Len("Dim ")))
+      s_object_vars(UBound(s_object_vars)) = Trim(Left(s_object_vars(UBound(s_object_vars)), InStr(1, s_object_vars(UBound(s_object_vars)), " ")))
+    End If
+    l_line_index = l_line_index + 1
+  Loop
+  
+  'look for exit point of procedure
+  l_line_index = lngProcStart
+  Do While l_line_index < lngProcStart + mdl.ProcCountLines(s_proc_name, vbext_pk_Proc)
+    s_line = Trim(mdl.lines(l_line_index, 1))
+    l_line_index = l_line_index + 1
+    If s_line = "Exit_:" Or s_line = s_proc_name & "_Exit:" Then
+      Exit Do
+    End If
+  Loop
+  
+  'insert "set nothing" lines
+  If l_line_index > lngProcStart Then
+    s_line = ""
+    For i = 0 To UBoundExt(s_object_vars)
+      If Not Line_Exists(mdl, "Set " & s_object_vars(i) & " = Nothing", l_line_index, l_line_index + mdl.ProcCountLines(s_proc_name, vbext_pk_Proc) - 1) Then
+        s_line = s_line & Space(ci_TAB_WIDTH) & "Set " & s_object_vars(i) & " = Nothing" & vbCrLf
+      End If
+    Next
+    If s_line <> "" Then
+      s_line = Left(s_line, Len(s_line) - Len(vbCrLf))
+      mdl.InsertLines l_line_index, s_line
+    End If
+  End If
+  
+  'replace "exit <proc>" with "goto <label>"
+  '# TO DO# (must be careful here because going to Exit label may be wrong!)
+  
+  Erase s_object_vars
+  
+End Sub
+
+Private Function Line_Exists(mdl As module, s_line As String, l_start_line As Long, l_end_line As Long, Optional b_trim_line As Boolean = True) As Boolean
+
+Dim l As Long
+
+  Line_Exists = False
+  For l = l_start_line To l_end_line
+    If b_trim_line Then
+      If Trim(mdl.lines(l, 1)) = s_line Then
+        Line_Exists = True
+        Exit For
+      End If
+    Else
+      If mdl.lines(l, 1) = s_line Then
+        Line_Exists = True
+        Exit For
+      End If
+    End If
+  Next
+  
+End Function
+
+'*****************************************************************************
+' name: <Document_Functions>
+'
+' in: <b_include_parameters> if TRUE then the portion of the function header
+'                            with the parameters will be included;
+'                            otherwise just the function name
+'     <b_output_to_file>     if TRUE then output will go to a text file;
+'                            otherwise to an internal table
+'     <b_maintain_description_format> if TRUE the formatting in the purpose: section of the function
+'                                     will be maintained
+'                                     otherwise it will be displayed in a more compact manner
+'
+' out: --
+'
+' purpose: create a list of all public functions in the current database
+'
+' history:  19.01.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Document_Functions(b_include_parameters As Boolean, b_output_to_file As Boolean, b_maintain_description_format As Boolean)
+On Local Error GoTo Document_Functions_Err
+
+'dim db as Database
+Dim rs As DAO.Recordset
+Dim doc As Document
+Dim mod1 As module
+
+Dim s_outputfile As String
+Dim s_outputline As String
+Dim s_name As String
+Dim s_type As String
+Dim s_module As String
+Dim s_parameters As String
+Dim s_description As String
+
+Dim l_startline As Long
+Dim l_startcol As Long
+Dim l_endline As Long
+Dim l_endcol As Long
+Dim l_oldline As Long
+
+Dim fd_dialog As mcls_file_dialog
+
+  If MsgBox("Save all modules before continuing.", vbOKCancel) = vbCancel Then Exit Function
+  If b_output_to_file Then
+
+    Set fd_dialog = New mcls_file_dialog
+    With fd_dialog
+        .DialogMode = cdlgSave
+        .Extension = "txt"
+        .Path = "C:\Temp"
+        '.hwndOwner = Me.Hwnd
+        .Mask = "Text Files (*.txt)|*.txt|All Files (*.*)|*.*"
+        .title = "Save Backup File"
+        .Filename = "Func"
+        s_outputfile = .Filename
+    End With
+    Set fd_dialog = Nothing
+    Open s_outputfile For Output As #1
+  Else
+    Sim_DB.Execute "DELETE * FROM ttmp_function_documentation;"
+    Set rs = Sim_DB.OpenRecordset("ttmp_function_documentation")
+  End If
+  For Each doc In Sim_DB.Containers!Modules.Documents
+    l_startline = 0
+    l_startcol = 0
+    l_endline = 0
+    l_endcol = 0
+    l_oldline = 1
+    s_module = doc.name
+    DoCmd.OpenModule s_module
+    Set mod1 = Application.Modules(s_module)
+    While mod1.Find("Public ", l_startline, l_startcol, l_endline, l_endcol, False, True) And l_oldline < l_startline
+      If l_startcol <= 1 Then
+        s_outputline = mod1.lines(l_startline, 1) 'get line out of module
+        s_outputline = Mid(s_outputline, InStr(1, s_outputline, " ") + 1) 'cut away Public/Private keyword
+        s_type = Left(s_outputline, InStr(1, s_outputline, " ") - 1) 'get type name
+        s_outputline = Mid(s_outputline, InStr(1, s_outputline, " ") + 1) 'cut away Function/Sub/Type keyword
+        If InStr(1, s_outputline, "(") > 0 Then
+          s_name = Left(s_outputline, InStr(1, s_outputline, "(") - 1)
+          s_parameters = Mid(s_outputline, InStr(1, s_outputline, "("))
+        Else
+          s_name = s_outputline
+          s_parameters = ""
+        End If
+        
+        If b_output_to_file Then
+          If b_include_parameters Then
+              Print #1, s_name & " " & s_module
+          Else
+              Print #1, s_name & s_parameters & "; " & s_module
+          End If
+        Else
+          rs.AddNew
+          rs!ds_name = s_name
+          rs!ds_type = s_type
+          rs!ds_module = s_module
+          If b_include_parameters Then
+            rs!dm_parameters = s_parameters
+          End If
+          'possibly find description
+          If Value_In_Set(s_type, "Function", "Sub") Then
+            s_description = Function_Description(mod1, s_name, b_maintain_description_format)
+            If s_description <> "" Then rs!dm_description = s_description
+          End If
+          rs.Update
+        End If
+      End If
+      l_oldline = l_startline
+      l_startline = l_startline + 1
+    Wend
+    Set mod1 = Nothing
+    DoCmd.Close acModule, s_module, acSaveNo
+  Next doc
+  If b_output_to_file Then
+    Close #1
+  Else
+    rs.Close
+  End If
+
+Document_Functions_Exit:
+  Exit Function
+
+Document_Functions_Err:
+  Warning Error, "mod_create_code_and_objects: Document_Functions"
+  Resume Document_Functions_Exit
+  
+End Function
+
+Private Function Function_Description(mod1 As module, s_func_name As String, b_maintain_description_format As Boolean) As String
+
+Dim l_startline As Long
+Dim l_startcol As Long
+Dim l_endline As Long
+Dim l_endcol As Long
+Dim l_oldline As Long
+
+Dim l_func_end As Long
+Dim s_line As String
+  
+  l_startline = mod1.ProcStartLine(s_func_name, vbext_pk_Proc)
+  'l_oldline = l_startline
+  l_endline = l_startline + mod1.ProcCountLines(s_func_name, vbext_pk_Proc) - 1
+  
+  If mod1.Find("' purpose:", l_startline, l_startcol, l_endline, l_endcol, False, False) Then
+    s_line = mod1.lines(l_startline, 1)
+    Function_Description = Trim(Mid(s_line, l_endcol))
+    Do
+      l_startline = l_startline + 1
+      s_line = mod1.lines(l_startline, 1)
+      If Trim(s_line) = "'" Then Exit Do
+      If Left(s_line, 4) = "'***" Then Exit Do
+      Function_Description = Function_Description & IIf(b_maintain_description_format, vbCrLf, " ") & Trim(Mid(s_line, InStr(1, s_line, " ")))
+    Loop
+  Else
+    Function_Description = ""
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <CountAllLines>
+'
+' in: --
+'
+' out: --
+'
+' purpose: counts all lines of code in all modules
+'
+' history:  26.06.1999 Alexis - created
+'
+'*****************************************************************************
+Public Sub CountAllLines()
+On Local Error GoTo CountAllLines_Err
+
+Dim l_lines As Long
+Dim l_mods As Long
+Dim mdl As module
+Dim doc As Document
+
+  l_lines = 0
+  l_mods = 0
+  For Each doc In Sim_DB.Containers!Modules.Documents
+    DoCmd.OpenModule doc.name
+    Set mdl = Application.Modules(doc.name)
+      l_lines = l_lines + mdl.CountOfLines
+      l_mods = l_mods + 1
+    Set mdl = Nothing
+    DoCmd.Close acModule, doc.name, acSavePrompt
+  Next
+  
+  MsgBox "There are currently " & l_mods & " modules, which contain " & l_lines & " lines of code"
+
+CountAllLines_Exit:
+  Exit Sub
+
+CountAllLines_Err:
+  Warning Error, "mod_database_functionality: CountAllLines"
+  Resume CountAllLines_Exit
+
+End Sub
+

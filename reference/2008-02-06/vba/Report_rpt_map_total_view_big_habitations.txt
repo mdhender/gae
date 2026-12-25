@@ -1,0 +1,78 @@
+Attribute VB_Name = "Report_rpt_map_total_view_big_habitations"
+Attribute VB_Base = "0{84664921-CD1A-47E3-9E84-B33F69CBD0AB}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cl_MIN_HAB_SIZE_FOR_NAME_DISPLAY = 7000
+Const ci_FONT_SIZE = 2 '2 is good for screen viewing with zooming, 6 is needed for printout
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rpt As Report
+Dim rs As DAO.Recordset
+Dim l_color As Long
+Dim s_name As String
+Dim n_current_x As Single
+Dim n_current_y As Single
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_area.id_x_coord, tkey_area.id_y_coord, tfix_terrain_type.fi_terrain_type_category " & _
+           "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+           "WHERE (((tkey_area.fi_map)=" & Current_Map() & ") AND ((tkey_area.id_x_coord)>0) AND ((tkey_area.id_y_coord)>0));", dbOpenSnapshot)
+  Set rpt = Me
+  
+  'set scale to pixels and set font
+  rpt.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  rpt.FontName = "Arial"
+  rpt.FontSize = ci_FONT_SIZE
+    
+  'draw map area by area
+  While Not rs.EOF
+    Select Case rs!fi_terrain_type_category
+    Case gci_LAND_TERRAIN
+      l_color = RGB(0, 128, 0)
+    Case gci_LAKE_TERRAIN
+      l_color = RGB(0, 0, 255)
+    Case gci_OCEAN_TERRAIN
+      l_color = RGB(0, 255, 255)
+    Case gci_CELESTIAL_TERRAIN
+      l_color = RGB(255, 255, 128)
+    Case gci_UNDERWORLD_TERRAIN
+      l_color = RGB(0, 0, 0)
+    End Select
+    
+    rpt.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW))-Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), l_color, BF
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_habitation.fi_map, tkey_habitation.fi_x_coord, tkey_habitation.fi_y_coord, tkey_habitation.ds_habitation_name " & _
+           "FROM tkey_habitation WHERE (((tkey_habitation.fi_map)=" & Current_Map() & ") AND ((tkey_habitation.fi_x_coord)>0) AND ((tkey_habitation.fi_y_coord)>0) " & _
+           "AND ((tkey_habitation.cf_inhabitants)>" & cl_MIN_HAB_SIZE_FOR_NAME_DISPLAY & "));", dbOpenSnapshot)
+  'draw a red dot and print name for each habitation
+  While Not rs.EOF
+    rpt.CurrentX = CSng(rs!fi_x_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW)
+    rpt.CurrentY = CSng(rs!fi_y_coord * gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW)
+    
+    rpt.Line -Step(gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW, gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW), RGB(255, 0, 0), BF
+    
+    rpt.ForeColor = vbBlack
+    rpt.CurrentY = rpt.CurrentY - gci_TOTAL_MAP_DOT_WIDTH_LANDSCAPE_VIEW
+    rpt.Print rs!ds_habitation_name
+    
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid rpt, True, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid rpt, True
+  End If
+  
+End Sub

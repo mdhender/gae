@@ -1,0 +1,119 @@
+Attribute VB_Name = "mstd_global_types"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_global_types
+'
+' PURPOSE: global types for use with the simulation
+'
+' HISTORY: 19.07.1997 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- for the universal identification of game objects --
+'-- use the prefix 'gob_' for variables of this type --
+Public Type Game_Object
+  type As Integer
+  id As Long
+  id2 As Long 'almost never used
+  id3 As Long 'almost never used
+End Type
+
+'-- for sets of game objects --
+'-- use the prefix 'gol_' for variables of this type --
+Public Type Game_Object_List
+  member() As Game_Object
+  non_empty As Boolean           'if TRUE then there are some items in this set
+  first_gob_is_leader As Boolean 'if TRUE then first game object in list leads the rest for ad-hoc actions
+  morale As Single               'the morale level for any ad-hoc actions
+End Type
+
+'-- a multilingual text type --
+'-- use the prefix 'txt_' for variables of this type --
+Public Type Text_List
+  text As String
+  text_german As String
+End Type
+
+'-- a universal item possession type & its list type --
+'-- use the prefix 'pos_' for variables of this type --
+Public Type Possession
+  item As Long
+  amount As Double
+  condition As Double
+End Type
+'-- use the prefix 'pol_' for variables of this type --
+Public Type Possession_List
+  slot() As Possession
+  non_empty As Boolean 'if TRUE then there are some items in this list
+End Type
+
+'-- for the universal identification of current situations for game objects --
+'-- use the prefix 'sit_' for variables of this type --
+Public Type Situation
+  in_spirit_space As Boolean      'living or magical beings may in be inside spirit space on any, otherwise only on non-material planes
+  underground As Boolean          'if under the ground, e.g. in tunnels or caves
+  underwater As Boolean           'if under water   NOTE: is considered on surface if neither underground, underwater, nor in_flight
+  in_water As Boolean             'if in water, if also not underwater the assume to be on the surface of water
+  in_flight As Boolean            'if in flight/flying
+  inside_town As Boolean          'if inside a town or city
+  inside_building As Boolean      'if inside a building
+  onboard_vessel As Boolean       'if on board a vessel, e.g. a ship
+  in_combat As Boolean            'if currently fighting in combat
+  in_crowd As Boolean             'if inside a crowd of people, e.g. in battle or town streets
+  light_condition As Single       'if amount of available light 100%=daylight 0%=total darkness
+  weather_condition As Single     'the clearness of the weather 100%=clear 0%=totally overcast or foggy
+  temperature As Integer          'the temperature level (as per tfix_temperature), use because of standard temperatures inside buildings, etc.
+  area_terrain As Integer         'the terrain type of the surrounding area
+  movement_terrain As Integer     'the terrain type relevant for movement, e.g. a fleet on a coast uses the terrain of adjacent areas
+  sight_range As Double           'the average range in meters where sighting is possible (for non-nocturnal creatures)
+  nocturnal_sight_range As Double 'the average range in meters where sighting is possible for nocturnal creatures
+  clear_space As Double           'the width of clear/unobstructed space in meters
+  local_flux As Single            'the magical flux of this location
+  
+  'needed for casting spells at opponents (member sets should be disjunctive)
+  '(do not include Group-GOBs but convert them into 'person-lists')
+  during_dungeon_adventure As Boolean                     'if currently during a dungeon adventure
+  gol_enemies_at_hitting_range As Game_Object_List        'enemies at a distance of 0m - 2m
+  gol_enemies_at_throwing_range As Game_Object_List       'enemies at a distance of 2m - 10m
+  gol_enemies_at_shooting_range As Game_Object_List       'enemies at a distance of 10m - 100m
+  gol_enemies_at_distant_range As Game_Object_List        'enemies at a distance of 100m - 1000m
+  
+  'needed for casting spells on own group during combat
+  'IF caster is within an *ad-hoc* group only, i.e. *not* currently within a group as recorded in table
+  '(do not include Group-GOBs but convert them into 'person-lists')
+  gol_friendly_combatants As Game_Object_List
+End Type
+
+'-- for the handling of subarea locations --
+'-- i.e. if group is currently on one of the 8 half-axises or in the middle --
+'-- use the prefix 'sal_' for variables of this type --
+Public Type Subarea_Location
+  half_axis As Integer      'a whole number from 1-8
+  traverse_point As Double  'a number >=0 and <=1
+  on_edge As Boolean         'if TRUE then subarea location is to be interpreted as 'on edge' variation
+End Type
+
+'-- for the handling the results a victims suffers from an attack --
+'-- use the prefix 'dam_' for variables of this type --
+Public Type Damage_Effects
+  description As Text_List         'describes what happened to the victiom
+  health_loss As Double            'the net health loss in percentage points that the victim suffered
+  soul_health_loss As Double       'the net soul health or aura loss in percentage points if the victim is inside spirit space
+  freshness_loss As Double         'the net health loss in percentage points that the victim suffered
+  ailment_inflicted As Long        'the ailment inflicted (none if =0)
+  body_zone_hit As Long            'the single or combination of body zones actually affected (none if =0)
+  continuing_health_loss As Double 'health loss per second that the victim continues to suffer
+  open_bleeding As Boolean         'the victims continuing health loss is due to open wounds (note: if more than one of the 2 bleedings and poisoned then assume an equal share caused by each)
+  inner_bleeding As Boolean        'the victims continuing health loss is due to inner wounds
+  poisoned As Boolean              'the victims continuing health loss is due to poison
+  seconds_stunned As Double        'the number of seconds that the victim is inable to do anything due to shock or unconsciousness
+  knocked_over As Boolean          'the victim has lost its balance
+  ensnared As Boolean              'the victim is ensnared or trapped, e.g. in a net
+  disarmed As Boolean              'the victim has dropped or lost any weapons it was holding in its hand
+  possessions_destroyed As Possession_List 'a list of items in the victim's possession that have been destroyed
+
+End Type
+
+

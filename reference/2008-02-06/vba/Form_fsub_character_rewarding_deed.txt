@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_character_rewarding_deed"
+Attribute VB_Base = "0{431095A8-32B6-478E-8C1A-C4B90CCE3665}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+Me.Parent!lst_fi_character.Requery
+End Sub
+

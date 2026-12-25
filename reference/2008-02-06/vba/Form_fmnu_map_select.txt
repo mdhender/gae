@@ -1,0 +1,24 @@
+Attribute VB_Name = "Form_fmnu_map_select"
+Attribute VB_Base = "0{87F43A22-D5E6-4578-97CD-ACAA499E24BB}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_select_none_Click()
+
+  DoCmd.Close
+
+End Sub
+
+Private Sub lst_select_map_Click()
+  
+  gi_Map_Editor_Map_Id = lst_select_map.Column(0)
+  DoCmd.Close
+  DoCmd.OpenForm "fdlg_map_editor"
+
+End Sub
+

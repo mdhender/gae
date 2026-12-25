@@ -1,0 +1,16 @@
+Attribute VB_Name = "Form_fdlg_character_class"
+Attribute VB_Base = "0{B26CE5AD-6211-4BAD-9086-EEB6E30D8EAB}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_Current()
+
+  Me!lst_titulation.Requery
+  
+End Sub
+

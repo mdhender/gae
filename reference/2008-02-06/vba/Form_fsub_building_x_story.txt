@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_building_x_story"
+Attribute VB_Base = "0{6067C8C1-69AC-4E80-AF5A-B52E13A56F18}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+Me.Parent!lst_building_x_story.Requery
+End Sub

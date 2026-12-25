@@ -1,0 +1,87 @@
+Attribute VB_Name = "Form_fmnu_map_editor_terrain_select_box"
+Attribute VB_Base = "0{FDB0F670-178F-4C16-819A-009C3DDB3DDA}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim frm_map_editor As Form
+Dim ctl_cbo_terrain As Control
+Dim ctl_cmd_check_terrain As Control
+Dim b_variables_initialized As Boolean
+
+Private Sub cmd_alpine_heights_Click()
+  Switch_Terrain 11
+End Sub
+
+Private Sub cmd_dense_forest_Click()
+  Switch_Terrain 14
+End Sub
+
+Private Sub cmd_forest_hills_Click()
+  Switch_Terrain 15
+End Sub
+
+Private Sub cmd_lake_Click()
+  Switch_Terrain 13
+End Sub
+
+Private Sub cmd_marsh_Click()
+  Switch_Terrain 6
+End Sub
+
+Private Sub cmd_mountains_Click()
+  Switch_Terrain 5
+End Sub
+
+Private Sub cmd_hills_Click()
+  Switch_Terrain 4
+End Sub
+
+Private Sub cmd_forest_Click()
+  Switch_Terrain 3
+End Sub
+
+Private Sub cmd_grassland_Click()
+  Switch_Terrain 2
+End Sub
+
+Private Sub cmd_reefs_Click()
+  Switch_Terrain 12
+End Sub
+
+Private Sub cmd_sea_Click()
+  Switch_Terrain 1
+End Sub
+
+Private Sub cmd_wasteland_Click()
+  Switch_Terrain 7
+End Sub
+
+Private Sub Switch_Terrain(i_terrain As Integer)
+
+Dim ctl_current As Control
+
+  If Not b_variables_initialized Then Initialize_Object_Variables
+  gb_Using_Terrain_Select_Box = True 'so that map editor knows that the following command is coming from here
+  frm_map_editor.SetFocus 'move focus to map editor form
+  Set ctl_current = frm_map_editor.ActiveControl 'save currently active control
+  ctl_cbo_terrain = i_terrain 'change terrain
+  ctl_cmd_check_terrain.SetFocus 'move focus to command button
+  SendKeys " ", True 'send a space to execute command button and wait until processed
+  ctl_current.SetFocus 'return focus to previous active control
+  gb_Using_Terrain_Select_Box = False 'revert to prevous mode
+  
+End Sub
+
+Private Sub Initialize_Object_Variables()
+
+  Set frm_map_editor = Forms!fdlg_map_editor
+  Set ctl_cbo_terrain = Forms!fdlg_map_editor!cbo_fi_terrain_type
+  Set ctl_cmd_check_terrain = Forms!fdlg_map_editor!cmd_check_terrain
+  b_variables_initialized = True
+  
+End Sub

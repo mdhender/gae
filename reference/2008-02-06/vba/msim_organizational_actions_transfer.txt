@@ -1,0 +1,996 @@
+Attribute VB_Name = "msim_organizational_actions_transfer"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_organizational_actions_transfer
+'
+' PURPOSE: contains all organizational actions concerngin transfer
+'          and handling of items
+'
+' HISTORY: 21.09.1999 Björn - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' -- conditions for transfering items --
+Const cn_TRANSFER_ITEM_MAXIMUM_DISLIKE_TO_RECEIVE = 1
+Const cn_TRANSFER_ITEM_VARIATION_OF_MAXIMUM_DISLIKE_TO_RECEIVE = 0.8
+Const cn_TRANSFER_ITEM_PROBABILITY_OF_BEING_VERBOSE = 0.05
+Const cd_TRANSFER_ITEM_MINIMUM_ABLENESS_FOR_GIVER = 0.1
+Const cd_TRANSFER_ITEM_MINIMUM_AGE_FOR_GIVER = 0
+Const cd_TRANSFER_ITEM_MINIMUM_ABLENESS_FOR_RECEIVER = 0.1
+Const cd_TRANSFER_ITEM_MINIMUM_AGE_FOR_RECEIVER = 0
+Const cd_TRANSFER_ITEM_LOYALTY_FACTOR_NO_ALLIANCE = 0.5 'factor to loyalty if target is not part of an economic alliance
+Const cd_TRANSFER_ITEM_DAYS_NEEDED_PER_ITEM = 10 / gcn_MINUTES_PER_DAY 'time for the transfer of one item
+Const cd_TRANSFER_ITEM_MORALITY = gcd_MORAL_NEUTRAL
+Const ci_TRANSFER_ITEM_PRESTIGE_GAIN = 0
+Const cd_TRANSFER_ITEM_MODIFICATION_FOR_SAME_GAME_POSITION = 4
+Const cd_TRANSFER_ITEM_MODIFICATION_FOR_SAME_GAME_POSITION_NEGATIVE_WEALTH_GAIN = 0.25
+
+'note: these constants should replaced with calculations from global constants (#TO DO#)
+Const cd_ONE_SECOND_IN_MINUTE = 0.1666667
+Const cd_LESS_THAN_ONE_SECOND = 0.0125            '0.75 seconds in minutes
+Const cd_ONE_SECOND = 0.025                       '1.5 seconds in minutes
+Const cd_SECONDS = 0.916                       '55 seconds in minutes
+Const cd_ONE_MINUTE = 1.5
+Const cd_MINUTES = 55
+Const cd_ONE_HOUR = 65
+Const cd_ROUND_AT = 10
+Const cd_HOURS = 115
+Const cd_TEN_HOURS = 600
+
+' 13.03.2001 Alexis - made this gcd_* value global
+Global Const gcd_DESTROY_ITEMS_DROP_ALL_ITEMS = -1
+
+Const cd_DESTROY_ITEMS_MINIMUM_ABLENESS = 0.05
+Const cd_DESTROY_ITEMS_MINIMUM_AGE = 1
+
+Const cn_TRANSFER_SOLDIER_UNIT_WEALTH_LOSS_PER_SOLDIER = -0.5 'count approx. -1 shilling per solider lost since they could also be used as workers
+Const cn_TRANSFER_SOLDIER_UNIT_PRESTIGE_LOSS_PER_SOLDIER = -0.01 'give also small prestige loss when giving up soldiers
+Const cn_TRANSFER_SOLDIER_UNIT_FACTOR_IF_KEEP_OWNERSHIP = 0.1 'factor to loss for loyalty if ownership is not actually lost
+
+Const cl_TEXT_DESTROY_ITEMS_START_TEXT = 8650
+Const cl_TEXT_DESTROY_ITEMS_START_TEXT_ALT1 = 8651
+Const cl_TEXT_DESTROY_ITEMS_EMPTY_POL = 8652
+Const cl_TEXT_DESTROY_ITEMS_ITEMS_DROPPED = 8653
+Const cl_TEXT_DESTROY_ITEMS_ITEMS_DROPPED_ALT1 = 8654
+Const cl_TEXT_DESTROY_ITEMS_NO_ITEMS_DROPPED_AND_UNDESTRUTIBLE_ITEMS = 8655
+Const cl_TEXT_DESTROY_ITEMS_ITEMS_DROPPED_AND_UNDESTRUCTIBLE_ITEMS = 8656
+Const cl_TEXT_DESTROY_ITEMS_ALL_ITEMS_NOT_OWNED = 8657
+Const cl_TEXT_DESTROY_ITEMS_SOME_ITEMS_NOT_OWNED = 8658
+
+' -- text number for transfer item --
+Const cl_TEXT_TRANSFER_ITEM_RECEIVER_MAY_NOT_RECEIVE = 8100
+Const cl_TEXT_TRANSFER_ITEM_NO_TIME = 8104
+Const cl_TEXT_TRANSFER_ITEM_GIVER_OWNS_NOTHING = 8103
+Const cl_TEXT_TRANSFER_ITEM_WRONG_ITEMS = 8101
+Const cl_TEXT_TRANSFER_ITEM_LIST_IS_EMPTY = 8102
+Const cl_TEXT_TRANSFER_ITEM_TO_BE_GIVEN = 8105
+Const cl_TEXT_TRANSFER_ITEM_NO_TIME_TO_GIVE = 8106
+Const cl_TEXT_TRANSFER_ITEM_NOT_ONWNED = 8107
+Const cl_TEXT_TRANSFER_ITEM_STARTING = 8108
+Const cl_TEXT_TRANSFER_ITEM_EVERYTHING_CLEAR = 8109
+Const cl_TEXT_TRANSFER_ITEM_RECEIVER_MAY_NOT_RECEIVE_GROUP = 8050
+Const cl_TEXT_TRANSFER_ITEM_START_TRANSFER = 8063
+Const cl_TEXT_TRANSFER_ITEM_GIVING_OWNER_AGREES = 8051
+Const cl_TEXT_TRANSFER_ITEM_GIVING_OWNER_DISAGREES = 8082
+Const cl_TEXT_TRANSFER_ITEM_RECEIVER_DOES_NOT_TAKE_ITEMS = 8092
+Const cl_TEXT_TRANSFER_ITEM_RECEIVER_ITEMS_NOT_GIVEN = 8093
+Const cl_TEXT_TRANSFER_ITEM_RECEIVER_ITEMS_RECEIVED = 8095
+Const cl_TEXT_TRANSFER_ITEM_RECEIVER_ITEMS_NOT_RECEIVED = 8083
+Const cl_TEXT_TRANSFER_ITEM_RECEIVER_TAKES_ITEMS = 8084
+Const cl_TEXT_TRANSFER_ITEM_EMPTY_POL = 8096
+Const cl_TEXT_TRANSFER_ITEM_NOTHING_TO_GIVE = 8675
+
+Const cl_TEXT_TRANSFER_SOLDIER_UNIT_RECEIVER_MAY_NOT_RECEIVE = 908
+Const cl_TEXT_TRANSFER_SOLDIER_UNIT_ALREADY_IN_TARGET_GROUP = 909
+Const cl_TEXT_TRANSFER_SOLDIER_UNIT_REFUSED = 910
+Const cl_TEXT_TRANSFER_SOLDIER_UNIT_SUCCEEDED = 911
+Const cl_TEXT_SOLDIER_UNIT_NO_REORGANIZING_INSIDE_DUNGEON = 915
+
+'*****************************************************************************
+' name: <Transfer_Item_Allowed>
+'
+' in: <l_report_id>
+'     <gob_giving>
+'     <l_giving_character>
+'     <gob_receiving>
+'     <l_receiving_character>
+'     <txt_receiver>
+'     <b_same_game_position>     RETURNS if the giving and receiving gob belong to the same position
+'     <b_same_economic_alliance> RETURNS if the giving and receiving gob belong to the same economic alliance
+'
+' out: a Boolean value, True if the item can be transferred to to the receiver
+'
+' purpose: checks wether the receiving GOB will take items from giving GOB
+'
+' history:  30.09.2001 Alexis   - created
+'           10.10.2001 Alexis   - shortened and clarified code
+'           27.07.2003 Channing - corrected transfer rules
+'
+'*****************************************************************************
+Private Function Transfer_Item_Allowed(l_report_id As Long, gob_giving As Game_Object, ByVal l_giving_character As Long, gob_receiving As Game_Object, ByVal l_receiving_character As Long, txt_receiver As Text_List, ByRef b_same_game_position As Boolean, ByRef b_same_economic_alliance As Boolean) As Boolean
+On Local Error GoTo Transfer_Item_Allowed_Err
+ 
+Dim i_gender As Integer
+Dim b_allow_transfer_setting As Boolean
+  
+  b_same_game_position = Belongs_to_Same_Game_Position(gob_giving, gob_receiving) 'value is needed later on!
+  If b_same_game_position Then
+    Transfer_Item_Allowed = True
+    Exit Function
+  End If
+  b_same_economic_alliance = Belongs_to_Same_Alliance(l_giving_character, l_receiving_character, gcl_ALLIANCE_TYPE_ECONOMIC) 'consider common membership in economic alliance (value is needed later on!)
+  If b_same_economic_alliance Then
+    Transfer_Item_Allowed = True
+    Exit Function
+  End If
+  
+  Select Case gob_receiving.type
+  Case gci_CHARACTER
+    b_allow_transfer_setting = QDLookup("db_allow_item_transfer", "tkey_character", "id_character = " & gob_receiving.id, True)
+  Case gci_GROUP
+    b_allow_transfer_setting = QDLookup("db_allow_item_transfer", "tkey_group", "id_group = " & gob_receiving.id, True)
+  Case Else
+    b_allow_transfer_setting = True
+  End Select
+  
+  If b_allow_transfer_setting Then
+    Transfer_Item_Allowed = True
+  Else
+    If gob_receiving.type = gci_CHARACTER Then i_gender = Get_Gramatical_Gender(gob_receiving, gcs_GERMAN)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(IIf(gob_receiving.type = gci_CHARACTER, cl_TEXT_TRANSFER_ITEM_RECEIVER_MAY_NOT_RECEIVE, cl_TEXT_TRANSFER_ITEM_RECEIVER_MAY_NOT_RECEIVE_GROUP)), _
+      Array(txt_receiver.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+      Array(txt_receiver.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)))
+    Transfer_Item_Allowed = False
+  End If
+
+Transfer_Item_Allowed_Exit:
+  Exit Function
+
+Transfer_Item_Allowed_Err:
+  Simulation_Warning Error, "msim_organizational_actions_transfer: Transfer_Item_Allowed", , , err.Number
+  Resume Transfer_Item_Allowed_Exit
+
+End Function
+'*****************************************************************************
+' name: <Transfer_Item>
+'
+' in: <l_report_id>
+'     <gob_giving>
+'     <gob_receiving>
+'     <d_days>
+'     <pol_item>
+'     <b_urgent_order>
+'
+' out: a Integer value,
+'
+' purpose:
+'
+' history:  21.09.1999 Björn - created
+'           22.03.2001 Alexis - inserted usage of new "Ensure_Correct_Action_Parameters"
+'           17.09.2001 Channing - debugged parameters for text cl_TEXT_TRANSFER_ITEM_RECEIVER_ITEMS_RECEIVED
+'           30.09.2001 Alexis - debugged
+'           10.10.2001 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Transfer_Item(l_report_id As Long, gob_giving As Game_Object, gob_receiving As Game_Object, ByRef d_days As Double, pol_item As Possession_List, b_urgent_order As Boolean) As Integer
+On Local Error GoTo Transfer_Item_Err
+
+Dim rs_receiving As DAO.Recordset
+Dim rs_item As DAO.Recordset
+Dim pol_giver_owns As Possession_List
+Dim pol_may_be_given As Possession_List
+Dim pol_not_owned As Possession_List
+Dim pol_no_time_to_give As Possession_List
+Dim pol_be_given As Possession_List
+Dim pol_not_enough_time As Possession_List
+Dim txt_action_verb_giver As Text_List
+Dim txt_action_verb_receiver As Text_List
+Dim txt_description As Text_List
+Dim txt As Text_List
+Dim txt_giver As Text_List
+Dim txt_receiver As Text_List
+Dim txt_owner_giver As Text_List
+Dim txt_owner_receiver As Text_List
+Dim txt_date As Text_List
+Dim txt_reason As Text_List
+Dim s_giver_dat_german As String
+Dim d_giver_owns As Double
+Dim d_wealth_gain As Double
+Dim d_market_value As Double
+Dim l As Long
+Dim l_max_item_transfer As Long
+Dim l_count As Long
+Dim l_giving_character As Long
+Dim l_receiving_character As Long
+Dim l_receiver_report As Long
+Dim i_gender As Integer
+Dim b_give As Boolean
+Dim b_receive As Boolean
+Dim b_not_enough_time As Boolean
+Dim b_not_enough_time_for_all As Boolean
+Dim b_still_follower As Boolean
+Dim b_same_game_position As Boolean
+Dim b_same_economic_alliance As Boolean
+Dim b_verbose As Boolean
+Dim b_plural As Boolean
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_giving, gob_receiving, Empty_Game_Object, d_days, _
+              Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE_FOR_ALL, , gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE, , gci_CHECK_MUST_BE_FALSE_FOR_ALL, gci_CHECK_MUST_BE_FALSE_FOR_ALL, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+              Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE_FOR_ONLY_ONE, , gci_CHECK_MUST_BE_FALSE_FOR_ALL, gci_CHECK_MUST_BE_FALSE_FOR_ALL, , gci_CHECK_MUST_BE_TRUE), _
+              Array(gci_CHARACTER, gci_GROUP, gci_BUILDING, gci_RURAL_POP_GROUP, gci_URBAN_POP_GROUP), Array(gci_CHARACTER, gci_GROUP, gci_BUILDING, gci_RURAL_POP_GROUP, gci_URBAN_POP_GROUP), , , , cd_TRANSFER_ITEM_MINIMUM_ABLENESS_FOR_GIVER, cd_TRANSFER_ITEM_MINIMUM_AGE_FOR_GIVER) Then
+      Transfer_Item = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  b_receive = False
+  b_give = False
+  If Not pol_item.non_empty Then
+    b_verbose = (Rnd < cn_TRANSFER_ITEM_PROBABILITY_OF_BEING_VERBOSE * (UBound(pol_item.slot) - LBound(pol_item.slot) + 1))
+  End If
+  
+  'set the name of giver and receiver
+  If gob_giving.type = gci_GROUP Then
+    txt_giver = Group_Name(gob_giving.id)
+    s_giver_dat_german = "der " & txt_giver.text_german
+    txt_giver = Cvt_Text_List("the " & txt_giver.text, "die " & txt_giver.text_german)
+  Else
+    txt_giver = Name_Of(gob_giving)
+    s_giver_dat_german = txt_giver.text_german
+    Select Case gob_giving.type
+      Case gci_RURAL_POP_GROUP, gci_URBAN_POP_GROUP
+        txt_giver = Cvt_Text_List("the " & txt_giver.text, "die " & txt_giver.text_german)
+        s_giver_dat_german = "den " & s_giver_dat_german
+      Case gci_BUILDING
+        s_giver_dat_german = "den Einwohnern von " & txt_giver.text_german
+        txt_giver = Cvt_Text_List("the inhabitants of " & txt_giver.text, "die Einwohner von " & txt_giver.text_german)
+    End Select
+  End If
+    
+  If gob_receiving.type = gci_GROUP Then
+    txt_receiver = Group_Name(gob_receiving.id)
+    txt_receiver = Cvt_Text_List("the " & txt_receiver.text, "die " & txt_receiver.text_german)
+  Else
+    txt_receiver = Name_Of(gob_receiving)
+    Select Case gob_receiving.type
+      Case gci_RURAL_POP_GROUP, gci_URBAN_POP_GROUP
+        txt_receiver = Cvt_Text_List("the " & txt_receiver.text, "die " & txt_receiver.text_german)
+      Case gci_BUILDING
+        txt_receiver = Cvt_Text_List("the inhabitants of " & txt_receiver.text, "die Einwohner von " & txt_receiver.text_german)
+    End Select
+  End If
+  
+  txt_date = Date_Text
+  ' starting the report
+  Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_STARTING), _
+    Array(txt_date.text, txt_giver.text, txt_receiver.text), _
+    Array(txt_date.text_german, txt_giver.text_german, txt_receiver.text_german)), False
+  
+  If Not pol_item.non_empty Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_EMPTY_POL), _
+      Array(txt_giver.text), _
+      Array(txt_giver.text_german))
+    GoTo Receiving_Text
+  End If
+  
+  pol_giver_owns = Get_Possession_List(gob_giving)
+  
+  If gob_giving.type = gci_CHARACTER Then
+    l_giving_character = gob_giving.id
+  Else
+    l_giving_character = Owning_Character(gob_giving)
+  End If
+  If gob_receiving.type = gci_CHARACTER Then
+    l_receiving_character = gob_receiving.id
+  Else
+    l_receiving_character = Owning_Character(gob_receiving)
+  End If
+    
+  ' receiver must be allowed to receive items (also calculates if b_same_game_position and b_same_game_position)
+  If Not Transfer_Item_Allowed(l_report_id, gob_giving, l_giving_character, gob_receiving, l_receiving_character, txt_receiver, b_same_game_position, b_same_economic_alliance) Then
+    b_give = True
+    GoTo Receiving_Text
+  End If
+    
+  ' The list must be correct
+  Select Case Ensure_Correct_Possesion_List(pol_item)
+    Case Is = gci_POSSESSION_LIST_CONTAINS_UNKNOWN_ITEMS
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_TRANSFER_ITEM_WRONG_ITEMS)
+      Transfer_Item = gci_EXE_USER_ERROR
+      GoTo Receiving_Text
+    Case Is = gci_POSSESSION_LIST_EMPTY
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_TRANSFER_ITEM_LIST_IS_EMPTY)
+      Transfer_Item = gci_EXE_USER_ERROR
+      GoTo Receiving_Text
+  End Select
+    
+  ' The list of items the giver does not own
+  pol_not_owned.non_empty = False
+  
+  ' The list of items the giver owns at all
+  pol_giver_owns = Get_Possession_List(gob_giving)
+  If Not pol_giver_owns.non_empty Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_GIVER_OWNS_NOTHING), _
+      Array(txt_giver.text), _
+      Array(txt_giver.text_german))
+    Transfer_Item = gci_EXE_FINISHED_UNSUCCESSFUL
+    GoTo Receiving_Text
+  End If
+  
+  ' The list pol_may_be_given and pol_not_owned are now filled
+  For l = LBound(pol_item.slot) To UBound(pol_item.slot)
+    d_giver_owns = Item_Amount_In_POL(pol_item.slot(l).item, pol_giver_owns)
+    If pol_item.slot(l).amount > 0 Then
+      If pol_item.slot(l).amount > d_giver_owns Then
+        If d_giver_owns = 0 Then
+          Add_to_Possession_List pol_not_owned, pol_item.slot(l).item, 2
+        Else
+          Add_to_Possession_List pol_may_be_given, pol_item.slot(l).item, d_giver_owns, CSng(pol_giver_owns.slot(l).condition)
+        End If
+      Else
+        Add_to_Possession_List pol_may_be_given, pol_item.slot(l).item, pol_item.slot(l).amount, CSng(pol_giver_owns.slot(l).condition)
+      End If
+    ElseIf pol_item.slot(l).amount <= 0 Then
+      If d_giver_owns = 0 Then
+        Add_to_Possession_List pol_not_owned, pol_item.slot(l).item, 1
+      Else
+        Set rs_item = Sim_DB.OpenRecordset("SELECT * FROM tkey_item WHERE id_item = " & pol_item.slot(l).item, dbOpenSnapshot)
+        If CBool(rs_item!db_divisible) Then
+          Add_to_Possession_List pol_may_be_given, pol_item.slot(l).item, ((pol_item.slot(l).amount) * -1) * d_giver_owns, Item_Condition_In_POL(pol_item.slot(l).item, pol_giver_owns)
+        Else
+          Add_to_Possession_List pol_may_be_given, pol_item.slot(l).item, Maximum(1, Round(((pol_item.slot(l).amount) * -1) * d_giver_owns)), Item_Condition_In_POL(pol_item.slot(l).item, pol_giver_owns)
+        End If
+      End If
+    End If
+  Next l
+  
+  If Not pol_may_be_given.non_empty Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_NOTHING_TO_GIVE), _
+      Array(txt_giver.text), _
+      Array(txt_giver.text_german))
+    Transfer_Item = gci_EXE_USER_ERROR
+    b_give = False
+    GoTo Receiving_Text
+  End If
+  
+  ' check the time
+  If d_days <= cd_TRANSFER_ITEM_DAYS_NEEDED_PER_ITEM Then
+    Transfer_Item = gci_EXE_FINISHED_UNSUCCESSFUL
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_TRANSFER_ITEM_NO_TIME)
+    GoTo Receiving_Text
+  Else
+    If d_days <= cd_TRANSFER_ITEM_DAYS_NEEDED_PER_ITEM * (UBound(pol_may_be_given.slot) - LBound(pol_may_be_given.slot) + 1) Then
+      b_not_enough_time = True
+      l_max_item_transfer = Int(d_days / cd_TRANSFER_ITEM_DAYS_NEEDED_PER_ITEM)
+      l_count = 1
+      For l = LBound(pol_may_be_given.slot) To UBound(pol_may_be_given.slot)
+        If l_count <= l_max_item_transfer Then
+          Add_to_Possession_List pol_be_given, pol_may_be_given.slot(l).item, pol_may_be_given.slot(l).amount
+        Else
+          Add_to_Possession_List pol_not_enough_time, pol_may_be_given.slot(l).item, pol_may_be_given.slot(l).amount
+        End If
+      l_count = l_count + 1
+      Next l
+    Else
+      b_not_enough_time = False
+      pol_be_given = pol_may_be_given
+      pol_not_enough_time.non_empty = False
+    End If
+  End If
+  
+  ' the value of the given items
+  d_wealth_gain = Calculate_Value_Of_Possession_List(pol_be_given, Location_Of_Until(gob_giving, gci_HABITATION, gci_AREA), True, True) * -1
+  d_market_value = Calculate_Value_Of_Possession_List(pol_be_given, Location_Of_Until(gob_giving, gci_HABITATION, gci_AREA), False, False)
+  
+  ' action verbs for loyalty check
+  txt_action_verb_giver.text = "to transfer items with a total value of " & Round(d_market_value) & " " & Money_Name(gcs_ENGLISH, True)
+  txt_action_verb_giver.text_german = "Gegenstände im Gesamtwert von " & Round(d_market_value) & " " & Money_Name(gcs_GERMAN, True) & "n zu übergeben"
+  txt_action_verb_receiver.text = "to receive items with a total value of " & Round(d_market_value) & " " & Money_Name(gcs_ENGLISH, True) & ""
+  txt_action_verb_receiver.text_german = "Gegenstände im Gesamtwert von " & Round(d_market_value) & " " & Money_Name(gcs_GERMAN, True) & "n entgegenzunehmen"
+  
+  ' Loyalty Check for the giver
+  If gob_giving.type = gci_CHARACTER Then
+    b_give = Loyalty_Check(gob_giving.id, gci_DANGER_LEVEL_NONE, cd_TRANSFER_ITEM_MORALITY, gci_LEGALITY_LEGAL, d_wealth_gain * Factor_For_Wealth_Gain(gob_giving, gob_receiving, b_same_game_position Or b_same_economic_alliance, d_wealth_gain > 0), ci_TRANSFER_ITEM_PRESTIGE_GAIN, b_urgent_order, txt_action_verb_giver, txt_description)
+    If Not b_give Then Add_Text_to_Report l_report_id, txt_description, False
+  Else
+    b_give = Loyalty_Check(l_giving_character, gci_DANGER_LEVEL_NONE, cd_TRANSFER_ITEM_MORALITY, gci_LEGALITY_LEGAL, d_wealth_gain * Factor_For_Wealth_Gain(gob_giving, gob_receiving, b_same_game_position Or b_same_economic_alliance, d_wealth_gain > 0), ci_TRANSFER_ITEM_PRESTIGE_GAIN, b_urgent_order, txt_action_verb_giver, txt_description)
+    txt_owner_giver = Name_Of(Cvt_Gobject(gci_CHARACTER, l_giving_character))
+    If b_give Then
+      If b_verbose Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_GIVING_OWNER_AGREES), _
+          Array(txt_owner_giver.text, txt_giver.text), _
+          Array(txt_owner_giver.text_german, txt_giver.text_german)), False
+        Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_TRANSFER_ITEM_START_TRANSFER), False
+      End If
+    Else
+      i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_giving_character), gcs_GERMAN)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_GIVING_OWNER_DISAGREES), _
+        Array(txt_owner_giver.text, txt_giver.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+        Array(txt_owner_giver.text_german, txt_giver.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))), False
+    End If
+  End If
+  ' Loyalty Check for the receiver
+  If b_give Then
+    If gob_receiving.type = gci_CHARACTER Then
+      If Dislike_Level(gob_receiving, gob_giving, , , , , True) > cn_TRANSFER_ITEM_MAXIMUM_DISLIKE_TO_RECEIVE * Random_Variation(cn_TRANSFER_ITEM_VARIATION_OF_MAXIMUM_DISLIKE_TO_RECEIVE, Rnd) Then
+        b_receive = Loyalty_Check(gob_receiving.id, gci_DANGER_LEVEL_NONE, cd_TRANSFER_ITEM_MORALITY, Legality_Of_Items(pol_be_given), -1 * d_wealth_gain * Factor_For_Wealth_Gain(gob_receiving, gob_giving, b_same_game_position Or b_same_economic_alliance, d_wealth_gain > 0), ci_TRANSFER_ITEM_PRESTIGE_GAIN, b_urgent_order, txt_action_verb_receiver, txt_description)
+        If Not b_receive Then Add_Text_to_Report l_report_id, txt_description, False
+      Else
+        b_receive = True
+      End If
+    Else
+      If Dislike_Level(gob_receiving, gob_giving, , , , , True) > cn_TRANSFER_ITEM_MAXIMUM_DISLIKE_TO_RECEIVE * Random_Variation(cn_TRANSFER_ITEM_VARIATION_OF_MAXIMUM_DISLIKE_TO_RECEIVE, Rnd) Then
+        b_receive = Loyalty_Check(l_receiving_character, gci_DANGER_LEVEL_NONE, cd_TRANSFER_ITEM_MORALITY, Legality_Of_Items(pol_be_given), -1 * d_wealth_gain * Factor_For_Wealth_Gain(gob_receiving, gob_giving, b_same_game_position Or b_same_economic_alliance, d_wealth_gain > 0), ci_TRANSFER_ITEM_PRESTIGE_GAIN, b_urgent_order, txt_action_verb_receiver, txt_description, b_still_follower, , rs_receiving!dd_morale)
+      Else
+        b_receive = True
+      End If
+      txt_owner_receiver = Name_Of(Cvt_Gobject(gci_CHARACTER, Owning_Character(gob_receiving)))
+      If Not b_receive Then
+        txt_reason = Cvt_Text_List("because the responsible person," & txt_owner_receiver.text & ", thought that it would be to dangerous to take these items.", "weil die verantwortliche Person," & txt_owner_receiver.text_german & ", die Gegenstände für zu 'heiß' hielt.")
+        i_gender = Get_Gramatical_Gender(Cvt_Gobject(gci_CHARACTER, l_receiving_character), gcs_GERMAN)
+        If Is_Empty_Text_List(txt_owner_giver) Then txt_owner_giver = Name_Of(Cvt_Gobject(gci_CHARACTER, l_giving_character))
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_RECEIVER_DOES_NOT_TAKE_ITEMS), _
+          Array(txt_owner_giver.text, txt_receiver.text, Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE)), _
+          Array(txt_owner_giver.text_german, txt_receiver.text_german, Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))), False
+        GoTo Receiving_Text
+      ElseIf b_verbose Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_RECEIVER_TAKES_ITEMS), _
+          Array(txt_owner_receiver.text, IIf(Value_In_Set(gob_giving.type, gci_CHARACTER, gci_GROUP), "was", "were")), _
+          Array(txt_owner_receiver.text_german, IIf(Value_In_Set(gob_giving.type, gci_CHARACTER, gci_GROUP), "war", "waren"))), False
+      End If
+    End If
+  End If
+  
+  ' the transfer starts if both Loyalty Checks were successful
+  If b_give And b_receive Then
+    ' everything is clear
+    If b_verbose Then
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_EVERYTHING_CLEAR), _
+        Array(Minutes_To_Time_Description(Different_Items_In_Possession_List(pol_be_given) * cd_TRANSFER_ITEM_DAYS_NEEDED_PER_ITEM * gcn_MINUTES_PER_DAY, gci_CASE_NOMINATIVE).text), _
+        Array(Minutes_To_Time_Description(Different_Items_In_Possession_List(pol_be_given) * cd_TRANSFER_ITEM_DAYS_NEEDED_PER_ITEM * gcn_MINUTES_PER_DAY, gci_CASE_NOMINATIVE).text_german)), False
+    End If
+    ' the transfer
+    Take_Away_Possession_List_From_GOB pol_be_given, gob_giving
+    Give_Possession_List_To_GOB pol_be_given, gob_receiving
+    ' creating a report
+    txt = Create_Enumeration_from_POL(pol_be_given)
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_TO_BE_GIVEN), _
+      Array(txt.text), _
+      Array(txt.text_german)), False
+    If pol_not_enough_time.non_empty Then
+      txt = Create_Enumeration_from_POL(pol_not_enough_time, True)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_NO_TIME_TO_GIVE), _
+        Array(txt.text), _
+        Array(txt.text_german)), False
+    End If
+    If pol_not_owned.non_empty Then
+      txt = Create_Enumeration_from_POL(pol_not_owned, False)
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_NOT_ONWNED), _
+        Array(txt.text), _
+        Array(txt.text_german))
+    End If
+    If pol_no_time_to_give.non_empty Or pol_not_owned.non_empty Then
+      Transfer_Item = gci_EXE_FINISHED_HALF_SUCCESSFUL
+      GoTo Receiving_Text
+    Else
+      Transfer_Item = gci_EXE_FINISHED_SUCCESSFUL
+      GoTo Receiving_Text
+    End If
+  Else
+    Transfer_Item = gci_EXE_FINISHED_UNSUCCESSFUL
+    GoTo Receiving_Text
+  End If
+  
+Receiving_Text:
+  ' create report for receiving gob
+  If Not b_same_game_position Then
+    l_receiver_report = Create_Report(gci_REPORT_TYPE_CHARACTER_EVENTS)
+    If Not b_give Then
+      Add_Text_to_Report l_receiver_report, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_RECEIVER_ITEMS_NOT_GIVEN), _
+        Array(txt_date.text, txt_receiver.text, txt_giver.text), _
+        Array(txt_date.text_german, txt_receiver.text_german, txt_giver.text_german, IIf(Value_In_Set(gob_receiving.type, gci_CHARACTER, gci_GROUP), "traf", "trafen")))
+    ElseIf b_receive Then
+      txt = Create_Enumeration_from_POL(pol_be_given)
+      b_plural = (Person_Count(gob_receiving) > 1)
+      Add_Text_to_Report l_receiver_report, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_RECEIVER_ITEMS_RECEIVED), _
+        Array(txt_date.text, txt_receiver.text, txt_giver.text, txt.text, IIf(b_plural, "were able to", "was able to")), _
+        Array(txt_date.text_german, txt_receiver.text_german, s_giver_dat_german, txt.text_german, IIf(b_plural, "trafen", "traf"), IIf(b_plural, "konnten", "konnte")))
+    Else
+      txt = Create_Enumeration_from_POL(pol_be_given)
+      Add_Text_to_Report l_receiver_report, Fill_Template_Text_List(Get_Text(cl_TEXT_TRANSFER_ITEM_RECEIVER_ITEMS_NOT_RECEIVED), _
+        Array(txt_date.text, txt_receiver.text, txt_giver.text, txt.text), _
+        Array(txt_date.text_german, txt_receiver.text_german, txt_giver.text_german, txt.text_german, IIf(Value_In_Set(gob_giving.type, gci_CHARACTER, gci_GROUP), "kam", "kamen")))
+    End If
+    Link_Report gob_receiving, l_receiver_report
+  End If
+  
+Transfer_Item_Exit:
+  Exit Function
+
+Transfer_Item_Err:
+  Simulation_Warning Error, "msim_organizational_actions_transfer: Transfer_Item", , , err.Number
+  Resume Transfer_Item_Exit
+
+End Function
+'*****************************************************************************
+' name: <Factor_For_Wealth_Gain>
+'
+' in: <gob_giving>             the game object that will have to make the Loyalty Check
+'     <gob_receiving>          the game obejct that will receive the item fron gob_giving
+'     <b_same_game_position>   whether or not the game objects belong to the same game position
+'
+' the following are optinal:
+'     <b_wealth_gain_positive> set to True, if the wealth gain is >0, False otherwise
+'                              default is True
+'
+' out: returns a number which will be multiplied with the value of items to in-
+'      or decrease the difficulty of the Loyalty Check
+'
+' purpose: check different factor
+'
+' history:  17.06.1999 Björn - created
+'
+'*****************************************************************************
+Private Function Factor_For_Wealth_Gain(gob_giving As Game_Object, gob_receiving As Game_Object, b_same_game_position As Boolean, Optional b_wealth_gain_positive As Boolean = True) As Double
+
+Dim d_dislike As Double
+
+  Factor_For_Wealth_Gain = 1
+  ' check the dislike level
+  If gob_giving.type = gci_CHARACTER Then
+    d_dislike = Dislike_Level(gob_giving, gob_receiving)
+  Else
+    d_dislike = Dislike_Level(Owner_Of(gob_giving), gob_receiving)
+  End If
+  If b_wealth_gain_positive Then
+    Select Case d_dislike
+    Case Is < 0
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain * (((-1 * d_dislike) + gci_MEDIUM_ATTRIBUTE) / gci_MEDIUM_ATTRIBUTE) ^ 2
+    Case Is = 0
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain
+    Case Is > 0
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain * (gci_MEDIUM_ATTRIBUTE / (gci_MEDIUM_ATTRIBUTE + d_dislike))
+    End Select
+  Else
+    Select Case d_dislike
+    Case Is < 0
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain * (gci_MEDIUM_ATTRIBUTE / (gci_MEDIUM_ATTRIBUTE + (-1 * d_dislike)))
+    Case Is = 0
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain
+    Case Is > 0
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain * (((d_dislike) + gci_MEDIUM_ATTRIBUTE) / gci_MEDIUM_ATTRIBUTE) ^ 2
+    End Select
+  End If
+  ' same game position or alliances
+  If b_same_game_position Then
+    If b_wealth_gain_positive Then
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain * cd_TRANSFER_ITEM_MODIFICATION_FOR_SAME_GAME_POSITION
+    Else
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain * cd_TRANSFER_ITEM_MODIFICATION_FOR_SAME_GAME_POSITION_NEGATIVE_WEALTH_GAIN
+    End If
+  Else
+    If b_wealth_gain_positive Then
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain * Alliances_To_Factor(gob_giving, gob_receiving)
+    Else
+      Factor_For_Wealth_Gain = Factor_For_Wealth_Gain / Alliances_To_Factor(gob_giving, gob_receiving)
+    End If
+  End If
+  
+End Function
+
+Private Function Legality_Of_Items(pol_item As Possession_List) As Integer
+'# TO DO: check somehow if items are legal at a certain
+  Legality_Of_Items = gci_LEGALITY_LEGAL
+End Function
+
+'*****************************************************************************
+' name: <Destroy_Item>
+'
+' in: <l_report>
+'     <d_days>
+'     <gob_destroyer>
+'     <pol_items_to_destroy>
+'
+' out: a Integer value, the execution status
+'
+' purpose: destroy/get rid of items in possession
+'
+' history:  03.04.2001 Alexis - inserted new Ensure_*
+'
+'*****************************************************************************
+Public Function Destroy_Item(l_report As Long, d_days As Double, gob_destroyer As Game_Object, pol_items_to_destroy As Possession_List) As Integer
+On Local Error GoTo Destroy_Item_Err
+
+Dim txt_destroyer_name_with_article As Text_List
+Dim txt_destroyer_name As Text_List
+Dim txt_personal_pronoun_nominative As Text_List
+Dim txt_temp As Text_List
+Dim txt_date As Text_List
+Dim pol_owned As Possession_List
+Dim pol_not_owned As Possession_List
+Dim pol_not_destructible As Possession_List
+Dim pol_destroyed As Possession_List
+Dim pol_replacement As Possession_List 'items that replace the broken items (fi_broen_item)
+Dim i_gender As Integer
+Dim d_item_amount As Double
+Dim l_date As Long
+Dim l_broken_item As Long
+Dim l As Long
+
+  If Not Ensure_Correct_Action_Parameters(l_report, gob_destroyer, Empty_Game_Object, Empty_Game_Object, d_days, _
+                                          Cvt_Check_Parameter(, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE), _
+                                          Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP), , , False, , cd_DESTROY_ITEMS_MINIMUM_ABLENESS, cd_DESTROY_ITEMS_MINIMUM_AGE) Then
+    Destroy_Item = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  If gob_destroyer.type = gci_GROUP Then
+    txt_destroyer_name = Group_Name(gob_destroyer.id)
+    txt_destroyer_name_with_article = Cvt_Text_List("the " & txt_destroyer_name.text, "die " & txt_destroyer_name.text_german)
+    txt_personal_pronoun_nominative = Cvt_Text_List("the group", "man")
+    i_gender = gci_GENDER_FEMALE
+  Else
+    txt_destroyer_name = Name_Of(gob_destroyer)
+    txt_destroyer_name_with_article = txt_destroyer_name
+    i_gender = Get_Gramatical_Gender(gob_destroyer, gcs_GERMAN)
+    txt_personal_pronoun_nominative = Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE))
+  End If
+  
+  l_date = Current_Date
+  txt_date = Cvt_Text_List(Datenumber_to_Fancystring(l_date, gcs_ENGLISH), Datenumber_to_Fancystring(l_date, gcs_GERMAN))
+  Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DESTROY_ITEMS_START_TEXT, cl_TEXT_DESTROY_ITEMS_START_TEXT_ALT1)), _
+    Array(txt_date.text, txt_destroyer_name_with_article.text), _
+    Array(txt_date.text_german, txt_destroyer_name_with_article.text_german))
+    
+  If Not pol_items_to_destroy.non_empty Then
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_DESTROY_ITEMS_EMPTY_POL), _
+      Array(txt_personal_pronoun_nominative.text), _
+      Array(txt_personal_pronoun_nominative.text_german))
+    Destroy_Item = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  pol_owned = Get_Possession_List(gob_destroyer)
+  
+  For l = LBound(pol_items_to_destroy.slot) To UBound(pol_items_to_destroy.slot)
+    d_item_amount = Item_Amount_In_POL(pol_items_to_destroy.slot(l).item, pol_owned)
+    If d_item_amount = 0 Then
+      ' item not owned
+      pol_not_owned = Combine_Possession_Lists(pol_not_owned, Cvt_Possession_List(pol_items_to_destroy.slot(l).item, 2, 1))
+    Else
+      If QDLookup("db_destructible", "tkey_item", "id_item = " & pol_items_to_destroy.slot(l).item) = False Then
+        ' item is not destructible
+        pol_not_destructible = Combine_Possession_Lists(pol_not_destructible, Cvt_Possession_List(pol_items_to_destroy.slot(l).item, 2, 1))
+      Else
+        l_broken_item = QDLookup("fi_broken_item", "tkey_item", "id_item=" & pol_items_to_destroy.slot(l).item, 0)
+        If l_broken_item > 0 Then
+          pol_replacement = Combine_Possession_Lists(pol_replacement, Cvt_Possession_List(l_broken_item, d_item_amount, 1))
+        End If
+        If pol_items_to_destroy.slot(l).amount = gcd_DESTROY_ITEMS_DROP_ALL_ITEMS Then
+          pol_destroyed = Combine_Possession_Lists(pol_destroyed, Cvt_Possession_List(pol_items_to_destroy.slot(l).item, d_item_amount, 1))
+        Else
+          pol_destroyed = Combine_Possession_Lists(pol_destroyed, Cvt_Possession_List(pol_items_to_destroy.slot(l).item, Minimum(d_item_amount, pol_items_to_destroy.slot(l).amount), 1))
+        End If
+      End If
+    End If
+  Next l
+  
+  If pol_destroyed.non_empty Then
+    txt_temp = Create_Enumeration_from_POL(pol_destroyed)
+    Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_DESTROY_ITEMS_ITEMS_DROPPED, cl_TEXT_DESTROY_ITEMS_ITEMS_DROPPED_ALT1)), _
+      Array(txt_personal_pronoun_nominative.text, txt_temp.text), _
+      Array(txt_personal_pronoun_nominative.text_german, txt_temp.text_german))
+    Destroy_Item = gci_EXE_FINISHED_SUCCESSFUL
+  End If
+  
+  If pol_not_destructible.non_empty Then
+    txt_temp = Create_Enumeration_from_POL(pol_not_destructible, False)
+    If Not pol_destroyed.non_empty Then
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_DESTROY_ITEMS_NO_ITEMS_DROPPED_AND_UNDESTRUTIBLE_ITEMS), _
+        Array(txt_personal_pronoun_nominative.text, txt_temp.text, Possessive_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_ACCUSATIVE, True)), _
+        Array(txt_personal_pronoun_nominative.text_german, txt_temp.text_german))
+      Destroy_Item = gci_EXE_USER_ERROR
+    Else
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_DESTROY_ITEMS_ITEMS_DROPPED_AND_UNDESTRUCTIBLE_ITEMS), _
+        Array(txt_personal_pronoun_nominative.text, txt_temp.text), _
+        Array(txt_personal_pronoun_nominative.text_german, txt_temp.text_german))
+      Destroy_Item = gci_EXE_FINISHED_HALF_SUCCESSFUL
+    End If
+  End If
+  
+  If pol_not_owned.non_empty Then
+    txt_temp = Create_Enumeration_from_POL(pol_not_owned, False)
+    If Not pol_destroyed.non_empty And Not pol_not_destructible.non_empty Then
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_DESTROY_ITEMS_ALL_ITEMS_NOT_OWNED), _
+        Array(txt_personal_pronoun_nominative.text, txt_temp.text), _
+        Array(txt_personal_pronoun_nominative.text_german, txt_temp.text_german))
+      Destroy_Item = gci_EXE_USER_ERROR
+    Else
+      Add_Text_to_Report l_report, Fill_Template_Text_List(Get_Text(cl_TEXT_DESTROY_ITEMS_SOME_ITEMS_NOT_OWNED), _
+        Array(txt_personal_pronoun_nominative.text, txt_temp.text), _
+        Array(txt_personal_pronoun_nominative.text_german, txt_temp.text_german))
+      If pol_destroyed.non_empty Then
+        Destroy_Item = gci_EXE_FINISHED_HALF_SUCCESSFUL
+      Else
+        Destroy_Item = gci_EXE_USER_ERROR
+      End If
+    End If
+  End If
+      
+  Take_Away_Possession_List_From_GOB pol_destroyed, gob_destroyer
+      
+  If pol_replacement.non_empty Then
+    Give_Possession_List_To_GOB pol_replacement, gob_destroyer
+  End If
+  
+Destroy_Item_Exit:
+  Exit Function
+
+Destroy_Item_Err:
+  Simulation_Warning Error, "msim_organizational_actions_transfer: Destroy_Item", , , err.Number
+  Resume Destroy_Item_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Transfer_Soldier_Unit>
+'
+' in: <l_report_id>
+'     <l_soldier_unit>
+'     <l_group_to_transfer_to>
+'     <d_days>
+'     <b_urgent_order>
+'
+' the following are optional:
+'     <b_switch_ownership> if True, then the ownership of the soldier unit
+'                          switches to the new group leader, default is False
+'
+' out: a Integer value, the order execution status
+'
+' purpose: execute the transfer_soldier_unit order
+'
+' history:  30.07.2003 Channing - created
+'
+'---------------------------------------------------------------------
+' player information:
+'
+' order type:            organizational action
+'
+' executor:              soldier unit
+' target(s):             group
+' execution space:       any space
+' execution location:    anywhere outside of a dungeon
+' execution distance:    within same physical location
+'
+' other execution restrictions (executor/target):
+' while traveling:       -/-
+' while enslaved:        -/-
+' while inhospitalized:  -/-
+' while imprisoned:      -/-
+' need material body:    NO
+'
+' understandability:     easy
+' morality:              morally neutral
+' legality:              legal
+' danger:                none
+' material gain:         none
+' fame gain:             none
+' skill(s) used:         none
+'
+' description:           transfer a soldier unit from its current group to another group
+'
+'*****************************************************************************
+Public Function Transfer_Soldier_Unit(l_report_id As Long, l_soldier_unit As Long, l_group_to_transfer_to As Long, ByRef d_days As Double, b_urgent_order As Boolean, Optional ByVal b_switch_ownership As Boolean = False) As Integer
+On Local Error GoTo Transfer_Soldier_Unit_Err
+
+Dim gob_soldier_unit As Game_Object
+Dim gob_group_to_transfer_to As Game_Object
+Dim gob_group_giving As Game_Object
+Dim gob_giving_character As Game_Object
+Dim txt_receiver As Text_List
+Dim txt_giver As Text_List
+Dim txt_action_verb_giver As Text_List
+Dim txt_description As Text_List
+Dim l_group_giving As Long
+Dim l_giving_character As Long
+Dim l_receiving_character As Long
+Dim l_soldier_count As Long
+Dim d_wealth_gain As Double
+Dim d_prestige_gain As Double
+Dim d_factor As Double
+Dim i_gender As Integer
+Dim b_same_game_position As Boolean
+Dim b_same_military_alliance As Boolean
+Dim b_success As Boolean
+
+  'set variables to use
+  gob_soldier_unit = Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit)
+  gob_group_to_transfer_to = Cvt_Gobject(gci_GROUP, l_group_to_transfer_to)
+  gob_group_giving = Location_Of(gob_soldier_unit)
+  l_group_giving = gob_group_giving.id
+  l_giving_character = Owning_Character(gob_group_giving)
+  l_receiving_character = Owning_Character(gob_group_to_transfer_to)
+  gob_giving_character = Cvt_Gobject(gci_CHARACTER, l_giving_character)
+  If l_giving_character = l_receiving_character Then b_switch_ownership = False
+  txt_receiver = Group_Name(l_group_to_transfer_to)
+  txt_receiver = Cvt_Text_List("the " & txt_receiver.text, "die " & txt_receiver.text_german)
+  txt_receiver = Concat_Texts(txt_receiver, Report_ID_Format_TXT(l_group_to_transfer_to, , True), , " ")
+  l_soldier_count = QDLookup("dl_amount", "tkey_soldier_unit", "id_soldier_unit=" & l_soldier_unit, 0)
+  If l_soldier_count <= 0 Then
+    Simulation_Warning "Soldier unit #" & l_soldier_unit & " has " & l_soldier_count & " soldiers.", "msim_organizational_actions_transfer: Transfer_Soldier_Unit"
+    Exit Function
+  End If
+  
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_soldier_unit, gob_group_to_transfer_to, Empty_Game_Object, d_days, _
+              Cvt_Check_Parameter(), Cvt_Check_Parameter(), _
+              Array(gci_SOLDIER_UNIT), Array(gci_GROUP), , , , cd_TRANSFER_ITEM_MINIMUM_ABLENESS_FOR_GIVER) Then
+      Transfer_Soldier_Unit = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+
+  If Physical_Location_Of(gob_group_giving).type = gci_DUNGEON Then
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_SOLDIER_UNIT_NO_REORGANIZING_INSIDE_DUNGEON)
+    Transfer_Soldier_Unit = gci_EXE_USER_ERROR
+    GoTo Transfer_Soldier_Unit_Exit
+  End If
+  
+  If Physical_Location_Of(gob_group_to_transfer_to).type = gci_DUNGEON Then
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_SOLDIER_UNIT_NO_REORGANIZING_INSIDE_DUNGEON)
+    Transfer_Soldier_Unit = gci_EXE_USER_ERROR
+    GoTo Transfer_Soldier_Unit_Exit
+  End If
+  
+  If l_group_giving = l_group_to_transfer_to And Not b_switch_ownership Then  'trivial case
+    Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_TRANSFER_SOLDIER_UNIT_ALREADY_IN_TARGET_GROUP)
+    Transfer_Soldier_Unit = gci_EXE_FINISHED_SUCCESSFUL
+    Exit Function
+  End If
+  
+  'check if target group is accepting soldier transfer
+  If l_giving_character <> l_receiving_character Then
+    If Not Transfer_Soldier_Unit_Allowed(l_report_id, l_group_giving, l_giving_character, l_group_to_transfer_to, l_receiving_character, txt_receiver, b_same_game_position, b_same_military_alliance) Then
+      Add_Text_to_Report l_report_id, Get_Text(cl_TEXT_TRANSFER_SOLDIER_UNIT_ALREADY_IN_TARGET_GROUP)
+      Transfer_Soldier_Unit = gci_EXE_USER_ERROR
+      Exit Function
+    End If
+    'check if character is willing to transfer
+    d_factor = Factor_For_Wealth_Gain(gob_giving_character, Cvt_Gobject(gci_CHARACTER, l_receiving_character), b_same_game_position Or b_same_military_alliance, False)
+    d_wealth_gain = l_soldier_count * cn_TRANSFER_SOLDIER_UNIT_WEALTH_LOSS_PER_SOLDIER
+    d_prestige_gain = l_soldier_count * cn_TRANSFER_SOLDIER_UNIT_PRESTIGE_LOSS_PER_SOLDIER
+    If Not b_switch_ownership Then
+      d_wealth_gain = d_wealth_gain * cn_TRANSFER_SOLDIER_UNIT_FACTOR_IF_KEEP_OWNERSHIP
+      d_prestige_gain = d_prestige_gain * cn_TRANSFER_SOLDIER_UNIT_FACTOR_IF_KEEP_OWNERSHIP
+    End If
+    txt_action_verb_giver.text = "to " & IIf(b_switch_ownership, "give away", "relocate") & " a soldier unit with " & l_soldier_count & IIf(l_soldier_count = 1, " soldier", " soldiers")
+    txt_action_verb_giver.text_german = "eine Soldateneinheit mit " & l_soldier_count & IIf(l_soldier_count = 1, " Soldat", " Soldaten") & " " & IIf(b_switch_ownership, "unter neuem Kommando zu stellen", "zu verlegen")
+    b_success = Loyalty_Check(l_giving_character, gci_DANGER_LEVEL_NONE, gcd_MORAL_NEUTRAL, gci_LEGALITY_LEGAL, d_wealth_gain * d_factor, d_prestige_gain * d_factor, b_urgent_order, txt_action_verb_giver, txt_description)
+  Else 'giver and receiver are identical
+    b_same_game_position = True
+    b_success = True
+  End If
+  
+  'generate report text
+  txt_giver = Name_Of(gob_giving_character)
+  If b_success Then
+    If l_group_giving <> l_group_to_transfer_to Then
+      If Relocate_GObject(gob_soldier_unit, gob_group_to_transfer_to) Then
+        b_success = True
+      Else
+        b_success = False
+        Simulation_Warning "Transfer of soldier unit #" & l_soldier_unit & " to group #" & l_group_to_transfer_to & " failed.", "msim_organizational_actions_transfer: Transfer_Soldier_Unit"
+        Transfer_Soldier_Unit = gci_EXE_SYSTEM_ERROR
+      End If
+    Else
+      b_success = True
+    End If
+    If b_success Then
+      If b_switch_ownership Then
+        Sim_DB.Execute "UPDATE tkey_soldier_unit SET fi_owning_character=" & l_receiving_character & " WHERE id_soldier_unit=" & l_soldier_unit, dbFailOnError
+      End If
+      Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_TRANSFER_SOLDIER_UNIT_SUCCEEDED), txt_giver, _
+        Report_GOB_Name_TXT(gob_soldier_unit, , , , , , , IIf(l_soldier_count = 1, True, False)), _
+        Group_Name(l_group_to_transfer_to, , True), _
+        Cvt_Number_to_Text_List(IIf(b_switch_ownership, 1, 2), IIf(b_switch_ownership, 1, 2)))
+      Transfer_Soldier_Unit = gci_EXE_FINISHED_SUCCESSFUL
+    End If
+  Else
+    i_gender = Get_Gramatical_Gender(gob_giving_character, gcs_GERMAN)
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_4(Get_Text(cl_TEXT_TRANSFER_SOLDIER_UNIT_REFUSED), txt_giver, _
+      Report_GOB_Name_TXT(gob_soldier_unit, , , , , , , IIf(l_soldier_count = 1, True, False)), _
+      Cvt_Text_List(Personal_Pronoun(gcs_ENGLISH, i_gender, gci_CASE_NOMINATIVE), Personal_Pronoun(gcs_GERMAN, i_gender, gci_CASE_NOMINATIVE)), _
+      Cvt_Number_to_Text_List(l_soldier_count, l_soldier_count))
+    Transfer_Soldier_Unit = gci_EXE_FINISHED_UNSUCCESSFUL
+  End If
+
+Transfer_Soldier_Unit_Exit:
+  Exit Function
+
+Transfer_Soldier_Unit_Err:
+  Simulation_Warning Error, "msim_organizational_actions_transfer: Transfer_Soldier_Unit", , , err.Number
+  Resume Transfer_Soldier_Unit_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Transfer_Soldier_Unit_Allowed>
+'
+' in: <l_report_id>
+'     <l_group_giving>
+'     <l_giving_character>
+'     <l_group_receiving>
+'     <l_receiving_character>
+'     <txt_receiver>
+'     <b_same_game_position>     RETURNS if the giving and receiving gob belong to the same position
+'     <b_same_military_alliance> RETURNS if the giving and receiving gob belong to the same military alliance
+'
+' out: a Boolean value, True if the item can be transferred to to the receiver
+'
+' purpose: checks wether the receiving GOB will take items from giving GOB
+'
+' history:  27.07.2003 Channing - created
+'
+'*****************************************************************************
+Private Function Transfer_Soldier_Unit_Allowed(l_report_id As Long, l_group_giving As Long, ByVal l_giving_character As Long, l_group_receiving As Long, ByVal l_receiving_character As Long, txt_receiver As Text_List, ByRef b_same_game_position As Boolean, ByRef b_same_military_alliance As Boolean) As Boolean
+On Local Error GoTo Transfer_Soldier_Unit_Allowed_Err
+ 
+  b_same_game_position = Belongs_to_Same_Game_Position(Cvt_Gobject(gci_GROUP, l_group_giving), Cvt_Gobject(gci_GROUP, l_group_receiving))  'value is needed later on!
+  If b_same_game_position Then
+    Transfer_Soldier_Unit_Allowed = True
+    Exit Function
+  End If
+  b_same_military_alliance = Belongs_to_Same_Alliance(l_giving_character, l_receiving_character, gcl_ALLIANCE_TYPE_MILITARY) 'consider common membership in military alliance (value is needed later on!)
+  If b_same_military_alliance Then
+    Transfer_Soldier_Unit_Allowed = True
+    Exit Function
+  End If
+  
+  If QDLookup("db_allow_soldier_transfer", "tkey_group", "id_group = " & l_group_receiving, True) Then
+    Transfer_Soldier_Unit_Allowed = True
+  Else
+    Add_Text_to_Report l_report_id, Fill_Template_TXT_1(Get_Text(cl_TEXT_TRANSFER_SOLDIER_UNIT_RECEIVER_MAY_NOT_RECEIVE), txt_receiver)
+    Transfer_Soldier_Unit_Allowed = False
+  End If
+
+Transfer_Soldier_Unit_Allowed_Exit:
+  Exit Function
+
+Transfer_Soldier_Unit_Allowed_Err:
+  Simulation_Warning Error, "msim_organizational_actions_transfer: Transfer_Soldier_Unit_Allowed", , , err.Number
+  Resume Transfer_Soldier_Unit_Allowed_Exit
+
+End Function
+
+'*********************************************************************************************
+'****************************  used for debugging purposes ***********************************
+'*********************************************************************************************
+Public Function My_Possession_List() As Possession_List
+
+  Add_to_Possession_List My_Possession_List, 1, 2
+  'Add_to_Possession_List My_Possession_List, 22, 1
+  'Add_to_Possession_List My_Possession_List, 9, 1
+  'Add_to_Possession_List My_Possession_List, 2, 6
+  'Add_to_Possession_List My_Possession_List, 4, -0.5
+  'Add_to_Possession_List My_Possession_List, 3, 3
+  'Add_to_Possession_List My_Possession_List, 20, -0.2
+  
+End Function
+
+Public Sub Test_Transfer_Item(l_times As Long)
+Dim l As Long
+
+  Prep_Debug
+
+  DSave "dm_text", "tdta_report", " ", "id_report=639"
+  DSave "dm_text_german", "tdta_report", " ", "id_report=639"
+
+  'For l = 1 To l_times
+  'Transfer_Item 642, Cvt_GObject(gci_CHARACTER, 1), Cvt_GObject(gci_CHARACTER, 2), 1, My_Possession_List, False
+  Transfer_Item 642, Cvt_Gobject(gci_CHARACTER, 1), Cvt_Gobject(gci_GROUP, 1), 1, My_Possession_List, False
+  Transfer_Item 642, Cvt_Gobject(gci_GROUP, 1), Cvt_Gobject(gci_CHARACTER, 2), 1, My_Possession_List, False
+  Transfer_Item 642, Cvt_Gobject(gci_GROUP, 1), Cvt_Gobject(gci_GROUP, 2), 1, My_Possession_List, False
+    'Transfer_Item 642, Cvt_GObject(gci_CHARACTER, 2), Cvt_GObject(gci_CHARACTER, 1), 1, My_Possession_List, False
+  'Next l
+    
+End Sub
+

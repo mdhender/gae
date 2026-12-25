@@ -1,0 +1,285 @@
+Attribute VB_Name = "Form_fdlg_deed"
+Attribute VB_Base = "0{C46B72C4-5893-49CF-BE73-3066BE245622}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Dim b_new_record_added As Boolean
+
+Private Sub chk_db_prototype_AfterUpdate()
+
+  Activate_Standard_Deed Me!chk_db_prototype.Value
+  
+End Sub
+
+Private Sub cmd_add_Click()
+
+Dim l_new_id As Long
+
+  If Me.FilterOn Then 'if a filter is being applied then automatically generate a new record id
+    DoCmd.GoToRecord acDataForm, "fdlg_deed", acLast
+    l_new_id = Me!txt_id_deed + 1
+    DoCmd.GoToRecord acDataForm, "fdlg_deed", acNewRec
+    Me!txt_id_deed = l_new_id
+  Else
+    Rec_AddNew 'use standard method to add new records
+  End If
+  b_new_record_added = True
+  
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+  Apply_Filter "id_deed", , Me!txt_id_deed, -2
+End Sub
+
+Private Sub cmd_del_bring_item_Click()
+On Local Error GoTo cmd_del_bring_item_Click_err
+  
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_fi_bring_item].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> vbYes Then GoTo cmd_del_bring_item_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_deed_bring_item WHERE fi_item=" & Me!lst_fi_bring_item & " AND fi_deed=" & Me!txt_id_deed, dbFailOnError
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_fi_bring_item
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_bring_item_Click_Exit:
+  Exit Sub
+cmd_del_bring_item_Click_err:
+  Warning Error, "cmd_del_bring_item_Click"
+  Resume cmd_del_bring_item_Click_Exit
+ 
+End Sub
+
+Private Sub cmd_del_building_Click()
+  On Local Error GoTo cmd_del_building_Click_err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_fi_building].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> vbYes Then GoTo cmd_del_building_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_building_rewarding_deed WHERE fi_building=" & Me!lst_fi_building & " AND fi_deed=" & Me!txt_id_deed, dbFailOnError
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_fi_building
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_building_Click_Exit:
+  Exit Sub
+cmd_del_building_Click_err:
+  Warning Error, "deed form: cmd_del_building_Click"
+  Resume cmd_del_building_Click_Exit
+
+End Sub
+
+Private Sub cmd_del_character_Click()
+On Local Error GoTo cmd_del_character_Click_err
+  
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_fi_character].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> vbYes Then GoTo cmd_del_character_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_character_rewarding_deed WHERE fi_character=" & Me!lst_fi_character & " AND fi_deed=" & Me!txt_id_deed, dbFailOnError
+  
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_fi_character
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_character_Click_Exit:
+  Exit Sub
+cmd_del_character_Click_err:
+  Warning Error, "deed form: cmd_del_character_Click"
+  Resume cmd_del_character_Click_Exit
+
+
+End Sub
+
+Private Sub cmd_del_date_Click()
+On Local Error GoTo cmd_del_date_Click_err
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_standard_deed_committed].Column(1) & " from date " & Me![lst_standard_deed_committed].Column(2) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> vbYes Then GoTo cmd_del_date_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_standard_deed WHERE fi_character=" & Me!lst_standard_deed_committed & " AND fi_deed=" & Me!txt_id_deed, dbFailOnError
+  
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_standard_deed_committed
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_date_Click_Exit:
+  Exit Sub
+cmd_del_date_Click_err:
+  Warning Error, "deed form: cmd_del_date_Click"
+  Resume cmd_del_date_Click_Exit
+
+
+
+End Sub
+
+Private Sub cmd_del_item_Click()
+On Local Error GoTo cmd_del_item_Click_Err
+  
+  Dim i_answer As Integer
+
+  ' -- ask for user confirmation
+  i_answer = MsgBox("Do you really want to DELETE " & Me![lst_fi_item].Column(1) & "?", 292, gcs_PROGRAMNAME)
+  If i_answer <> vbYes Then GoTo cmd_del_item_Click_Exit
+
+  ' - database operation --
+  Sim_DB.Execute "DELETE * FROM trel_deed_reward WHERE fi_item=" & Me!lst_fi_item & " AND fi_deed=" & Me!txt_id_deed, dbFailOnError
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_fi_item
+
+cmd_del_item_Click_Exit:
+  Exit Sub
+cmd_del_item_Click_Err:
+  Warning Error, "deed form: cmd_del_item_Click"
+  Resume cmd_del_item_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_bring_item_Click()
+On Local Error GoTo cmd_new_bring_item_Click_Err
+
+  Sim_DB.Execute "INSERT INTO trel_deed_bring_item ( fi_item, fi_deed ) SELECT 0 AS Expr1, " & Me!txt_id_deed & " AS Expr2;"
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_fi_bring_item, , 0
+  
+cmd_new_bring_item_Click_Exit:
+  Exit Sub
+cmd_new_bring_item_Click_Err:
+  Warning Error, "deed form: cmd_new_bring_item_Click"
+  Resume cmd_new_bring_item_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_building_Click()
+On Local Error GoTo cmd_new_building_Click_Err
+  
+  Sim_DB.Execute "INSERT INTO trel_building_rewarding_deed ( fi_building, fi_deed, fi_thank_text ) SELECT 0 AS Expr1, " & Me!txt_id_deed & " AS Expr2, 0 AS Expr3;"
+  Listbox_Requery Me!lst_fi_building, , 0
+
+cmd_new_building_Click_Exit:
+  Exit Sub
+cmd_new_building_Click_Err:
+  Warning Error, "deed form: cmd_new_building_Click"
+  Resume cmd_new_building_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_character_Click()
+On Local Error GoTo cmd_new_character_Click_Err
+  
+  Sim_DB.Execute "INSERT INTO trel_character_rewarding_deed ( fi_character, fi_deed, fi_thank_text ) SELECT 0 AS Expr1, " & Me!txt_id_deed & " AS Expr2, 0 AS Expr3;"
+  Listbox_Requery Me!lst_fi_character, , 0
+  
+cmd_new_character_Click_Exit:
+  Exit Sub
+cmd_new_character_Click_Err:
+  Warning Error, "deed form: cmd_new_character_Click"
+  Resume cmd_new_character_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_date_Click()
+On Local Error GoTo cmd_new_date_Click_Err
+  
+  If Me!chk_db_prototype.Value = False Then
+    MsgBox "Deed is not a prototype!", 0, gcs_PROGRAMNAME
+  Else
+    Sim_DB.Execute "INSERT INTO trel_standard_deed ( fi_character, fi_deed ) SELECT " & Me!fi_character & " AS Expr1, " & Me!txt_id_deed & " AS Expr2;"
+    Listbox_Requery Me!lst_standard_deed_committed
+  End If
+
+cmd_new_date_Click_Exit:
+  Exit Sub
+cmd_new_date_Click_Err:
+  Warning Error, "deed form: cmd_new_date_Click"
+  Resume cmd_new_date_Click_Exit
+
+End Sub
+
+Private Sub cmd_new_item_Click()
+On Local Error GoTo cmd_new_item_Click_Err
+  
+  Sim_DB.Execute "INSERT INTO trel_deed_reward ( fi_item, fi_deed, dl_amount ) SELECT 0 AS Expr1, " & Me!txt_id_deed & " AS Expr2, 1 AS Expr3;"
+  Listbox_Requery Me!lst_fi_item, , 0
+
+cmd_new_item_Click_Exit:
+  Exit Sub
+cmd_new_item_Click_Err:
+  Warning Error, "deed form: cmd_new_item_Click"
+  Resume cmd_new_item_Click_Exit
+
+End Sub
+
+Private Sub Form_Current()
+
+  Listbox_Requery Me!lst_fi_bring_item
+  Listbox_Requery Me!lst_fi_item
+  Listbox_Requery Me!lst_fi_character
+  Listbox_Requery Me!lst_standard_deed_committed
+  Listbox_Requery Me!lst_fi_building
+
+  Activate_Standard_Deed Me!chk_db_prototype.Value
+  
+End Sub
+
+Private Sub Activate_Standard_Deed(b_is_prototype_deed As Boolean)
+
+  Me!lst_standard_deed_committed.Enabled = b_is_prototype_deed
+  Me!sub_standard_deed.Enabled = b_is_prototype_deed
+  Me!cmd_new_date.Enabled = b_is_prototype_deed
+  Me!cmd_del_date.Enabled = b_is_prototype_deed
+  
+  Me!cbo_fi_character.Enabled = Not b_is_prototype_deed
+  Me!txt_dl_date_committed.Enabled = Not b_is_prototype_deed
+  
+  'remove committed
+  If Not b_is_prototype_deed Then
+    If Not IsNull(QDLookup("fi_character", "trel_standard_deed", "fi_deed=" & Me!txt_id_deed)) Then
+      If MsgBox("Remove all standard deed committed characters?", vbYesNo, gcs_PROGRAMNAME) = vbYes Then
+        Sim_DB.Execute "DELETE * FROM trel_standard_deed WHERE fi_deed=" & Me!txt_id_deed, dbFailOnError
+      End If
+    End If
+  Else
+    If Me!cbo_fi_character > 0 Then
+      Me!cbo_fi_character = 0
+    End If
+    If Me!txt_dl_date_committed > 0 Then
+      Me!txt_dl_date_committed = 0
+    End If
+  End If
+  
+End Sub

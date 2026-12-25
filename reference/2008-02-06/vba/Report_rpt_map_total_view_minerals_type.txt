@@ -1,0 +1,93 @@
+Attribute VB_Name = "Report_rpt_map_total_view_minerals_type"
+Attribute VB_Base = "0{8A5A79B2-8855-4623-A9B9-6343BC74B2C1}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Detail_Print(Cancel As Integer, PrintCount As Integer)
+
+Dim rs As DAO.Recordset
+Dim rs_minerals As DAO.Recordset
+Dim l_color As Long
+Dim d_area_size As Double
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tfix_terrain_type.fi_terrain_type_category, tkey_area.fi_map, tkey_area.id_x_coord, " & _
+    "tkey_area.id_y_coord FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type " & _
+    "= tkey_area.fi_terrain_type WHERE (((tkey_area.fi_map)=" & Current_Map() & "));", dbOpenSnapshot)
+  Set rs_minerals = Sim_DB.OpenRecordset("SELECT trel_mineral_deposit.fi_map, trel_mineral_deposit.fi_x_coord, trel_mineral_deposit.fi_y_coord, " & _
+    "tkey_item.id_item, First(tkey_item.dn_price) AS price FROM tkey_item " & _
+    "INNER JOIN trel_mineral_deposit ON tkey_item.id_item = trel_mineral_deposit.fi_mineral " & _
+    "GROUP BY trel_mineral_deposit.fi_map, trel_mineral_deposit.fi_x_coord, trel_mineral_deposit.fi_y_coord, " & _
+    "tkey_item.id_item HAVING (((trel_mineral_deposit.fi_map) = " & Current_Map() & ")) ORDER BY First(tkey_item.dn_price) " & _
+    "DESC;", dbOpenSnapshot)
+    
+  'set scale to twips.
+  Me.ScaleMode = gci_TOTAL_MAP_REPORT_SCALE_MODE
+  
+  'draw map area by area
+  While Not rs.EOF
+    rs_minerals.FindFirst "fi_x_coord=" & rs!id_x_coord & " AND fi_y_coord=" & rs!id_y_coord
+    If rs!fi_terrain_type_category = gci_LAND_TERRAIN Then
+      If rs_minerals.NoMatch Then
+        l_color = RGB(0, 128, 0)
+      Else
+        Select Case rs_minerals!id_item
+        Case gcl_ITEM_IRON
+          l_color = QBColor(4) 'red
+        Case gcl_ITEM_ALUM
+          l_color = 8421440 'dark green-blue
+        Case gcl_ITEM_ADAMANT
+          l_color = 16744576 'purple
+        Case gcl_ITEM_COAL
+          l_color = QBColor(0) 'black
+        Case gcl_ITEM_COPPER
+          l_color = 33023 'orange
+        Case gcl_ITEM_ESSENCE_CRYSTAL
+          l_color = 16744703 'light pink
+        Case gcl_ITEM_GEMS
+          l_color = QBColor(10) 'light green
+        Case gcl_ITEM_GOLD
+          l_color = QBColor(14) 'light yellow
+        Case gcl_ITEM_MARBLE
+          l_color = 8388863 'pink
+        Case gcl_ITEM_MITHRIL
+          l_color = 16744448 'light blue
+        Case gcl_ITEM_SALT
+          l_color = 16121277 'white
+        Case gcl_ITEM_SEMIPRECIOUS_GEMS
+          l_color = 168789 'green
+        Case gcl_ITEM_SILVER
+          l_color = 12632256 'gray
+        Case gcl_ITEM_SULPHUR
+          l_color = 8421631 'light red
+        Case gcl_ITEM_TIN
+          l_color = QBColor(1) 'blue
+        Case Else
+          l_color = 16777215 'white
+        End Select
+      End If
+    Else
+      If rs_minerals.NoMatch Then
+        l_color = vbCyan
+      Else
+        l_color = vbBlue
+      End If
+    End If
+    Me.Line (CSng(rs!id_x_coord * gci_TOTAL_MAP_DOT_WIDTH), CSng(rs!id_y_coord * gci_TOTAL_MAP_DOT_WIDTH))-Step(gci_TOTAL_MAP_DOT_WIDTH, gci_TOTAL_MAP_DOT_WIDTH), l_color, BF
+    rs.MoveNext
+  Wend
+  
+  rs.Close
+  
+  'draw grid
+  If Form_Is_Loaded("fmnu_map_overview_select") Then
+    Draw_Grid Me, False, Nz(Forms!fmnu_map_overview_select!cbo_grid_size, gci_TOTAL_MAP_GRID_STEP)
+  Else
+    Draw_Grid Me, False
+  End If
+  
+End Sub

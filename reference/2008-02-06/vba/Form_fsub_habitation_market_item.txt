@@ -1,0 +1,33 @@
+Attribute VB_Name = "Form_fsub_habitation_market_item"
+Attribute VB_Base = "0{4169DE31-93F0-4B34-A512-51DD63B34179}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const ci_PRICE_DIGITS = 2
+
+Private Sub cmd_calc_price_Click()
+
+Dim n_standard_price As Single
+
+  n_standard_price = QDLookup("dn_price", "tkey_item", "id_item=" & Me!cbo_fi_item, 0)
+  Me!txt_dd_buy_price = Round(n_standard_price * Me!txt_dn_local_price_factor, ci_PRICE_DIGITS)
+  Me!txt_dd_sale_price = Round(n_standard_price * Me!txt_dn_local_price_factor * gcn_ECONOMY_SALE_PRICE_FACTOR, ci_PRICE_DIGITS)
+
+End Sub
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+  Me.Parent!lst_market_item.Requery
+    
+Exit_Form_AfterUpdate:
+    Exit Sub
+Err_Form_AfterUpdate:
+    Warning Error, "Form.fsub_character_skills_skill: Form_AfterUpdate"
+    Resume Exit_Form_AfterUpdate
+End Sub

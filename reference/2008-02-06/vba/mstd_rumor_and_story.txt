@@ -1,0 +1,1869 @@
+Attribute VB_Name = "mstd_rumor_and_story"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_rumor_and_story
+'
+' PURPOSE: contains generally applicable routines for the treatment of rumors and stories
+'
+' HISTORY: 18.08.1998 Channing - created
+'          20.02.1999 Alexis - added Get_Regional_Rumors
+'          21.02.1999 Alexis - added Filter_Rumors,Get_Rumors_From_Character
+'          20.04.1999 Alexis - changed Filter_Rumors, renamed to mstd_rumor_and_story, added Get_Stories_From_Character
+'                            - imported Understand_Story from mstd_characters
+'          04.05.1999 Alexis - modified Character_Knows_*
+'          06.05.1999 Alexis - debugged Character_Knows_*
+'          17.05.1999 Alexis - created Get_Stories_From_Building
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          04.08.2000 Alexis - debugged Understand_Story
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- rumor significance levels --
+Global Const gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL = 1
+Global Const gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL = 2
+Global Const gci_RUMOR_SIGNIFICANCE_LEVEL_NATIONAL = 3
+Global Const gci_RUMOR_SIGNIFICANCE_LEVEL_GLOBAL = 4
+Global Const gci_RUMOR_SIGNIFICANCE_LEVEL_COSMIC = 5
+
+'-- the usual secrecy level when a character hears of a new rumor --
+Const ci_RUMOR_STANDARD_SECRECY_LEVEL_FOR_PUBLIC_RUMOR = gci_SECRECY_LEVEL_TELLS_ANYONE_WITH_KEYWORD
+Const ci_RUMOR_STANDARD_SECRECY_LEVEL_FOR_PRIVATE_RUMOR = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD
+
+'-- values for Significance_Level_from_Prestige() --
+Const cd_PRESTIGE_FOR_REGIONAL_SIGNIFICANCE = 10
+Const cd_PRESTIGE_FOR_NATIONAL_SIGNIFICANCE = 40
+Const cd_PRESTIGE_FOR_GLOBAL_SIGNIFICANCE = 160
+Const cd_PRESTIGE_FOR_COSMIC_SIGNIFICANCE = 500
+
+'-- values for Filter_Rumors --
+Const cd_SKILL_LEVEL_NEEDED_TO_GET_ALL_RUMORS_ON_ONE_DAY = 6       ' (is divided by the number of days)
+Const cd_PROBABILITY_OF_LISTENING_NOT_PUBLIC_RUMOR = 0.2
+Const cd_SKILL_LEVEL_NEEDED_TO_GET_ALL_RUMORS = 3                  ' (used if not searching for rumors in
+                  ' habitations, but asking single characters. time plays no role)
+
+
+'-- the usual secrecy level when a character hears of a new story --
+Const ci_STORY_STANDARD_SECRECY_LEVEL_FOR_PUBLIC_STORY = gci_SECRECY_LEVEL_TELLS_ANYONE_WITH_KEYWORD
+'Const ci_STORY_STANDARD_SECRECY_LEVEL_FOR_PRIVATE_STORY = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD
+' ^ there's no public/private story
+
+'-- values for Get_Stories_From_Character
+' used for loyalty check
+Const ci_STORY_TELLING_PRESTIGE_GAIN = 0
+Const cd_STORY_TELLING_DANGER_LEVEL = gci_DANGER_LEVEL_SOMEWHAT
+Const cd_STORY_TELLING_MORALITY_LEVEL = -0.2
+
+' per each level of tight lipped, the dislike is risen with this value
+Const cd_INFLUENCE_OF_TIGHT_LIPPED_IN_DISLIKE_FOR_STORIES = 1
+
+' if treating with urgency add this to the dislike level, but maybe sink the loyalty
+Const cd_INFLUENCE_OF_URGENT_ORDER_IN_DISLIKE_FOR_STORIES = -3
+
+'-- values for both Get_Stories_From_*
+  Const cd_HICH_CHANCE_PROBABILITY = 0.9
+  ' for characters not belonging to the same position
+    Const cd_EVEN_CHANCE_DISLIKE_LEVEL_FOR_STANGERS = 0
+    Const cd_HIGH_CHANCE_DISLIKE_LEVEL_FOR_STANGERS = 2
+  ' for characters belonging to the same position
+    Const cd_EVEN_CHANCE_DISLIKE_LEVEL_FOR_FRIENDS = -1
+    Const cd_HIGH_CHANCE_DISLIKE_LEVEL_FOR_FRIENDS = 1
+'-- values for Get_Stories_From_Building
+  Const cd_MINIMUM_CONDITION_FOR_TARGET_BUILDINGS = 30# / 100
+  Const cd_VARIATION_OF_MINIMUM_CONDITIONAL_VALUE = 0.1
+' consts describing which stories one gets from buildings
+  Const ci_MAXIMUM_SECURITY_LEVEL_FOR_BUILINGS = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD_AND_IF_HIGH_LOYALTY
+
+'-- language & story understanding --
+Const gcn_NONFLUENT_LANGUAGE_UNDERSTAND = 0.8 'understand 80% of a learned language that is not mother's tongue when hearing
+Global Const gcn_STORY_FULL_UNDERSTANDING_LEVEL = 0.7 'if understanding is at least 70% then full story will be put out to player
+Global Const gcn_STORY_PARTIAL_UNDERSTANDING_LEVEL = 0.2 'if understanding is at least 20% then partial story will be put out to player
+Const cd_STORY_UNDERSTANDING_BONUS_FOR_KARMIC_SIGN_WISDOM = 0.2 'if character has the karmic sign of wisdom then this will be added to the understanding level
+Const cd_STORY_UNDERSTANDING_FACTOR_TO_MIN_SKILL_FOR_PARTIAL = 0.5 'if a story requires a skill for understanding then this the factor to the minimum skill level for partial understanding
+
+'-- rumor's duration --
+Const cl_IS_ACTIVE_RUMOR_ORIGIN = -1
+Const cl_IS_ACTIVE_RUMOR_NO_RUMOR = -1
+Const cl_RUMOR_LOCAL_SIGNIFICANCE_DURATION = 30
+Const cl_RUMOR_REGIONAL_SIGNIFICANCE_DURATION = 90
+Const cl_RUMOR_NATIONAL_SIGNIFICANCE_DURATION = 180
+Const cl_RUMOR_GLOBAL_SIGNIFICANCE_DURATION = 360
+Const cl_RUMOR_COSMIC_SIGNIFICANCE_DURATION = 900
+Const cl_RUMOR_OTHER_SIGNIFICANCE_DURATION = 60
+Const cl_RUMOR_ERASE_DELAY = 30
+
+Const cn_NATIONAL_RUMOR_SPREAD_CHANCE_SAME_REALM = 0.9
+Const cn_NATIONAL_RUMOR_SPREAD_CHANCE_ADJACENT_REALM = 0.2
+Const cn_NATIONAL_RUMOR_SPREAD_CHANCE_RETURN = 0.5
+Const cn_NATIONAL_RUMOR_SPREAD_CHANCE_OUTSIDE = 0.05
+Const cn_GLOBAL_RUMOR_SPREAD_CHANCE = 0.9
+
+Const ci_START_RUMOR_NO_MINIMUM_SIGNIFICANCE = -1
+Const cd_START_RUMOR_MINIMUM_TIME = 1 / 18
+Const cd_START_RUMOR_MINIMUM_TIME_VARIATION = 1.5
+Const cd_START_RUMOR_RSP_VARIATION = 0.2
+
+Const cn_RUMOR_SPREAD_POWER_BASE_RSP = 1
+Const cn_RUMOR_SPREAD_POWER_ALIEN_BASE_RSP = 0.33
+Const cn_RUMOR_SPREAD_POWER_HOME_CHARACTER_RSP = 1.5
+Const cn_RUMOR_SPREAD_POWER_SOLDIER_BASE = 0.5
+Const cn_RUMOR_SPREAD_POWER_ALIEN_SOLDIER_BASE = 0.25
+Const cn_RUMOR_SPREAD_POWER_PRESTIGE_DIV = 4
+Const cn_RUMOR_SPREAD_POWER_MINIMUM_PRESTIGE = 0.25
+
+Const cn_RUMOR_SPREAD_POWER_LOCAL_SIGNIFICANCE = 1000
+Const cn_RUMOR_SPREAD_POWER_REGIONAL_SIGNIFICANCE = 6500
+Const cn_RUMOR_SPREAD_POWER_NATIONAL_SIGNIFICANCE = 110000
+Const cn_RUMOR_SPREAD_POWER_GLOBAL_SIGNIFICANCE = 15000000
+
+Const cl_TEXT_START_RUMOR_COSMIC_SIGNIFICANCE_FAILURE = 5699
+Const cl_TEXT_START_RUMOR_GLOBAL_SIGNIFICANCE_SUCCESS = 5698
+Const cl_TEXT_START_RUMOR_GLOBAL_SIGNIFICANCE_FAILURE = 5697
+Const cl_TEXT_START_RUMOR_NATIONAL_SIGNIFICANCE_SUCCESS = 5696
+Const cl_TEXT_START_RUMOR_NATIONAL_SIGNIFICANCE_FAILURE = 5695
+Const cl_TEXT_START_RUMOR_REGIONAL_SIGNIFICANCE_SUCCESS = 5694
+Const cl_TEXT_START_RUMOR_REGIONAL_SIGNIFICANCE_FAILURE = 5693
+Const cl_TEXT_START_RUMOR_LOCAL_SIGNIFICANCE_SUCCESS = 5692
+Const cl_TEXT_START_RUMOR_LOCAL_SIGNIFICANCE_FAILURE = 5691
+Const cl_TEXT_START_RUMOR_FAILURE = 5690
+Const cl_TEXT_START_RUMOR_SUCCESS_LOCAL = 5689
+Const cl_TEXT_START_RUMOR_SUCCESS_REGIONAL = 5688
+Const cl_TEXT_START_RUMOR_SUCCESS_NATIONAL = 5687
+Const cl_TEXT_START_RUMOR_SUCCESS_GLOBAL = 5686
+
+'-- rumor's spread
+Const cd_SPREAD_LOCAL_RUMOR_LOCAL_RUMOR_SPREADS_FROM_REGION = 0 ' does not spread
+Const cd_SPREAD_LOCAL_RUMOR_LOCAL_RUMOR_SPREADS_FROM_HABITATION = 0.1
+Const cd_SPREAD_REGIONAL_RUMOR_REGIONAL_RUMOR_SPREADS_FROM_ORIGIN_REGION = 0.75
+Const cd_SPREAD_REGIONAL_RUMOR_REGIONAL_RUMOR_SPREADS_FROM_ADJACENT_REGION = 0.1
+Const cd_SPREAD_REGIONAL_RUMOR_REGIONAL_RUMOR_SPREADS_FROM_ORIGIN_HABITATION = 0.75
+Const cn_FAILURE_VERY_MUCH_MORE = 0.33
+Const cn_FAILURE_MUCH_MORE = 0.66
+Const cn_FAILURE_MORE = 0.8
+Const cn_FAILURE_LITTLE_MORE = 0.95
+
+'-- texts ids for getting stories from building
+Const cl_TEXT_BUILDING_IN_TOO_BAD_CONDITION_FOR_WRITTEN_STORIES1 = 2906   ' name of building
+Const cl_TEXT_BUILDING_IN_TOO_BAD_CONDITION_FOR_WRITTEN_STORIES2 = 2907
+Const cl_TEXT_BUILDING_NOT_INHABITATED_FOR_ANY_STORY1 = 2908              ' name of building
+Const cl_TEXT_BUILDING_NOT_INHABITATED_FOR_ANY_STORY2 = 2909
+
+'*****************************************************************************
+' name: <Create_Rumor>
+'
+' in: <l_rumor_text>         the text id containing the content of the rumor
+'     <gob_origin>           where or from who the rumor started (the routine will get the appropriate location type)
+'     <i_significance_level> how significant the rumor (use constants)
+'     <b_is_true>            TRUE if the rumor conveys the truth, FALSE if not
+'     <b_is_public>          TRUE if the rumor is widely known at its location,
+'                            if FALSE then it is only known to certain characters
+'
+'     the following are optional:
+'     <l_module_date>        give the module data here if it varies from the current module date
+'     <i_creation_origin>    the creation origin of the text, usually either "scenario" or "course of play"
+'     <l_refer_to_deed>      the rumor refers to this deed
+'     <l_refer_to_dungeon>   the rumor refers to this dungeon
+'
+' out: a Long value, the id of the newly created rumor
+'
+' purpose: easy and standardized generation of new rumors
+'
+' history:  19.08.1998 Channing - created
+'           28.10.2000 Channing - added additional parameters
+'
+'*****************************************************************************
+Public Function Create_Rumor(l_rumor_text As Long, gob_origin As Game_Object, i_significance_level As Integer, b_is_true As Boolean, b_is_public As Boolean, Optional ByVal l_module_date As Long = 0, Optional i_creation_origin As Integer = gci_CREATION_ORIGIN_COURSE_OF_GAME, Optional l_refer_to_deed As Long = 0, Optional l_refer_to_dungeon As Long = 0) As Long
+On Local Error GoTo Create_Rumor_Err
+
+Dim rs As DAO.Recordset
+Dim gob_origin_location As Game_Object
+
+  Create_Rumor = 0 'default value
+  
+  Set rs = Sim_DB.OpenRecordset("tdta_rumor", dbOpenDynaset, dbSeeChanges)
+  rs.AddNew
+  
+  rs!fi_rumor_text = l_rumor_text
+  rs!fi_creation_origin = i_creation_origin
+  rs!fi_refer_to_deed = l_refer_to_deed
+  rs!fi_refer_to_dungeon = l_refer_to_dungeon
+  
+  'get either region or habitation wherein rumor originates
+  gob_origin_location = gob_origin
+  gob_origin_location = Location_Of_Until(gob_origin_location, gci_REGION, gci_HABITATION, gci_AREA)
+  Select Case gob_origin_location.type
+  Case gci_AREA
+    gob_origin_location = Region_Of(gob_origin_location)
+    rs!fi_creation_region = gob_origin_location.id
+  Case gci_REGION
+    rs!fi_creation_region = gob_origin_location.id
+  Case gci_HABITATION
+    rs!fi_creation_habitation = gob_origin_location.id
+  End Select
+  
+  rs!fi_significance_level = i_significance_level
+  rs!dt_creation_real_date = Now
+  rs!fi_rumor_text = l_rumor_text
+  
+  If l_module_date < 0 Then
+    l_module_date = Current_Date
+  End If
+  rs!dl_creation_module_day = l_module_date
+  
+  rs!db_true = b_is_true
+  rs!db_public = b_is_public
+  
+  rs.Update
+  rs.Bookmark = rs.LastModified
+  Create_Rumor = rs!id_rumor
+  
+  rs.Close
+  
+Create_Rumor_Exit:
+  Exit Function
+
+Create_Rumor_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Create_Rumor", , , err.Number
+  Resume Create_Rumor_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Create_Rumor_with_new_Text>
+'
+' in: <txt_rumor_content>    the content of the rumor
+'     <gob_origin>           where or from who the rumor started (the routine will get the appropriate location type)
+'     <i_significance_level> how significant the rumor (use constants)
+'     <b_is_true>            TRUE if the rumor conveys the truth, FALSE if not
+'     <b_is_public>          TRUE if the rumor is widely known at its location,
+'                            if FALSE then it is only known to certain characters
+'
+'     the following are optional:
+'     <l_module_date>            give the module date here if it varies from the current module date
+'     <i_creation_origin>        the creation origin of the text, usually either "scenario" or "course of play"
+'     <l_refer_to_deed>          the rumor refers to this deed
+'     <l_refer_to_dungeon>       the rumor refers to this dungeon
+'     <l_text_creation_start_id> option to give the starting id with which to generate texts
+'
+' out: a Long value, the id of the newly created rumor
+'
+' purpose: generation of a new rumor and include its text,
+'          saves the calling of Create_Text_with_Content() command for the text parameter
+'
+' history:  19.08.1998 Channing - created
+'           28.10.2000 Channing - added additional parameters
+'
+'*****************************************************************************
+Public Function Create_Rumor_with_new_Text(txt_rumor_content As Text_List, gob_origin As Game_Object, i_significance_level As Integer, b_is_true As Boolean, b_is_public As Boolean, Optional ByVal l_module_date As Long = -1, Optional i_creation_origin As Integer = gci_CREATION_ORIGIN_COURSE_OF_GAME, Optional l_refer_to_deed As Long = 0, Optional l_refer_to_dungeon As Long = 0, Optional l_text_creation_start_id = -1) As Long
+On Local Error GoTo Create_Rumor_with_new_Text_Err
+
+  If l_module_date < 0 Then
+    Select Case i_creation_origin
+    Case gci_CREATION_ORIGIN_SYSTEM, gci_CREATION_ORIGIN_SCENARIO
+      l_module_date = 0
+    Case Else
+      l_module_date = Current_Date()
+    End Select
+  End If
+  
+  Create_Rumor_with_new_Text = Create_Rumor(Create_Text_with_Content(i_creation_origin, txt_rumor_content, l_text_creation_start_id), gob_origin, i_significance_level, b_is_true, b_is_public, l_module_date, i_creation_origin, l_refer_to_deed, l_refer_to_dungeon)
+  
+Create_Rumor_with_new_Text_Exit:
+  Exit Function
+
+Create_Rumor_with_new_Text_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Create_Rumor_with_new_Text", , , err.Number
+  Resume Create_Rumor_with_new_Text_Exit
+
+End Function
+'*****************************************************************************
+' name: <Character_Knows_Rumor>
+'
+' in: <l_character> the character possibly knowing the below rumor
+'     <l_rumor>     the rumor the character may already know or will acquire
+'
+'     the following are optional:
+'     <v_secrecy_level>                     this will hold the secrecy level at which the characters is holding the rumor
+'                                           if the variable holds a NULL-value (or is missing) then a secrecy level will be selected by the routine,
+'                                           otherwise the given secrecy level will be used if the rumor is newly added to the character's knowledge
+'     <b_add_rumor_to_characters_knowledge> set to TRUE if the rumor shall be added to the character knowledge in case it is not already known
+'                                           set to FALSE to prevent this, the default value is TRUE
+'
+' out: a Boolean value, returns TRUE if the character knows the rumor, FALSE if not
+'
+' purpose: (depending upon the parameters) either just find out if a character knows a rumor,
+'          or add a rumor to a character's knowledge
+'          IMPORTANT: if you want allow adding the rumor to the character's knowledge
+'                     without predetermining the secrecy level,
+'                     then v_secrecy_level must hold a NULL value (or be missing)
+'
+' history:  19.08.1998 Channing - created
+'           04.05.1999 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Character_Knows_Rumor(l_character As Long, l_rumor As Long, Optional ByRef v_secrecy_level As Variant, Optional b_add_rumor_to_characters_knowledge As Boolean = True) As Boolean
+On Local Error GoTo Character_Knows_Rumor_Err
+
+Dim rs As DAO.Recordset
+Dim i_secrecy_level As Integer
+
+  Character_Knows_Rumor = False 'default value
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_rumor WHERE (fi_character)=" & l_character & " AND (fi_rumor)=" & l_rumor & ";", dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    If Not CBool(rs!db_momentarily_forgotten) Then
+      Character_Knows_Rumor = True
+      v_secrecy_level = rs!fi_secrecy_level 'return secrecy level
+    Else
+      Character_Knows_Rumor = False
+    End If
+    
+  ElseIf b_add_rumor_to_characters_knowledge Then 'character does not know rumor and it needs to be added to his or her knowledge
+    rs.AddNew
+    rs!fi_character = l_character
+    rs!fi_rumor = l_rumor
+    
+    'select a secrecy level
+    If IsMissing(v_secrecy_level) Or IsNull(v_secrecy_level) Then
+      If QDLookup("db_public", "tdta_rumor", "[id_rumor]=" & l_rumor) Then
+        i_secrecy_level = ci_RUMOR_STANDARD_SECRECY_LEVEL_FOR_PUBLIC_RUMOR
+      Else
+        i_secrecy_level = ci_RUMOR_STANDARD_SECRECY_LEVEL_FOR_PRIVATE_RUMOR
+      End If
+      i_secrecy_level = CInt(i_secrecy_level + Character_Trait_Value(l_character, gci_TRAIT_TIGHT_LIPPED) - gci_MEDIUM_ATTRIBUTE)
+    Else
+      i_secrecy_level = CInt(v_secrecy_level)
+    End If
+    If i_secrecy_level < gci_SECRECY_LEVEL_TELLS_ANYONE_WITHOUT_PROMPT Then 'limit to lowermost and uppermost secrecy levels
+      i_secrecy_level = gci_SECRECY_LEVEL_TELLS_ANYONE_WITHOUT_PROMPT
+    ElseIf i_secrecy_level > gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD_AND_IF_HIGH_LOYALTY Then
+      i_secrecy_level = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD_AND_IF_HIGH_LOYALTY
+    End If
+    rs!fi_secrecy_level = i_secrecy_level
+    v_secrecy_level = i_secrecy_level 'return value
+    
+    rs.Update
+    
+  Else 'character does not know rumor and it will not be given to him or her
+    Character_Knows_Rumor = False  ' True (see at bottom of Character_Knows_Story)
+  End If
+  
+  rs.Close
+  
+Character_Knows_Rumor_Exit:
+  Exit Function
+
+Character_Knows_Rumor_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Character_Knows_Rumor", , , err.Number
+  Resume Character_Knows_Rumor_Exit
+End Function
+'*****************************************************************************
+' name: <Significance_Level_from_Prestige>
+'
+' in: <d_prestige> the total sum of absolute prestige involved
+'
+' out: a Integer value, a rumor significance level (see constants)
+'
+' purpose: used in Committed_..._Deed() to evaluate what the level of significance of the event is
+'          using the prestige involved
+'
+' history:  07.09.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Significance_Level_from_Prestige(ByVal d_prestige As Double) As Integer
+On Local Error GoTo Significance_Level_from_Prestige_Err
+
+  Select Case Abs(d_prestige)
+  Case Is < cd_PRESTIGE_FOR_REGIONAL_SIGNIFICANCE
+    Significance_Level_from_Prestige = gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL
+  Case Is < cd_PRESTIGE_FOR_NATIONAL_SIGNIFICANCE
+    Significance_Level_from_Prestige = gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL
+  Case Is < cd_PRESTIGE_FOR_GLOBAL_SIGNIFICANCE
+    Significance_Level_from_Prestige = gci_RUMOR_SIGNIFICANCE_LEVEL_NATIONAL
+  Case Is < cd_PRESTIGE_FOR_COSMIC_SIGNIFICANCE
+    Significance_Level_from_Prestige = gci_RUMOR_SIGNIFICANCE_LEVEL_GLOBAL
+  Case Else
+    Significance_Level_from_Prestige = gci_RUMOR_SIGNIFICANCE_LEVEL_COSMIC
+  End Select
+
+Significance_Level_from_Prestige_Exit:
+  Exit Function
+
+Significance_Level_from_Prestige_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Significance_Level_from_Prestige", , , err.Number
+  Resume Significance_Level_from_Prestige_Exit
+
+End Function
+'*****************************************************************************
+' name: <Get_Regional_Rumors>
+'
+' in: <gob>             a gob, in whom region any rumor will be returned
+'
+' out: a Game_Object_List value, containing rumors
+'
+' purpose: to get all current rumors which are in the current region, call this function
+'
+' history:  20.02.1999 Alexis - created
+'           07.05.1999 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Get_Regional_Rumors(gob As Game_Object) As Game_Object_List
+On Local Error GoTo Get_Regional_Rumors_Err
+
+  Dim rs As DAO.Recordset
+
+  Dim gob_region As Game_Object
+
+  ' set default values
+  Get_Regional_Rumors.non_empty = False
+  gob_region = Region_Of(gob)
+  
+  'get rumors
+  If gob_region.type = gci_REGION Then
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_rumor FROM trel_region_x_rumor WHERE dl_arrival_date<=" & Current_Date & " AND fi_region=" & gob_region.id, dbOpenSnapshot)
+    Do Until rs.EOF
+      Get_Regional_Rumors = Combine_GObject_List(Get_Regional_Rumors, Cvt_GObject_List(Cvt_Gobject(gci_RUMOR, rs!fi_rumor)))
+      rs.MoveNext
+    Loop
+    rs.Close
+  End If
+
+Get_Regional_Rumors_Exit:
+  Exit Function
+
+Get_Regional_Rumors_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Get_Regional_Rumors", , , err.Number
+  Resume Get_Regional_Rumors_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Rumors_From_Character>
+'
+' in: <l_character>               the character whom rumors shall be returned
+'     <i_secrecy_level>           the maximum secrecy level
+'
+' out: a Game_Object_List value, with the rumors that are known to this character
+'
+' purpose: to get all or some of the rumors which are known by this character call this function
+'          regard the parameter of the secrecy level
+'
+' history:  21.02.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Get_Rumors_From_Character(l_character As Long, i_secrecy_level As Integer) As Game_Object_List
+On Local Error GoTo Get_Rumors_From_Character_Err
+
+  Dim rs As DAO.Recordset
+  
+  ' set default values
+  Get_Rumors_From_Character.non_empty = False
+  
+  ' get all of the above rumors
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_rumor FROM trel_character_x_rumor WHERE fi_character=" & l_character & " AND fi_secrecy_level<=" & i_secrecy_level, dbOpenSnapshot)
+  Do Until rs.EOF
+    ' add to list
+    Get_Rumors_From_Character = Combine_GObject_List(Get_Rumors_From_Character, Cvt_GObject_List(Cvt_Gobject(gci_RUMOR, rs!fi_rumor)))
+    rs.MoveNext
+  Loop
+  rs.Close
+
+Get_Rumors_From_Character_Exit:
+  Exit Function
+
+Get_Rumors_From_Character_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Get_Rumors_From_Character", , , err.Number
+  Resume Get_Rumors_From_Character_Exit
+End Function
+'*****************************************************************************
+' name: <Filter_Rumors>
+'
+' in: <gol_rumors>              the unfiltered list of rumors
+'     <gob_rumor_source>        used to determine languages in which rumors are spoken
+'                               (only characters, groups, estates and habitations are allowed)
+'     <gol_characters>          the characters listening for rumors
+'     <d_time_spent>            the amount of time spent for doing this
+'     <l_rumor_significance>    the maximal level of significance, which shall be returned
+'
+'     the following are optional:
+'     <l_language>              returns the language used
+'     <d_additional_probability>an additional probability of how much rumors the character(s) can listen
+'
+' out: a Game_Object_List value, containing some of those rumors of the above.
+'
+' purpose: filters out those rumors which are indeed heard by the characters in gol_characters
+'
+' history:  20.02.1999 Alexis - created, first lines
+'           21.02.1999 Alexis - implementing
+'           20.04.1999 Alexis - added parameter d_additional_probability
+'
+'*****************************************************************************
+Public Function Filter_Rumors(gol_rumors As Game_Object_List, gob_rumor_source As Game_Object, gol_characters As Game_Object_List, d_time_spent As Double, l_rumor_significance As Long, Optional ByRef l_language As Long, Optional d_additional_probability As Double = 1) As Game_Object_List
+On Local Error GoTo Filter_Rumors_Err
+
+  Dim rs As DAO.Recordset
+  
+  Dim i As Integer
+  Dim d_max_skill As Double
+  
+  Dim d_probability As Double
+  Dim d_understanding As Double
+  
+  ' set default values
+  Filter_Rumors.non_empty = False
+  If Not gol_rumors.non_empty Then Exit Function
+  
+  ' get maximum skill level
+  d_max_skill = 0
+  For i = LBound(gol_characters.member) To UBound(gol_characters.member)
+    If gol_characters.member(i).type = gci_CHARACTER Then
+      d_max_skill = Maximum(d_max_skill, Multiple_Eff_Skill_Level(gol_characters.member(i).id, gci_SKILL_SPYING, _
+                                                                                          gci_SKILL_ADVENTURING))
+    ElseIf gol_characters.member(i).type = gci_SOLDIER_UNIT Then
+      d_max_skill = Maximum(d_max_skill, Soldier_Unit_Eff_Skill_Level(gol_characters.member(i).id, gci_SKILL_SPYING), _
+                                         Soldier_Unit_Eff_Skill_Level(gol_characters.member(i).id, gci_SKILL_ADVENTURING))
+    End If
+  Next
+  
+  ' get way of understanding
+  d_understanding = Understand_Others_Level_GOL(gol_characters, gob_rumor_source, l_language)
+  
+  ' no way of understanding each other
+  If (l_language <= 0) Or (d_understanding <= 0) Then Exit Function
+  
+  ' filter rumors
+  For i = LBound(gol_rumors.member) To UBound(gol_rumors.member)
+    Set rs = Sim_DB.OpenRecordset("SELECT fi_significance_level,db_public FROM tdta_rumor WHERE id_rumor=" & gol_rumors.member(i).id, dbOpenSnapshot)
+    Do Until rs.EOF
+      ' check on significance level
+      If Null_to_Zero(rs!fi_significance_level) <= l_rumor_significance Then
+        ' calculate probability:
+        ' - with skill 3 and 2 days all rumors are heared
+        ' - this is modified by the level, one can understand the language
+        If Value_In_Set(gob_rumor_source.type, gci_CHARACTER, gci_GROUP) Then
+          d_probability = (d_additional_probability * d_max_skill * d_understanding) / cd_SKILL_LEVEL_NEEDED_TO_GET_ALL_RUMORS
+        Else
+          d_probability = (d_additional_probability * d_max_skill * d_time_spent * d_understanding) / cd_SKILL_LEVEL_NEEDED_TO_GET_ALL_RUMORS_ON_ONE_DAY
+        End If
+        ' - not public rumors will be harder to get (about 1/5th probability)
+        If Not CBool(rs!db_public) Then d_probability = d_probability * cd_PROBABILITY_OF_LISTENING_NOT_PUBLIC_RUMOR
+        ' check whether rumor shall be added to list
+        If Personal_Luck() <= d_probability Then
+          Filter_Rumors = Combine_GObject_List(Filter_Rumors, Cvt_GObject_List(gol_rumors.member(i)))
+        End If
+      End If
+      rs.MoveNext
+    Loop
+    rs.Close
+  Next
+
+Filter_Rumors_Exit:
+  Exit Function
+
+Filter_Rumors_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Filter_Rumors", , , err.Number
+  Resume Filter_Rumors_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Stories_From_Character>
+'
+' in: <l_character>           the talking character
+'     <l_target>              the listening character
+'
+'     the following are optional:
+'     <d_dislike_level>       a dislike value. mainly used for character not belonging to the same position
+'     <v_keywords>            \_ keywords for stories. if of same game position and v_keywords=array() then tell
+'     <s_language>            /                         all stories
+'     <b_tell_to_controller>  whether the second character is of the same game position
+'     <b_urgent_order>        whether the second character is treating the first with urgency
+'
+' out: a Game_Object_List value, containing stories
+'
+' purpose: get a list of stories which the character is willing to tell to the secodn character
+'
+' history:  20.04.1999 Alexis - created
+'           04.05.1999 Alexis - inserted Keyword_equal
+'           17.05.1999 Alexis - extended
+'
+'*****************************************************************************
+Public Function Get_Stories_From_Character(l_character As Long, l_target As Long, Optional d_dislike_level As Double = 0, Optional v_keywords As Variant, Optional s_language As String = gcs_ENGLISH, Optional b_tell_to_controller As Boolean = False, Optional b_urgent_order As Boolean = False) As Game_Object_List
+On Local Error GoTo Get_Stories_From_Character_Err
+  
+  Dim rs As DAO.Recordset
+
+  Dim i_secrecy_level_without_keywords As Integer
+  Dim i_secrecy_level_with_keywords As Integer
+  Dim s_keywords As String
+  Dim s_ids As String
+  
+  Dim i As Integer
+  
+  Dim d_probability As Double
+  
+  ' some smaller security checks
+  If Not IsArray(v_keywords) Then
+    Simulation_Warning "Keywords not given in an array, try Array()", "mstd_rumor_and_story: Get_Stories_From_Character"
+    Exit Function
+  End If
+  If Not Value_In_Set(s_language, gcs_ENGLISH, gcs_GERMAN) Then
+    Simulation_Warning "Wrong language specification", "mstd_rumor_and_story: Get_Stories_From_Character"
+    Exit Function
+  End If
+  
+  ' create sql substring
+  s_keywords = ""
+  s_ids = ""
+  For i = LBound(v_keywords) To UBound(v_keywords)
+    If VarType(v_keywords(i)) = vbString Then
+      s_keywords = s_keywords & IIf(s_keywords = "", "", "OR") & _
+                   "(Keyword_Equal(tkey_story_keyword.ds_keyword" & IIf(s_language = gcs_ENGLISH, "", gcs_GERMAN_POSTFIX) & ",""" & v_keywords(i) & """))"
+    ElseIf Value_In_Set(VarType(v_keywords(i)), vbLong, vbByte, vbInteger) Then
+      s_ids = s_ids & IIf(s_ids = "", "", "OR") & "(trel_character_x_story.fi_story=" & v_keywords(i) & ")"
+    End If
+  Next
+  If (s_keywords <> "") And (s_ids <> "") Then s_keywords = s_keywords & "OR" & s_ids Else s_keywords = s_keywords & s_ids
+  
+  ' set secrecy levels
+  If b_tell_to_controller Then
+    i_secrecy_level_without_keywords = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITHOUT_PROMPT
+    txt_dummy = Cvt_Text_List("to tell a story", "eine Geschichte zu erzählen")
+    If Loyalty_Check(l_target, cd_STORY_TELLING_DANGER_LEVEL, cd_STORY_TELLING_MORALITY_LEVEL, gci_LEGALITY_LEGAL, 0, ci_STORY_TELLING_PRESTIGE_GAIN, b_urgent_order, txt_dummy, txt_dummy, , b_urgent_order) Then
+      i_secrecy_level_with_keywords = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD_AND_IF_HIGH_LOYALTY
+    Else
+      i_secrecy_level_with_keywords = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD
+    End If
+    d_probability = Sharp_Jump_Probability_Curve(d_dislike_level + IIf(b_urgent_order, cd_INFLUENCE_OF_URGENT_ORDER_IN_DISLIKE_FOR_STORIES, 0), cd_EVEN_CHANCE_DISLIKE_LEVEL_FOR_FRIENDS, cd_HIGH_CHANCE_DISLIKE_LEVEL_FOR_FRIENDS, cd_HICH_CHANCE_PROBABILITY)
+  Else
+    i_secrecy_level_without_keywords = gci_SECRECY_LEVEL_TELLS_ANYONE_WITHOUT_PROMPT
+    i_secrecy_level_with_keywords = gci_SECRECY_LEVEL_TELLS_ANYONE_WITH_KEYWORD
+    ' set probability of talking
+    d_probability = Sharp_Jump_Probability_Curve(d_dislike_level, cd_EVEN_CHANCE_DISLIKE_LEVEL_FOR_STANGERS, cd_HIGH_CHANCE_DISLIKE_LEVEL_FOR_STANGERS, cd_HICH_CHANCE_PROBABILITY)
+  End If
+  ' get data
+  Set rs = Sim_DB.OpenRecordset("SELECT DISTINCT tkey_story.id_story, trel_character_x_story.db_is_lying " & _
+                            "FROM (tkey_story LEFT JOIN tkey_story_keyword ON tkey_story.id_story = tkey_story_keyword.fi_story) RIGHT JOIN trel_character_x_story ON tkey_story.id_story = trel_character_x_story.fi_story " & _
+                            "WHERE (trel_character_x_story.fi_character=" & l_character & ") AND (trel_character_x_story.db_momentarily_forgotten=False) AND " & _
+                            "((trel_character_x_story.fi_secrecy_level<=" & i_secrecy_level_without_keywords & ") " & _
+                              IIf(s_keywords = "", ")", _
+                              " OR ((trel_character_x_story.fi_secrecy_level<=" & i_secrecy_level_with_keywords & ") AND (" & s_keywords & ")))"), dbOpenSnapshot)
+  Do Until rs.EOF
+    If Personal_Luck(l_character) <= d_probability Then
+      Get_Stories_From_Character = Combine_GObject_List(Get_Stories_From_Character, Cvt_GObject_List(Cvt_Gobject(gci_STORY, rs!id_story)))
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+
+Get_Stories_From_Character_Exit:
+  Exit Function
+
+Get_Stories_From_Character_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Get_Stories_From_Character", , , err.Number
+  Resume Get_Stories_From_Character_Exit
+End Function
+'*****************************************************************************
+' name: <Character_Knows_Story>
+'
+' in: <l_character> the character possibly knowing the below story
+'     <l_story>     the story the character may already know or will acquire
+'
+'     the following are optional:
+'     <v_secrecy_level>                     this will hold the secrecy level at which the characters is holding the story
+'                                           if the variable holds a NULL-value (or is missing) then a secrecy level will be selected by the routine,
+'                                           otherwise the given secrecy level will be used if the story is newly added to the character's knowledge
+'     <b_add_story_to_characters_knowledge> set to TRUE if the story shall be added to the character knowledge in case it is not already known
+'                                           set to FALSE to prevent this, the default value is TRUE
+'
+' out: a Boolean value, returns TRUE if the character knows the story, FALSE if not
+'
+' purpose: (depending upon the parameters) either just find out if a character knows a story,
+'          or add a story to a character's knowledge
+'          IMPORTANT: if you want allow adding the story to the character's knowledge
+'                     without predetermining the secrecy level,
+'                     then v_secrecy_level must hold a NULL value (or be missing)
+'
+' history:  20.04.1999 Alexis - created
+'           06.05.1999 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Character_Knows_Story(l_character As Long, l_story As Long, Optional ByRef v_secrecy_level As Variant, Optional b_add_story_to_characters_knowledge As Boolean = True) As Boolean
+On Local Error GoTo Character_Knows_Story_Err
+
+Dim rs As DAO.Recordset
+Dim i_secrecy_level As Integer
+
+  Character_Knows_Story = False 'default value
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_story WHERE (fi_character)=" & l_character & " AND (fi_story)=" & l_story & ";", dbOpenDynaset, dbSeeChanges)
+  If Not rs.EOF Then
+    If Not CBool(rs!db_momentarily_forgotten) Then
+      Character_Knows_Story = True
+      v_secrecy_level = rs!fi_secrecy_level 'return secrecy level
+    Else
+      Character_Knows_Story = False
+    End If
+    
+  ElseIf b_add_story_to_characters_knowledge Then 'character does not know story and it needs to be added to his or her knowledge
+    rs.AddNew
+    rs!fi_character = l_character
+    rs!fi_story = l_story
+    
+    'select a secrecy level
+    If IsMissing(v_secrecy_level) Or IsNull(v_secrecy_level) Then
+      i_secrecy_level = ci_STORY_STANDARD_SECRECY_LEVEL_FOR_PUBLIC_STORY
+      i_secrecy_level = CInt(i_secrecy_level + Character_Trait_Value(l_character, gci_TRAIT_TIGHT_LIPPED) - gci_MEDIUM_ATTRIBUTE)
+    Else
+      i_secrecy_level = CInt(v_secrecy_level)
+    End If
+    If i_secrecy_level < gci_SECRECY_LEVEL_TELLS_ANYONE_WITHOUT_PROMPT Then 'limit to lowermost and uppermost secrecy levels
+      i_secrecy_level = gci_SECRECY_LEVEL_TELLS_ANYONE_WITHOUT_PROMPT
+    ElseIf i_secrecy_level > gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD_AND_IF_HIGH_LOYALTY Then
+      i_secrecy_level = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD_AND_IF_HIGH_LOYALTY
+    End If
+    rs!fi_secrecy_level = i_secrecy_level
+    v_secrecy_level = i_secrecy_level 'return value
+    
+    rs.Update
+    
+  Else 'character does not know story and it will not be given to him or her
+    Character_Knows_Story = False 'sollte das nicht FALSE sein?? (Channing)
+                                  ' JA, dann ist das in Character_Knows_Rumor auch falsch...
+  End If
+  rs.Close
+
+Character_Knows_Story_Exit:
+  Exit Function
+
+Character_Knows_Story_Err:
+  Simulation_Warning Error, "mstd_story_and_story: Character_Knows_Story", , , err.Number
+  Resume Character_Knows_Story_Exit
+End Function
+'*****************************************************************************
+' name: <Understand_Story>
+'
+' in: <l_character>          the character that is trying to understand the below story
+'     <l_story>              the story that is being examined
+'     <i_language>           the language that the story is in, is compared with the
+'                            languages that the character knows
+'     <b_written>            if the story is in written form or not
+'                            if not, then assume that the story is told by the spoken word
+'     <txt_story_understood> the final text of the story
+'                            if fully understood, then the complete text is stored here
+'                            if partially understood, then the rough outline text is stored here
+'                            if not understood, then this variable remains unchanged, this enables WHILE loops
+'
+' out: returns one of 3 values describing how well the character managed to understand the story
+'      these are represented by the following constants:
+'        Global Const gci_STORY_NOT_UNDERSTOOD = 0
+'        Global Const gci_STORY_PARTIALLY_UNDERSTOOD = 1
+'        Global Const gci_STORY_FULLY_UNDERSTOOD = 2
+'
+' purpose: hand out story texts only if character can understand them
+'
+' history:  24.08.1997 Channing - created
+'           15.12.1997 Channing - added bonus for karmic sign of wisdom
+'           04.08.2000 Alexis - debugged position of rs.close
+'
+'*****************************************************************************
+Public Function Understand_Story(l_character As Long, l_story As Long, l_language As Long, b_written As Boolean, ByRef txt_story_understood As Text_List) As Integer
+On Local Error GoTo Understand_Story_Err
+
+Dim rs As DAO.Recordset
+Dim d_understand_level As Double
+Dim d_skill_level As Double
+
+  If l_character <= 0 Then
+    Simulation_Warning "Invalid character #" & l_character & " given", "mstd_character: Understand_Story"
+    Exit Function
+  End If
+  If l_story <= 0 Then
+    Simulation_Warning "Invalid story #" & l_story & " given", "mstd_character: Understand_Story"
+    Exit Function
+  End If
+  
+  '-- evaluate language understanding --
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_story.fi_full_text, tkey_story.fi_rough_outline_text FROM tkey_story WHERE (((tkey_story.id_story)=" & l_story & "));", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning " Unknown story  #" & l_story & "", "mstd_character: Understand_Story"
+    txt_story_understood = Empty_Text_List
+    Understand_Story = gci_STORY_NOT_UNDERSTOOD
+  Else
+    '-- calculate level of understanding --
+    d_understand_level = Understand_Language_Level(l_character, l_language, b_written)
+    d_understand_level = d_understand_level + Karmic_Indicator(l_character, gci_KARMIC_SIGN_WISDOM) * cd_STORY_UNDERSTANDING_BONUS_FOR_KARMIC_SIGN_WISDOM 'bonus for karmic sign of wisdom
+    
+    '-- select text depending on level of understanding --
+    Select Case d_understand_level
+    Case Is >= gcn_STORY_FULL_UNDERSTANDING_LEVEL 'return full story
+      txt_story_understood = Get_Text(rs!fi_full_text)
+      Understand_Story = gci_STORY_FULLY_UNDERSTOOD
+    Case Is >= gcn_STORY_PARTIAL_UNDERSTANDING_LEVEL ' return partial story
+      txt_story_understood = Get_Text(rs!fi_rough_outline_text)
+      Understand_Story = gci_STORY_PARTIALLY_UNDERSTOOD
+    Case Else 'do not return any story - leave txt_story_understood unchanged
+      Understand_Story = gci_STORY_NOT_UNDERSTOOD
+    End Select
+  End If
+  rs.Close
+  
+  If Understand_Story <> gci_STORY_NOT_UNDERSTOOD Then
+    '-- evaluate skill understanding
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM trel_story_skill_needed WHERE fi_story=" & l_story, dbOpenSnapshot)
+    Do While Not rs.EOF
+      d_skill_level = Eff_Skill_Level(l_character, rs!fi_skill)
+      If d_skill_level < rs!dn_minimum_level Then
+        If d_skill_level < rs!dn_minimum_level * cd_STORY_UNDERSTANDING_FACTOR_TO_MIN_SKILL_FOR_PARTIAL Then
+          Understand_Story = gci_STORY_NOT_UNDERSTOOD
+          Exit Do
+        Else
+          Understand_Story = gci_STORY_PARTIALLY_UNDERSTOOD
+        End If
+      End If
+      rs.MoveNext
+    Loop
+    rs.Close
+  End If
+  
+Understand_Story_Exit:
+  Exit Function
+
+Understand_Story_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Understand_Story", , , err.Number
+  Resume Understand_Story_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Stories_From_Building>
+'
+' in: <l_report>              where some error messages can be displayed for the searching character
+'     <l_building>            the building whom stories are wanted
+'     <gob_target>            the character/group which wants to hear the stories
+'     <v_keywords>            \_ keywords for stories. if of same game position and v_keywords=array() then tell
+'     <s_language>            /                         all stories
+'
+'     the following are optional:
+'     <v_dislike_level>
+'     <b_tell_to_controller>  whether the second character is of the same game position
+'     <b_urgent_order>        whether the second character is treating the first with urgency
+'
+' out: a Game_Object_List value, containing the stories, the buildings inhabitants are willing to share
+'
+' purpose: get a list of stories which are available at this building
+'
+' history:  17.05.1999 Alexis - created
+'           21.05.1999 Alexis - extended usage of buildings condition
+'
+'*****************************************************************************
+Public Function Get_Stories_From_Building(l_report_id As Long, l_building As Long, gob_target As Game_Object, v_keywords As Variant, s_language As String, Optional v_dislike_level, Optional b_tell_to_controller As Boolean = False, Optional b_urgent_order As Boolean = False) As Game_Object_List
+On Local Error GoTo Get_Stories_From_Building_Err
+
+  Dim rs As DAO.Recordset
+  
+  Dim txt_name As Text_List
+  
+  Dim s_keywords As String
+  Dim s_ids As String
+  Dim i_security_level_with_keywords As Integer
+  Dim i_security_level_without_keywords As Integer
+  Dim i As Integer
+  
+  Dim d_dislike_level As Double
+  Dim d_probability As Double
+  Dim d_condition As Double
+  
+  ' initial lines
+  txt_name = Name_Of(Cvt_Gobject(gci_BUILDING, l_building))
+  d_condition = QDLookup("dn_condition", "tkey_building", "id_building=" & l_building)
+  
+  ' check for condition
+  If d_condition < cd_MINIMUM_CONDITION_FOR_TARGET_BUILDINGS * Random_Variation(cd_VARIATION_OF_MINIMUM_CONDITIONAL_VALUE, Rnd) Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_BUILDING_IN_TOO_BAD_CONDITION_FOR_WRITTEN_STORIES1, cl_TEXT_BUILDING_IN_TOO_BAD_CONDITION_FOR_WRITTEN_STORIES2)), txt_name.text, txt_name.text_german)
+    Exit Function
+  End If
+  
+  ' some smaller security checks
+  If Not IsArray(v_keywords) Then
+    Simulation_Warning "Keywords not given in an array, try Array()", "mstd_rumor_and_story: Get_Stories_From_Building"
+    Exit Function
+  End If
+  If Not Value_In_Set(s_language, gcs_ENGLISH, gcs_GERMAN) Then
+    Simulation_Warning "Wrong language specification", "mstd_rumor_and_story: Get_Stories_From_Building"
+    Exit Function
+  End If
+    
+  If IsMissing(v_dislike_level) Then
+    If (Location_Of_Until(Cvt_Gobject(gci_BUILDING, l_building), gci_HABITATION).type = gci_HABITATION) Then
+      d_dislike_level = Dislike_Level(Location_Of_Until(Cvt_Gobject(gci_BUILDING, l_building), gci_HABITATION), gob_target)
+    Else
+      d_dislike_level = 0
+    End If
+  Else
+    d_dislike_level = CDbl(Null_to_Zero(v_dislike_level))
+  End If
+  
+  ' create sql substring
+  s_keywords = ""
+  s_ids = ""
+  For i = LBound(v_keywords) To UBound(v_keywords)
+    If VarType(v_keywords(i)) = vbString Then
+      s_keywords = s_keywords & IIf(s_keywords = "", "", "OR") & _
+                   "(Keyword_Equal(tkey_story_keyword.ds_keyword" & IIf(s_language = gcs_ENGLISH, "", gcs_GERMAN_POSTFIX) & ",""" & v_keywords(i) & """))"
+    ElseIf Value_In_Set(VarType(v_keywords(i)), vbLong, vbByte, vbInteger) Then
+      s_ids = s_ids & IIf(s_ids = "", "", "OR") & "(trel_building_x_story.fi_story=" & v_keywords(i) & ")"
+    End If
+  Next
+  If (s_keywords <> "") And (s_ids <> "") Then s_keywords = s_keywords & "OR" & s_ids Else s_keywords = s_keywords & s_ids
+  
+  ' set security levels
+  If b_tell_to_controller Then
+    i_security_level_with_keywords = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITH_KEYWORD_AND_IF_HIGH_LOYALTY
+    i_security_level_without_keywords = gci_SECRECY_LEVEL_TELLS_CONTROLLER_WITHOUT_PROMPT
+    d_probability = Sharp_Jump_Probability_Curve(d_dislike_level, cd_EVEN_CHANCE_DISLIKE_LEVEL_FOR_FRIENDS, cd_HIGH_CHANCE_DISLIKE_LEVEL_FOR_STANGERS, cd_HICH_CHANCE_PROBABILITY)
+  Else
+    i_security_level_with_keywords = gci_SECRECY_LEVEL_TELLS_ANYONE_WITH_KEYWORD
+    i_security_level_without_keywords = gci_SECRECY_LEVEL_TELLS_ANYONE_WITHOUT_PROMPT
+    d_probability = Sharp_Jump_Probability_Curve(d_dislike_level, cd_EVEN_CHANCE_DISLIKE_LEVEL_FOR_STANGERS, cd_HIGH_CHANCE_DISLIKE_LEVEL_FOR_STANGERS, cd_HICH_CHANCE_PROBABILITY)
+  End If
+  i_security_level_with_keywords = Minimum(i_security_level_with_keywords, ci_MAXIMUM_SECURITY_LEVEL_FOR_BUILINGS)
+  i_security_level_without_keywords = Minimum(i_security_level_without_keywords, ci_MAXIMUM_SECURITY_LEVEL_FOR_BUILINGS)
+  
+  ' check whether building is inhabitated (needed in any case)
+  If QDLookup("db_inhabitated", "tkey_building", "id_building=" & l_building) = False Then
+    Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_TEXT_BUILDING_NOT_INHABITATED_FOR_ANY_STORY1, cl_TEXT_BUILDING_NOT_INHABITATED_FOR_ANY_STORY2)), txt_name.text, txt_name.text_german)
+  Else
+    ' get written stories (use id2 for fi_revelation_text)
+    Set rs = Sim_DB.OpenRecordset("SELECT DISTINCT trel_building_x_story.fi_story, trel_building_x_story.fi_revelation_text " & _
+                              "FROM trel_building_x_story LEFT JOIN tkey_story_keyword ON trel_building_x_story.fi_story = tkey_story_keyword.fi_story " & _
+                              "WHERE ((trel_building_x_story.db_written)<>False) AND ((trel_building_x_story.fi_building)=" & l_building & ") AND " & _
+                                "((trel_building_x_story.fi_secrecy_level<=" & i_security_level_without_keywords & ") " & _
+                                  IIf(s_keywords = "", ")", _
+                                  " OR ((trel_building_x_story.fi_secrecy_level<=" & i_security_level_with_keywords & ") AND (" & s_keywords & ")))"), dbOpenSnapshot)
+    Do Until rs.EOF
+      If Personal_Luck() <= d_probability * d_condition Then
+        Get_Stories_From_Building = Combine_GObject_List(Get_Stories_From_Building, Cvt_GObject_List(Cvt_Gobject(gci_STORY, rs!fi_story, rs!fi_revelation_text)))
+      End If
+      rs.MoveNext
+    Loop
+    rs.Close
+    ' get stories, which are not written (use id2 for fi_revelation_text)
+    Set rs = Sim_DB.OpenRecordset("SELECT DISTINCT trel_building_x_story.fi_story, trel_building_x_story.fi_revelation_text " & _
+                              "FROM trel_building_x_story LEFT JOIN tkey_story_keyword ON trel_building_x_story.fi_story = tkey_story_keyword.fi_story " & _
+                              "WHERE ((trel_building_x_story.db_written)=false) AND ((trel_building_x_story.fi_building)=" & l_building & ") AND " & _
+                                "((trel_building_x_story.fi_secrecy_level<=" & i_security_level_without_keywords & ") " & _
+                                  IIf(s_keywords = "", ")", _
+                                  " OR ((trel_building_x_story.fi_secrecy_level<=" & i_security_level_with_keywords & ") AND (" & s_keywords & ")))"), dbOpenSnapshot)
+    Do Until rs.EOF
+      If Personal_Luck() <= d_probability Then
+        Get_Stories_From_Building = Combine_GObject_List(Get_Stories_From_Building, Cvt_GObject_List(Cvt_Gobject(gci_STORY, rs!fi_story, rs!fi_revelation_text)))
+      End If
+      rs.MoveNext
+    Loop
+    rs.Close
+  End If
+
+Get_Stories_From_Building_Exit:
+  Exit Function
+
+Get_Stories_From_Building_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Get_Stories_From_Building", , , err.Number
+  Resume Get_Stories_From_Building_Exit
+End Function
+
+Public Sub Handle_Rumor()
+Dim rs_rumor As DAO.Recordset
+Dim rs_rumor_x_region As DAO.Recordset
+  
+  ' Local Significance
+  Set rs_rumor = Sim_DB.OpenRecordset("SELECT * FROM tdta_rumor WHERE fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL", dbOpenDynaset)
+  While Not rs_rumor.EOF
+    ' rumor's spread
+    
+    If rs_rumor!fi_creation_habitation Then
+      ' rumor originated from habitation
+      
+'      if rs_
+      
+    Else
+      ' rumor originated from region
+    End If
+  
+    Set rs_rumor = Sim_DB.OpenRecordset("SELECT * FROM tdta_rumor WHERE fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL AND dl_creation_module_day < " & Current_Date - cl_RUMOR_LOCAL_SIGNIFICANCE_DURATION, dbOpenSnapshot)
+    ' spread current rumors
+      
+    ' Regional Significance
+    Set rs_rumor = Sim_DB.OpenRecordset("SELECT * FROM tdta_rumor WHERE fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL AND dl_creation_module_day < " & Current_Date - cl_RUMOR_REGIONAL_SIGNIFICANCE_DURATION, dbOpenSnapshot)
+    ' National Significance
+    Set rs_rumor = Sim_DB.OpenRecordset("SELECT * FROM tdta_rumor WHERE fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_NATIONAL AND dl_creation_module_day < " & Current_Date - cl_RUMOR_NATIONAL_SIGNIFICANCE_DURATION, dbOpenSnapshot)
+    ' Global Significance
+    Set rs_rumor = Sim_DB.OpenRecordset("SELECT * FROM tdta_rumor WHERE fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_GLOBAL AND dl_creation_module_day < " & Current_Date - cl_RUMOR_GLOBAL_SIGNIFICANCE_DURATION, dbOpenSnapshot)
+    ' Cosmic Significance
+    Set rs_rumor = Sim_DB.OpenRecordset("SELECT * FROM tdta_rumor WHERE fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_COSMIC AND dl_creation_module_day < " & Current_Date - cl_RUMOR_COSMIC_SIGNIFICANCE_DURATION, dbOpenSnapshot)
+    ' Other Significance
+    Set rs_rumor = Sim_DB.OpenRecordset("SELECT * FROM tdta_rumor WHERE fi_significance_level <> gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL AND fi_significance_level <> gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL AND fi_significance_level <> gci_RUMOR_SIGNIFICANCE_LEVEL_NATIONAL AND fi_significance_level <> gci_RUMOR_SIGNIFICANCE_LEVEL_GLOBAL AND fi_significance_level <> gci_RUMOR_SIGNIFICANCE_LEVEL_COSMIC AND dl_creation_module_day < " & Current_Date - cl_RUMOR_OTHER_SIGNIFICANCE_DURATION, dbOpenSnapshot)
+  
+  Wend
+
+End Sub
+
+Public Function Rumor_Full_Spread(rs_rumor_x_region As DAO.Recordset) As Boolean
+
+End Function
+
+Public Function Rumor_Spread(l_rumor As Long) As Game_Object_List
+Dim rs_region As DAO.Recordset
+  
+  Rumor_Spread = Empty_GOL
+  Set rs_region = Sim_DB.OpenRecordset("SELECT fi_region FROM trel_region_x_rumor WHERE fi_rumor = " & l_rumor, dbOpenSnapshot)
+  While Not rs_region.EOF
+    Add_GOB_To_GOL Cvt_Gobject(gci_REGION, rs_region!fi_region), Rumor_Spread
+    rs_region.MoveNext
+  Wend
+  
+End Function
+
+Private Sub Spread_Local_Rumor(rs_rumor As DAO.Recordset, l_date As Long)
+Dim l As Long
+Dim rs_region_x_rumor As DAO.Recordset
+Dim gol_adjacent_region As Game_Object_List
+Dim gol_not_affected_adjacent_region As Game_Object_List
+Dim gol_new_region As Game_Object_List
+
+  While Not rs_rumor.EOF
+  
+    If rs_rumor!fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL Then
+      
+      If rs_rumor!fi_creation_region <> 0 Then
+        ' rumor originated from a region, might spread into adjacent regions
+        
+        ' simulation check
+        If rs_rumor!fi_creation_habitation <> 0 Then
+          ' rumor originated from region AND habitation, that's not possible
+          Simulation_Warning "rumor #" & rs_rumor!id_rumor & " originated from region and habitation", "mstd_rumor_and_story: spread_local_rumor"
+        End If
+      
+        If Is_Active_Rumor(rs_rumor!id_rumor) Then
+          ' rumor active, might spread
+        
+          ' adjacent regions
+          gol_adjacent_region = Adjacent_Regions(rs_rumor!fi_creation_region)
+          
+          ' adjacent regions not affected by rumor
+          gol_not_affected_adjacent_region = Regions_Affected_By_Rumor(rs_rumor!id_rumor, gol_adjacent_region, True)
+          gol_new_region = Empty_GOL
+          
+          For l = LBound(gol_not_affected_adjacent_region.member) To UBound(gol_not_affected_adjacent_region.member)
+                   
+            If Random_Roll < cd_SPREAD_LOCAL_RUMOR_LOCAL_RUMOR_SPREADS_FROM_REGION Then ' probability is 0 right now
+              ' rumor spreads
+              
+              gol_new_region = Add_GOB_To_GOL(gol_not_affected_adjacent_region.member(l), gol_new_region)
+              
+            End If
+            
+          Next l
+        
+          Add_Rumor_To_Region rs_rumor!id_rumor, gol_new_region
+        
+        End If
+        
+      End If
+      
+      If rs_rumor!fi_creation_habitation <> 0 Then
+        ' rumor originated from a habitation, might spread to region
+        
+        If Is_Active_Rumor(rs_rumor!id_rumor) Then
+          Set rs_region_x_rumor = Sim_DB.OpenRecordset("SELECT * FROM trel_region_x_rumor WHERE fi_rumor = " & rs_rumor!id_rumor, dbOpenDynaset)
+          
+          If rs_region_x_rumor.EOF Then
+            ' rumor hasn't spread yet
+          
+            If Random_Roll < cd_SPREAD_LOCAL_RUMOR_LOCAL_RUMOR_SPREADS_FROM_HABITATION Then
+              ' rumor spreads
+            
+              Add_Rumor_To_Region rs_rumor!id_rumor, Cvt_GObject_List(Region_Of(Cvt_Gobject(gci_HABITATION, rs_rumor!fi_creation_habitation)))
+          
+            End If
+          
+          End If
+          
+        End If
+          
+      End If
+      
+    End If
+    
+    rs_rumor.MoveNext
+  
+  Wend
+
+End Sub
+
+Public Function Regions_Affected_By_Rumor(l_rumor As Long, gol_region As Game_Object_List, Optional b_not_affected As Boolean = False) As Game_Object_List
+Dim rs_rumor_x_region As DAO.Recordset
+  
+  Set rs_rumor_x_region = Sim_DB.OpenRecordset("SELECT * FROM trel_region_x_rumor WHERE fi_rumor = " & l_rumor, dbOpenSnapshot)
+  
+  While Not rs_rumor_x_region.EOF
+     
+    If GObject_inside_GObject_List(Cvt_Gobject(gci_REGION, rs_rumor_x_region!fi_region), gol_region) Then
+      ' region affected
+      
+      If Not b_not_affected Then
+        ' affected are wanted, add to GOL
+        Add_GOB_To_GOL Cvt_Gobject(gci_REGION, rs_rumor_x_region!fi_region), Regions_Affected_By_Rumor
+      End If
+    
+    Else
+      ' region not affected
+      If b_not_affected Then
+        'not affected are wanted, add to GOL
+        Add_GOB_To_GOL Cvt_Gobject(gci_REGION, rs_rumor_x_region!fi_region), Regions_Affected_By_Rumor
+      End If
+          
+    End If
+    
+    rs_rumor_x_region.MoveNext
+  Wend
+
+End Function
+
+Public Sub Spread_Regional_Rumor_From_Region(rs_rumor As DAO.Recordset, l_date As Long)
+Dim l As Long
+Dim l2 As Long
+Dim rs_region_x_rumor As DAO.Recordset
+Dim gol_adjacent_region As Game_Object_List
+Dim gol_affected_adjacent_region As Game_Object_List
+Dim gol_not_affected_adjacent_region As Game_Object_List
+Dim gol_adjacent_to_adjacent_region As Game_Object_List
+
+  If rs_rumor!fi_creation_region <> 0 Then
+    ' rumor originated from region
+    
+    ' simulation check
+    If rs_rumor!fi_creation_habitation <> 0 Then
+      ' rumor originated from region AND habitation, that's not possible
+      Simulation_Warning "rumor #" & rs_rumor!id_rumor & " originated from region and habitation", "mstd_rumor_and_story: spread_local_rumor"
+    End If
+    
+    ' adjacent regions
+    gol_adjacent_region = Adjacent_Regions(rs_rumor!id_region)
+    ' adjacent regions not affected by rumor
+    gol_not_affected_adjacent_region = Regions_Affected_By_Rumor(rs_rumor!fi_rumor, gol_adjacent_region, True)
+    gol_affected_adjacent_region = Regions_Affected_By_Rumor(rs_rumor!fi_rumor, gol_adjacent_region, False)
+    
+    If Is_Active_Rumor(rs_rumor!id_rumor) Then
+      ' first, region adjacent to origin region might get affected by this rumor
+      For l = LBound(gol_not_affected_adjacent_region.member) To UBound(gol_not_affected_adjacent_region.member)
+                 
+        If Random_Roll < cd_SPREAD_REGIONAL_RUMOR_REGIONAL_RUMOR_SPREADS_FROM_ORIGIN_REGION Then
+          ' rumor spreads from origin region
+          Set rs_region_x_rumor = Sim_DB.OpenRecordset("SELECT * FROM trel_region_x_rumor WHERE fi_rumor = " & rs_rumor!id_rumor, dbOpenDynaset)
+          rs_region_x_rumor.AddNew
+          rs_region_x_rumor!fi_region = gol_not_affected_adjacent_region.member(l).id
+          rs_region_x_rumor!fi_rumor = rs_rumor!id_rumor
+          rs_region_x_rumor!dl_arrival_date = l_date
+          rs_region_x_rumor.Update
+          rs_region_x_rumor.Close
+        End If
+        
+      Next l
+    End If
+    
+    ' now: loop through all affected regions, check if they spread the rumor to their adjacent regions
+    For l = LBound(gol_affected_adjacent_region.member) To UBound(gol_affected_adjacent_region.member)
+      'rumors might spread from already affected regions
+      
+      If Is_Active_Rumor(rs_rumor!id_rumor, gol_affected_adjacent_region.member(l).id) Then
+        ' adjacent regions
+        gol_adjacent_region = Adjacent_Regions(rs_rumor!id_region)
+        ' adjacent regions not affected by rumor
+        gol_not_affected_adjacent_region = Regions_Affected_By_Rumor(rs_rumor!fi_rumor, gol_adjacent_region, True)
+      
+        For l2 = LBound(gol_not_affected_adjacent_region.member) To UBound(gol_not_affected_adjacent_region.member)
+                   
+          If Random_Roll < cd_SPREAD_REGIONAL_RUMOR_REGIONAL_RUMOR_SPREADS_FROM_ADJACENT_REGION Then
+            ' rumor spreads from origin region
+            Set rs_region_x_rumor = Sim_DB.OpenRecordset("SELECT * FROM trel_region_x_rumor WHERE fi_rumor = " & rs_rumor!id_rumor, dbOpenDynaset)
+            rs_region_x_rumor.AddNew
+            rs_region_x_rumor!fi_region = gol_adjacent_region.member(l).id
+            rs_region_x_rumor!fi_rumor = rs_rumor!id_rumor
+            rs_region_x_rumor!dl_arrival_date = l_date
+            rs_region_x_rumor.Update
+            rs_region_x_rumor.Close
+          End If
+          
+        Next l2
+      
+      End If
+    
+    Next l
+  End If
+  
+End Sub
+
+Public Sub Spread_Regional_Rumor_From_Habitation(rs_rumor As DAO.Recordset, l_date As Long)
+Dim l As Long
+Dim l2 As Long
+Dim rs_region_x_rumor As DAO.Recordset
+Dim gol_adjacent_region As Game_Object_List
+Dim gol_affected_adjacent_region As Game_Object_List
+Dim gol_not_affected_adjacent_region As Game_Object_List
+Dim gol_adjacent_to_adjacent_region As Game_Object_List
+
+  While Not rs_rumor.EOF
+    
+    If rs_rumor!fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL Then
+      
+      If rs_rumor!fi_creation_habitation <> 0 Then
+        ' rumor originated from habitation
+        
+        ' regions affected by rumor
+        gol_affected_adjacent_region = Regions_Affected_By_Rumor(rs_rumor!fi_rumor, gol_adjacent_region, False)
+        
+        If GObject_inside_GObject_List(Region_Of(Cvt_Gobject(gci_HABITATION, rs_rumor!fi_creation_habitation)), gol_affected_adjacent_region) Then
+          ' regional rumor has spread from its origin habitation, might spread further
+        
+          If Is_Active_Rumor(rs_rumor!id_rumor) Then
+          ' first, region adjacent to origin region might get affected by this rumor
+            For l = LBound(gol_not_affected_adjacent_region.member) To UBound(gol_not_affected_adjacent_region.member)
+                       
+              If Random_Roll < cd_SPREAD_REGIONAL_RUMOR_REGIONAL_RUMOR_SPREADS_FROM_ORIGIN_HABITATION Then
+                ' rumor spreads from origin region
+                Set rs_region_x_rumor = Sim_DB.OpenRecordset("SELECT * FROM trel_region_x_rumor WHERE fi_rumor = " & rs_rumor!id_rumor, dbOpenDynaset)
+                rs_region_x_rumor.AddNew
+                rs_region_x_rumor!fi_region = gol_not_affected_adjacent_region.member(l).id
+                rs_region_x_rumor!fi_rumor = rs_rumor!id_rumor
+                rs_region_x_rumor!dl_arrival_date = l_date
+                rs_region_x_rumor.Update
+                rs_region_x_rumor.Close
+              End If
+              
+            Next l
+          End If
+        End If
+        
+        
+        ' now: loop through all affected regions, check if they spread the rumor to their adjacent regions
+        For l = LBound(gol_affected_adjacent_region.member) To UBound(gol_affected_adjacent_region.member)
+          'rumors might spread from already affected regions
+          
+          If Is_Active_Rumor(rs_rumor!id_rumor, gol_affected_adjacent_region.member(l).id) Then
+            ' adjacent regions
+            gol_adjacent_region = Adjacent_Regions(rs_rumor!id_region)
+            ' adjacent regions not affected by rumor
+            gol_not_affected_adjacent_region = Regions_Affected_By_Rumor(rs_rumor!fi_rumor, gol_adjacent_region, True)
+          
+            For l2 = LBound(gol_not_affected_adjacent_region.member) To UBound(gol_not_affected_adjacent_region.member)
+                       
+              If Random_Roll < cd_SPREAD_REGIONAL_RUMOR_REGIONAL_RUMOR_SPREADS_FROM_ADJACENT_REGION Then
+                ' rumor spreads from origin region
+                Set rs_region_x_rumor = Sim_DB.OpenRecordset("SELECT * FROM trel_region_x_rumor WHERE fi_rumor = " & rs_rumor!id_rumor, dbOpenDynaset)
+                rs_region_x_rumor.AddNew
+                rs_region_x_rumor!fi_region = gol_not_affected_adjacent_region.member(l).id
+                rs_region_x_rumor!fi_rumor = rs_rumor!id_rumor
+                rs_region_x_rumor!dl_arrival_date = l_date
+                rs_region_x_rumor.Update
+                rs_region_x_rumor.Close
+              End If
+              
+            Next l2
+            
+          End If
+        
+        Next l
+      
+      End If
+      
+    End If
+    
+    rs_rumor.MoveNext
+    
+  Wend
+    
+End Sub
+  
+Private Function Is_Active_Rumor(l_rumor As Long, Optional l_region As Long = cl_IS_ACTIVE_RUMOR_ORIGIN) As Boolean
+  Dim l_date As Long
+  Dim rs_rumor As DAO.Recordset
+      
+    Is_Active_Rumor = False
+    Set rs_rumor = Sim_DB.OpenRecordset("SELECT fi_significance_level, dl_creation_module_day FROM tdta_rumor WHERE id_rumor = " & l_rumor)
+    If Not rs_rumor.EOF Then
+      ' rumor exists
+      If l_region = cl_IS_ACTIVE_RUMOR_ORIGIN Then
+        l_date = Is_Active_Rumor
+      Else
+        l_date = QDLookup("dl_arrival_date", "trel_region_x_rumor", "fi_rumor = " & l_rumor & " AND fi_region = " & l_region, cl_IS_ACTIVE_RUMOR_NO_RUMOR)
+      End If
+    End If
+    
+    If l_date <> cl_IS_ACTIVE_RUMOR_NO_RUMOR Then
+      
+      Select Case rs_rumor!fi_significance_level
+        
+        Case gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL
+          Is_Active_Rumor = ((Current_Date - l_date) <= cl_RUMOR_LOCAL_SIGNIFICANCE_DURATION)
+        Case gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL
+          Is_Active_Rumor = ((Current_Date - l_date) <= cl_RUMOR_REGIONAL_SIGNIFICANCE_DURATION)
+        Case gci_RUMOR_SIGNIFICANCE_LEVEL_NATIONAL
+          Is_Active_Rumor = ((Current_Date - l_date) <= cl_RUMOR_NATIONAL_SIGNIFICANCE_DURATION)
+        Case gci_RUMOR_SIGNIFICANCE_LEVEL_GLOBAL
+          Is_Active_Rumor = ((Current_Date - l_date) <= cl_RUMOR_GLOBAL_SIGNIFICANCE_DURATION)
+        Case gci_RUMOR_SIGNIFICANCE_LEVEL_COSMIC
+          Is_Active_Rumor = ((Current_Date - l_date) <= cl_RUMOR_COSMIC_SIGNIFICANCE_DURATION)
+        Case Else
+          Is_Active_Rumor = ((Current_Date - l_date) <= cl_RUMOR_OTHER_SIGNIFICANCE_DURATION)
+  
+      End Select
+      
+    End If
+
+End Function
+
+Public Sub Rumor_End_Of_Day()
+Dim l_date As Long
+Dim rs_rumor As DAO.Recordset
+  
+  l_date = Current_Date
+  Set rs_rumor = Sim_DB.OpenRecordset("SELECT * FROM tdta_rumor WHERE id_rumor > 0", dbOpenDynaset)
+  
+  Spread_Local_Rumor rs_rumor, l_date
+  Spread_Regional_Rumor rs_rumor, l_date
+  Spread_National_Rumor rs_rumor, l_date
+  Spread_Global_Rumor rs_rumor, l_date
+  Spread_Cosmic_Rumor rs_rumor, l_date
+  
+  Delete_Expired_Rumors rs_rumor, l_date
+
+  rs_rumor.Close
+  
+End Sub
+
+Public Sub Spread_Global_Rumor(rs_rumor As DAO.Recordset, l_date As Long)
+
+Dim l_affected As Long
+Dim l_adjacent_region As Long
+Dim l_realm As Long
+Dim gol_adjacent_region As Game_Object_List
+Dim gol_region As Game_Object_List
+Dim gol_region_spread As Game_Object_List
+Dim gol_affected_region As Game_Object_List
+Dim gol_not_affected_region As Game_Object_List
+Dim gol_new_affected_region As Game_Object_List
+
+  While Not rs_rumor.EOF
+    
+    If rs_rumor!fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_GLOBAL Then
+      
+      gol_new_affected_region = Empty_GOL
+      gol_region_spread = Rumor_Spread(rs_rumor!id_rumor)
+      ' regions affteced by this rumor
+      
+      If gol_region_spread.non_empty Then
+        
+        For l_affected = LBound(gol_region_spread.member) To UBound(gol_region_spread.member)
+        
+          If Is_Active_Rumor(gol_affected_region.member(l_affected).id) Then
+            ' active rumor might spread
+            
+            gol_adjacent_region = Adjacent_Regions(gol_affected_region.member(l_affected).id)
+        
+            For l_adjacent_region = LBound(gol_adjacent_region.member) To UBound(gol_adjacent_region.member)
+          
+              If Not GObject_inside_GObject_List(gol_adjacent_region.member(l_adjacent_region), gol_region_spread) Then
+                ' this region is not affected
+                
+                If Random_Roll < Global_Rumor_Spread_Chance(rs_rumor!id_rumor) Then
+                  gol_new_affected_region = Add_GOB_To_GOL(Cvt_Gobject(gci_REGION, gol_adjacent_region.member(l_adjacent_region).id), gol_new_affected_region)
+                End If
+                
+              End If
+          
+            Next l_adjacent_region
+          
+          End If
+            
+        Next l_affected
+      
+      Else
+        ' no region affected yet
+        
+        If rs_rumor!fi_origin_habitation <> 0 Then
+          ' rumor originated from habiation
+          gol_new_affected_region = Add_GOB_To_GOL(Region_Of(Cvt_Gobject(gci_HABITATION, rs_rumor!fi_origin_habitation)), gol_new_affected_region)
+        
+        End If
+      
+      End If
+      Add_Rumor_To_Region rs_rumor!id_rumor, gol_new_affected_region
+    
+    End If
+  
+    rs_rumor.MoveNext
+  Wend
+
+
+
+End Sub
+
+
+Public Function Delete_Expired_Rumors(rs_rumor As DAO.Recordset, l_date As Long)
+
+End Function
+
+Public Function Spread_National_Rumor(rs_rumor As DAO.Recordset, l_date As Long)
+
+Dim l_affected As Long
+Dim l_adjacent_region As Long
+Dim l_realm As Long
+Dim gol_adjacent_region As Game_Object_List
+Dim gol_region As Game_Object_List
+Dim gol_region_spread As Game_Object_List
+Dim gol_affected_region As Game_Object_List 'added by Channing
+Dim gol_not_affected_region As Game_Object_List 'added by Channing
+Dim gol_new_affected_region As Game_Object_List
+
+  While Not rs_rumor.EOF
+    
+    If rs_rumor!fi_significance_level = gci_RUMOR_SIGNIFICANCE_LEVEL_NATIONAL Then
+      
+      gol_new_affected_region = Empty_GOL
+      gol_region_spread = Rumor_Spread(rs_rumor!id_rumor)
+      ' regions affteced by this rumor
+      
+      If gol_region_spread.non_empty Then
+        
+        For l_affected = LBound(gol_region_spread.member) To UBound(gol_region_spread.member)
+        
+          If Is_Active_Rumor(gol_affected_region.member(l_affected).id) Then
+            ' active rumor might spread
+            
+            gol_adjacent_region = Adjacent_Regions(gol_affected_region.member(l_affected).id)
+        
+            For l_adjacent_region = LBound(gol_adjacent_region.member) To UBound(gol_adjacent_region.member)
+          
+              If Not GObject_inside_GObject_List(gol_adjacent_region.member(l_adjacent_region), gol_region_spread) Then
+                ' this region is not affected
+                
+                If Random_Roll < National_Rumor_Spread_Chance(rs_rumor!id_rumor, gol_affected_region.member(l_affected).id, gol_adjacent_region.member(l_adjacent_region).id) Then
+                  gol_new_affected_region = Add_GOB_To_GOL(Cvt_Gobject(gci_REGION, gol_adjacent_region.member(l_adjacent_region).id), gol_new_affected_region)
+                End If
+                
+              End If
+          
+            Next l_adjacent_region
+          
+          End If
+            
+        Next l_affected
+      
+      Else
+        ' no region affected yet
+        
+        If rs_rumor!fi_origin_habitation <> 0 Then
+          ' rumor originated from habiation
+          gol_new_affected_region = Add_GOB_To_GOL(Region_Of(Cvt_Gobject(gci_HABITATION, rs_rumor!fi_origin_habitation)), gol_new_affected_region)
+        
+        End If
+      
+      End If
+      Add_Rumor_To_Region rs_rumor!id_rumor, gol_new_affected_region
+    
+    End If
+  
+    rs_rumor.MoveNext
+  Wend
+
+End Function
+
+Public Function Realm_Of_Rumor(l_rumor As Long) As Long
+Dim l_origin_habitation As Long
+Dim l_origin_region As Long
+Dim rs_rumor As DAO.Recordset
+  
+  Set rs_rumor = Sim_DB.OpenRecordset("SELECT fi_origin_habitation, fi_origin_region FROM tdta_rumor WHERE id_rumor = " & l_rumor, dbOpenSnapshot)
+  If rs_rumor!fi_origin_region Then
+    Realm_Of_Rumor = Realm_Of(Cvt_Gobject(gci_REGION, rs_rumor!fi_origin_region)).id
+  Else
+    Realm_Of_Rumor = Realm_Of(Cvt_Gobject(gci_HABITATION, rs_rumor!fi_origin_habitation)).id
+  End If
+  
+End Function
+
+Public Function National_Rumor_Spread_Chance(l_rumor As Long, l_origin_region As Long, l_target_region As Long) As Single
+Dim l_rumor_realm As Long
+Dim l_new_realm As Long
+Dim l_origin_realm As Long
+
+  l_rumor_realm = Realm_Of_Rumor(l_rumor)
+  l_origin_realm = Realm_Of(Cvt_Gobject(gci_REGION, l_origin_realm)).id
+  l_new_realm = Realm_Of(Cvt_Gobject(gci_REGION, l_target_region)).id
+  
+  If l_rumor_realm = l_origin_realm Then
+    ' original realm nation
+    
+    If l_new_realm = l_origin_realm Then
+      ' rumor stays in the same realm
+      
+      National_Rumor_Spread_Chance = cn_NATIONAL_RUMOR_SPREAD_CHANCE_SAME_REALM
+   
+    Else
+      ' rumor spreads into adjacent realm
+      National_Rumor_Spread_Chance = cn_NATIONAL_RUMOR_SPREAD_CHANCE_ADJACENT_REALM
+    
+    End If
+    
+  Else
+    ' rumor already outside realm
+    
+    If l_new_realm = l_rumor_realm Then
+      ' rumor "returns" to realm
+      National_Rumor_Spread_Chance = cn_NATIONAL_RUMOR_SPREAD_CHANCE_RETURN
+      
+    Else
+      
+      National_Rumor_Spread_Chance = cn_NATIONAL_RUMOR_SPREAD_CHANCE_OUTSIDE
+      
+    End If
+    
+    
+  End If
+    
+End Function
+
+Public Sub Add_Rumor_To_Region(l_rumor As Long, gol_region As Game_Object_List)
+Dim rs_rumor_x_region As DAO.Recordset
+Dim l_date As Long
+Dim l As Long
+
+  If gol_region.non_empty Then
+      
+    l_date = Current_Date
+      
+    Set rs_rumor_x_region = Sim_DB.OpenRecordset("SELECT * FROM trel_region_x_rumor WHERE fi_rumor = " & l_rumor, dbOpenDynaset)
+    
+    For l = LBound(gol_region.member) To UBound(gol_region.member)
+      
+      rs_rumor_x_region.AddNew
+      rs_rumor_x_region!fi_rumor = l_rumor
+      rs_rumor_x_region!dl_arrival_date = l_date
+      rs_rumor_x_region!fi_region = gol_region.member(l).id
+      rs_rumor_x_region.Update
+    
+    Next l
+    
+    rs_rumor_x_region.Close
+    
+  End If
+    
+End Sub
+
+Public Function Global_Rumor_Spread_Chance(l_rumor As Long) As Single
+
+  ' more specific?
+
+  Global_Rumor_Spread_Chance = cn_GLOBAL_RUMOR_SPREAD_CHANCE
+
+End Function
+
+
+Public Sub Spread_Cosmic_Rumor(rs_rumor As DAO.Recordset, l_date As Long)
+
+
+End Sub
+
+Public Function Spread_Regional_Rumor(rs_rumor As DAO.Recordset, l_date As Long)
+
+  Spread_Regional_Rumor_From_Habitation rs_rumor, l_date
+  Spread_Regional_Rumor_From_Region rs_rumor, l_date
+
+End Function
+
+'*****************************************************************************
+' name: <Start_Rumor>
+'
+' in: <l_report_id>    the report id
+'     <gob_actor>      the GOBs trying to spread the rumor, a characters or a group
+'     <d_time>         the time used to spread the rumor
+'     <txt_rumor>      the text of the rumor
+'     <d_money_spent>  the money spent to support the spread of the rumor
+'
+'     the following are optional:
+'     <i_minimum_significance>  the minimum significance of the rumor, if this significance can't be reached, the action is abborded
+'
+' out: a Integer value, the success of the action
+'
+' purpose: to give the player the opportunity to create rumors on their own
+'
+' history:  23.11.2003 Björn - created
+'
+'*****************************************************************************
+Public Function Start_Rumor(l_report_id As Long, d_days As Double, gob_actor As Game_Object, txt_rumor As Text_List, d_money_spent As Double, Optional i_minimum_significance As Integer = ci_START_RUMOR_NO_MINIMUM_SIGNIFICANCE) As Integer
+On Local Error GoTo Start_Rumor_Err
+Dim d_time_needed As Double
+Dim gob_location As Game_Object
+Dim txt_date As Text_List
+Dim txt_actor As Text_List
+Dim txt_actor_article As Text_List
+Dim i_significance As Integer
+Dim l_date As Long
+Dim n_RSP As Single
+
+  If Not Ensure_Correct_Action_Parameters(l_report_id, gob_actor, Empty_GOB, Empty_GOB, d_days, _
+                                      Cvt_Check_Parameter(gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, , , gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_FALSE, gci_CHECK_MUST_BE_TRUE_FOR_ONLY_ONE), _
+                                      Cvt_Check_Parameter(), Array(gci_CHARACTER, gci_GROUP), , Array(gci_HABITATION, gci_REGION), , , , , , , , , "a rumor was to be put in the world", "man ein Gerücht in die Welt setzen wollte") Then
+    Start_Rumor = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  gob_location = Location_Of_Until(gob_actor, gci_HABITATION, gci_REGION)
+  n_RSP = (Rumor_Spread_Power(gob_actor, gob_location) + d_money_spent) * Random_Variation(cd_START_RUMOR_RSP_VARIATION, Random_Roll)
+  txt_date = Date_Text
+  
+  If gob_location.type = gci_CHARACTER Then
+    txt_actor = Name_Of(gob_actor)
+    txt_actor_article = txt_actor
+  Else
+    txt_actor = Group_Name(gob_actor.id)
+    txt_actor_article = Cvt_Text_List("the " & txt_actor.text, "die " & txt_actor.text_german)
+  End If
+  
+  Select Case i_minimum_significance
+    Case gci_RUMOR_SIGNIFICANCE_LEVEL_COSMIC
+      Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_COSMIC_SIGNIFICANCE_FAILURE), _
+        Array(txt_date.text, txt_actor_article.text), _
+        Array(txt_date.text_german, txt_actor_article.text_german))
+      Start_Rumor = gci_EXE_USER_ERROR
+      GoTo Start_Rumor_Exit
+    Case gci_RUMOR_SIGNIFICANCE_LEVEL_GLOBAL
+      If n_RSP > cn_RUMOR_SPREAD_POWER_GLOBAL_SIGNIFICANCE Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_GLOBAL_SIGNIFICANCE_SUCCESS), _
+          Array(txt_date.text, txt_actor_article.text, txt_rumor.text, Number_Description(d_money_spent, gcs_ENGLISH), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY).text), _
+          Array(txt_date.text_german, txt_actor_article.text_german, txt_rumor.text_german, Number_To_Money_Description(d_money_spent, gcs_GERMAN, gci_CASE_ACCUSATIVE), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY, gci_CASE_ACCUSATIVE).text_german))
+        i_significance = gci_RUMOR_SIGNIFICANCE_LEVEL_GLOBAL
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_GLOBAL_SIGNIFICANCE_FAILURE), _
+          Array(txt_date.text, txt_actor_article.text, Failure_To_Text_List(n_RSP, cn_RUMOR_SPREAD_POWER_GLOBAL_SIGNIFICANCE).text), _
+          Array(txt_date.text_german, txt_actor_article.text_german, Failure_To_Text_List(n_RSP, cn_RUMOR_SPREAD_POWER_GLOBAL_SIGNIFICANCE).text_german))
+        Start_Rumor = gci_EXE_USER_ERROR
+        GoTo Start_Rumor_Exit
+      End If
+    Case gci_RUMOR_SIGNIFICANCE_LEVEL_NATIONAL
+      If n_RSP > cn_RUMOR_SPREAD_POWER_NATIONAL_SIGNIFICANCE Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_NATIONAL_SIGNIFICANCE_SUCCESS), _
+          Array(txt_date.text, txt_actor_article.text, txt_rumor.text, Number_Description(d_money_spent, gcs_ENGLISH), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY).text), _
+          Array(txt_date.text_german, txt_actor_article.text_german, txt_rumor.text_german, Number_To_Money_Description(d_money_spent, gcs_GERMAN, gci_CASE_ACCUSATIVE), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY, gci_CASE_ACCUSATIVE).text_german))
+        i_significance = gci_RUMOR_SIGNIFICANCE_LEVEL_NATIONAL
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_NATIONAL_SIGNIFICANCE_FAILURE), _
+          Array(txt_date.text, txt_actor_article.text, Failure_To_Text_List(n_RSP, cn_RUMOR_SPREAD_POWER_GLOBAL_SIGNIFICANCE).text), _
+          Array(txt_date.text_german, txt_actor_article.text_german, Failure_To_Text_List(n_RSP, cn_RUMOR_SPREAD_POWER_GLOBAL_SIGNIFICANCE).text_german))
+        Start_Rumor = gci_EXE_USER_ERROR
+        GoTo Start_Rumor_Exit
+      End If
+    Case gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL
+      If n_RSP > cn_RUMOR_SPREAD_POWER_REGIONAL_SIGNIFICANCE Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_REGIONAL_SIGNIFICANCE_SUCCESS), _
+          Array(txt_date.text, txt_actor_article.text, txt_rumor.text, Number_Description(d_money_spent, gcs_ENGLISH), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY).text), _
+          Array(txt_date.text_german, txt_actor_article.text_german, txt_rumor.text_german, Number_To_Money_Description(d_money_spent, gcs_GERMAN, gci_CASE_ACCUSATIVE), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY, gci_CASE_ACCUSATIVE).text_german))
+        i_significance = gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_REGIONAL_SIGNIFICANCE_FAILURE), _
+          Array(txt_date.text, txt_actor_article.text, Failure_To_Text_List(n_RSP, cn_RUMOR_SPREAD_POWER_GLOBAL_SIGNIFICANCE).text), _
+          Array(txt_date.text_german, txt_actor_article.text_german, Failure_To_Text_List(n_RSP, cn_RUMOR_SPREAD_POWER_GLOBAL_SIGNIFICANCE).text_german))
+        Start_Rumor = gci_EXE_USER_ERROR
+        GoTo Start_Rumor_Exit
+      End If
+    Case gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL
+      If n_RSP > cn_RUMOR_SPREAD_POWER_LOCAL_SIGNIFICANCE Then
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_LOCAL_SIGNIFICANCE_SUCCESS), _
+          Array(txt_date.text, txt_actor_article.text, txt_rumor.text), _
+          Array(txt_date.text_german, txt_actor_article.text_german, txt_rumor.text_german))
+        i_significance = gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL
+      Else
+        Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_LOCAL_SIGNIFICANCE_FAILURE), _
+          Array(txt_date.text, txt_actor_article.text, txt_rumor.text), _
+          Array(txt_date.text_german, txt_actor_article.text_german, txt_rumor.text_german))
+        Start_Rumor = gci_EXE_USER_ERROR
+        GoTo Start_Rumor_Exit
+      End If
+    Case ci_START_RUMOR_NO_MINIMUM_SIGNIFICANCE
+      Select Case n_RSP
+        Case Is < cn_RUMOR_SPREAD_POWER_LOCAL_SIGNIFICANCE
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_FAILURE), _
+            Array(txt_date.text, txt_actor_article.text, Number_Description(d_money_spent, gcs_ENGLISH), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY).text), _
+            Array(txt_date.text_german, txt_actor_article.text_german, Number_To_Money_Description(d_money_spent, gcs_GERMAN, gci_CASE_ACCUSATIVE), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY, gci_CASE_ACCUSATIVE).text_german))
+          Start_Rumor = gci_EXE_FINISHED_UNSUCCESSFUL
+          GoTo Start_Rumor_Exit
+        Case Is < cn_RUMOR_SPREAD_POWER_REGIONAL_SIGNIFICANCE
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_SUCCESS_LOCAL), _
+            Array(txt_date.text, txt_actor_article.text, txt_rumor.text, Number_Description(d_money_spent, gcs_ENGLISH), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY).text), _
+            Array(txt_date.text_german, txt_actor_article.text_german, txt_rumor.text_german, Number_To_Money_Description(d_money_spent, gcs_GERMAN, gci_CASE_ACCUSATIVE), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY, gci_CASE_ACCUSATIVE).text_german))
+          i_significance = gci_RUMOR_SIGNIFICANCE_LEVEL_LOCAL
+        Case Is < cn_RUMOR_SPREAD_POWER_NATIONAL_SIGNIFICANCE
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_SUCCESS_REGIONAL), _
+            Array(txt_date.text, txt_actor_article.text, txt_rumor.text, Number_Description(d_money_spent, gcs_ENGLISH), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY).text), _
+            Array(txt_date.text_german, txt_actor_article.text_german, txt_rumor.text_german, Number_To_Money_Description(d_money_spent, gcs_GERMAN, gci_CASE_ACCUSATIVE), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY, gci_CASE_ACCUSATIVE).text_german))
+          i_significance = gci_RUMOR_SIGNIFICANCE_LEVEL_REGIONAL
+        Case Is < cn_RUMOR_SPREAD_POWER_GLOBAL_SIGNIFICANCE
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_SUCCESS_NATIONAL), _
+            Array(txt_date.text, txt_actor_article.text, txt_rumor.text, Number_Description(d_money_spent, gcs_ENGLISH), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY).text), _
+            Array(txt_date.text_german, txt_actor_article.text_german, txt_rumor.text_german, Number_To_Money_Description(d_money_spent, gcs_GERMAN, gci_CASE_ACCUSATIVE), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY, gci_CASE_ACCUSATIVE).text_german))
+          i_significance = gci_RUMOR_SIGNIFICANCE_LEVEL_NATIONAL
+        Case Else
+          Add_Text_to_Report l_report_id, Fill_Template_Text_List(Get_Text(cl_TEXT_START_RUMOR_SUCCESS_GLOBAL), _
+            Array(txt_date.text, txt_actor_article.text, txt_rumor.text, Number_Description(d_money_spent, gcs_ENGLISH), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY).text), _
+            Array(txt_date.text_german, txt_actor_article.text_german, txt_rumor.text_german, Number_To_Money_Description(d_money_spent, gcs_GERMAN, gci_CASE_ACCUSATIVE), Minutes_To_Time_Description(d_days / gcn_MINUTES_PER_DAY, gci_CASE_ACCUSATIVE).text_german))
+          i_significance = gci_RUMOR_SIGNIFICANCE_LEVEL_GLOBAL
+      End Select
+    Case Else
+      Simulation_Warning "unknown rumor significance # " & i_minimum_significance & " given", "Start_Rumor"
+      Start_Rumor = gci_EXE_SYSTEM_ERROR
+      GoTo Start_Rumor_Exit
+  End Select
+  
+  Call Create_Rumor_with_new_Text(txt_rumor, gob_actor, i_significance, False, True, , gci_CREATION_ORIGIN_PLAYER)
+  Start_Rumor = gci_EXE_FINISHED_SUCCESSFUL
+  
+Start_Rumor_Exit:
+  If Start_Rumor = gci_EXE_FINISHED_SUCCESSFUL Then
+    d_days = 0
+  Else
+    d_days = Maximum(d_days - cd_START_RUMOR_MINIMUM_TIME * Random_Variation(cd_START_RUMOR_MINIMUM_TIME_VARIATION, Random_Roll), 0)
+  End If
+  Exit Function
+
+Start_Rumor_Err:
+  Simulation_Warning Error, "mstd_rumor_and_story: Start_Rumor", , , err.Number
+  Resume Start_Rumor_Exit
+
+End Function
+
+Public Function Rumor_Spread_Power(gob_actor As Game_Object, gob_location As Game_Object) As Single
+Dim gol As Game_Object_List
+Dim n_RSP
+Dim l As Long
+  
+  Select Case gob_actor.type
+    Case gci_CHARACTER
+      Rumor_Spread_Power = Rumor_Spread_Power_Character(gob_actor.id, gob_location)
+    Case gci_SOLDIER_UNIT
+      Rumor_Spread_Power = Rumor_Spread_Power_Character(gob_actor.id, gob_location)
+    Case gci_GROUP
+      gol = Cvt_GObject_to_Person_List(gob_actor)
+      For l = LBound(gol.member) To UBound(gol.member)
+        n_RSP = n_RSP + Rumor_Spread_Power(gol.member(l), gob_location)
+      Next l
+      Rumor_Spread_Power = n_RSP
+  End Select
+  
+End Function
+
+Public Function Rumor_Spread_Power_Character(l_character As Long, gob_location As Game_Object) As Single
+Dim rs_character As DAO.Recordset
+Dim d_base_RSP As Double
+  
+  Set rs_character = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_character, dbOpenSnapshot)
+
+  If Is_Alien_Character(l_character, gob_location) Then
+    ' character is of alien race in the location
+    d_base_RSP = cn_RUMOR_SPREAD_POWER_ALIEN_BASE_RSP
+  Else
+    ' character is a familar race in the location
+    d_base_RSP = cn_RUMOR_SPREAD_POWER_BASE_RSP
+  End If
+  
+  If rs_character!fi_origin_habitation <> 0 Then
+    ' character was born in a town
+    
+    If Is_Same_GObject(Cvt_Gobject(gci_HABITATION, rs_character!fi_origin_habitation), gob_location) Then
+      ' location is character's hometown
+      Rumor_Spread_Power_Character = cn_RUMOR_SPREAD_POWER_HOME_CHARACTER_RSP * (Maximum(rs_character!dn_charisma, Skill_Level(l_character, gci_SKILL_HERALDRY))) ^ 2 * (Minimum(rs_character!cf_prestige / cn_RUMOR_SPREAD_POWER_PRESTIGE_DIV, cn_RUMOR_SPREAD_POWER_MINIMUM_PRESTIGE))
+    Else
+      ' location is not character's hometown
+      Rumor_Spread_Power_Character = d_base_RSP * (Maximum(rs_character!dn_charisma, Skill_Level(l_character, gci_SKILL_HERALDRY))) ^ 2 * (Minimum(rs_character!cf_prestige / cn_RUMOR_SPREAD_POWER_PRESTIGE_DIV, cn_RUMOR_SPREAD_POWER_MINIMUM_PRESTIGE))
+    End If
+  
+  ElseIf rs_character!fi_origin_region <> 0 Then
+    
+    If Is_Same_GObject(Cvt_Gobject(gci_REGION, rs_character!fi_origin_region), gob_location) Then
+      ' location is character's homeregion
+      Rumor_Spread_Power_Character = cn_RUMOR_SPREAD_POWER_HOME_CHARACTER_RSP * (Maximum(rs_character!dn_charisma, Skill_Level(l_character, gci_SKILL_HERALDRY))) ^ 2 * (Minimum(rs_character!cf_prestige / cn_RUMOR_SPREAD_POWER_PRESTIGE_DIV, cn_RUMOR_SPREAD_POWER_MINIMUM_PRESTIGE))
+    Else
+      ' location is not character's homeregion
+      Rumor_Spread_Power_Character = d_base_RSP * (Maximum(rs_character!dn_charisma, Skill_Level(l_character, gci_SKILL_HERALDRY))) ^ 2 * (Minimum(rs_character!cf_prestige / cn_RUMOR_SPREAD_POWER_PRESTIGE_DIV, cn_RUMOR_SPREAD_POWER_MINIMUM_PRESTIGE))
+    End If
+  
+  Else
+    ' character was born nowhere
+    Rumor_Spread_Power_Character = d_base_RSP * (Maximum(rs_character!dn_charisma, Skill_Level(l_character, gci_SKILL_HERALDRY))) ^ 2 * (Minimum(rs_character!cf_prestige / cn_RUMOR_SPREAD_POWER_PRESTIGE_DIV, cn_RUMOR_SPREAD_POWER_MINIMUM_PRESTIGE))
+  End If
+  
+End Function
+
+Public Function Rumor_Spread_Power_Solider(l_soldier_group As Long, gob_location As Game_Object) As Single
+Dim rs_soldier As DAO.Recordset
+
+  Set rs_soldier = Sim_DB.OpenRecordset("SELECT * FROM tkey_solider_unit WHERE id_soldier_unit = " & l_soldier_group, dbOpenSnapshot)
+  
+  If Is_Alien_Soldier_Unit(l_soldier_group, gob_location) Then
+    Rumor_Spread_Power_Solider = cn_RUMOR_SPREAD_POWER_ALIEN_SOLDIER_BASE * (Soldier_Unit_Attribute_Level(l_soldier_group, gcs_ATTRIBUTE_CHARISMA)) ^ 2
+  Else
+    Rumor_Spread_Power_Solider = cn_RUMOR_SPREAD_POWER_SOLDIER_BASE * (Soldier_Unit_Attribute_Level(l_soldier_group, gcs_ATTRIBUTE_CHARISMA)) ^ 2
+  End If
+
+End Function
+
+Public Function Is_Alien_Soldier_Unit(l_soldier_unit As Long, gob_location As Game_Object) As Boolean
+Dim l_soldier_race As Long
+
+  l_soldier_race = Get_Race(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit))
+
+  Is_Alien_Soldier_Unit = Not Race_In_Location(l_soldier_race, gob_location)
+
+End Function
+
+Public Function Race_In_Location(l_race As Long, gob_location As Game_Object) As Boolean
+Dim gol_pop_group As Game_Object_List
+
+  Select Case gob_location.type
+    Case gci_HABITATION
+      gol_pop_group = Urban_Pop_Groups_Of_Habitation(gob_location.id)
+    Case gci_REGION
+      gol_pop_group = Pop_Groups_Of_Region(gob_location.id)
+    Case Else
+      Simulation_Warning "location must be a region or a habitation", "Race_In_Location"
+      Race_In_Location = False
+      Exit Function
+  End Select
+  
+  Race_In_Location = GObject_inside_GObject_List(Cvt_Gobject(gci_RACE, l_race), gol_pop_group)
+  
+End Function
+
+Public Function Is_Alien_Character(l_character As Long, gob_location As Game_Object) As Boolean
+
+  Is_Alien_Character = Not Race_In_Location(Get_Race(Cvt_Gobject(gci_CHARACTER, l_character)), gob_location)
+
+End Function
+
+Private Function Failure_To_Text_List(n_RSP As Single, n_needed_spread_power As Single) As Text_List
+
+  Select Case n_RSP / n_needed_spread_power
+    Case Is < cn_FAILURE_VERY_MUCH_MORE
+      Failure_To_Text_List.text = "much, much more"
+      Failure_To_Text_List.text_german = "viel, viel mehr"
+    Case Is < cn_FAILURE_MUCH_MORE
+      Failure_To_Text_List.text = "much more"
+      Failure_To_Text_List.text_german = "viel mehr"
+    Case Is < cn_FAILURE_MORE
+      Failure_To_Text_List.text = "more """
+      Failure_To_Text_List.text_german = "mehr"
+    Case cn_FAILURE_LITTLE_MORE
+      Failure_To_Text_List.text = "a little more"
+      Failure_To_Text_List.text_german = "ein wenig mehr"
+    Case Else
+      Failure_To_Text_List.text = "just a little, little more"
+      Failure_To_Text_List.text_german = "ein ganz klein bisschen mehr"
+  End Select
+
+End Function

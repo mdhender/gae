@@ -1,0 +1,1271 @@
+Attribute VB_Name = "mod_database_functionality"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_database_functionality
+'
+' PURPOSE: contains routines for handling the database
+'          which are not included in VBA
+'
+' HISTORY: 07.06.1997  Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'          07.08.2000 Alexis - improved QDLookup
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' this data structure is used to copy data from snapshots/recordsets into memory
+' and read it from there
+Public Type RecordClone            ' use abbrev rc_ for variables
+  non_empty As Boolean      ' if set to TRUE then data is loaded
+  s_fields() As String      ' names of the fields (first is 1)
+  v_data() As Variant       ' data: first dimension is record (first is 1), second is fields (first is 1)
+  i_length As Integer       ' number of records
+  i_width As Integer        ' number of fields per record
+  i_cursor As Integer       ' current record (should be 1 <= i_cursor <= i_length ), otherwise BOF/EOF
+End Type
+
+'*****************************************************************************
+' name: <Null_to_Zero>
+'
+' in: <v_value> any value
+'
+' out: a Variant value that is 0 if the input was NULL, otherwise unchanged
+'
+' purpose: turn a NULL value for a variant variable into a 0 value
+'
+' history: ??.??.1996 unknown - created
+'          03.08.1996 Channing - made comment header
+'          16.02.2000 Channing - using Nz()-function now instead
+'
+'*****************************************************************************
+Public Function Null_to_Zero(v_value As Variant) As Variant
+  
+  Null_to_Zero = Nz(v_value, 0)
+  
+End Function
+
+'*****************************************************************************
+' name: <Null_to_Empty_String>
+'
+' in: <v_value> any value
+'
+' out: a Variant value that is an empty string if the input was NULL, otherwise unchanged
+'
+' purpose: often used in connection with DLookUp commands;
+'          makes sure the result can be used properly
+'
+' history: 22.08.1998 Channing - created
+'          16.02.2000 Channing - using Nz()-function now instead
+'
+'*****************************************************************************
+Public Function Null_to_Empty_String(v_value As Variant) As Variant
+
+  Null_to_Empty_String = Nz(v_value, "")
+  
+End Function
+
+'*****************************************************************************
+' name: <Empty_String_to_Null>
+'
+' in: <v_value> any value
+'
+' out: a Variant value that is NULL if the input was an empty string, otherwise unchanged
+'
+' purpose: often used in when assigning a text-field, because text-fields
+'          often don't accept zero-length strings
+'
+' history: 13.08.1998 Channing - created
+'
+'*****************************************************************************
+Public Function Empty_String_to_Null(v_value As Variant) As Variant
+
+  If Not IsNull(v_value) Then
+    If v_value = "" Then
+      Empty_String_to_Null = Null
+    Else
+      Empty_String_to_Null = v_value
+    End If
+  Else
+    Empty_String_to_Null = Null
+  End If
+  
+End Function
+
+'*****************************************************************************
+' name: <DMult>
+'
+' in: <s_expression> An expression that identifies the numeric field whose values you want to total.
+'     <s_domain>     A string expression identifying the set of records that constitutes the domain.
+'     <s_criteria>   An optional string expression used to restrict the range of data on which the
+'                    DMult function is performed. For example, criteria is often equivalent to the
+'                    WHERE clause in an SQL expression, without the word WHERE.
+'
+' out: returns the total product,
+'      returns 1 if domain contains no applicable records
+'
+' purpose: calculate the total product, i.e. all values multiplied with each other,
+'          this total function is not included in the standard VBA or SQL functionality
+'
+' history: 07.06.1997 Channing - created
+'
+'*****************************************************************************
+Public Function DMult(s_expression As String, s_domain As String, Optional s_criteria As String = "") As Variant
+
+Dim rs As DAO.Recordset
+
+  If s_criteria = "" Then
+    Set rs = Sim_DB.OpenRecordset("SELECT " & s_expression & " FROM " & s_domain, dbOpenSnapshot)
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT " & s_expression & " FROM " & s_domain & " WHERE " & s_criteria, dbOpenSnapshot)
+  End If
+
+  DMult = 1 'initial neutral value
+  
+  While Not rs.EOF
+    DMult = DMult * rs(s_expression)
+    rs.MoveNext
+  Wend
+  rs.Close
+
+End Function
+
+'*****************************************************************************
+' name: <DSave>
+'
+' in: <s_field>       the field name of the table
+'     <s_table>       the name of the table
+'     <v_field_value> the new field value (may be of *any* type)
+'
+'     the following are optional:
+'     <v_criteria>    the record(s) to select, if left empty then ALL records will be changed
+'
+' out: a Boolean value, returns TRUE if successfully saved, FALSE otherwise
+'
+' purpose: an easy to program way to store a single field value efficiently
+'
+' history:  04.08.2000 Channing - created
+'
+'*****************************************************************************
+Public Function DSave(s_field As String, s_table As String, v_field_value As Variant, Optional v_criteria) As Boolean
+On Local Error GoTo DSave_Err
+
+Dim s_criteria As String
+Dim s_value As String
+
+  If IsMissing(v_criteria) Then
+    s_criteria = ""
+  Else
+    If IsEmpty(v_criteria) Then
+      s_criteria = ""
+    Else
+      s_criteria = " WHERE " & v_criteria
+    End If
+  End If
+  If IsNull(v_field_value) Or IsEmpty(v_field_value) Then
+    s_value = "Null"
+  Else
+    Select Case VarType(v_field_value)
+    Case vbDouble, vbSingle
+      s_value = Str(v_field_value)
+    Case vbString
+      s_value = """" & v_field_value & """"
+    Case Else
+      s_value = CStr(v_field_value)
+    End Select
+  End If
+
+  Sim_DB.Execute "UPDATE " & s_table & " SET " & s_field & " = " & s_value & s_criteria, dbSeeChanges
+  DSave = True 'save successful
+  
+DSave_Exit:
+  Exit Function
+
+DSave_Err:
+  DSave = False 'save unsuccessful
+  If Not Value_In_Set(err.Number, 3078, 3061) Then Simulation_Warning Error, "mod_database_functionality: DSave"
+  Resume DSave_Exit
+
+End Function
+'*****************************************************************************
+' name: <QDLookup>
+'
+' in: <s_field>
+'     <s_table>
+'
+'     the following are optional:
+'     <v_criteria>
+'     <v_null_replacement>        return this, if a Null value would be returned
+'
+' out: a Variant value,
+'
+' purpose: used to replace DLookup. This function is about 9-10x faster!
+'
+' history:  24.07.2000 Alexis - created
+'           07.08.2000 Alexis - improved
+'
+'*****************************************************************************
+Public Function QDLookup(s_field As String, s_table As String, Optional v_criteria, Optional v_null_replacement = Null) As Variant
+On Local Error GoTo QDLookup_Err
+  Dim rs As DAO.Recordset
+  
+  QDLookup = v_null_replacement
+  If IsMissing(v_criteria) Then
+    Set rs = Sim_DB.OpenRecordset("SELECT " & s_field & " FROM " & s_table, dbOpenSnapshot)
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT " & s_field & " FROM " & s_table & " WHERE " & v_criteria, dbOpenSnapshot)
+  End If
+  If Not rs.EOF Then QDLookup = Nz(rs(s_field), v_null_replacement)
+  rs.Close
+
+QDLookup_Exit:
+  Exit Function
+
+QDLookup_Err:
+  Simulation_Warning Error & " While looking up: " & s_table & "." & s_field & " where " & v_criteria, "mod_database_functionality: QDLookup"
+  Resume QDLookup_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <IsEmptyDynamicArray>
+'
+' in: <v_dynamic_array> the array being examined
+'
+' out: a Boolean value, TRUE if the array has no elements, FALSE if not
+'
+' purpose: determine emptiness of Variant-arrays, other arrays do not work
+'
+' history:  16.03.1999 Channing - created
+'
+'*****************************************************************************
+Public Function IsEmptyDynamicArray(v_dynamic_array() As Variant) As Boolean
+
+Dim v As Variant
+
+  IsEmptyDynamicArray = False
+  On Local Error GoTo IsEmptyDynamicArray_Error:
+  v = LBound(v_dynamic_array)
+  On Local Error GoTo 0
+  Exit Function
+  
+IsEmptyDynamicArray_Error:
+  IsEmptyDynamicArray = True
+  Resume Next
+  
+End Function
+
+'*****************************************************************************
+' name: <IsEmptyDynamicIntegerArray>
+'
+' in: <i_dynamic_array> the array being examined
+'
+' out: a Boolean value, TRUE if the array has no elements, FALSE if not
+'
+' purpose: determine emptiness of Integer-arrays, other arrays do not work
+'
+' history:  08.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function IsEmptyDynamicIntegerArray(i_dynamic_array() As Integer) As Boolean
+
+Dim v As Variant
+
+  IsEmptyDynamicIntegerArray = False
+  On Local Error GoTo IsEmptyDynamicIntegerArray_Error:
+  v = LBound(i_dynamic_array)
+  On Local Error GoTo 0
+  Exit Function
+  
+IsEmptyDynamicIntegerArray_Error:
+  IsEmptyDynamicIntegerArray = True
+  Resume Next
+  
+End Function
+
+'*****************************************************************************
+' name: <IsEmptyDynamicLongArray>
+'
+' in: <l_dynamic_array> the array being examined
+'
+' out: a Boolean value, TRUE if the array has no elements, FALSE if not
+'
+' purpose: determine emptiness of Long-arrays, other arrays do not work
+'
+' history:  17.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function IsEmptyDynamicLongArray(l_dynamic_array() As Long) As Boolean
+
+Dim v As Variant
+
+  IsEmptyDynamicLongArray = False
+  On Local Error GoTo IsEmptyDynamicLongArray_Error:
+  v = LBound(l_dynamic_array)
+  On Local Error GoTo 0
+  Exit Function
+  
+IsEmptyDynamicLongArray_Error:
+  IsEmptyDynamicLongArray = True
+  Resume Next
+  
+End Function
+
+'*****************************************************************************
+' name: <IsEmptyDynamicDoubleArray>
+'
+' in: <d_dynamic_array> the array being examined
+'
+' out: a Boolean value, TRUE if the array has no elements, FALSE if not
+'
+' purpose: determine emptiness of Double-arrays, other arrays do not work
+'
+' history:  17.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Function IsEmptyDynamicDoubleArray(d_dynamic_array() As Double) As Boolean
+
+Dim v As Variant
+
+  IsEmptyDynamicDoubleArray = False
+  On Local Error GoTo IsEmptyDynamicDoubleArray_Error:
+  v = LBound(d_dynamic_array)
+  On Local Error GoTo 0
+  Exit Function
+  
+IsEmptyDynamicDoubleArray_Error:
+  IsEmptyDynamicDoubleArray = True
+  Resume Next
+  
+End Function
+
+'*****************************************************************************
+' name: <IsEmptyDynamicStringArray>
+'
+' in: <s_dynamic_array> the array being examined
+'
+' out: a Boolean value, TRUE if the array has no elements, FALSE if not
+'
+' purpose: determine emptiness of String-arrays, other arrays do not work
+'
+' history:  26.09.2002 Channing - created
+'
+'*****************************************************************************
+Public Function IsEmptyDynamicStringArray(s_dynamic_array() As String) As Boolean
+
+Dim v As Variant
+
+  IsEmptyDynamicStringArray = False
+  On Local Error GoTo IsEmptyDynamicStringArray_Error:
+  v = LBound(s_dynamic_array)
+  On Local Error GoTo 0
+  Exit Function
+  
+IsEmptyDynamicStringArray_Error:
+  IsEmptyDynamicStringArray = True
+  Resume Next
+  
+End Function
+
+'*****************************************************************************
+' name: <IsNothing>
+'
+' in: <obj>
+'
+' out: a Boolean value,
+'
+' purpose: check if an object variable is assigned to something or not
+'
+' history:  14.04.2000 Channing - created
+'
+'*****************************************************************************
+Public Function IsNothing(obj As Object) As Boolean
+On Local Error GoTo IsNothing_Err
+
+  IsNothing = (obj Is Nothing)
+  
+IsNothing_Exit:
+  Exit Function
+
+IsNothing_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: IsNothing"
+  Resume IsNothing_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Pause_Seconds>
+'
+' in: <n_seconds> the number of seconds to intending to pause
+'
+' out: a Single value, the actual numbers of seconds spent running this procedure
+'
+' purpose: pause execution for a certain number of seconds
+'
+' history:  09.09.1998 Channing - created (from Access help example)
+'
+'*****************************************************************************
+Public Function Pause_Seconds(n_seconds As Single) As Single
+On Local Error GoTo Pause_Seconds_Err
+
+Dim l_timer_started As Long
+
+  l_timer_started = Abs(86400 - Timer) ' Set start time.
+  
+  Do While Abs(l_timer_started - ((86400 - Timer) + 1)) < n_seconds
+    DoEvents ' Yield to other processes.
+  Loop
+   
+Pause_Seconds_Exit:
+  Exit Function
+
+Pause_Seconds_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: Pause_Seconds"
+  Resume Pause_Seconds_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Random_Recordmove>
+'
+' in: <rs>    the recordset wherein one record will be randomly selecte
+'     <d_rnd> the random number delivered (usu. simply use Rnd())
+'
+'     the following are optional:
+'     <b_all_records> if TRUE all records will be considered
+'                     if FALSE only the current and all following will be considered
+'                     the default value is TRUE
+'
+' out: --
+'
+' purpose: do a La-Place distributed random selection of a record out of a recordset
+'
+' history:  13.03.1999 Channing - created
+'
+'*****************************************************************************
+Public Sub Random_Recordmove(rs As DAO.Recordset, d_rnd As Double, Optional b_all_records As Boolean = True)
+On Local Error GoTo Random_Recordmove_Err
+
+Dim l_count As Long
+
+  If rs.EOF Then Exit Sub
+  
+  If b_all_records Then
+    l_count = 0
+  Else
+    l_count = rs.AbsolutePosition
+  End If
+  rs.MoveLast
+  rs.Move -Random_Integer(d_rnd, l_count, rs.RecordCount - 1)
+
+Random_Recordmove_Exit:
+  Exit Sub
+
+Random_Recordmove_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: Random_Recordmove"
+  Resume Random_Recordmove_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Check_for_Duplicate_Relations>
+'
+' in: --
+'
+' out: --
+'
+' purpose: check if any relationships are "double",
+'          i.e. two relationships connecting identical fields
+'
+' history:  02.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Sub Check_for_Duplicate_Relations()
+On Local Error GoTo Check_for_Duplicate_Relations_Err
+
+Dim rel As Relation, rel2 As Relation
+
+  For Each rel In Sim_DB.Relations
+    For Each rel2 In Sim_DB.Relations
+      If rel.name <> rel2.name And rel.Table = rel2.Table And rel.ForeignTable = rel2.ForeignTable And rel.Fields(0).name = rel2.Fields(0).name And rel.Fields(0).ForeignName = rel2.Fields(0).ForeignName Then
+        Debug.Print rel.name, rel.Table, rel.ForeignTable, rel.Fields(0).name, rel.Fields(0).ForeignName
+        Debug.Print rel2.name, rel2.Table, rel2.ForeignTable, rel2.Fields(0).name, rel2.Fields(0).ForeignName
+        Debug.Print "-------------------------------------------------------"
+      End If
+    Next rel2
+  Next rel
+    
+Check_for_Duplicate_Relations_Exit:
+  Exit Sub
+
+Check_for_Duplicate_Relations_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: Check_for_Duplicate_Relations"
+  Resume Check_for_Duplicate_Relations_Exit
+  
+End Sub
+
+'*****************************************************************************
+' name: <Table_Exists>
+'
+' in: <s_table_name>
+'
+' out: a Boolean value, TRUE if the table already exists, false if not
+'
+' purpose:
+'
+' history:  02.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Table_Exists(s_table_name As String) As Boolean
+On Local Error GoTo Table_Exists_Err
+
+Dim v As Variant
+Dim i As Integer
+
+  v = Sim_DB.TableDefs(s_table_name).name
+  Table_Exists = True
+  
+Table_Exists_Exit:
+  Exit Function
+
+Table_Exists_Err:
+  If err.Number = 3265 Then 'error number when object not found
+    Table_Exists = False
+  Else
+    MsgBox err.description & vbCrLf & "mod_database_functionality: Table_Exists"
+  End If
+  Resume Table_Exists_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Record_Length>
+'
+' in: <s_table_name> the name of the table
+'
+' out: a Integer value, the sum of all fields sizes
+'
+' purpose: make sure newly created tables don't exceed approx. 1000 bytes
+'
+' history:  04.02.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Record_Length(s_table_name As String) As Integer
+On Local Error GoTo Record_Length_Err
+
+Dim td As TableDef
+Dim fi As Field
+
+  Set td = Sim_DB.TableDefs(s_table_name)
+  
+  Record_Length = 0
+  For Each fi In td.Fields
+    Record_Length = Record_Length + fi.Size
+  Next
+  
+Record_Length_Exit:
+  Exit Function
+
+Record_Length_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: Record_Length"
+  Resume Record_Length_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Compute_Free_Text_IDs>
+'
+' purpose: used to update the entries of cf_* values in tdta_text_id_interval
+'
+' history:  ??.??.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Compute_Free_Text_IDs()
+On Local Error GoTo Compute_Free_Text_IDs_Err
+  Dim rs As DAO.Recordset
+  Dim l_texts As Long
+  Dim l_total As Long
+  
+  l_total = 0
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_text_id_interval WHERE id_text_id_interval>0")
+  Do Until rs.EOF
+    l_texts = DCount("id_text", "tkey_text", "(id_text>=" & rs!dl_lower_bound & ")AND(id_text<=" & rs!dl_upper_bound & ")")
+    l_total = l_total + l_texts
+    rs.Edit
+    rs!cf_filled_entries = l_texts
+    rs!cf_free_entries = (rs!dl_upper_bound - rs!dl_lower_bound + 1) - l_texts
+    rs.Update
+    rs.MoveNext
+  Loop
+  rs.Close
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_text_id_interval WHERE id_text_id_interval=0")
+  If Not rs.EOF Then
+    l_texts = DCount("id_text", "tkey_text")
+    rs.Edit
+    rs!cf_filled_entries = l_texts - l_total
+    rs.Update
+  End If
+  rs.Close
+Compute_Free_Text_IDs_Exit:
+  Exit Function
+
+Compute_Free_Text_IDs_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: Compute_Free_Text_IDs"
+  Resume Compute_Free_Text_IDs_Exit
+
+End Function
+'*****************************************************************************
+' name: <Compute_Free_Text_ID_Intervals>
+'
+' purpose: used to determine which intervals are free
+'
+' history:  12.11.2000 Alexis - created
+'
+'*****************************************************************************
+Public Sub Compute_Free_Text_ID_Intervals()
+On Local Error GoTo Compute_Free_Text_ID_Intervals_Err
+  Dim rs As DAO.Recordset
+  Dim l_texts As Long
+  Dim l_min As Long
+  Dim l_max As Long
+  
+  l_min = DMin("dl_lower_bound", "tdta_text_id_interval", "not isnull(dl_lower_bound)")
+  l_max = QDLookup("dl_upper_bound", "tdta_text_id_interval", "dl_lower_bound=" & l_min)
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tdta_text_id_interval " & _
+                                "WHERE (id_text_id_interval>0)AND(dl_lower_bound>" & l_min & ") " & _
+                                "ORDER BY dl_lower_bound")
+  Do Until rs.EOF
+    If rs!dl_lower_bound > l_max + 1 Then
+      Debug.Print l_max + 1 & " --> " & rs!dl_lower_bound - 1;
+      l_texts = DCount("id_text", "tkey_text", "(id_text>=" & l_max + 1 & ")AND(id_text<=" & rs!dl_lower_bound - 1 & ")")
+      If l_texts > 0 Then Debug.Print "    (Not empty, " & l_texts & " entries)";
+      Debug.Print
+    ElseIf rs!dl_lower_bound < l_max + 1 Then
+      Debug.Print rs!dl_lower_bound & " to " & rs!dl_upper_bound & " is also part of the previour interval"
+    End If
+    l_max = rs!dl_upper_bound
+    rs.MoveNext
+  Loop
+  rs.Close
+
+Compute_Free_Text_ID_Intervals_Exit:
+  Exit Sub
+
+Compute_Free_Text_ID_Intervals_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: Compute_Free_Text_ID_Intervals"
+  Resume Compute_Free_Text_ID_Intervals_Exit
+End Sub
+
+Public Sub Compare_DBs(s_second_database_pathname As String)
+
+Dim db1 As DAO.Database
+Dim db2 As DAO.Database
+Dim td1 As TableDef
+Dim td2 As TableDef
+
+  Set db1 = CurrentDb
+  Set db2 = OpenDatabase(s_second_database_pathname)
+  
+  For Each td1 In db1.TableDefs
+    For Each td2 In db2.TableDefs
+      If td1.name = td2.name Then
+        If Not td1.name Like "MSys*" Then
+          If DCount(td1.Fields(0).name, td1.name) <> DCount(td2.Fields(0).name, td2.name) Then
+            Debug.Print "differing number of records found in table " & td1.name & ", counts are 1. DB: " & DCount(td1.Fields(0).name, td1.name); ", 2. DB: " & DCount(td2.Fields(0).name, td2.name)
+          Else
+            Debug.Print "tables do not differ for " & td1.name
+          End If
+          Exit For
+        End If
+      End If
+    Next
+  Next
+  
+  Set db1 = Nothing
+  Set db2 = Nothing
+  
+End Sub
+
+Public Sub Fields_with_Unique_Index_but_not_Required()
+On Error GoTo Err_
+
+Dim td As TableDef
+Dim fi As Field
+Dim ix As index
+
+  For Each td In CurrentDb.TableDefs
+    For Each fi In td.Fields
+      If Not fi.Required Then
+        For Each ix In td.Indexes
+          If ix.name Like "*" & fi.name Then
+            Debug.Print td.name & "." & fi.name
+          End If
+        Next
+      End If
+    Next
+  Next
+  
+  Debug.Print "DONE."
+  Exit Sub
+  
+Err_:
+  If err.Number = 3270 Then
+    Resume Next
+  End If
+  
+End Sub
+
+Public Sub NZ_Foreign_Indexes(rs As DAO.Recordset, Optional l_value_for_null As Long = 0)
+
+Dim fi As Field
+  
+  For Each fi In rs.Fields
+    If Left(fi.name, 3) = "fi_" Then
+      If IsNull(fi.Value) Then
+        fi.Value = l_value_for_null
+      End If
+    End If
+  Next
+
+End Sub
+
+Public Function Clear_Status_Bar()
+
+  SysCmd acSysCmdClearStatus
+  
+End Function
+
+Public Sub CopyDoubleArray(d_copy_to() As Double, d_copy_from() As Double)
+
+Dim l As Long
+
+  Erase d_copy_to
+  If Not IsEmptyDynamicDoubleArray(d_copy_from) Then
+    ReDim d_copy_to(LBound(d_copy_from) To UBound(d_copy_from))
+    For l = LBound(d_copy_from) To UBound(d_copy_from)
+      d_copy_to(l) = d_copy_from(l)
+    Next
+  End If
+  
+End Sub
+
+Public Sub CopyIntegerArray(i_copy_to() As Integer, i_copy_from() As Integer)
+
+Dim l As Long
+
+  Erase i_copy_to
+  If Not IsEmptyDynamicIntegerArray(i_copy_from) Then
+    ReDim i_copy_to(LBound(i_copy_from) To UBound(i_copy_from))
+    For l = LBound(i_copy_from) To UBound(i_copy_from)
+      i_copy_to(l) = i_copy_from(l)
+    Next
+  End If
+  
+End Sub
+
+'*****************************************************************************
+' name: <Table_Primary_Index_Fields>
+'
+' in: <s_table_name>
+'
+' out: a Variant value,
+'
+' purpose: returns a VARIANT ARRAY with a list of the primary fields
+'          (primary index fields), lbound is 0
+'
+' history:  03.01.2002 Alexis - created
+'           17.02.2002 Channing - renamed from Tables_Indexes()
+'
+'*****************************************************************************
+Public Function Table_Primary_Index_Fields(s_table_name As String, Optional b_include_unique_fields As Boolean = False) As Variant
+On Local Error GoTo Table_Primary_Index_Fields_Err
+  
+  Dim b_idx_set As Boolean
+  Dim v_indexes() As Variant
+  Dim i_count As Integer
+  Dim tdf As TableDef
+  Dim idx As Indexes
+  Dim i As Integer, i2 As Integer, i3 As Integer
+  Dim b_found As Boolean, s_attr As String
+  Dim v_temp
+
+  b_idx_set = False
+  For Each tdf In CurrentDb.TableDefs
+    If UCase$(tdf.name) = UCase$(s_table_name) Then
+      b_idx_set = True
+      Set idx = tdf.Indexes
+      Exit For
+    End If
+  Next
+  If Not b_idx_set Then GoTo Table_Primary_Index_Fields_Exit
+  
+  For i = 0 To idx.count - 1
+    If idx(i).Primary Or (idx(i).Unique And b_include_unique_fields) Then
+      v_temp = Split(idx(i).Fields, ";")
+      For i2 = 0 To UBound(v_temp)
+        b_found = False
+        s_attr = Mid$(v_temp(i2), 2) ' take "+" away
+        If i_count > 0 Then
+          For i3 = LBound(v_indexes) To UBound(v_indexes)
+            If UCase$(v_indexes(i3)) = UCase$(s_attr) Then b_found = True: Exit For
+          Next
+        End If
+        If Not b_found Then
+          ReDim Preserve v_indexes(i_count)
+          v_indexes(i_count) = s_attr
+          i_count = i_count + 1
+        End If
+      Next
+    End If
+  Next i
+
+  Table_Primary_Index_Fields = v_indexes
+  
+Table_Primary_Index_Fields_Exit:
+  Exit Function
+
+Table_Primary_Index_Fields_Err:
+  MsgBox err.description & vbCrLf & "mod_database_backup: Table_Primary_Index_Fields"
+  Resume Table_Primary_Index_Fields_Exit
+End Function
+'*****************************************************************************
+' name: <Complete_Field_Name>
+'
+' in: <s_table>
+'     <s_field>
+'
+' out: a String value,
+'
+' purpose: ODBC cuts off the names in the collections at char 31.
+'           to find the whole name, look in the CurrentDB for a suitable name
+'
+' history:  02.01.2002 Alexis - created
+'
+'*****************************************************************************
+Public Function Complete_Field_Name(s_table As String, s_field As String) As String
+On Local Error GoTo Complete_Field_Name_Err
+  
+  Dim tdf As TableDef
+  Dim fld As Field
+  
+  ' if a field name is > 30 char, then ODBC has maybe cut off
+  ' the trailing chars, so look for the whole name in the currentDB
+  If Len(s_field) > 30 Then
+    Complete_Field_Name = "#NAME NOT FOUND#"
+    ' look for table in currentdb
+    For Each tdf In CurrentDb.TableDefs
+      If UCase$(tdf.name) = UCase$(s_table) Then
+        ' check which of it's fields is like the beginning of the given field
+        For Each fld In tdf.Fields
+          ' if string is included in correct position: field found
+          If InStr(fld.name, s_field) = 1 Then
+            Complete_Field_Name = fld.name
+            Exit Function
+          End If
+        Next
+      End If
+    Next
+  Else
+    Complete_Field_Name = s_field
+  End If
+
+Complete_Field_Name_Exit:
+  Exit Function
+
+Complete_Field_Name_Err:
+  MsgBox err.description & vbCrLf & "mod_database_backup: Complete_Field_Name"
+  Resume Complete_Field_Name_Exit
+End Function
+
+'*****************************************************************************
+' name: <Copy_Fields>
+'
+' in: <rs_target>
+'     <rs_source>
+'     <v_exception_fields> list of fields that are NOT copied - uses LIKE operator!
+'
+' out: --
+'
+' purpose: copy all field values from one recordset to another
+'          mainly needed for tables from different databases (otherwise an SQL query would do)
+'          usually need to do .AddNew before and .Update after callin this routine
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Public Sub Copy_Fields(ByRef rs_target As DAO.Recordset, ByRef rs_source As DAO.Recordset, ParamArray v_exception_fields())
+On Local Error GoTo Copy_Fields_Err
+
+Dim fi1 As Field
+Dim fi2 As Field
+Dim i As Integer
+Dim b_exception_field As Boolean
+
+  For Each fi1 In rs_target.Fields
+    For Each fi2 In rs_source.Fields 'search for field with same name in origin
+      If fi1.name = fi2.name Then
+        b_exception_field = False
+        If UBound(v_exception_fields) >= 0 Then
+          For i = LBound(v_exception_fields) To UBound(v_exception_fields)
+            If fi1.name Like v_exception_fields(i) Then
+              b_exception_field = True
+              Exit For
+            End If
+          Next
+        End If
+        If Not b_exception_field Then
+          If Not IsNull(rs_source(fi2.name).Value) Then
+            If rs_source(fi2.name).Value = "" Then
+              rs_target(fi1.name).Value = Null
+            Else
+              rs_target(fi1.name).Value = rs_source(fi2.name).Value
+            End If
+          End If
+          Exit For 'next field
+        End If
+      End If
+    Next
+  Next
+  
+Copy_Fields_Exit:
+  Exit Sub
+
+Copy_Fields_Err:
+  If err.Number = 3164 Then 'field can't be updated - assume this is ok
+    Resume Next
+  Else
+    Simulation_Warning Error, "mod_database_backup: Copy_Fields", , , err.Number
+    Resume Copy_Fields_Exit
+  End If
+
+End Sub
+
+'*****************************************************************************
+' name: <Copy_Fields_For_SQL>
+'
+' in: <rs_target>
+'     <rs_source>
+'     <v_exception_fields> list of fields that are NOT copied - uses LIKE operator!
+'
+' out: --
+'
+' purpose: copy all field values from one recordset to another
+'          in the form of an UPDATE SQL statement, this function delivers a part of that SQL statement
+'
+' history:  04.01.2008 Channing - created
+'
+'*****************************************************************************
+Public Function Copy_Fields_For_SQL(rs_target As DAO.Recordset, rs_source As DAO.Recordset, ParamArray v_exception_fields()) As String
+On Local Error GoTo Copy_Fields_For_SQL_Err
+
+Dim fi1 As Field
+Dim fi2 As Field
+Dim i As Integer
+Dim b_exception_field As Boolean
+Dim s As String
+
+  For Each fi1 In rs_target.Fields
+    For Each fi2 In rs_source.Fields 'search for field with same name in origin
+      If fi1.name = fi2.name Then
+        b_exception_field = False
+        If UBound(v_exception_fields) >= 0 Then
+          For i = LBound(v_exception_fields) To UBound(v_exception_fields)
+            If fi1.name Like v_exception_fields(i) Then
+              b_exception_field = True
+              Exit For
+            End If
+          Next
+        End If
+        If Not b_exception_field Then
+          If Not IsNull(rs_source(fi2.name).Value) Then
+            If rs_source(fi2.name).Value = "" Then
+              rs_target(fi1.name).Value = Null
+              Copy_Fields_For_SQL = Copy_Fields_For_SQL & " " & fi1.name & " = Null,"
+            Else
+              If fi2.name Like "db_*" Then
+                If rs_source(fi2.name).Value Then
+                  Copy_Fields_For_SQL = Copy_Fields_For_SQL & " " & fi1.name & " =-1," 'True
+                Else
+                  Copy_Fields_For_SQL = Copy_Fields_For_SQL & " " & fi1.name & " =0," 'False
+                End If
+              Else
+                If fi2.name Like "dt_*" Or IsDate(rs_source(fi2.name).Value) Then
+                  s = "'" & Format(rs_source(fi2.name).Value, "yyyy-mm-dd hh:mm:ss") & "'"
+                ElseIf IsNumeric(rs_source(fi2.name).Value) Then
+                  s = Str(rs_source(fi2.name).Value)
+                Else
+                  s = "'" & rs_source(fi2.name).Value & "'"
+                End If
+                Copy_Fields_For_SQL = Copy_Fields_For_SQL & " " & fi1.name & " = " & s & ","
+              End If
+            End If
+          End If
+          Exit For 'next field
+        End If
+      End If
+    Next
+  Next
+  
+Copy_Fields_For_SQL_Exit:
+  Exit Function
+
+Copy_Fields_For_SQL_Err:
+  If err.Number = 3164 Then 'field can't be updated - assume this is ok
+    Resume Next
+  Else
+    Simulation_Warning Error, "mod_database_backup: Copy_Fields_For_SQL", , , err.Number
+    Resume Copy_Fields_For_SQL_Exit
+  End If
+End Function
+
+Public Sub Recordset_Dump_Data(rs As DAO.Recordset, Optional s_filename As String = "")
+  On Local Error Resume Next
+
+  Dim fld As Field
+  
+  If rs.EOF Then
+    Debug.Print "--- no current record", s_filename
+  Else
+    For Each fld In rs.Fields
+      Debug.Print fld.name & ":" & fld.Value, s_filename
+    Next
+  End If
+End Sub
+
+Public Function UBoundExt(s() As String) As Long
+On Error Resume Next
+
+  UBoundExt = -1
+  UBoundExt = UBound(s)
+  
+End Function
+
+'*****************************************************************************
+' name: <CBool_SQL>
+'
+' in: <v_value> some value that will be converted to Boolean
+'
+' out: a Integer value, either -1 or 0
+'
+' purpose: convert to Boolean values as defined by the SQL-Server
+'
+' history:  02.12.2002 Channing - created
+'
+'*****************************************************************************
+Public Function CBool_SQL(v_value As Variant) As Integer
+On Local Error GoTo CBool_SQL_Err
+
+  CBool_SQL = IIf(CBool(v_value), gci_SQL_TRUE, gci_SQL_FALSE)
+  
+CBool_SQL_Exit:
+  Exit Function
+
+CBool_SQL_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: CBool_SQL"
+  Resume CBool_SQL_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <QFindFirst>
+'
+' in: <rs>            the recordset, RETURNS the record searched for
+'     <s_table_name>  the name of the table
+'     <s_field_name>  the name of the field
+'     <v_value>       the value for the field that is needed
+'
+'     the following are optional:
+'     <s_additional_criteria> an additional criteria or filter on the table
+'                             NOTE if you want to have a filter/criteria you must give it here
+'                             *every* time you call this routine, it does *not* remember previous calls of QFindFirst
+'     <l_recordset_type>      either dbOpenSnapshot or dbOpenDynaset, etc.
+'
+' out: a Boolean value, True if the record was found, False if not
+'      Recordset is focused on the desired record if found, if not, then it is .EOF = True
+'
+' purpose: a replacement for the FindFirst-Method since it is very slow on large tables
+'
+' history:  17.05.2003 Channing - created
+'
+'*****************************************************************************
+Public Function QFindFirst(ByRef rs As DAO.Recordset, s_table_name As String, s_field_name As String, ByVal v_value As Variant, Optional ByVal s_additional_criteria As String = "", Optional l_recordset_type As Long = dbOpenSnapshot) As Boolean
+On Local Error GoTo QFindFirst_Err
+
+  Set rs = Nothing
+  If VarType(v_value) = vbString Then v_value = "'" & v_value & "'"
+  If s_additional_criteria <> "" Then s_additional_criteria = " AND (" & s_additional_criteria & ")"
+  Set rs = Sim_DB.OpenRecordset("SELECT " & s_table_name & ".* FROM " & s_table_name & " WHERE " & s_field_name & "=" & v_value & s_additional_criteria, l_recordset_type)
+  Do While Not rs.EOF
+    If rs(s_field_name).Value = v_value Then Exit Do
+    rs.MoveNext
+  Loop
+  QFindFirst = (Not rs.EOF)
+  
+QFindFirst_Exit:
+  Exit Function
+
+QFindFirst_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: QFindFirst"
+  Resume QFindFirst_Exit
+End Function
+
+'*****************************************************************************
+' name: <RecordClone_Init>
+'
+' in: <rs>
+'     <rc_store>
+'
+' purpose:
+'
+' history:  08.07.2003 Alexis - created
+'
+'*****************************************************************************
+Public Sub RecordClone_Init(rs As DAO.Recordset, ByRef rc_store As RecordClone)
+On Local Error GoTo RecordClone_Init_Err
+
+  Dim i As Integer, j As Integer
+  Dim fd As Field
+
+  ' default values
+  rc_store.non_empty = False
+  rc_store.i_cursor = 1
+  rc_store.i_length = 0
+  rc_store.i_width = 0
+  
+  ' read fields
+  rc_store.i_width = rs.Fields.count
+  ReDim rc_store.s_fields(1 To rc_store.i_width)
+  i = 1
+  For Each fd In rs.Fields
+    rc_store.s_fields(i) = UCase(fd.name)
+    i = i + 1
+  Next
+  
+  ' read data
+  If Not rs.EOF Then
+    ' populate and count
+    rs.MoveLast
+    rc_store.i_length = rs.RecordCount
+    rs.MoveFirst
+    ReDim rc_store.v_data(1 To rc_store.i_length, 1 To rc_store.i_width)
+    ' copy data
+    For i = 1 To rc_store.i_length
+      For j = 1 To rc_store.i_width
+        rc_store.v_data(i, j) = rs(j - 1)
+      Next
+      rs.MoveNext
+    Next
+  End If
+  
+  ' finished
+  rc_store.non_empty = True
+
+RecordClone_Init_Exit:
+  Exit Sub
+
+RecordClone_Init_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: RecordClone_Init"
+  Resume RecordClone_Init_Exit
+End Sub
+
+'*****************************************************************************
+' name: <RecordClone_Read>
+'
+' in: <rc>
+'     <s_field>
+'
+' out: the value of the field, or NULL if BOF/EOF or name not found
+'
+' purpose:
+'
+' history:  08.07.2003 Alexis - created
+'
+'*****************************************************************************
+Public Function RecordClone_Read(rc As RecordClone, ByVal s_field As String) As Variant
+On Local Error GoTo RecordClone_Read_Err
+
+  Dim i As Integer
+  
+  RecordClone_Read = Null
+  If RecordClone_EOF(rc) Then Exit Function
+  
+  s_field = UCase(Trim(s_field))
+  For i = 1 To rc.i_width
+    If rc.s_fields(i) = s_field Then
+      RecordClone_Read = rc.v_data(rc.i_cursor, i)
+      Exit Function
+    End If
+  Next
+
+RecordClone_Read_Exit:
+  Exit Function
+
+RecordClone_Read_Err:
+  MsgBox err.description & vbCrLf & "mod_database_functionality: RecordClone_Read"
+  Resume RecordClone_Read_Exit
+End Function
+
+Public Function RecordClone_EOF(rc As RecordClone) As Boolean
+  If Not rc.non_empty Then
+    RecordClone_EOF = True
+  ElseIf rc.i_cursor < 1 Then
+    RecordClone_EOF = True
+  ElseIf rc.i_cursor > rc.i_length Then
+    RecordClone_EOF = True
+  Else
+    RecordClone_EOF = False
+  End If
+End Function
+
+Public Sub RecordClone_MoveNext(rc As RecordClone)
+  If rc.non_empty Then rc.i_cursor = rc.i_cursor + 1
+End Sub
+
+Public Sub RecordClone_MoveFirst(rc As RecordClone)
+  If rc.non_empty Then rc.i_cursor = 1
+End Sub
+
+Public Sub RecordClone_MoveLast(rc As RecordClone)
+  If rc.non_empty Then rc.i_cursor = rc.i_length
+End Sub
+
+Public Function RecordClone_RecordCount(rc As RecordClone) As Long
+  RecordClone_RecordCount = 0
+  If rc.non_empty Then RecordClone_RecordCount = rc.i_length
+End Function
+
+'*****************************************************************************
+' name: <Add_Element_To_Variant_Array>
+'
+' in: <v_array>    a Variant Array
+'     <v_element>  an Element to be added to the Array
+'
+' out: --
+'
+' purpose: to expang arrays
+'
+' history:  11.08.2003 Björn - created
+'
+'*****************************************************************************
+Public Sub Add_Element_To_Variant_Array(ByRef v_array() As Variant, v_element As Variant)
+On Local Error GoTo Add_Element_To_Variant_Array_Err
+
+  If UBound(v_array) = -1 Then
+    ReDim v_array(0 To 0)
+    v_array(0) = v_element
+  Else
+    ReDim Preserve v_array(LBound(v_array) To UBound(v_array) + 1)
+    v_array(UBound(v_array)) = v_element
+  End If
+
+Add_Element_To_Variant_Array_Exit:
+  Exit Sub
+
+Add_Element_To_Variant_Array_Err:
+  Simulation_Warning Error, "mod_database_functionality: Add_Element_To_Variant_Array", , , err.Number
+  Resume Add_Element_To_Variant_Array_Exit
+
+End Sub

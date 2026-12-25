@@ -1,0 +1,20 @@
+Attribute VB_Name = "Form_fsub_item_misc_skill_utensil"
+Attribute VB_Base = "0{E36A1AF7-731D-46F6-890F-CD1AC03794AF}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_
+
+    Me.Parent!lst_skill_utensil.Requery
+    
+Exit_: Exit Sub
+Err_:  Warning Error, Me.name & ": Form_AfterUpdate"
+       Resume Exit_
+End Sub
+

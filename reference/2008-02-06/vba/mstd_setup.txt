@@ -1,0 +1,126 @@
+Attribute VB_Name = "mstd_setup"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_setup
+'
+' PURPOSE:  contains routines for setting up (configuring)
+'           a new game
+'
+' HISTORY: 18.01.2006 Channing - created
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'*****************************************************************************
+' name: <Setup_Copy_Game_Parameters>
+'
+' in: <i_old_game> the already existing game which will be used as templated
+'     <i_new_game> the id of the new game
+'
+'     the following are optional:
+'     <b_delete_existing_parameters> if TRUE, will delete all entries in the trel_setup_... tables
+'                                    for the new game first
+'
+' out: --
+'
+' purpose: automatically & quickly generate setup parameters from a new game
+'
+' history:  18.01.2006 Channing - created
+'
+'*****************************************************************************
+Public Function Setup_Copy_Game_Parameters(i_old_game As Integer, i_new_game As Integer, Optional b_delete_existing_parameters As Boolean = True)
+On Local Error GoTo Setup_Copy_Game_Parameters_Err
+
+  Copy_Setup_Table "trel_setup_age_phase", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_building_type", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_character_class", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_character_class_x_social_class", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_character_trait", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_faith", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_game_object", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_item", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_language", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_origin_habitation", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_origin_region", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_people", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_race", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_race_x_people", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_race_x_sex", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_realm", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_skill", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_social_class", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_soldier_experience_level", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_soldier_type", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_spell_symbol", i_old_game, i_new_game, b_delete_existing_parameters, True
+  Copy_Setup_Table "trel_setup_tillage_type", i_old_game, i_new_game, b_delete_existing_parameters, True
+
+Setup_Copy_Game_Parameters_Exit:
+  Exit Function
+
+Setup_Copy_Game_Parameters_Err:
+  Warning Error, "mstd_setup: Setup_Copy_Game_Parameters"
+  Resume Setup_Copy_Game_Parameters_Exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Copy_Setup_Table>
+'
+' in: <s_table>
+'     <i_old_game>
+'     <i_new_game>
+'     <b_delete_existing_parameters>
+'
+' out: --
+'
+' purpose:
+'
+' history:  18.01.2006 Channing - created
+'
+'*****************************************************************************
+Public Sub Copy_Setup_Table(s_table As String, i_old_game As Integer, i_new_game As Integer, b_delete_existing_parameters As Boolean, b_skip_insert_errors As Boolean)
+On Local Error GoTo Copy_Setup_Table_Err
+
+Dim rs_old As DAO.Recordset 'the old game
+Dim rs_new As DAO.Recordset 'the new game
+Dim fi_old As Field
+
+  If b_delete_existing_parameters Then
+    Sim_DB.Execute "DELETE * FROM " & s_table & " WHERE fi_game=" & i_new_game, dbFailOnError
+  End If
+  
+  Set rs_old = Sim_DB.OpenRecordset("SELECT * FROM " & s_table & " WHERE fi_game=" & i_old_game, dbOpenSnapshot)
+  Set rs_new = Sim_DB.OpenRecordset(s_table)
+  Do While Not rs_old.EOF
+    rs_new.AddNew
+    For Each fi_old In rs_old.Fields
+      If fi_old.name = "fi_game" Then
+        rs_new.Fields(fi_old.name).Value = i_new_game
+      Else
+        rs_new.Fields(fi_old.name).Value = rs_old.Fields(fi_old.name).Value
+      End If
+    Next
+    rs_new.Update
+    rs_old.MoveNext
+  Loop
+  
+Copy_Setup_Table_Exit:
+  Exit Sub
+
+Copy_Setup_Table_Err:
+  If b_skip_insert_errors And err.Number = 3146 Then 'assume this is an update error
+    Resume Next
+  End If
+  Warning Error, "mstd_setup: Copy_Setup_Table"
+  Resume Copy_Setup_Table_Exit
+End Sub
+
+
+
+
+ 
+
+
+
+

@@ -1,0 +1,128 @@
+Attribute VB_Name = "Form_fdlg_spell_subtarget"
+Attribute VB_Base = "0{2FDEEB2C-E184-498C-AA9C-2D4A61B10208}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cl_GOB_RANGE_MULTIPLIER = 100
+
+Private Sub Get_Field_Lists()
+
+Dim l_game_object_table As Long
+
+  If Me!cbo_fi_game_object_cross_table > 0 Then
+      Me!cbo_ds_target_field_name.RowSource = QDLookup("ds_table_name", "tfix_game_object_cross_table", "id_game_object_cross_table=" & Me!cbo_fi_game_object_cross_table)
+      Me!cbo_ds_target_field_name.Requery
+      Me!cbo_ds_target_field_name2.RowSource = QDLookup("ds_table_name", "tfix_game_object_cross_table", "id_game_object_cross_table=" & Me!cbo_fi_game_object_cross_table)
+      Me!cbo_ds_target_field_name2.Requery
+  ElseIf Me!cbo_fi_target_game_object > 0 Then
+    l_game_object_table = QDLookup("fi_main_table", "tfix_game_object", "id_game_object=" & Me!cbo_fi_target_game_object)
+    If l_game_object_table > 0 Then
+      Me!cbo_ds_target_field_name.RowSource = QDLookup("ds_table_name", "tfix_game_object_table", "id_game_object_table=" & l_game_object_table)
+      Me!cbo_ds_target_field_name.Requery
+      Me!cbo_ds_target_field_name2.RowSource = QDLookup("ds_table_name", "tfix_game_object_table", "id_game_object_table=" & l_game_object_table)
+      Me!cbo_ds_target_field_name2.Requery
+    End If
+  End If
+  
+End Sub
+
+Private Sub cbo_fi_game_object_cross_table_AfterUpdate()
+
+  Get_Field_Lists
+
+End Sub
+
+Private Sub cbo_fi_target_game_object_AfterUpdate()
+
+  Get_Field_Lists
+  
+End Sub
+
+Private Sub chk_db_use_lower_limit_AfterUpdate()
+
+  If Me!chk_db_use_lower_limit.Value = True Then
+    Me!txt_dd_lower_limit = 0
+    Me!chk_db_reach_lower_limit.Value = False
+  End If
+
+End Sub
+
+Private Sub chk_db_use_upper_limit_AfterUpdate()
+
+  If Me!chk_db_use_upper_limit.Value = True Then
+    Me!txt_dd_upper_limit = 0
+    Me!chk_db_reach_upper_limit.Value = False
+  End If
+  
+End Sub
+
+Private Sub cmd_add_Click()
+  
+Dim l_new_id As Long
+
+  If Me.FilterOn Then 'if a filter is being applied then automatically generate a new record id
+    DoCmd.GoToRecord acDataForm, "fdlg_spell_subtarget", acLast
+    l_new_id = Me!txt_id_spell_subtarget + 1
+    DoCmd.GoToRecord acDataForm, "fdlg_spell_subtarget", acNewRec
+    Me!txt_id_spell_subtarget = l_new_id
+  Else
+    Rec_AddNew 'use standard method to add new records
+  End If
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+  Apply_Filter "id_spell_subtarget", 99, Me!txt_id_spell_subtarget, -2
+End Sub
+
+Private Sub cmd_calc_base_value_Click()
+  
+  If CBool(Me!chk_db_use_upper_limit) And CBool(Me!chk_db_use_lower_limit) Then
+    Me!txt_dd_addition_base_value = (Me!txt_dd_upper_limit - Me!txt_dd_lower_limit) / 2
+  ElseIf CBool(Me!chk_db_use_lower_limit) And Me!txt_dd_lower_limit = 0 Then
+    Me!txt_dd_addition_base_value = gci_MEDIUM_ATTRIBUTE
+  ElseIf CBool(Me!chk_db_use_upper_limit) Then
+    Me!txt_dd_addition_base_value = Me!txt_dd_upper_limit / 2
+  Else
+    MsgBox "Need more upper or lower limits to calculate a base value." & vbCRLF & "Could not calculate a base value.", vbOKOnly
+  End If
+  
+End Sub
+
+Private Sub cmd_goto_building_Click()
+  Goto_Specified gci_BUILDING * cl_GOB_RANGE_MULTIPLIER
+End Sub
+
+Private Sub cmd_goto_character_Click()
+  Goto_Specified gci_CHARACTER * cl_GOB_RANGE_MULTIPLIER
+End Sub
+
+Private Sub cmd_goto_group_Click()
+  Goto_Specified gci_GROUP * cl_GOB_RANGE_MULTIPLIER
+End Sub
+
+Private Sub cmd_goto_soldier_unit_Click()
+  Goto_Specified gci_SOLDIER_UNIT * cl_GOB_RANGE_MULTIPLIER
+End Sub
+
+Private Sub cmd_unapply_filter_Click()
+  DoCmd.ShowAllRecords
+End Sub
+
+Private Sub Form_Current()
+
+  Get_Field_Lists
+  
+End Sub
+
+Private Sub Goto_Specified(l_id_range_start As Long)
+
+  DoCmd.GoToControl "txt_id_spell_subtarget"
+  DoCmd.FindRecord l_id_range_start
+
+End Sub

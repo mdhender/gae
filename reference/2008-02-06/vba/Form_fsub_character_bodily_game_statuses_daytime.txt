@@ -1,0 +1,23 @@
+Attribute VB_Name = "Form_fsub_character_bodily_game_statuses_daytime"
+Attribute VB_Base = "0{1A37B8D1-80DF-40E7-BF4A-751FFA079ECD}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+    Me.Parent![lst_bodily].Requery
+
+    
+Exit_Form_AfterUpdate:
+    Exit Sub
+Err_Form_AfterUpdate:
+    Warning Error, "Form.fsub_character_skills_skill: Form_AfterUpdate"
+    Resume Exit_Form_AfterUpdate
+End Sub
+

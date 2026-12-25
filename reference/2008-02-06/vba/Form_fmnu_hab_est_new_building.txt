@@ -1,0 +1,133 @@
+Attribute VB_Name = "Form_fmnu_hab_est_new_building"
+Attribute VB_Base = "0{A76BD9D3-65AE-4B46-8A33-0B9EB26BBF42}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cs_FORM_PREFIX = "fdlg_"
+
+Private Sub cmd_cancel_Click()
+On Local Error GoTo cmd_cancel_Click_Err
+
+    DoCmd.Close
+
+cmd_cancel_Click_Exit:
+  Exit Sub
+cmd_cancel_Click_Err:
+  Warning Error, "Form_fmnu_hab_est_new_building: cmd_cancel_Click"
+  Resume cmd_cancel_Click_Exit
+End Sub
+
+Private Sub cmd_ok_Click()
+On Local Error GoTo cmd_ok_Click_Err
+
+
+Dim rs As DAO.Recordset
+Dim frm As Form
+Dim ctl As Control
+Dim i_type As Integer 'the game object id
+
+    Set frm = Forms(cs_FORM_PREFIX & Location)
+    
+    If frm("txt_id_" & Location) = 0 Then GoTo cmd_ok_Click_Exit
+    
+    Select Case Location
+    Case Gobject_Type_Name(gci_HABITATION)
+      i_type = gci_HABITATION
+    Case Gobject_Type_Name(gci_ESTATE)
+      i_type = gci_ESTATE
+    Case Else
+      Exit Sub
+    End Select
+    
+    Set ctl = Me!lst_buildings
+    If ctl.ItemsSelected.count <= 0 Then GoTo cmd_ok_Click_Exit
+    
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT id_building FROM tkey_building WHERE id_building = " & ctl, dbOpenSnapshot)
+
+    ' -- goto the distinct row --
+    If Not rs.EOF Then
+      If Not Relocate_GObject(Cvt_Gobject(gci_BUILDING, ctl), Cvt_Gobject(i_type, frm("txt_id_" & Location))) Then
+        MsgBox "Could not relocate building", vbOKOnly, gcs_PROGRAMNAME
+      Else
+        frm!lst_buildings.Requery
+      End If
+    End If
+    
+    rs.Close
+
+    DoCmd.OpenForm frm.name
+    
+cmd_ok_Click_Exit:
+  Exit Sub
+cmd_ok_Click_Err:
+  Warning Error, "Form_fmnu_hab_est_new_building: cmd_ok_Click"
+  Resume cmd_ok_Click_Exit
+End Sub
+
+Private Sub cmd_new_Click()
+
+Static l_new_building_id As Long 'starting range for building id
+Dim gob_location As Game_Object
+Dim gob_new_building As Game_Object
+Dim txt_location_name As Text_List
+Dim frm As Form
+Dim i_type As Integer
+
+    Set frm = Forms(cs_FORM_PREFIX & Location)
+    
+    Select Case Location
+    Case Gobject_Type_Name(gci_HABITATION)
+      i_type = gci_HABITATION
+    Case Gobject_Type_Name(gci_ESTATE)
+      i_type = gci_ESTATE
+    Case Else
+      Exit Sub
+    End Select
+    
+    l_new_building_id = Null_to_Zero(InputBox("Enter new id for building:" & vbCrLf & "(if already taken a the next free id above this one will be taken)", gcs_PROGRAMNAME, l_new_building_id))
+    gob_location = Cvt_Gobject(i_type, frm("txt_id_" & Location))
+    txt_location_name = Name_Of(gob_location)
+    gob_new_building = Create_GOB(gci_BUILDING, Cvt_Text_List("Building in " & txt_location_name.text, "Gebäude in " & txt_location_name.text_german), gob_location, Owner_Of(gob_location), l_new_building_id, False)
+    
+    frm!lst_buildings.Requery
+    DoCmd.OpenForm frm.name
+    
+End Sub
+
+Private Sub Form_Activate()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_buildings
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub
+
+Private Function Location() As String
+
+Const cs_DEFAULT_LOCATION = "habitation"
+
+  If Null_to_Empty_String(Me.OpenArgs) = "" Then
+    Location = cs_DEFAULT_LOCATION
+  Else
+    Location = Me.OpenArgs
+  End If
+  
+End Function
+
+Private Sub Form_Open(Cancel As Integer)
+
+  Me!txt_buildings_in = "Buildings not in " & Capitalize(Location) & ":"
+  
+  Me!lst_buildings.RowSource = "SELECT tkey_building.id_building AS id, tkey_building.ds_building_name AS name, tkey_building.ds_building_name_german AS [german name], [fi_habitation] & "" / "" & [fi_estate] AS [hab/est], [fi_map] & "" / "" & [fi_x_coord] & "" / "" & [fi_y_coord] AS [m/x/y] " & _
+                               "FROM tkey_building WHERE (((tkey_building.id_building)<>0) AND ((tkey_building.fi_" & Location & ")<>[Forms]![" & cs_FORM_PREFIX & Location & "]![txt_id_" & Location & "])) " & _
+                               "ORDER B;"
+
+End Sub

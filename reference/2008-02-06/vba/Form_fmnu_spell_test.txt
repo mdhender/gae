@@ -1,0 +1,310 @@
+Attribute VB_Name = "Form_fmnu_spell_test"
+Attribute VB_Base = "0{011940DF-B9D7-4F8F-8A5A-AAB0270A9BBF}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub Determine_Spell()
+
+Const cs_SPELL_SYMBOL_DIVIDER = "+"
+Dim i As Integer
+Dim s_spell As String
+
+  For i = 1 To 7
+    If Nz(Me("cbo_symbol" & i), 0) > 0 Then
+      s_spell = s_spell & Me("cbo_symbol" & i).Column(2) & cs_SPELL_SYMBOL_DIVIDER
+    Else
+      s_spell = s_spell & cs_SPELL_SYMBOL_DIVIDER
+    End If
+  Next
+  If s_spell <> "" Then
+    Me!txt_spell = Left(s_spell, Len(s_spell) - 1)
+  Else
+    Me!txt_spell = ""
+  End If
+  
+End Sub
+
+Private Sub chk_in_combat_AfterUpdate()
+  Combatant_Controls_Visible CBool(Me!chk_in_combat)
+End Sub
+
+Private Sub Combatant_Controls_Visible(b_visible As Boolean)
+
+  Me!cbo_enemy_combatant.Visible = b_visible
+  Me!cbo_enemy_group.Visible = b_visible
+  Me!lbl_enemy_combatant.Visible = b_visible
+  Me!lbl_enemy_group.Visible = b_visible
+  Me!cmd_edit_enemy_group.Visible = b_visible
+  Me!cmd_edit_enemy_combatant.Visible = b_visible
+  Me!lbl_range.Visible = b_visible
+  Me!cbo_range.Visible = b_visible
+  
+End Sub
+Private Sub cmd_determine_effect_Click()
+
+Dim l_spell_effect As Long
+Dim i_spell_effect_type As Integer
+Dim i_main_flavor As Integer
+Dim i_secondary_flavor As Integer
+Dim i_skill As Integer
+
+  If Nz(Me!cbo_caster, 0) > 0 Then
+    If Nz(Me!txt_spell, "") <> "" And Nz(Me!cbo_symbol1, 0) > 0 Then
+      Prep_Debug False
+      i_skill = QDLookup("fi_skill", "tkey_spell_symbol", "id_spell_symbol=" & Nz(Me!cbo_symbol1, 0))
+      l_spell_effect = Determine_Effect_Check(QDLookup("fi_magic_school", "tfix_magic_skill", "fi_skill=" & i_skill), _
+        Me!cbo_caster, i_spell_effect_type, i_main_flavor, i_secondary_flavor, _
+        Nz(Me!cbo_symbol1, 0), Nz(Me!cbo_symbol2, 0), Nz(Me!cbo_symbol3, 0), Nz(Me!cbo_symbol4, 0), Nz(Me!cbo_symbol5, 0), Nz(Me!cbo_symbol6, 0), Nz(Me!cbo_symbol7, 0))
+      If MsgBox("Spell hast the effect #" & l_spell_effect & " (" & QDLookup("ds_spell_effect_name", "tkey_spell_effect", "id_spell_effect=" & l_spell_effect) & ")" & vbCrLf & _
+        "with effect type: " & QDLookup("ds_spell_effect_type_name", "tfix_spell_effect_type", "id_spell_effect_type=" & i_spell_effect_type) & vbCrLf & _
+        "and main flavor: " & QDLookup("ds_spell_flavor_name", "tfix_spell_flavor", "id_spell_flavor=" & i_main_flavor) & vbCrLf & _
+        "and secondary flavor: " & QDLookup("ds_spell_flavor_name", "tfix_spell_flavor", "id_spell_flavor=" & i_secondary_flavor) & vbCrLf & vbCrLf & _
+        "Open form for this spell effect?", vbYesNo + vbDefaultButton2, gcs_PROGRAMNAME) = vbYes Then
+        DoCmd.OpenForm "fdlg_spell_effect", , , "id_spell_effect=" & l_spell_effect
+      End If
+    Else
+      MsgBox "Please give a proper spell.", , gcs_PROGRAMNAME
+    End If
+  Else
+    MsgBox "Please select a proper caster first.", , gcs_PROGRAMNAME
+  End If
+  
+End Sub
+
+Private Sub cmd_edit_caster_Click()
+
+  If Nz(Me!cbo_caster, 0) > 0 Then
+    DoCmd.OpenForm "fdlg_character", , , "id_character=" & Me!cbo_caster
+  Else
+    MsgBox "Please select a proper caster first.", , gcs_PROGRAMNAME
+  End If
+  
+End Sub
+
+Private Sub cmd_edit_enemy_combatant_Click()
+
+  If Nz(Me!cbo_enemy_combatant, 0) > 0 Then
+    DoCmd.OpenForm "fdlg_character", , , "id_character=" & Me!cbo_enemy_combatant
+  Else
+    MsgBox "Please select a proper enemy combatant first.", , gcs_PROGRAMNAME
+  End If
+  
+End Sub
+
+Private Sub cmd_edit_enemy_group_Click()
+
+  If Nz(Me!cbo_enemy_group, 0) > 0 Then
+    DoCmd.OpenForm "fdlg_group", , , "id_group=" & Me!cbo_enemy_group
+  Else
+    MsgBox "Please select a proper enemy group first.", , gcs_PROGRAMNAME
+  End If
+  
+End Sub
+
+Private Sub cmd_edit_lunar_phase_Click()
+
+Dim l_days As Long
+
+  If gl_Module_Date = 0 And gi_Game = 0 Then
+    Get_Game
+    Current_Date
+  End If
+  l_days = Val(Nz(InputBox("Enter number of days to add/subtract from the current date:", gcs_PROGRAMNAME), ""))
+  gl_Module_Date = gl_Module_Date + l_days
+  Me!txt_current_lunar_phase.Requery
+  
+End Sub
+
+Private Sub cmd_edit_report_Click()
+
+  If Nz(Me!cbo_report, 0) > 0 Then
+    DoCmd.OpenForm "fdlg_report", , , "id_report=" & Me!cbo_report
+  Else
+    MsgBox "Please select a proper report first.", , gcs_PROGRAMNAME
+  End If
+
+End Sub
+
+Private Sub cmd_edit_symbol_Click()
+  DoCmd.OpenForm "fdlg_spell_symbol", , , "id_spell_symbol=" & Me!cbo_symbol1
+End Sub
+
+Private Sub cmd_edit_target_character_Click()
+
+  If Nz(Me!cbo_target_character, 0) > 0 Then
+    DoCmd.OpenForm "fdlg_character", , , "id_character=" & Me!cbo_target_character
+  Else
+    MsgBox "Please select a proper target character first.", , gcs_PROGRAMNAME
+  End If
+
+End Sub
+
+Private Sub cmd_cast_spell_Click()
+
+Dim gol_targets As Game_Object_List
+Dim d_days As Double
+
+  If Nz(Me!cbo_caster, 0) > 0 Then
+    If Nz(Me!txt_spell, "") <> "" And Nz(Me!cbo_symbol1, 0) > 0 Then
+      If Nz(Me!cbo_report, 0) > 0 Then
+        If Nz(Me!cbo_target_character, 0) > 0 Or Nz(Me!cbo_target_generic, 0) > 0 Or (Nz(Me!cbo_GOB_type, 0) > 0 And Nz(Me!txt_GOB_id, 0) > 0) Then
+          RunCommand acCmdDebugWindow
+          If Nz(Me!cbo_target_character, 0) > 0 Then
+            gol_targets = Combine_GObject_List(gol_targets, Cvt_GObject_List(Cvt_Gobject(gci_CHARACTER, Me!cbo_target_character)))
+          End If
+          If Nz(Me!cbo_GOB_type, 0) > 0 And Nz(Me!txt_GOB_id, 0) > 0 Then
+            gol_targets = Combine_GObject_List(gol_targets, Cvt_GObject_List(Cvt_Gobject(Me!cbo_GOB_type, Me!txt_GOB_id)))
+          End If
+          If IsNull(Me!txt_days) Then
+            d_days = Nz(Me!txt_seconds, 1) / gcn_SECONDS_PER_WORK_DAY
+          Else
+            d_days = Nz(Me!txt_days, 1)
+          End If
+          Test_Cast_Spell Me!cbo_caster, gol_targets, Me!txt_spell, d_days, _
+            Nz(Me!txt_aura_to_use, 1), Nz(Me!txt_fixed_effect_factor, 0), Nz(Me!cbo_target_generic, 0), _
+            CBool(Me!chk_in_combat), Me!cbo_report, CBool(Me!chk_empty_report), _
+            CLng(Me!cbo_enemy_group), CStr(Me!cbo_range), CLng(Me!cbo_enemy_combatant)
+        Else
+          MsgBox "Please give a target.", , gcs_PROGRAMNAME
+        End If
+      Else
+        MsgBox "Please give a proper report to write the results into.", , gcs_PROGRAMNAME
+      End If
+    Else
+      MsgBox "Please give a proper spell symbol.", , gcs_PROGRAMNAME
+    End If
+  Else
+    MsgBox "Please select a proper caster first.", , gcs_PROGRAMNAME
+  End If
+
+End Sub
+
+Private Sub cbo_symbol1_AfterUpdate()
+  Determine_Spell
+End Sub
+
+Private Sub cbo_symbol2_AfterUpdate()
+  Determine_Spell
+End Sub
+
+Private Sub cbo_symbol3_AfterUpdate()
+  Determine_Spell
+End Sub
+
+Private Sub cbo_symbol4_AfterUpdate()
+  Determine_Spell
+End Sub
+
+Private Sub cbo_symbol5_AfterUpdate()
+  Determine_Spell
+End Sub
+
+Private Sub cbo_symbol6_AfterUpdate()
+  Determine_Spell
+End Sub
+
+Private Sub cbo_symbol7_AfterUpdate()
+  Determine_Spell
+End Sub
+
+'*****************************************************************************
+' name: <cmd_edit_target_GOB_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  27.09.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_edit_target_GOB_Click()
+On Local Error GoTo cmd_edit_target_GOB_Click_Err
+
+Dim s_gob_name As String
+
+  If Nz(Me!cbo_GOB_type, 0) > 0 And Nz(Me!txt_GOB_id, 0) > 0 Then
+    s_gob_name = Replace_Str(Gobject_Type_Name(Me!cbo_GOB_type), " ", "_")
+    DoCmd.OpenForm "fdlg_" & s_gob_name, , , "id_" & s_gob_name & "=" & Me!txt_GOB_id
+  Else
+    MsgBox "Please select a proper game object first.", , gcs_PROGRAMNAME
+  End If
+
+cmd_edit_target_GOB_Click_Exit:
+  Exit Sub
+
+cmd_edit_target_GOB_Click_Err:
+  If err.Number = 2102 Then
+    MsgBox "No form exists for game object type '" & Gobject_Type_Name(Me!cbo_GOB_type) & "' yet.", , gcs_PROGRAMNAME
+  Else
+    Warning Error, "Form_fmnu_spell_test: cmd_edit_target_GOB_Click"
+  End If
+  Resume cmd_edit_target_GOB_Click_Exit
+End Sub
+
+Private Sub cmd_give_ingredients_Click()
+
+Dim gob_caster As Game_Object
+Dim rs As DAO.Recordset
+Dim d_amount As Double
+Dim l_item As Long
+Dim l_flavor As Long
+Dim i As Integer
+Dim s_msg As String
+
+  gob_caster = Cvt_Gobject(gci_CHARACTER, Me!cbo_caster)
+  'loop over all symbols and give ingredients
+  d_amount = Val(Nz(InputBox("Enter number of ingredients to give:", gcs_PROGRAMNAME, "10"), ""))
+  If d_amount > 0 Then
+    For i = 1 To 7
+      If Nz(Me("cbo_symbol" & i), 0) > 0 Then
+        l_item = QDLookup("fi_ingredient", "tkey_spell_symbol", "id_spell_symbol=" & Me("cbo_symbol" & i), 0)
+        If l_item = 0 Then
+          l_flavor = QDLookup("fi_ingredient_item_flavor", "tkey_spell_symbol", "id_spell_symbol=" & Me("cbo_symbol" & i), 0)
+          If l_flavor > 0 Then
+            Set rs = Sim_DB.OpenRecordset("SELECT id_item FROM tkey_item WHERE fi_spell_flavor=" & l_flavor, dbOpenSnapshot)
+            Random_Recordmove rs, Rnd
+            l_item = rs!id_item
+            rs.Close
+          End If
+        End If
+        If l_item > 0 Then
+          s_msg = "gave " & d_amount & " " & Name_Of(Cvt_Gobject(gci_ITEM, l_item), True).text & vbCrLf
+          Give_Item_To gob_caster, l_item, d_amount
+        End If
+      End If
+    Next
+    If s_msg <> "" Then
+      MsgBox Capitalize(s_msg), , gcs_PROGRAMNAME
+    End If
+  End If
+  
+End Sub
+
+Private Sub Form_Load()
+
+  Me!cbo_report = DMin("id_report", "tdta_report", "id_report>0") 'use this as default
+  
+End Sub
+
+Private Sub txt_days_AfterUpdate()
+  
+  If Not IsNull(Me!txt_days) Then
+    Me!txt_seconds = Null
+  End If
+
+End Sub
+
+Private Sub txt_seconds_AfterUpdate()
+
+  If Not IsNull(Me!txt_seconds) Then
+    Me!txt_days = Null
+  End If
+  
+End Sub

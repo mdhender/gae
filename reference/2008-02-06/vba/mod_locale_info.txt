@@ -1,0 +1,123 @@
+Attribute VB_Name = "mod_locale_info"
+Option Compare Database
+Option Explicit
+
+Declare Function GetLocaleInfo Lib "kernel32" Alias _
+"GetLocaleInfoA" (ByVal Locale As Long, ByVal LCType As Long, _
+ByVal lpLCData As String, ByVal cchData As Long) As Long
+
+Declare Function SetLocaleInfo Lib "kernel32" Alias _
+"SetLocaleInfoA" (ByVal Locale As Long, ByVal LCType As Long, _
+ByVal lpLCData As String) As Boolean
+
+Declare Function GetUserDefaultLCID% Lib "kernel32" ()
+
+Const ICountry = &H5
+Const ICurrencyDecDigits = &H19
+Const IDefaultCodePage = &HB
+Const IIDEDefCountry = &HA
+Const IIDEDefLang = &H9
+Const IDecDigits = &H11
+Const SyAM = &H28
+Const SyPM = &H29
+Const SyShortCtryName = &H7
+Const SyShortDayName1 = &H31
+Const SyShortDayName2 = &H32
+Const SyShortDayName3 = &H33
+Const SyShortDayName4 = &H34
+Const SyShortDayName5 = &H35
+Const SyShortDayName6 = &H36
+Const SyShortDayName7 = &H37
+Const SyShortLangName = &H3
+Const SymShortMonthName1 = &H44
+Const SyCountry = &H6
+Const SyShortCurrency = &H14
+Const SyDateSep = &H1D
+Const SyLongDayName1 = &H2A
+Const SyLongDayName2 = &H2B
+Const SyLongDayName3 = &H2C
+Const SyLongDayName4 = &H2D
+Const SyLongDayName5 = &H2E
+Const SyLongDayName6 = &H2F
+Const SyLongDayName7 = &H30
+Const SymCtryNameInEng = &H1002
+Const SyLangInEnglish = &H1001
+Const SyNumberDigitsGroup = &H10
+Const SyInternacLang = &H15
+Const SKeybDistrib = &H2
+Const SyListSep = &HC
+Const SyLongDate = &H20
+Const SyDecimalSep = &H16
+Const ICurrencyDigitsGroup = &H18
+Const SyMonthName1 = &H38
+Const SyMonthName2 = &H39
+Const SyMonthName3 = &H3A
+Const SyMonthName4 = &H3B
+Const SyMonthName5 = &H3C
+Const SyMonthName6 = &H3D
+Const SyMonthName7 = &H3E
+Const SyMonthName8 = &H3F
+Const SyMonthName9 = &H40
+Const SyMonthName10 = &H41
+Const SyMonthName11 = &H42
+Const SyMonthName12 = &H43
+Const SyCurrencyThousandSep = &H17
+Const SyNativeCtryName = &H8
+Const SyNativeDigits = &H13
+Const SyNativeLangName = &H4
+Const SyNegativeSign = &H51
+Const SyPositiveSign = &H50
+Const SyShortDate = &H1F
+Const SyThousand = &HF
+Const SyHourSeparator = &H1E
+Const SyHourFormat = &H1003
+
+Public Const HWND_BROADCAST = &HFFFF&
+Public Const WM_WININICHANGE = &H1A
+
+Public Function Get_Locale(RSValue As Long) ' Retrieve the regional setting
+
+Dim Symbol As String
+Dim iRet1 As Long
+Dim iRet2 As Long
+Dim lpLCDataVar As String
+Dim Pos As Integer
+Dim Locale As Long
+     
+    Locale = GetUserDefaultLCID()
+
+    iRet1 = GetLocaleInfo(Locale, RSValue, _
+    lpLCDataVar, 0)
+    Symbol = String$(iRet1, 0)
+    
+    iRet2 = GetLocaleInfo(Locale, RSValue, Symbol, iRet1)
+    Pos = InStr(Symbol, Chr$(0))
+    If Pos > 0 Then
+         Symbol = Left$(Symbol, Pos - 1)
+         Get_Locale = Symbol
+    End If
+
+End Function
+
+Public Function Set_Locale(RSValue As Long, Symbol As String) 'Change the regional setting
+     
+Dim iRet As Long
+Dim Locale As Long
+
+  Locale = GetUserDefaultLCID() 'Get user Locale ID
+  iRet = SetLocaleInfo(Locale, RSValue, Symbol)
+    
+End Function
+
+Public Function Get_Locale_Info_Decimal_Point() As String
+
+  Get_Locale_Info_Decimal_Point = Get_Locale(SyDecimalSep)
+  
+End Function
+
+Public Function Get_Locale_Info_Thousands_Separator() As String
+
+  Get_Locale_Info_Thousands_Separator = Get_Locale(SyThousand)
+  
+End Function
+

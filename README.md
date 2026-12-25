@@ -28,8 +28,9 @@ If a historical turn or report disagrees with the reference build, check its pro
 
 ## VBA source
 
-The reference database contains recoverable VBA source for all 329 modules listed in its project directory.
-The plain-text exports under `../channing/mysproj/Program & Game Mechanics/Code/` include these entry points and supporting modules:
+Use the [329 recovered modules](reference/2008-02-06/vba/) from the reference database as the source baseline.
+Start with the [reconstruction strategy](reconstruction.md) and the [database dependencies of `Master_Process`](reference/2008-02-06/database.md).
+The [source manifest](reference/2008-02-06/sources.tsv) records each Access object’s update time and source hash.
 
 | Module | Purpose |
 |---|---|

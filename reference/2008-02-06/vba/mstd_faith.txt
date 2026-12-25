@@ -1,0 +1,324 @@
+Attribute VB_Name = "mstd_faith"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_faith
+'
+' PURPOSE:  contains the routines for the treatment of religous things as
+'           divine grace, invocation of miracles, faith essence pool etc.
+'
+' HISTORY: 18.01.1997 Channing - created
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+
+Option Compare Database
+Option Explicit
+
+' ------------------------- consts for Pray
+Const cd_MORALE_BONUS_FOR_PRAYING = 0.5
+
+' ------------------------- constants used in faith_difference
+Const cd_FAITH_DIFFERENCE_ICON_FAITH = 1.5
+Const cd_FAITH_DIFFERENCE_NO_ICON_FAITH = 1
+Const cd_FAITH_DIFFERENCE_FANTATIC_FAITH = 1.5
+Const cd_FAITH_DIFFERENCE_NOT_FANATIC_FAITH = 1
+Const cd_FAITH_DIFFERENCE_FANATIC_CHARACTER = 1.5
+Const cd_FAITH_DIFFERENCE_NOT_FANATIC_CHARACTER = 1
+Const cd_FAITH_DIFFERENCE_NO_FANATIC_FAITH_IN_HAB = 1
+Const cd_FAITH_DIFFERENCE_MAX_ALIGNMENT_EXPONENT_DIFFERENCE = 5
+Const cd_FAITH_DIFFERENCE_FANATIC_FAITH_IN_HAB = 1.5
+
+Const cd_GIVE_DIVINE_GRACE_POINTS_WRONG_FAITH_EXPONENT = 2
+'-------------------------- end of consts -------------------------------
+
+Public Function Alignment_Movement_into_Divine_Grace()
+'# TO DO #
+
+End Function
+
+Public Function Apply_Miracle(txt_report As Text_List, l_spell_effect As Long, gob_bidding As Game_Object, gob_targets As Game_Object_List, Optional l_item_used As Long = 0, Optional l_equipment_used As Long = 0, Optional l_faith_used As Long = 0, Optional l_god_bidding_to As Long = 0, Optional ByVal l_amount = 1, Optional v_amount_already_should_be As Variant) As Integer
+
+  Apply_Miracle = gci_EXE_FINISHED_SUCCESSFUL
+  
+End Function
+
+'*****************************************************************************
+' name: <Pray>
+'
+' in: <txt_report>    returns the text
+'     <gob_praying>   the gob praying
+'     <gob_site>      the site where the gob is praying
+'     <d_days>        time being prayed
+'
+'     the following are optional:
+'     <l_faith_used>  the faith used to pray
+'
+' out: a Integer value, with the standed gci_EXE_FINISHED_whatever
+'
+' purpose: can raise morale if characters try to pray
+'
+' history:  20.06.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Pray(txt_report As Text_List, gob_praying As Game_Object, gob_site As Game_Object, d_days As Double, Optional l_faith_used As Long = 0) As Integer
+On Local Error GoTo Pray_Err
+
+Dim rs As DAO.Recordset
+Dim b_correct_faith  As Boolean
+
+Dim gol_group As Game_Object_List         ' call pray recursively
+Dim i As Integer
+Dim i_success As Integer
+Dim i_size_of_gob As Integer
+Dim txt_single As Text_List
+
+  ' set initial values
+
+  txt_report = Empty_Text_List
+  b_correct_faith = False
+  
+  ' set faith if no specific is given and location determines one
+  If (l_faith_used = 0) And (gob_site.type = gci_BUILDING) Then l_faith_used = Null_to_Zero(QDLookup("fi_consecration", "tkey_building", "id_building=" & gob_site.id))
+
+  ' check for correct faith
+  If gob_praying.type = gci_CHARACTER Then
+    If (l_faith_used = 0) Then          ' characters
+      b_correct_faith = True
+    Else
+      b_correct_faith = (Null_to_Zero(QDLookup("fi_faith", "tkey_character", "id_character=" & gob_praying.id)) = l_faith_used)
+    End If
+  ElseIf gob_praying.type = gci_SOLDIER_UNIT Then   ' soldiers
+    If (l_faith_used = 0) Then
+      b_correct_faith = True
+    Else
+      Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.fi_origin_rural_pop_group, tkey_soldier_unit.fi_origin_urban_pop_group, tkey_soldier_unit.fi_origin_people, tkey_people.fi_dominant_faith, tkey_urban_pop_group.fi_faith, tkey_rural_pop_group.fi_faith " & _
+                                "FROM tkey_urban_pop_group INNER JOIN (tkey_rural_pop_group INNER JOIN (tkey_people INNER JOIN tkey_soldier_unit ON tkey_people.id_people = tkey_soldier_unit.fi_origin_people) ON tkey_rural_pop_group.fi_estate = tkey_soldier_unit.fi_origin_rural_pop_group) ON tkey_urban_pop_group.id_urban_pop_group = tkey_soldier_unit.fi_origin_urban_pop_group " & _
+                                "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & gob_praying.id & "));", dbOpenSnapshot)
+      If Not rs.EOF Then
+        If rs!fi_origin_urban_pop_group > 0 Then
+          b_correct_faith = (l_faith_used = rs("tkey_urban_pop_group.fi_faith"))
+        ElseIf rs!fi_origin_rural_pop_group > 0 Then
+          b_correct_faith = (l_faith_used = rs("tkey_rural_pop_group.fi_faith"))
+        ElseIf rs!fi_origin_people > 0 Then
+          b_correct_faith = (l_faith_used = rs("fi_dominant_faith"))
+        Else
+          b_correct_faith = False
+        End If
+      End If
+      rs.Close
+    End If
+    
+  ElseIf gob_praying.type = gci_GROUP Then    ' for groups do it individually
+    
+    ' do praying for each single object
+    gol_group = Cvt_GObject_to_Person_List(gob_praying)
+    i_size_of_gob = GObject_List_Person_Count(gol_group)
+    i_success = 0
+    If gol_group.non_empty Then
+      ' pray individually
+      For i = LBound(gol_group.member) To UBound(gol_group.member)
+        i_success = i_success + IIf(Pray(txt_single, gol_group.member(i), gob_site, d_days, l_faith_used) = gci_EXE_FINISHED_SUCCESSFUL, GObject_List_Person_Count(Cvt_GObject_List(gol_group.member(i))), 0)
+        txt_report = Concat_Texts(txt_report, txt_single)
+      Next
+      ' raises morale
+      Set rs = Sim_DB.OpenRecordset("SELECT dd_morale FROM tkey_group WHERE id_group=" & gob_praying.id, dbOpenDynaset, dbSeeChanges)
+      If Not rs.EOF Then
+        rs.Edit
+        rs!dd_morale = rs!dd_morale + cd_MORALE_BONUS_FOR_PRAYING * i_success / i_size_of_gob
+        rs.Update
+      End If
+      rs.Close
+      ' set return value
+      If i_success >= i_size_of_gob \ 2 Then
+        Pray = gci_EXE_FINISHED_SUCCESSFUL
+      ElseIf i_success > 0 Then
+        Pray = gci_EXE_FINISHED_HALF_SUCCESSFUL
+      Else
+        Pray = gci_EXE_FINISHED_UNSUCCESSFUL
+      End If
+    Else
+      Pray = gci_EXE_FINISHED_UNSUCCESSFUL
+    End If
+    ' quit handling of groups
+    Exit Function
+  Else
+    Simulation_Warning "GOB-type " & Gobject_Type_Name(gob_praying.type) & " not handled for praying.", "mstd_faith: Pray"
+    Pray = gci_EXE_USER_ERROR
+    Exit Function
+  End If
+  
+  ' main pray (regard flag: b_correct_faith)
+  ' --- maybe do some checks on any traits/values to determine success of praying?
+  If b_correct_faith Then
+    Pray = gci_EXE_FINISHED_SUCCESSFUL
+  Else
+    Pray = gci_EXE_FINISHED_HALF_SUCCESSFUL
+  End If
+  
+  '# TO DO: reduce d_days!
+  
+  '# TO DO: create text!
+  
+  If Pray = gci_EXE_FINISHED_SUCCESSFUL Then
+    '# TO DO: ************* raise divine grace
+  ElseIf Pray = gci_EXE_FINISHED_HALF_SUCCESSFUL Then
+    '# TO DO: ************* raise divine grace a little bit
+  ElseIf Pray = gci_EXE_FINISHED_UNSUCCESSFUL Then
+    '# TO DO: ************* maybe even reduce divine grace ?
+  End If
+  
+Pray_Exit:
+  Exit Function
+
+Pray_Err:
+  Simulation_Warning Error, "mstd_faith: Pray", , , err.Number
+  Resume Pray_Exit
+End Function
+
+'*****************************************************************************
+' name: <Faith_Difference>
+'
+' in: <l_faith> the faith's id
+'     <v_faith_list> a list of faith's id
+'
+'     the following are optional:
+'     <l_character> if given, the characters attitude will be used in the calculation
+'
+' out: a Double value, the difference between the given faith and the most similar within the list
+'
+' purpose: to check whether a character can pretend having a different faith
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Function Faith_Difference(l_faith As Long, v_faith_list As Variant, Optional l_character As Long = 0) As Double
+On Local Error GoTo Faith_Difference_Err
+Dim d_icon_value As Double
+Dim d_fanatic_faith_value As Double
+Dim d_fanatic_character_value As Double
+Dim d_fanatic_faith_in_hab_value As Double
+Dim d_alignment_exponent As Double
+Dim d_average_aligment_in_hab As Double
+Dim d_alignment_difference As Double
+Dim d_alignment_exponent_hab As Double
+Dim l_fantatic As Long
+Dim l_not_fanatic As Long
+Dim l As Long
+  
+  ' icon faith
+  If QDLookup("db_icons", "tkey_faith", "id_faith = " & l_faith) Then
+    d_icon_value = cd_FAITH_DIFFERENCE_ICON_FAITH
+  Else
+    d_icon_value = cd_FAITH_DIFFERENCE_NO_ICON_FAITH
+  End If
+  ' fantatic faith
+  If QDLookup("db_fanatic", "tkey_faith", "id_faith = " & l_faith) Then
+    d_fanatic_faith_value = cd_FAITH_DIFFERENCE_FANTATIC_FAITH
+  Else
+    d_fanatic_faith_value = cd_FAITH_DIFFERENCE_NOT_FANATIC_FAITH
+  End If
+  ' fanatic character
+  If l_character > 0 Then
+    If QDLookup("db_fanatic", "tkey_character", "id_character = " & l_character) Then
+      d_fanatic_character_value = cd_FAITH_DIFFERENCE_FANATIC_CHARACTER
+    Else
+      d_fanatic_character_value = cd_FAITH_DIFFERENCE_NOT_FANATIC_CHARACTER
+    End If
+  End If
+  ' set some parameters
+  d_fanatic_faith_in_hab_value = cd_FAITH_DIFFERENCE_NO_FANATIC_FAITH_IN_HAB
+  d_alignment_exponent = QDLookup("dn_exponent", "tfix_alignment", "id_alignment = " & (QDLookup("fi_alignment", "tkey_faith", "id_faith = " & l_faith)))
+  d_average_aligment_in_hab = 0
+  d_alignment_difference = cd_FAITH_DIFFERENCE_MAX_ALIGNMENT_EXPONENT_DIFFERENCE
+  ' fantatic faith in habitation? Also find out closest alignment
+  For l = LBound(v_faith_list) To UBound(v_faith_list)
+    d_alignment_exponent_hab = QDLookup("dn_exponent", "tfix_alignment", "id_alignment = " & (QDLookup("fi_alignment", "tkey_faith", "id_faith = " & v_faith_list(l))))
+    d_average_aligment_in_hab = d_alignment_exponent_hab
+    d_alignment_difference = Minimum(d_alignment_difference, Abs(d_alignment_exponent - d_alignment_exponent_hab))
+    If QDLookup("db_fanatic", "tkey_faith", "id_faith = " & v_faith_list(l)) Then
+      d_fanatic_faith_in_hab_value = cd_FAITH_DIFFERENCE_FANATIC_FAITH_IN_HAB
+    End If
+  Next l
+  
+Faith_Difference_Exit:
+  Exit Function
+
+Faith_Difference_Err:
+  Simulation_Warning Error, "mstd_faith: Faith_Difference", , , err.Number
+  Resume Faith_Difference_Exit
+  
+End Function
+
+Public Sub Give_Divine_Grace_To_Group(l_group As Long, d_divine_grace_points As Double, l_faith As Long)
+
+Dim gol As Game_Object_List
+Dim l As Long
+Dim l_size As Long
+
+  gol = Cvt_GObject_to_Person_List(Cvt_Gobject(gci_GROUP, l_group))
+  If gol.non_empty Then
+    For l = LBound(gol.member) To UBound(gol.member)
+      If gol.member(l).type = gci_CHARACTER Then
+        Give_Divine_Grace gol.member(l).id, d_divine_grace_points / l_size, l_faith
+      End If
+    Next l
+  End If
+
+End Sub
+
+Public Function Give_Divine_Grace(l_character As Long, d_divine_grace_points As Double, l_faith As Long)
+
+Dim rs As DAO.Recordset
+Dim d_alignment_faith As Double
+Dim d_alignment_character_faith As Double
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character = " & l_character, dbOpenSnapshot)
+  If rs!fi_faith = l_faith Then
+    rs.Edit
+    rs!dd_divine_grace = rs!dd_divine_grace + d_divine_grace_points
+    rs.Update
+  Else
+    d_alignment_faith = QDLookup("dn_exponent", "tfix_alignment", "id_alignment = " & (QDLookup("fi_alignment", "tkey_faith", "id_faith = " & l_faith)))
+    d_alignment_character_faith = QDLookup("dn_exponent", "tfix_alignment", "id_alignment = " & (QDLookup("fi_alignment", "tkey_faith", "id_faith = " & rs!fi_faith)))
+    rs.Edit
+    rs!dd_divine_grace = rs!dd_divine_grace + d_divine_grace_points * (1 - Abs(d_alignment_faith - d_alignment_character_faith)) ^ cd_GIVE_DIVINE_GRACE_POINTS_WRONG_FAITH_EXPONENT
+  End If
+  rs.Close
+        
+End Function
+
+'*****************************************************************************
+' name: <Create_Faith_List_Of_Hab>
+'
+' in: <l_habitation> a habitation
+'     <v_faith_list> returns an array with all IDs of faiths represented in given habitation
+'
+' out: --
+'
+' purpose: to check if a character is a heathen in a town or not
+'
+' history:  19.11.2000 Björn - created
+'
+'*****************************************************************************
+Public Sub Create_Faith_List_Of_Hab(l_habitation As Long, ByRef v_faith_list As Variant)
+On Local Error GoTo Create_Faith_List_Of_Hab_Err
+
+Dim rs As DAO.Recordset
+
+  ReDim v_faith_list(0 To 0)
+  Set rs = Sim_DB.OpenRecordset("SELECT fi_faith FROM tkey_urban_pop_group WHERE fi_habitation = " & l_habitation, dbOpenSnapshot)
+  Do Until rs.EOF
+    ReDim Preserve v_faith_list(0 To UBound(v_faith_list) + 1)
+    v_faith_list(UBound(v_faith_list)) = rs!fi_faith
+    rs.MoveNext
+  Loop
+    
+Create_Faith_List_Of_Hab_Exit:
+  Exit Sub
+
+Create_Faith_List_Of_Hab_Err:
+  Simulation_Warning Error, "mstd_faith: Create_Faith_List_Of_Hab", , , err.Number
+  Resume Create_Faith_List_Of_Hab_Exit
+
+End Sub
+

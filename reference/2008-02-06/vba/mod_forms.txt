@@ -1,0 +1,794 @@
+Attribute VB_Name = "mod_forms"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_forms
+'
+' PURPOSE: contains general routines for
+'          navigating through or manipulating records and form routines
+'
+' HISTORY: 26.05.2001 Channing - created and moved routines from mod_forms here
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- lower id limit used as default for new GOBs being entered by a DB-user --
+Global gl_Default_Lower_GOB_Id As Long
+Const ci_DEFAULT_GOB_ID_ROUND = -2 'round it to hundreds
+'-- used to hand over id of new GOB that was created --
+Global gl_New_GOB_Id As Long
+
+'-- used for coordinates of new area when fmnu_generate_estates/lair is activated --
+Global gob_Generate_Estate_Area As Game_Object
+Global gob_Generate_Lair_Area As Game_Object
+
+'-- used when new character is generated via fmnu_generate_character --
+Global gob_Generate_Character_Location As Game_Object
+Global gl_Generate_Character_Last_Free_Id As Long
+Global gob_Generate_Building_Location As Game_Object
+Global gl_Generate_Building_Last_Free_Id As Long
+Global gob_Generate_Soldier_Group_Location As Game_Object
+Global gl_Generate_Soldier_Group_Last_Free_Id As Long
+
+Dim co_original As Control 'save the last used control variable in text-handling
+
+'*****************************************************************************
+' name: <Frm_Close>
+'
+' in:
+'
+' out:
+'
+' purpose: close the active form
+'
+' history: 13.05.1996 Daniel - created
+'
+'*****************************************************************************
+Public Function Frm_Close()
+On Error Resume Next
+
+  DoCmd.Close
+
+End Function
+
+'*****************************************************************************
+' name: <Frm_Refresh>
+'
+' in:
+'
+' out:
+'
+' purpose: Refreshes the data of the active form
+'
+' history: 15.05.1996 Daniel - created
+'
+'*****************************************************************************
+Public Sub Frm_Refresh()
+   
+   Screen.ActiveForm.Refresh
+
+End Sub
+
+'*****************************************************************************
+' name: <Rec_AddNew>
+'
+' in: --
+'
+' the following are optional:
+'       <b_message_off> if TRUE, any warning messages will be suppressed, defaut is FALSE
+'
+' out:  TRUE if done, FALSE if error occured
+'
+' purpose: creates new record
+'
+' history: 10.05.1996 Daniel - created
+'          11.05.1998 Channing - replaced DoMenuItem method with RunCommand method
+'
+'*****************************************************************************
+Public Function Rec_AddNew(Optional b_message_off As Boolean = False) As Boolean
+On Local Error GoTo Rec_AddNew_Error
+
+  DoCmd.RunCommand acCmdRecordsGoToNew
+  Rec_AddNew = True
+
+Rec_AddNew_Exit:
+  Exit Function
+
+Rec_AddNew_Error:
+  Rec_AddNew = False
+  If Not b_message_off Then Warning Error, "mod_forms: Rec_AddNew"
+  Resume Rec_AddNew_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Copy>
+'
+' in: --
+'
+' out:  TRUE if done, FALSE if error occured
+'
+' purpose: saves the record
+'
+' history: 13.05.1996 Daniel - created
+'          11.05.1998 Channing - replaced DoMenuItem method with RunCommand method
+'
+'*****************************************************************************
+Public Function Rec_Copy() As Boolean
+On Local Error GoTo Rec_Copy_Error
+  
+  DoCmd.DoMenuItem A_FORMBAR, A_EDITMENU, A_SELECTRECORD_V2, , A_MENU_VER20
+  DoCmd.RunCommand acCmdCopy
+  Rec_Copy = True
+  
+Rec_AddNew_Exit:
+  Exit Function
+
+Rec_Copy_Error:
+  Rec_Copy = False
+  Warning Error, "mod_forms: Rec_Copy"
+  Resume Rec_AddNew_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Delete>
+'
+' in: --
+'
+' out: TRUE if done, FALSE if error occured
+'
+' purpose: deletes record
+'
+' history: 10.05.1996 Daniel - created
+'          11.05.1998 Channing - replaced DoMenuItem method with RunCommand method
+'
+'*****************************************************************************
+Public Function Rec_Delete(Optional b_warning As Boolean = True) As Boolean
+On Local Error GoTo Rec_Delete_Error
+    
+  Warnings_Off
+  If b_warning Then
+    If MsgBox("Please confirm delete!", vbYesNo + vbExclamation, gcs_PROGRAMNAME) = vbYes Then
+      DoCmd.RunCommand acCmdDeleteRecord
+    End If
+  Else
+    DoCmd.RunCommand acCmdDeleteRecord
+  End If
+  Warnings_On
+  Rec_Delete = True
+
+Rec_Delete_Exit:
+  Exit Function
+
+Rec_Delete_Error:
+  Rec_Delete = False
+  MsgBox "This record has a relation or has not been saved!", vbCritical + vbOKOnly, gcs_PROGRAMNAME
+  Resume Rec_Delete_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Goto_First>
+'
+' in: --
+'
+' out: TRUE if done, FALSE if error occured
+'
+' purpose: goes to last record
+'
+' history: 10.05.1996 Daniel - created
+'          11.05.1998 Channing - replaced DoMenuItem method with RunCommand method
+'
+'*****************************************************************************
+Public Function Rec_Goto_First() As Boolean
+On Local Error GoTo Rec_Goto_First_Error
+    
+  DoCmd.RunCommand acCmdRecordsGoToFirst
+  Rec_Goto_First = True
+  
+Rec_Goto_First_Exit:
+  Exit Function
+
+Rec_Goto_First_Error:
+  Rec_Goto_First = False
+  Warning Error, "mod_forms: Rec_Goto_First"
+  Resume Rec_Goto_First_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Goto_Last>
+'
+' in: --
+'
+' the following are optional:
+'       <b_message_off> if TRUE, any warning messages will be suppressed, defaut is FALSE
+'
+' out: TRUE if done, FALSE if error occured
+'
+' purpose: goes to last record
+'
+' history: 10.05.1996 Daniel - created
+'          09.07.1996 Channing - error handling
+'          11.05.1998 Channing - replaced DoMenuItem method with RunCommand method
+'
+'*****************************************************************************
+Public Function Rec_Goto_Last(Optional b_message_off As Boolean = False) As Boolean
+On Local Error GoTo Rec_Goto_Last_Error
+    
+  DoCmd.RunCommand acCmdRecordsGoToLast
+  Rec_Goto_Last = True
+  
+Rec_Goto_Last_Exit:
+  Exit Function
+
+Rec_Goto_Last_Error:
+  Rec_Goto_Last = False
+  If Not b_message_off Then Warning Error, "mod_forms: Rec_Goto_Last"
+  Resume Rec_Goto_Last_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Goto_Next>
+'
+' in: --
+'
+' out: TRUE if done, FALSE if error occured
+'
+' purpose: goes to next record
+'
+' history: 10.05.1996 Daniel - created
+'          09.07.1996 Channing - error handling
+'          11.05.1998 Channing - replaced DoMenuItem method with RunCommand method
+'          15.02.1999 Channing - added special error message
+'
+'*****************************************************************************
+Public Function Rec_Goto_Next(Optional b_message_off As Boolean = False) As Integer
+On Local Error GoTo Rec_Goto_Next_Error
+    
+  DoCmd.RunCommand acCmdRecordsGoToNext
+  Rec_Goto_Next = True
+  
+Rec_Goto_Next_Exit:
+  Exit Function
+
+Rec_Goto_Next_Error:
+  Rec_Goto_Next = False
+  If err.Number = 2046 And Not b_message_off Then
+    MsgBox "This is the LAST record, you cannot go any further.", vbExclamation, gcs_PROGRAMNAME
+  Else
+    Warning Error, "mod_forms: Rec_Goto_Next"
+  End If
+  Resume Rec_Goto_Next_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Goto_Prev>
+'
+' in: --
+'
+' out: TRUE if done, FALSE if error occured
+'
+' purpose: goes to previous record
+'
+' history: 10.05.1996 Daniel - created
+'          09.07.1996 Channing - error handling
+'          11.05.1998 Channing - replaced DoMenuItem method with RunCommand method
+'
+'*****************************************************************************
+Public Function Rec_Goto_Prev() As Integer
+On Local Error GoTo Rec_Goto_Prev_Error
+    
+  DoCmd.RunCommand acCmdRecordsGoToPrevious
+  Rec_Goto_Prev = True
+  
+Rec_Goto_Prev_Exit:
+  Exit Function
+
+Rec_Goto_Prev_Error:
+  Rec_Goto_Prev = False
+  If err.Number = 2046 Then
+    MsgBox "This is the FIRST record. You cannot go any further back.", vbExclamation, gcs_PROGRAMNAME
+  Else
+    Warning Error, "mod_forms: Rec_Goto_Prev"
+  End If
+  Resume Rec_Goto_Prev_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Goto_Specified>
+'
+' in:   <co_searchfield> specified the control to search
+'
+' the following are optional:
+'       <b_allow_string> if TRUE, will allow strings to search for
+'
+' out:  TRUE if saved, FALSE if error during goto
+'
+' purpose: goes to given control in form and starts search over that field with user input
+'
+' history: 10.05.1996 Daniel - created
+'          29.06.1996 Channing - corrected variable naming
+'          23.04.1997 Channing - changed dialog texts
+'          13.08.2000 Channing - now allows strings if flag set
+'
+'*****************************************************************************
+Public Function Rec_Goto_Specified(s_searchfield As String, Optional b_allow_string As Boolean = False) As Boolean
+On Local Error GoTo Rec_Goto_Specified_Error
+
+Dim v_insert As Variant
+
+  v_insert = InputBox("Enter ID-number of record to move to:", gcs_PROGRAMNAME, "1")
+  If IsNull(v_insert) Then Exit Function
+  If Not IsNumeric(v_insert) And Not b_allow_string Then
+    MsgBox "Please enter a number.", vbExclamation + vbOKOnly, gcs_PROGRAMNAME
+    Exit Function
+  End If
+  If Not b_allow_string Then
+    If v_insert <= 0 Then
+      GoTo Rec_Goto_Specified_Error
+    End If
+  End If
+  DoCmd.GoToControl s_searchfield
+  DoCmd.FindRecord v_insert
+  Rec_Goto_Specified = True
+
+Rec_Goto_Specified_Exit:
+  Exit Function
+
+Rec_Goto_Specified_Error:
+  Rec_Goto_Specified = False
+  MsgBox "Record does not exist!", vbCritical + vbOKOnly, gcs_PROGRAMNAME
+  Resume Rec_Goto_Specified_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Paste>
+'
+' in: --
+'
+' out: TRUE if done, FALSE if error occured
+'
+' purpose: saves the record
+'
+' history: 13.05.1996 Daniel - created
+'          11.05.1998 Channing - replaced DoMenuItem method with RunCommand method
+'
+'*****************************************************************************
+Public Function Rec_Paste() As Boolean
+On Local Error GoTo Rec_Paste_Error
+  
+  DoCmd.DoMenuItem A_FORMBAR, A_EDITMENU, A_SELECTRECORD_V2, , A_MENU_VER20
+  DoCmd.RunCommand acCmdPaste
+  Rec_Paste = True
+
+Rec_Paste_Exit:
+  Exit Function
+
+Rec_Paste_Error:
+  Rec_Paste = False
+  Warning Error, "mod_forms: Rec_Paste"
+  Resume Rec_Paste_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Save>
+'
+' in:
+'
+' the following are optional:
+'       <b_message_off> if TRUE, any warning messages will be suppressed, defaut is FALSE
+'
+' out:  TRUE if saved, FALSE if error during save
+'
+' purpose: saves the record
+'
+' history: 13.05.1996 Daniel - created
+'          11.05.1998 Channing - replaced DoMenuItem method with RunCommand method
+'
+'*****************************************************************************
+Public Function Rec_Save(Optional b_message_off As Boolean = False) As Boolean
+On Local Error GoTo Rec_Save_Error
+
+  DoCmd.RunCommand acCmdSaveRecord
+  Rec_Save = True
+
+Rec_Save_Exit:
+  Exit Function
+
+Rec_Save_Error:
+  Rec_Save = False
+  If Not b_message_off Then Warning Error, "mod_forms: Rec_Save"
+  Resume Rec_Save_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Rec_Undo>
+'
+' in:
+'
+' out:  TRUE if saved, FALSE if error during save
+'
+' purpose: saves the record
+'
+' history: 13.05.1996 Daniel - created
+'
+'*****************************************************************************
+Public Function Rec_Undo() As Boolean
+On Local Error GoTo Rec_Undo_Error
+
+  DoCmd.RunCommand acCmdUndo
+  Exit Function
+
+Rec_Undo_Exit:
+  Exit Function
+
+Rec_Undo_Error:
+  Rec_Undo = False
+  Warning Error, "mod_forms: Rec_Undo"
+  Resume Rec_Undo_Exit
+
+End Function
+
+Public Function MouseInCtl(ByVal ctl As Control, ByVal x As Long, ByVal y As Long) As Boolean
+On Local Error GoTo MouseInCtl_Err
+  
+  MouseInCtl = False
+  If IsNull(ctl) Then Exit Function
+  MouseInCtl = (x >= ctl.Left) And (x <= ctl.Left + ctl.Width) And _
+               (y >= ctl.Top) And (y <= ctl.Top + ctl.Height)
+  
+  Exit Function
+  
+MouseInCtl_Err:
+  Warning Error, "mod_forms: MouseInCtl"
+  Exit Function
+  
+End Function
+
+'*****************************************************************************
+' name: <Set_Pointer_Text>
+'
+' in: <b_ignore_error> skip error messages
+'
+' out: --
+'
+' purpose: set the foreign index from which the form was to the value of the
+'          current record (i.e. text id)
+'
+' history: 31.01.1999 Channing - created
+'
+'*****************************************************************************
+Function Set_Pointer_Text(Optional b_ignore_error As Boolean = False)
+On Local Error GoTo Err_Set_Pointer_Text
+
+  If Not IsNothing(co_original) Then
+    If co_original.Value <> Null_to_Zero(Forms![fdlg_text]![txt_id_text]) Then
+      Set co_original = Forms![fdlg_text]![txt_id_text]
+    End If
+  End If
+
+Exit_Set_Pointer_Text:
+  Exit Function
+  
+Err_Set_Pointer_Text:
+  If Not b_ignore_error Then
+    Warning Error, "mod_forms: Set_Pointer_Text"
+  End If
+  Resume Exit_Set_Pointer_Text
+  
+End Function
+
+'*****************************************************************************
+' name: <Close_Text>
+'
+' in: --
+'
+' out: --
+'
+' purpose: close the fdlg_text and put the new id_text into the control
+'
+' history: 10.05.1996 Daniel - created
+'          31.01.1999 Channing - added IsNothing check
+'
+'*****************************************************************************
+Function Close_Text()
+On Local Error GoTo Err_Close_Text
+  
+  If Not IsNothing(co_original) Then
+    Set co_original = Forms![fdlg_text]![txt_id_text]
+  End If
+  DoCmd.Close acForm, "fdlg_text"
+
+Exit_Close_Text:
+  Exit Function
+  
+Err_Close_Text:
+  Warning Error, "mod_forms: Close_Text"
+  Resume Exit_Close_Text
+End Function
+
+'*****************************************************************************
+' name: <Open_Text>
+'
+' in: full text field control location (e.g. Forms![fdlg_test]![fi_symbol_text])
+'
+' out: --
+'
+' purpose: opens the fdlg_text from a variable form
+'
+' history: 10.05.1996 Daniel - created
+'          09.09.1996 Channing - made error handling
+'          31.01.1999 Channing - added case for new text creation
+'
+'*****************************************************************************
+Public Function Open_Text(co_textfield As Control, Optional b_suppress_append_mode As Boolean = False)
+On Local Error GoTo Open_Text_Err
+
+  Set co_original = co_textfield
+  If Null_to_Zero(co_textfield) = 0 And Not b_suppress_append_mode Then 'create new text
+    DoCmd.OpenForm "fdlg_text"
+    DoCmd.GoToControl "cmd_add" 'go to '+' button
+    SendKeys " ", True 'press this button to activate creation of a new record
+  Else 'open normally to existing text
+    DoCmd.OpenForm "fdlg_text", , , , , , CStr(co_textfield.Value)
+    DoCmd.GoToControl "txt_id_text"
+    DoCmd.FindRecord co_textfield.Value
+  End If
+
+Open_Text_Exit:
+  Exit Function
+
+Open_Text_Err:
+  Warning Error, "mod_forms: Open_Text"
+  Resume Open_Text_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Open_GOB>
+'
+' in: <co_textfield> full text/combo field control location (e.g. Forms![fdlg_test]![fi_symbol_text])
+'     <s_type_name>  name of game object type (actually: name of form behind prefix)
+'
+' out: --
+'
+' purpose: opens the appropriate form for a game object (& at the right record)
+'
+' history: 22.06.2002 Channing - created
+'
+'*****************************************************************************
+Public Function Open_GOB(co_textfield As Control, s_type_name As String)
+On Local Error GoTo Open_GOB_Err
+
+Dim s_form As String
+Dim l_new_gob_id As Long
+
+  If Null_to_Zero(co_textfield) <> 0 Then
+    Hourglass_On
+    s_form = "fdlg_" & s_type_name
+    DoCmd.OpenForm s_form
+    Forms(s_form).Controls("txt_id_" & s_type_name).SetFocus
+    DoCmd.FindRecord co_textfield.Value
+    Hourglass_Off
+  Else
+    If MsgBox("You cannot edit " & s_type_name & " #0" & vbCrLf & _
+      "Do you want to create a new " & s_type_name & " instead?", vbOKCancel + vbDefaultButton2 + vbInformation, gcs_PROGRAMNAME) = vbOK Then
+      l_new_gob_id = Open_New_GOB(s_type_name)
+      If l_new_gob_id > 0 Then
+        co_textfield.Requery
+        co_textfield.Value = l_new_gob_id
+      End If
+    End If
+  End If
+
+Open_GOB_Exit:
+  Exit Function
+
+Open_GOB_Err:
+  Warning Error, "mod_forms: Open_GOB"
+  Resume Open_GOB_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Open_New_GOB>
+'
+' in: <s_type_name> the game object type being newly created
+'
+'     the following are optional:
+'     <s_form_name>   give the form name explicitly if it cannot be deducted from type name
+'
+' out: a Long value, returns the id of the new GOB created
+'
+' purpose: use the same code and form (fmnu_gob_new) for a dialog window
+'          to create new game objects from inside a form
+'
+' history:  06.02.1999 Channing - created
+'
+'*****************************************************************************
+Public Function Open_New_GOB(s_type_name As String, Optional ByVal s_form_name As String = "") As Long
+On Local Error GoTo Open_New_GOB_Err
+
+  If s_form_name = "" Then
+    s_form_name = "fdlg_" & s_type_name
+  End If
+  
+  gl_Default_Lower_GOB_Id = Int(Null_to_Zero(Forms(s_form_name).Controls("txt_id_" & s_type_name)) * 10 ^ ci_DEFAULT_GOB_ID_ROUND) / 10 ^ ci_DEFAULT_GOB_ID_ROUND
+    
+  gl_New_GOB_Id = 0 'in case the following form is aborted
+  
+  DoCmd.OpenForm "fmnu_gob_new", acNormal, , , , acDialog, s_type_name
+
+  If gl_New_GOB_Id > 0 Then
+    Open_New_GOB = gl_New_GOB_Id
+    If Form_Is_Loaded(s_form_name) Then
+      Forms(s_form_name).Requery
+      Forms(s_form_name).SetFocus
+    Else
+      DoCmd.OpenForm s_form_name
+    End If
+    DoCmd.GoToControl "txt_id_" & s_type_name
+    DoCmd.FindRecord gl_New_GOB_Id
+    gl_Default_Lower_GOB_Id = Int(gl_New_GOB_Id * 10 ^ ci_DEFAULT_GOB_ID_ROUND) / 10 ^ ci_DEFAULT_GOB_ID_ROUND 'set default for new call
+    gl_New_GOB_Id = 0 'reset to 0 to enforce setting for new creation
+  End If
+  
+Open_New_GOB_Exit:
+  Exit Function
+
+Open_New_GOB_Err:
+  Warning Error, "mod_forms: Open_New_GOB"
+  Resume Open_New_GOB_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Listbox_Requery>
+'
+' in: <ctl>   the list-box control on a form
+'
+'     the following are optional:
+'     <b_focus_on_bottom_row> if True, focus will be returned to the
+'                                 bottommost row otherwise the topmost row
+'     <v_row_value>           if used, then the focus will be returned to
+'                             the row with this value, the parameter
+'                             b_focus_on_bottom_row will be ignored
+'
+' out: --
+'
+' purpose: standard and easy way of making listboxes requery with bringing the focus to a proper row
+'
+' history:  10.08.2001 Channing - created
+'
+'*****************************************************************************
+Public Sub Listbox_Requery(ctl As Control, Optional b_focus_on_bottom_row As Boolean = True, Optional v_row_value As Variant)
+On Local Error GoTo Listbox_Requery_Err
+
+  ctl.Requery
+  If Not IsMissing(v_row_value) Then
+    'focus on row with this value (override focus on bottom row)
+    ctl = v_row_value
+  ElseIf b_focus_on_bottom_row Then
+    If ctl.ListCount > 0 Then
+      ctl = ctl.ItemData(ctl.ListCount - 1)
+    End If
+  Else
+    If ctl.ListCount > Abs(ctl.ColumnHeads) Then
+      ctl = ctl.ItemData(Abs(ctl.ColumnHeads))
+    End If
+  End If
+  
+Listbox_Requery_Exit:
+  Exit Sub
+
+Listbox_Requery_Err:
+  Warning Error, "mod_forms: Listbox_Requery"
+  Resume Listbox_Requery_Exit
+
+End Sub
+
+Public Sub Apply_Filter(s_primary_field As String, Optional l_default_upper_bound_interval As Long = gcl_FILTER_PROMPT_DEFAULT_INTERVAL, Optional ByVal l_current_record_id As Long = 0, Optional i_round_lower_bound_digits As Integer = 0)
+On Local Error GoTo Err_Apply_Filter
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  If i_round_lower_bound_digits <> 0 Then
+    l_current_record_id = Int(l_current_record_id * 10 ^ i_round_lower_bound_digits) / 10 ^ i_round_lower_bound_digits
+  End If
+  
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, CStr(l_current_record_id))
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + l_default_upper_bound_interval))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+
+  DoCmd.ApplyFilter , "[" & s_primary_field & "]>=" & l_lower_bound & " AND " & "[" & s_primary_field & "]<=" & l_upper_bound
+
+Exit_Apply_Filter:
+    Exit Sub
+
+Err_Apply_Filter:
+    Warning err.description, "mod_forms: Apply_Filter"
+    Resume Exit_Apply_Filter
+    
+End Sub
+
+Public Sub Refresh_All_Combo_Boxes(s_table_name As String, Optional s_form_restriction As String = "fdlg_*")
+On Error GoTo Err_
+
+Dim frm As Form
+Dim i_form As Integer
+
+  For i_form = 0 To Application.Forms.count - 1
+    Set frm = Application.Forms(i_form)
+    If frm.name Like s_form_restriction Then 'default is: only do non-menu forms
+      Refresh_Form frm, s_table_name
+    End If
+  Next
+  
+Exit_:
+  Set frm = Nothing
+  Exit Sub
+  
+Err_:
+  Warning err.description, "mod_forms: Refresh_All_Combo_Boxes"
+  Resume Exit_
+  
+End Sub
+
+Private Sub Refresh_Form(frm As Form, s_table_name As String)
+On Error GoTo Err_
+
+Dim i_control As Integer
+Dim ctl As Control
+
+  For i_control = 0 To frm.Controls.count - 1
+    Set ctl = frm.Controls(i_control)
+    Select Case ctl.ControlType
+    Case acComboBox
+      If ctl.RowSourceType = "Table/Query" Then
+        If InStr(1, ctl.RowSource, s_table_name) > 0 Then
+          ctl.Requery
+        End If
+      End If
+    Case acSubform
+      Refresh_Form ctl.Form, s_table_name
+    End Select
+  Next
+  Set ctl = Nothing
+
+Exit_:
+  Set frm = Nothing
+  Exit Sub
+  
+Err_:
+  Warning err.description, "mod_forms: Refresh_Form"
+  Resume Next
+  
+End Sub
+
+Public Function Form_Is_Loaded(ByVal s_form_name As String) As Boolean
+'Returns a False if form is not open or a True if Open
+
+  If SysCmd(acSysCmdGetObjectState, acForm, s_form_name) <> 0 Then
+    If Forms(s_form_name).CurrentView <> 0 Then
+      Form_Is_Loaded = True
+    End If
+  End If
+    
+End Function

@@ -1,0 +1,111 @@
+Attribute VB_Name = "Form_fmnu_simulation_parallel_process"
+Attribute VB_Base = "0{4C0C284D-EC71-43D8-A548-8FD514792B87}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cs_MSG_STATUS_POLLING = " (polling)"
+Const cs_MSG_STATUS_RUNNING = " (simulation running)"
+
+Dim i_polling_interval_count As Integer 'counts the number of minutes (the form timer triggers every 60 seconds)
+
+Dim i_game_polling As Integer 'game id for which a process polling is running; if =0 then none
+Dim b_process_running As Boolean 'set to true if simulation is actually running
+
+Private Sub cmd_go_button_Click()
+
+  If IsNull(Me!lst_games) Then
+    MsgBox "Please select a game first.", vbExclamation
+  ElseIf b_process_running Then
+    MsgBox "Game #" & i_game_polling & " is currently being simulated." & vbCRLF & _
+      "No additional processes may be started.", vbInformation
+  Else
+    If i_game_polling > 0 Then
+      If MsgBox("Simulation process is preparing to start for game #" & i_game_polling & vbCRLF & _
+        "Do you want to cancel this?", vbYesNo + vbQuestion) = vbYes Then
+        Set_Polling_Status i_game_polling, False
+      End If
+    Else
+      If MsgBox("Are you sure you want to start a parallel process for game #" & Me!lst_games & "?", vbYesNo + vbQuestion) = vbYes Then
+        Set_Polling_Status i_game_polling, True
+      End If
+    End If
+  End If
+  
+End Sub
+
+Private Sub Set_Polling_Status(ByRef i_game As Integer, b_status As Boolean)
+
+  If b_status Then
+    Me!lst_games.locked = True
+    i_game = Me!lst_games
+    Me!txt_game_being_simulated = i_game & cs_MSG_STATUS_POLLING
+    Me!cmd_go_button.Caption = "Stop"
+  Else
+    i_game = 0
+    Me!txt_game_being_simulated = "none"
+    Me!cmd_go_button.Caption = "GO!"
+    Me!lst_games.locked = False
+  End If
+  
+End Sub
+
+Private Sub Form_Timer()
+
+  Poll_Game_Status 'this will be called every 60 seconds
+  
+End Sub
+
+Private Sub Poll_Game_Status()
+
+Dim i_selection As Integer
+
+  If Not b_process_running Then 'do only if there is no simulation process running
+    i_polling_interval_count = i_polling_interval_count + 1
+    If i_polling_interval_count >= Me!txt_polling_interval Then 'poll only every X minutes
+      i_polling_interval_count = 0 'reset counter
+      If i_game_polling > 0 Then
+        i_selection = Me!lst_games 'save selection
+        Me!lst_games.Requery
+        Me!lst_games = i_selection 'redo selection
+        If Me!lst_games.Column(1) = gci_SIMULATION_STATUS_PARALLEL_ORDER_SIMULATION_RUNNING Then
+          Execute_Process i_game_polling
+        End If
+      End If
+    End If
+  End If
+  
+End Sub
+
+Private Sub Execute_Process(ByRef i_game As Integer)
+        
+Dim i_game_msg As Integer 'game id to report
+Dim frm As Form
+
+  Me!lst_games.SetFocus
+  Me!cmd_go_button.Enabled = False
+  b_process_running = True 'starting simulation; block additional restarts
+  Me!txt_game_being_simulated = i_game & cs_MSG_STATUS_RUNNING
+  
+  'close all other forms to prevent further editing
+  For Each frm In Forms
+    If frm.name <> Me.name Then DoCmd.Close acForm, frm.name
+  Next
+  
+  Execute_Parallel_Orders_Main False, i_game 'start secondary process
+    
+  b_process_running = False 'finished simulation
+  i_game_msg = i_game 'save game id for message text
+  Set_Polling_Status i_game, False 'stop polling of game
+  Me!cmd_go_button.Enabled = True
+  Me!cmd_go_button.SetFocus
+  
+  If Me!chk_show_message.Value <> False Then
+    MsgBox "Finished simulation process for game #" & i_game_msg & ".", vbInformation
+  End If
+  
+End Sub

@@ -1,0 +1,3407 @@
+Attribute VB_Name = "morg_download_setups"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_download_setups
+'
+' PURPOSE: download player setups from setup-database
+'
+' HISTORY: 14.03.2002 Channing - created
+'          26.03.2002 Channing - many new routines
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const ci_PRE_DOWNLOAD_DAYS_IN_ADVANCE = 1 'the number of days in advance of download that the pre-download must occur
+
+Const ci_DOWNLOAD_STATUS_NOT_DONE = 0
+Const ci_DOWNLOAD_STATUS_RELEASED = 1
+Const ci_DOWNLOAD_STATUS_SUCCESSFUL = 2
+Const ci_DOWNLOAD_STATUS_REJECTED_MANDATORY_DATA = 3
+Const ci_DOWNLOAD_STATUS_REJECTED_OTHER = 4
+
+Const ci_FIND_AREA_NOT_USED_MAX_TRIES = 3
+Const ci_GENERATE_CHARACTER_AGE_DECIMALS = 3
+Const ci_GENERATE_HABITATION_FORTIFICATION_TYPE = 27 'use town wall as standard fortification type
+Const cn_WARRANT_SERF_MINOR_OFFENSES_RND_VARIATION = 0.5 'random variation of number of minor offenses on escaped serfs
+Const cn_WARRANT_SERF_BOUNTY_RND_VARIATION = 0.5 'random variation on bounty on escaped serfs
+
+Const cn_GENERATE_GARRISON_MELEE_SOLDIER_AMOUNT = 12
+Const cn_GENERATE_GARRISON_RANGED_SOLDIER_AMOUNT = 6
+Const cn_GENERATE_GARRISON_SOLDIER_NUMBER_VARIATION = 0.25
+Const cn_GENERATE_GARRISON_SOLDIER_LEVEL = 1.5
+Const cn_GENERATE_GARRISON_SOLDIER_LEVEL_VARIATION = 1.25
+Const cn_GENERATE_GARRISON_SOLDIER_DAILY_PAY = gcn_SUBSISTENCE_INCOME * 1.2
+Const cn_GENERATE_GARRISON_SOLDIER_ADVANCED_PAYMENTS = 2
+
+Const cn_GENERATE_GROUP_FOOD_AMT_PER_SOLDIER = 10 'for garrison and other soldiers generated
+
+Const cn_RESIZE_HABITATIONS_ESTATES_THRESHOLD = 1.001 'only resize if above this relative size
+Const cn_RESIZE_HABITATIONS_ESTATES_SIZE_WARNING = 1.333 'give a warning if size is above this amount
+
+Const cl_GET_FREE_PLAYER_GOB_ID_DISTANCE = 200 'random distance above randomly selected id
+Const cl_GET_FREE_PLAYER_GOB_ID_MAX_ATTEMPTS = 5 'max. attempts inside a get-free-gob-id call
+Const cl_GET_FREE_PLAYER_GOB_ID_MAX_LOOPS = 20 'max. no. of get-free-gob-id calls
+Const cl_GET_FREE_PLAYER_GOB_ID_DEFAULT = 90000 'the default player GOB id start (make a function out of this?)
+Const cl_GET_FREE_PLAYER_GOB_TEST_ID_MAX = 100 'ids up to this value are test GOBs and thus excluded from free id search
+
+Const cl_PICTURE_ID_PLAYER_START = 10000
+Const ci_PICTURE_SOURCE_PLAYER_SUBMISSION = 3
+Const cs_PICTURE_TEMP_FILE_NAME = "Temp_Graphics_Download"
+Const cl_TEXT_DOWNLOAD_GM_TASK_APPROVAL = 524
+Const cl_TEXT_WARRANT_ESCAPED_SERF = 1315
+
+'*****************************************************************************
+' name: <Synchronize_Setup_DB>
+'
+' in: <rs_current_game> the current game being played (can use e.g. Current_Game())
+'
+'     the following are optional:
+'     <b_pregame_setup_download>     set to True, when setups are needed before the very first day of a game
+'     <l_no_of_positions_downloaded> RETURNS the number of new positions that were downloaded
+'     <b_simulation_running>         set to False if this routine is called from outside of a simulation run
+'                                    default is True
+'
+' out: a Boolean value, True if successful, False if an error occurred
+'
+' purpose: upload and download data to/from the setup database (mySQL),
+'          this routine is called during "end-of-day" checks
+'          after supply & other events, but before recalculation of 'cf'-fields
+'
+' history:  14.04.2002 Channing - created
+'           21.11.2004 Channing - added auto-incrementation of next entry date
+'
+'*****************************************************************************
+Public Function Synchronize_Setup_DB(rs_current_game As DAO.Recordset, Optional b_pregame_setup_download As Boolean = False, Optional ByRef l_no_of_positions_downloaded As Long, Optional b_simulation_running As Boolean = True) As Boolean
+On Local Error GoTo Synchronize_Setup_DB_Err
+
+Dim b As Boolean
+Dim i_game As Integer
+
+  i_game = rs_current_game!id_game
+  If gi_Game <> i_game Then
+    gi_Game = i_game
+  End If
+  Correct_Download_Flags 'make sure all flags are correct
+  If b_pregame_setup_download Then
+    'backup all databases to be changed (e.g. Seajay.mdb, Myr_NM1) - if not pregame download then backups made at start of day are sufficient
+    If MsgBox("Have you made a backup of the setup database (" & gcs_SETUP_DATABASE_DSN & ")?", vbYesNo, gcs_PROGRAMNAME) = vbNo Then
+      Exit Function
+    End If
+    Select Case MsgBox("Have you made a backups of the other databases?", vbYesNoCancel, gcs_PROGRAMNAME)
+    Case vbNo
+      Select Case MsgBox("A backup of all databases will be made for day #" & Current_Date() & "." & vbCrLf & "Do you wish to proceed?", vbYesNoCancel, gcs_PROGRAMNAME)
+      Case vbYes
+        Backup_All_DBs Directory_DB_Backup(i_game, Current_Date())
+      Case vbCancel
+        Exit Function
+      End Select
+    Case vbCancel
+      Exit Function
+    End Select
+    
+    'execute pre-download sequence for THIS day
+    b = Pre_Download_Setups(rs_current_game, Current_Date(, True, i_game), , True, True)
+    'execute download sequence
+    If b Then
+      b = Download_Setups(rs_current_game, Current_Date(, True, i_game))
+    Else
+      Simulation_Warning "Download sequence not executed because pre-download failed.", "morg_download_setups: Synchronize_Setup_DB"
+    End If
+    
+  Else
+  
+    l_no_of_positions_downloaded = 0
+    
+    'execute updates
+    b = Update_Game(rs_current_game, b_simulation_running) 'execute update of settings for this game
+    b = b And Update_Existing_Accounts() 'execute update of all existing accounts
+    
+    'execute download sequence
+    b = b And Download_Setups(rs_current_game, Current_Date(, True, i_game), , , l_no_of_positions_downloaded)
+    'execute pre-download sequence for NEXT day's download
+    b = b And Pre_Download_Setups(rs_current_game, Current_Date(, True, i_game), , True, False)
+    'automatically increment the next entry date
+    If rs_current_game!dl_next_entry_date_new_positions = Current_Date(, True, i_game) Then
+      b = b And Auto_Increment_Next_Entry_Date(rs_current_game, Now)
+    End If
+    
+  End If
+  
+  Synchronize_Setup_DB = b
+  
+Synchronize_Setup_DB_Exit:
+  Exit Function
+
+Synchronize_Setup_DB_Err:
+  Simulation_Warning Error, "morg_download_setups: Synchronize_Setup_DB", , , err.Number
+  Resume Synchronize_Setup_DB_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Auto_Increment_Next_Entry_Date>
+'
+' in: <rs_orig_game>
+'     <t_last_entry_real_date>  the last real date where setups where allowed in
+'
+' out: a Boolean value, True if increment was successful
+'
+' purpose: automatically increment the next setup entry date for display on web-site
+'
+' history:  21.11.2004 Channing - created
+'
+'*****************************************************************************
+Private Function Auto_Increment_Next_Entry_Date(rs_orig_game As DAO.Recordset, t_last_entry_real_date As Date) As Boolean
+On Local Error GoTo Auto_Increment_Next_Entry_Date_Err
+
+'update game record to setup database
+Dim db_setup As DAO.Database
+Dim rs_setup_game As DAO.Recordset
+Dim i_game As Integer
+Dim d_real_days_to_add As Double
+
+  If rs_orig_game!dl_entry_date_auto_increment > 0 Then
+    i_game = rs_orig_game!id_game
+    
+    'increment local table
+    rs_orig_game.Requery
+    rs_orig_game.Edit
+    rs_orig_game!dl_next_entry_date_new_positions = rs_orig_game!dl_next_entry_date_new_positions + rs_orig_game!dl_entry_date_auto_increment
+    d_real_days_to_add = rs_orig_game!dl_entry_date_auto_increment * gcn_DAYS_PER_WEEK / (rs_orig_game!dl_working_days_per_week * rs_orig_game!dl_simulation_cycle)
+    rs_orig_game!dt_next_entry_real_date_new_positions = CDate(t_last_entry_real_date + d_real_days_to_add)
+    Simulation_Remark "Setting the next entry date for this game to: " & rs_orig_game!dt_next_entry_real_date_new_positions, "morg_download_setups: Auto_Increment_Next_Entry_Date"
+    rs_orig_game.Update
+    
+    'transfer to setup database for web-site
+    Set db_setup = OpenDatabase(gcs_SETUP_DATABASE_DSN, dbDriverComplete, False, "ODBC")
+    Set rs_setup_game = db_setup.OpenRecordset("SELECT * FROM tkey_stp_conf_game WHERE id_game=" & i_game, dbOpenDynaset)
+    If Not rs_setup_game.EOF And Not rs_orig_game.EOF Then
+      rs_setup_game.Edit
+      rs_setup_game!dl_next_entry_date_new_positions = rs_orig_game!dl_next_entry_date_new_positions
+      rs_setup_game!dt_next_entry_real_date_new_positions = rs_orig_game!dt_next_entry_real_date_new_positions
+      rs_setup_game.Update
+    Else
+      Simulation_Warning "Game #" & i_game & " not found.", "morg_download_setups: Auto_Increment_Next_Entry_Date"
+    End If
+    rs_setup_game.Close
+    db_setup.Close
+  End If
+  
+  Auto_Increment_Next_Entry_Date = True
+
+Auto_Increment_Next_Entry_Date_Exit:
+  Set db_setup = Nothing
+  Set rs_setup_game = Nothing
+  Exit Function
+
+Auto_Increment_Next_Entry_Date_Err:
+  Simulation_Warning Error, "morg_download_setups: Auto_Increment_Next_Entry_Date", , , err.Number
+  Resume Auto_Increment_Next_Entry_Date_Exit
+
+End Function
+'*****************************************************************************
+' name: <Pre_Download_Setups>
+'
+' in: <i_game>  the current game being played (can use e.g. Current_Game())
+'
+'     the following are optional:
+'     <b_autorelease_all_accounts>
+'     <b_autorelease_nonirregular_setups>
+'     <b_ignore_next_entry_date>
+'
+' out: a Boolean value, True if successful, False if an error occurred
+'
+' purpose: prepares the actual setup download so that game-master can review the imminent downloads
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Public Function Pre_Download_Setups(rs_game As DAO.Recordset, l_module_date As Long, Optional b_autorelease_all_accounts As Boolean = False, Optional b_autorelease_nonirregular_setups As Boolean = False, Optional b_ignore_next_entry_date As Boolean = False) As Boolean
+On Local Error GoTo Pre_Download_Setups_Err
+
+Dim db_setup As DAO.Database 'mySQL-database containing setups
+Dim rs_setup_game As DAO.Recordset 'game record of setup database
+Dim l_current_module_date As Long
+Dim l_next_download_module_date As Long
+Dim l_auto_increment As Long 'consider automatic incrementation of setup download date
+Dim i_game As Integer
+
+  Pre_Download_Setups = False 'default value
+  i_game = rs_game!id_game
+  
+  If i_game <= 0 Then
+    Simulation_Warning "Invalid game #" & i_game & " given! Could not download any setups.", "morg_download_setups: Pre_Download_Setups"
+    GoTo Pre_Download_Setups_Exit
+  End If
+  
+  'connect to mySQL-database
+  Set db_setup = OpenDatabase(gcs_SETUP_DATABASE_DSN, dbDriverNoPrompt, False, "ODBC")
+  
+  'lookup & compare next game date to download
+  If CBool(rs_game!db_accept_new_positions) Then 'if not accepting any new positions then everything else is irrelevant
+    l_next_download_module_date = rs_game!dl_next_entry_date_new_positions
+    Set rs_setup_game = db_setup.OpenRecordset("SELECT * FROM tkey_stp_conf_game WHERE id_game=" & i_game, dbOpenSnapshot)
+    If rs_setup_game.EOF Then
+      Simulation_Warning "Game #" & i_game & " not found in setup database! Could not download any setups.", "morg_download_setups: Pre_Download_Setups"
+      GoTo Pre_Download_Setups_Exit
+    End If
+    If l_next_download_module_date <> rs_setup_game!dl_next_entry_date_new_positions Then
+      Simulation_Warning "New position entry dates for #" & i_game & " do not correlate between company and setup databases! Did not download any setups.", "morg_download_setups: Pre_Download_Setups"
+      GoTo Pre_Download_Setups_Exit
+    End If
+    l_current_module_date = l_module_date + ci_PRE_DOWNLOAD_DAYS_IN_ADVANCE 'IMPORTANT: must execute pre-download these days in advance
+    l_auto_increment = rs_game!dl_entry_date_auto_increment
+    If l_next_download_module_date = l_current_module_date _
+        Or l_next_download_module_date + l_auto_increment = l_current_module_date _
+        Or b_ignore_next_entry_date Then
+      If b_ignore_next_entry_date Then
+        Simulation_Remark "Ignoring the next entry module date. Pre-downloading all positions already today.", "morg_download_setups: Pre_Download_Setups"
+      Else
+        'compare game date with posted real world date
+        Select Case DateDiff("d", Now, rs_game!dt_next_entry_real_date_new_positions) 'count the days behind/in front of schedule
+        Case Is > 1
+          Simulation_Warning "Game is ahead of schedule. Entry real date for new positions lies in the future. Players may have missed this opportunity to join assuming they had time until " & Format(rs_game!dt_next_entry_real_date_new_positions, "Long Date") & ".", "morg_download_setups: Pre_Download_Setups"
+        Case Is < -1
+          Simulation_Warning "Game is behind schedule. New players were posted to have joined on " & Format(rs_game!dt_next_entry_real_date_new_positions, "Short Date") & ".", "morg_download_setups: Pre_Download_Setups"
+        Case Else
+          Simulation_Remark "Game is on schedule. Starting pre-downloads of new accounts and positions.", "morg_download_setups: Pre_Download_Setups"
+        End Select
+      End If
+      'execute pre-download
+      If l_next_download_module_date = l_current_module_date Or b_ignore_next_entry_date Then
+        Pre_Download_Setups = Pre_Download_Setups_Execute(db_setup, l_next_download_module_date, rs_game, rs_setup_game, b_autorelease_all_accounts, b_autorelease_nonirregular_setups)
+      Else 'l_next_download_module_date + l_auto_increment = l_current_module_date
+        Pre_Download_Setups = Pre_Download_Setups_Execute(db_setup, l_next_download_module_date + l_auto_increment, rs_game, rs_setup_game, b_autorelease_all_accounts, b_autorelease_nonirregular_setups)
+      End If
+    ElseIf l_next_download_module_date < l_current_module_date Then
+      Simulation_Remark "Entry game date for new positions is outdated. Please remember to reset this to a future date.", "morg_download_setups: Pre_Download_Setups"
+      Pre_Download_Setups = True 'since no downloads: successful
+    ElseIf l_next_download_module_date > l_current_module_date Then
+      Simulation_Remark "Next pre-download to occur in " & l_next_download_module_date - l_current_module_date & " days.", "morg_download_setups: Pre_Download_Setups"
+      Pre_Download_Setups = True 'since no downloads: successful
+    End If
+  Else 'not accepting any new downloads
+    Pre_Download_Setups = True 'since no downloads: successful
+  End If
+  
+Pre_Download_Setups_Exit:
+  Set rs_setup_game = Nothing
+  Set db_setup = Nothing
+  Exit Function
+  
+Pre_Download_Setups_Err:
+  Simulation_Warning Error, "morg_download_setups: Pre_Download_Setups", , , err.Number
+  Resume Pre_Download_Setups_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Pre_Download_Setups_Execute>
+'
+' in: <db_setup>
+'     <l_next_download_module_date>
+'     <rs_game>
+'     <rs_setup_game>
+'     <b_autorelease_all_accounts>        if True, then *all* accounts (for this game) will be immediately released for download, otherwise below ...
+'     <b_autorelease_nonirregular_setups> if True, then all accounts with setups (for this game) will be immediately downloaded if there is no specific player wish
+'
+' out: a Boolean value,
+'
+' purpose: pre-downloads all accounts & setups for an upcoming game start
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Pre_Download_Setups_Execute(db_setup As DAO.Database, l_next_download_module_date As Long, ByRef rs_game As DAO.Recordset, ByRef rs_setup_game As DAO.Recordset, b_autorelease_all_accounts As Boolean, b_autorelease_nonirregular_setups As Boolean) As Boolean
+On Local Error GoTo Pre_Download_Setups_Execute_Err
+
+Dim db_remap_tables As DAO.Database 'database containing remap tables
+Dim rs_download_position As DAO.Recordset
+Dim s_sql As String
+Dim s_SQL_handle_download_status As String
+Dim s_origin_main_character_description As String
+Dim gob_origin_main_character As Game_Object
+Dim gob_setup_location As Game_Object
+Dim l_main_character As Long
+Dim l_accounts_needing_approval As Long
+Dim l_positions_needing_approval As Long
+
+  'check id conflicts?
+  
+  Set db_remap_tables = OpenDatabase(Directory_Application_Central(True) & gcs_SETUP_FRONTEND_DATABASE)
+  
+  'pre-download all new accounts
+  If b_autorelease_all_accounts Then
+    s_SQL_handle_download_status = ci_DOWNLOAD_STATUS_RELEASED
+  ElseIf Not b_autorelease_nonirregular_setups Then
+    s_SQL_handle_download_status = ci_DOWNLOAD_STATUS_NOT_DONE
+  Else
+    s_SQL_handle_download_status = "IIf(Nz([dm_setup_location_description],'')=''," & ci_DOWNLOAD_STATUS_RELEASED & "," & ci_DOWNLOAD_STATUS_NOT_DONE & ")"
+  End If
+  s_sql = "UPDATE tdta_download_account INNER JOIN (tkey_stp_play_account INNER JOIN tkey_stp_play_position ON " & _
+          "tkey_stp_play_account.id_account = tkey_stp_play_position.fi_account) ON tdta_download_account.fi_setup_account " & _
+          "= tkey_stp_play_account.id_account SET tdta_download_account.fi_download_status = " & s_SQL_handle_download_status & ", " & _
+          "tdta_download_account.dt_real_date_last_update = [dt_Datum_der_Aktualisierung] " & _
+          "WHERE (((tdta_download_account.fi_download_status)=" & ci_DOWNLOAD_STATUS_SUCCESSFUL & ") AND ((tdta_download_account.db_commercial_data_downloaded)=False) " & _
+          "AND ((tkey_stp_play_account.db_commercial_data_submitted)<>False) AND ((tkey_stp_play_account.db_commercial_data_downloaded)=False) " & _
+          "AND ((tkey_stp_play_account.db_admin)=False) AND ((tkey_stp_play_account.db_development)=False) AND " & _
+          "((tkey_stp_play_position.fi_game)=" & rs_game!id_game & ") AND ((tkey_stp_play_position.db_submitted)<>False));"
+  db_remap_tables.Execute s_sql 'update existing accounts just missing commercial data
+  s_sql = "INSERT INTO tdta_download_account ( fi_setup_account, fi_download_status, dt_real_date_last_update, db_commercial_data_downloaded ) " & _
+        "SELECT tkey_stp_play_account.id_account, " & s_SQL_handle_download_status & " AS Expr1, tkey_stp_play_account.dt_Datum_der_Aktualisierung, tkey_stp_play_account.db_commercial_data_downloaded " & _
+        "FROM tkey_stp_play_account INNER JOIN tkey_stp_play_position ON tkey_stp_play_account.id_account = tkey_stp_play_position.fi_account " & _
+        "WHERE ((((tkey_stp_play_account.db_free_data_downloaded)=False) OR ((tkey_stp_play_account.db_commercial_data_downloaded)=False)) AND " & _
+        "((tkey_stp_play_account.db_admin)=False) AND ((tkey_stp_play_account.db_development)=False) AND ((tkey_stp_play_position.fi_game)=" & rs_game!id_game & ") AND ((tkey_stp_play_position.db_submitted)<>False));"
+  db_remap_tables.Execute s_sql 'all new accounts, note that errors for existing records in tdta_download_account are simply ignored/skipped
+  
+  'pre-download all new positions
+  s_sql = "INSERT INTO tdta_download_Mystic_Realms_position ( fi_setup_position, dl_module_date_start, fi_download_status, " & _
+          "dm_setup_location_description, fi_setup_account, fi_game ) SELECT tkey_stp_play_position.id_position, " & l_next_download_module_date & " AS Expr1, tdta_download_account.fi_download_status, " & _
+          "tkey_stp_play_position.dm_setup_location_description, tkey_stp_play_position.fi_account, " & rs_game!id_game & " AS Expr2 FROM tdta_download_account INNER JOIN tkey_stp_play_position ON " & _
+          "tdta_download_account.fi_setup_account = tkey_stp_play_position.fi_account WHERE (((tkey_stp_play_position.fi_game)=" & rs_game!id_game & ") AND " & _
+          "((tdta_download_account.fi_download_status)=" & ci_DOWNLOAD_STATUS_NOT_DONE & " Or (tdta_download_account.fi_download_status)=" & ci_DOWNLOAD_STATUS_RELEASED & "));"
+  db_remap_tables.Execute s_sql 'note that errors for existing records in tdta_download_Mystic_Realms_position are ignored
+  
+  'need to go to through new pre-download records (or such that have missing data) and fill in info needed by game-master
+  s_sql = "SELECT tdta_download_Mystic_Realms_position.*, Nz([cf_main_character_origin],'') AS Expr1 FROM tdta_download_Mystic_Realms_position " & _
+          "WHERE (((Nz([cf_main_character_origin],''))='')) OR (((tdta_download_Mystic_Realms_position.di_character_count)=0)) OR (((tdta_download_Mystic_Realms_position.fi_setup_area_map)=0) AND ((tdta_download_Mystic_Realms_position.fi_setup_habitation)=0));"
+  Set rs_download_position = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset)
+  Do While Not rs_download_position.EOF 'go over all positions in download tables
+    l_main_character = Setup_Main_Character(db_setup, rs_game!id_game, rs_download_position!fi_setup_position)
+    rs_download_position.Edit
+    Count_Position_GOBs db_setup, l_main_character, rs_download_position 'store how manys GOBs there are of each type for a position
+    gob_origin_main_character = Setup_Character_Origin(db_remap_tables, db_setup, l_main_character, s_origin_main_character_description)
+    If gob_origin_main_character.id > 0 Then
+      gob_setup_location = Setup_Standard_Location(rs_download_position, gob_origin_main_character)
+    Else
+      gob_setup_location = Cvt_Gobject(gci_NO_GAME_OBJECT, 0, 0, 0)
+    End If
+    If Nz(s_origin_main_character_description, "") = "" Then
+      s_origin_main_character_description = "unknown"
+    End If
+    rs_download_position!cf_main_character_origin = s_origin_main_character_description
+    Select Case gob_setup_location.type
+    Case gci_HABITATION
+      rs_download_position!fi_setup_habitation = gob_setup_location.id
+      rs_download_position!fi_setup_area_map = 0
+      rs_download_position!fi_setup_area_x_coord = 0
+      rs_download_position!fi_setup_area_y_coord = 0
+    Case gci_AREA
+      rs_download_position!fi_setup_area_map = gob_setup_location.id
+      rs_download_position!fi_setup_area_x_coord = gob_setup_location.id2
+      rs_download_position!fi_setup_area_y_coord = gob_setup_location.id3
+      rs_download_position!fi_setup_habitation = 0
+    Case Else
+      rs_download_position!fi_setup_habitation = 0
+      rs_download_position!fi_setup_area_map = 0
+      rs_download_position!fi_setup_area_x_coord = 0
+      rs_download_position!fi_setup_area_y_coord = 0
+      rs_download_position!fi_download_status = ci_DOWNLOAD_STATUS_NOT_DONE 'no automatic download status
+      rs_download_position!dm_setup_location_description = rs_download_position!dm_setup_location_description & _
+        IIf(Len(rs_download_position!dm_setup_location_description) > 0, vbCrLf, "") & "Could not determine a standard setup location!"
+    End Select
+    If Nz(rs_download_position!di_ship_count, 0) > 0 Then
+      rs_download_position!fi_download_status = ci_DOWNLOAD_STATUS_NOT_DONE 'no automatic download status when ships are created (because too many complex combinations then possible)
+      rs_download_position!dm_setup_location_description = rs_download_position!dm_setup_location_description & vbCrLf & "Note: need coastal or port setup location for ships!"
+    End If
+    rs_download_position.Update
+    rs_download_position.MoveNext
+  Loop
+  
+  'generate game-master task:
+  ' "There are x player accounts and y positions that need to be approved for download."
+  l_accounts_needing_approval = DCount("fi_setup_account", "tdta_download_account", "fi_download_status=" & ci_DOWNLOAD_STATUS_NOT_DONE)
+  l_positions_needing_approval = DCount("fi_setup_position", "tdta_download_Mystic_Realms_position", "fi_download_status=" & ci_DOWNLOAD_STATUS_NOT_DONE)
+  If l_accounts_needing_approval > 0 Or l_positions_needing_approval > 0 Then
+    New_Gamemaster_Task Fill_Template_Text(cl_TEXT_DOWNLOAD_GM_TASK_APPROVAL, gcs_ENGLISH, l_accounts_needing_approval, l_positions_needing_approval), gci_CREATION_ORIGIN_COURSE_OF_GAME, rs_game!id_game
+  End If
+  
+  Pre_Download_Setups_Execute = True
+  
+Pre_Download_Setups_Execute_Exit:
+  Set db_remap_tables = Nothing
+  Set rs_download_position = Nothing
+  Exit Function
+
+Pre_Download_Setups_Execute_Err:
+  Simulation_Warning Error, "morg_download_setups: Pre_Download_Setups_Execute", , , err.Number
+  Resume Pre_Download_Setups_Execute_Exit
+End Function
+
+Private Function Game_Default_Map(i_game As Integer) As Integer
+
+  Game_Default_Map = QDLookup("dy_default_map", "tkey_Mystic_Realms_game", "id_game=" & i_game, 0)
+  
+End Function
+
+Private Function Simulation_Account_Id(l_setup_account_id As Long, db_remap_tables As DAO.Database) As Long
+'get final id from id in setup-database
+Dim rs As DAO.Recordset
+
+  Set rs = db_remap_tables.OpenRecordset("SELECT fi_final_account FROM tdta_download_account WHERE fi_setup_account=" & l_setup_account_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Account_Id = 0 'default/not found
+  Else
+    Simulation_Account_Id = rs!fi_final_account
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Simulation_Habitation_Id(l_setup_habitation_id As Long, db_remap_tables As DAO.Database) As Long
+'get orginal id from id in setup-database
+Dim rs As DAO.Recordset
+
+  Set rs = db_remap_tables.OpenRecordset("SELECT fi_habitation_original FROM trel_remap_id_habitation WHERE fi_habitation_setup=" & l_setup_habitation_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Habitation_Id = 0 'default/not found
+  Else
+    Simulation_Habitation_Id = rs!fi_habitation_original
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Simulation_Region_Id(l_setup_region_id As Long, db_remap_tables As DAO.Database) As Long
+'get orginal id from id in setup-database
+Dim rs As DAO.Recordset
+
+  Set rs = db_remap_tables.OpenRecordset("SELECT fi_region_original FROM trel_remap_id_region WHERE fi_region_setup=" & l_setup_region_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Region_Id = 0 'default/not found
+  Else
+    Simulation_Region_Id = rs!fi_region_original
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Simulation_Text_Id(i_game As Integer, db_setup As DAO.Database, db_remap_tables As DAO.Database, l_setup_text_id As Long, l_free_text_id_start As Long) As Long
+'get orginal id from id in setup-database
+Dim rs As DAO.Recordset
+
+  Set rs = db_remap_tables.OpenRecordset("SELECT * FROM trel_remap_id_text WHERE fi_text_setup=" & l_setup_text_id & ";", dbOpenDynaset)
+  If rs.EOF Then
+    rs.AddNew
+    rs!fi_game = i_game
+    Simulation_Text_Id = Download_Text(db_setup, rs, l_setup_text_id, l_free_text_id_start)
+    If Simulation_Text_Id > 0 Then
+      rs!fi_text_setup = l_setup_text_id
+      rs.Update
+    End If
+  Else
+    If rs!fi_text_original = 0 Then
+      rs.Edit
+      Simulation_Text_Id = Download_Text(db_setup, rs, l_setup_text_id, l_free_text_id_start)
+      If Simulation_Text_Id > 0 Then
+        rs.Update
+      Else
+        Simulation_Warning "No text created yet for setup text #" & rs!fi_text_original & ".", "morg_download_setups: Simulation_Text_Id"
+      End If
+    Else
+      Simulation_Text_Id = rs!fi_text_original
+    End If
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Simulation_Picture_Id(db_setup As DAO.Database, db_remap_tables As DAO.Database, l_setup_picture_id As Long) As Long
+'get orginal id from id in setup-database
+Dim rs As DAO.Recordset
+
+  Set rs = db_remap_tables.OpenRecordset("SELECT * FROM trel_remap_id_picture WHERE fi_picture_setup=" & l_setup_picture_id & ";", dbOpenDynaset)
+  If rs.EOF Then
+    rs.AddNew
+    Simulation_Picture_Id = Download_Picture(db_setup, rs, l_setup_picture_id)
+    If Simulation_Picture_Id > 0 Then
+      rs!fi_picture_setup = l_setup_picture_id
+      rs.Update
+    End If
+  Else
+    If rs!fi_picture_original = 0 Then
+      rs.Edit
+      Simulation_Picture_Id = Download_Picture(db_setup, rs, l_setup_picture_id)
+      If Simulation_Picture_Id > 0 Then
+        rs.Update
+      Else
+        Simulation_Warning "No picture created yet for setup picture #" & rs!fi_picture_original & ".", "morg_download_setups: Simulation_picture_Id"
+      End If
+    Else
+      Simulation_Picture_Id = rs!fi_picture_original
+    End If
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Simulation_Character_Id(l_setup_character_id As Long, db_remap_tables As DAO.Database) As Long
+'get orginal id from id in setup-database
+Dim rs As DAO.Recordset
+
+  Set rs = db_remap_tables.OpenRecordset("SELECT fi_character_original FROM trel_remap_id_character WHERE fi_character_setup=" & l_setup_character_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Character_Id = 0 'default/not found
+  Else
+    Simulation_Character_Id = rs!fi_character_original
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Simulation_Building_Id(l_setup_building_id As Long, db_remap_tables As DAO.Database) As Long
+'get orginal id from id in setup-database
+Dim rs As DAO.Recordset
+
+  Set rs = db_remap_tables.OpenRecordset("SELECT fi_building_original FROM trel_remap_id_building WHERE fi_building_setup=" & l_setup_building_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Building_Id = 0 'default/not found
+  Else
+    Simulation_Building_Id = rs!fi_building_original
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Simulation_Estate_Id(l_setup_estate_id As Long, db_remap_tables As DAO.Database) As Long
+'get orginal id from id in setup-database
+Dim rs As DAO.Recordset
+
+  Set rs = db_remap_tables.OpenRecordset("SELECT fi_estate_original FROM trel_remap_id_estate WHERE fi_estate_setup=" & l_setup_estate_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Estate_Id = 0 'default/not found
+  Else
+    Simulation_Estate_Id = rs!fi_estate_original
+  End If
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Setup_Main_Character(db_setup As DAO.Database, i_game As Integer, l_setup_id As Long) As Long
+
+Dim rs As DAO.Recordset
+
+  'get id of main character
+  Set rs = db_setup.OpenRecordset("SELECT fi_main_character FROM tkey_stp_play_position WHERE id_position=" & l_setup_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Setup position #" & l_setup_id & " not found.", "morg_download_setups: Setup_Main_Character"
+    Exit Function
+  End If
+  Setup_Main_Character = rs!fi_main_character
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Setup_Character_People(db_setup As DAO.Database, l_setup_character_id As Long) As Long
+
+Dim rs As DAO.Recordset
+
+  'get id of main character
+  Set rs = db_setup.OpenRecordset("SELECT fi_people FROM tkey_stp_play_character WHERE id_character=" & l_setup_character_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Setup character #" & l_setup_character_id & " not found.", "morg_download_setups: Setup_Main_Character"
+    Exit Function
+  End If
+  Setup_Character_People = CLng(rs!fi_people)
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Setup_Character_Faith(db_setup As DAO.Database, l_setup_character_id As Long) As Long
+
+Dim rs As DAO.Recordset
+
+  'get id of main character
+  Set rs = db_setup.OpenRecordset("SELECT fi_faith FROM tkey_stp_play_character WHERE id_character=" & l_setup_character_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Setup character #" & l_setup_character_id & " not found.", "morg_download_setups: Setup_Main_Character"
+    Exit Function
+  End If
+  Setup_Character_Faith = CLng(rs!fi_faith)
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+Private Function Setup_Character_Origin(db_remap_tables As DAO.Database, db_setup As DAO.Database, l_main_character As Long, Optional ByRef s_output_name As String) As Game_Object
+
+'setup id as per 'myr_setup'
+Dim rs As DAO.Recordset
+Dim rs_character As DAO.Recordset
+
+  s_output_name = "" 'erase any previous entries
+    
+  'get origin of this character
+  Set rs_character = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_character WHERE id_character=" & l_main_character & ";", dbOpenSnapshot)
+  If rs_character.EOF Then
+    Simulation_Warning "Main character #" & l_main_character & " not found.", "morg_download_setups: Setup_Character_Origin"
+    Exit Function
+  End If
+    
+  If Nz(rs_character!fi_origin_habitation, 0) > 0 Then
+    Setup_Character_Origin = Cvt_Gobject(gci_HABITATION, Simulation_Habitation_Id(rs_character!fi_origin_habitation, db_remap_tables))
+  ElseIf Nz(rs_character!fi_origin_region, 0) > 0 Then
+    Setup_Character_Origin = Cvt_Gobject(gci_REGION, Simulation_Region_Id(rs_character!fi_origin_region, db_remap_tables))
+  Else
+    Simulation_Warning "Character #" & l_main_character & " has neither habitation nor regional origin.", "morg_download_setups: Setup_Character_Origin"
+  End If
+  
+  If Setup_Character_Origin.id > 0 Then 'if a GOB was found in the current simulation database
+    s_output_name = Report_GOB_Name(Setup_Character_Origin, gcs_ENGLISH)
+  Else 'otherwise GOB does not exist yet in the simulation database
+    Select Case Setup_Character_Origin.type
+    Case gci_HABITATION
+      Set rs = db_setup.OpenRecordset("SELECT ds_habitation_name FROM tkey_stp_play_habitation WHERE id_habitation=" & rs_character!fi_origin_habitation & ";", dbOpenSnapshot)
+      s_output_name = rs!ds_habitation_name & " (setup " & Gobject_Type_Name(gci_HABITATION) & ": " & rs_character!fi_origin_habitation & ")"
+      rs.Close
+    Case gci_REGION
+      Set rs = db_setup.OpenRecordset("SELECT ds_region_name FROM tkey_stp_play_region WHERE id_region=" & rs_character!fi_origin_region & ";", dbOpenSnapshot)
+      s_output_name = rs!ds_region_name & " (setup " & Gobject_Type_Name(gci_REGION) & ": " & rs_character!fi_origin_region & ")"
+      rs.Close
+    End Select
+  End If
+  Set rs_character = Nothing
+
+End Function
+
+Private Function Setup_Language(db_setup As DAO.Database, l_setup_account_id As Long) As String
+
+Dim rs As DAO.Recordset
+
+  Set rs = db_setup.OpenRecordset("SELECT fi_setup_language FROM tkey_stp_play_account WHERE id_account=" & l_setup_account_id & ";", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Setup account #" & l_setup_account_id & " not found.", "morg_download_setups: Setup_Language"
+    Exit Function
+  End If
+  Select Case rs!fi_setup_language 'for new languages, extend this case statement
+  Case 1 'english
+    Setup_Language = gcs_ENGLISH
+  Case 2 'german
+    Setup_Language = gcs_GERMAN
+  End Select
+  rs.Close
+  Set rs = Nothing
+  
+End Function
+
+'*****************************************************************************
+' name: <Setup_Standard_Location>
+'
+' in: <rs_download_position>
+'     <gob_main_character_origin>
+'
+' out: a Game_Object value,
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Setup_Standard_Location(ByRef rs_download_position As DAO.Recordset, gob_main_character_origin As Game_Object) As Game_Object
+On Local Error GoTo Setup_Standard_Location_Err
+
+Dim l_region_to_place_in As Long
+Dim l_habitation_to_place_in As Long
+Dim rs As DAO.Recordset
+Dim i_map As Integer
+
+  If rs_download_position!di_estate_count > 0 Or rs_download_position!di_habitation_count > 0 Or rs_download_position!di_soldier_unit_count > 0 Then 'place in an area
+    If gob_main_character_origin.type = gci_REGION Then
+      l_region_to_place_in = gob_main_character_origin.id
+    Else
+      l_region_to_place_in = Region_Of(gob_main_character_origin).id
+    End If
+    'now find an area of this region
+    i_map = Nz(QDLookup("cf_map", "tkey_region", "id_region=" & l_region_to_place_in), 0)
+    Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_area WHERE fi_region=" & l_region_to_place_in & IIf(i_map > 0, " AND fi_map=" & i_map, "") & ";", dbOpenSnapshot)
+    If rs.EOF Then
+      Simulation_Warning "There are no areas for region #" & l_region_to_place_in & "! Could not place setup therein.", "morg_download_setups: Setup_Standard_Location"
+      Exit Function
+    End If
+    Find_Area_Not_Used rs, rs_download_position
+    Setup_Standard_Location = Cvt_Gobject(gci_AREA, rs!fi_map, rs!id_x_coord, rs!id_y_coord)
+    rs.Close
+  Else 'place in a habitation
+    If gob_main_character_origin.type = gci_HABITATION Then
+      Setup_Standard_Location = gob_main_character_origin
+    Else 'main character origin is assumed to be a region
+      l_habitation_to_place_in = Nz(QDLookup("fi_capital_habitation", "tkey_region", "id_region=" & gob_main_character_origin.id), 0)
+      If l_habitation_to_place_in > 0 Then
+        Setup_Standard_Location = Cvt_Gobject(gci_HABITATION, l_habitation_to_place_in)
+      Else 'still not found
+        Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_habitation WHERE fi_region=" & gob_main_character_origin.id & ";", dbOpenSnapshot)
+        If rs.EOF Then 'no habitations in this region
+          rs.Close
+          i_map = Nz(QDLookup("cf_map", "tkey_region", "id_region=" & gob_main_character_origin.id), 0)
+          Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_area WHERE fi_region=" & gob_main_character_origin.id & IIf(i_map > 0, " AND fi_map=" & i_map, "") & ";", dbOpenSnapshot)
+          Find_Area_Not_Used rs, rs_download_position
+          If rs.EOF Then
+            Simulation_Warning "There are no areas for region #" & gob_main_character_origin.id & "! Could not place setup therein.", "morg_download_setups: Setup_Standard_Location"
+            Exit Function
+          End If
+          Find_Area_Not_Used rs, rs_download_position
+          Setup_Standard_Location = Cvt_Gobject(gci_AREA, rs!fi_map, rs!id_x_coord, rs!id_y_coord)
+        Else
+          Find_Area_Not_Used rs, rs_download_position
+          Setup_Standard_Location = Cvt_Gobject(gci_HABITATION, rs!id_habitation)
+        End If
+        rs.Close
+      End If
+    End If
+  End If
+  
+Setup_Standard_Location_Exit:
+  Set rs = Nothing
+  Exit Function
+
+Setup_Standard_Location_Err:
+  Simulation_Warning Error, "morg_download_setups: Setup_Standard_Location", , , err.Number
+  Resume Setup_Standard_Location_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Count_Position_GOBs>
+'
+' in: <db_setup>
+'     <l_main_character>
+'     <rs_download_position>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Count_Position_GOBs(db_setup As DAO.Database, l_main_character As Long, ByRef rs_download_position As DAO.Recordset)
+On Local Error GoTo Count_Position_GOBs_Err
+'set the count fields for a position download record
+
+Dim rs As DAO.Recordset
+
+  Set rs = db_setup.OpenRecordset("SELECT Count(tkey_stp_play_character.id_character) AS CountOfid_character " & _
+      "FROM tkey_stp_play_character WHERE (((tkey_stp_play_character.fi_controlling_character)=" & l_main_character & ")) OR " & _
+      "(((tkey_stp_play_character.id_character)=" & l_main_character & "));", dbOpenSnapshot)
+  rs_download_position!di_character_count = Nz(rs!CountOfid_character, 0)
+  rs.Close
+  
+  Set rs = db_setup.OpenRecordset("SELECT Count(tkey_stp_play_building.id_building) AS CountOfid_building " & _
+      "FROM tkey_stp_play_building WHERE ((tkey_stp_play_building.fi_personal_possession)=" & l_main_character & ");", dbOpenSnapshot)
+  rs_download_position!di_building_count = Nz(rs!CountOfid_building, 0)
+  rs.Close
+
+  Set rs = db_setup.OpenRecordset("SELECT Count(tkey_stp_play_estate.id_estate) AS CountOfid_estate " & _
+      "FROM tkey_stp_play_estate WHERE ((tkey_stp_play_estate.fi_current_ruling_character)=" & l_main_character & ");", dbOpenSnapshot)
+  rs_download_position!di_estate_count = Nz(rs!CountOfid_estate, 0)
+  rs.Close
+
+  Set rs = db_setup.OpenRecordset("SELECT Count(tkey_stp_play_group.id_group) AS CountOfid_group " & _
+      "FROM tkey_stp_play_group WHERE ((tkey_stp_play_group.fi_leading_character)=" & l_main_character & ");", dbOpenSnapshot)
+  rs_download_position!di_group_count = Nz(rs!CountOfid_group, 0)
+  rs.Close
+
+  Set rs = db_setup.OpenRecordset("SELECT Count(tkey_stp_play_habitation.id_habitation) AS CountOfid_habitation " & _
+      "FROM tkey_stp_play_habitation WHERE ((tkey_stp_play_habitation.fi_current_ruling_character)=" & l_main_character & ");", dbOpenSnapshot)
+  rs_download_position!di_habitation_count = Nz(rs!CountOfid_habitation, 0)
+  rs.Close
+
+  Set rs = db_setup.OpenRecordset("SELECT Count(tkey_stp_play_soldier_unit.id_soldier_unit) AS CountOfid_soldier_unit " & _
+      "FROM tkey_stp_play_group INNER JOIN tkey_stp_play_soldier_unit ON tkey_stp_play_group.id_group = tkey_stp_play_soldier_unit.fi_group " & _
+      "WHERE (((tkey_stp_play_group.fi_leading_character)=" & l_main_character & "));", dbOpenSnapshot)
+  rs_download_position!di_soldier_unit_count = Nz(rs!CountOfid_soldier_unit, 0)
+  rs.Close
+
+  rs_download_position!di_ship_count = Count_Ships_of_Setup_Position(db_setup, l_main_character)
+
+Count_Position_GOBs_Exit:
+  Set rs = Nothing
+  Exit Sub
+
+Count_Position_GOBs_Err:
+  Simulation_Warning Error, "morg_download_setups: Count_Position_GOBs", , , err.Number
+  Resume Count_Position_GOBs_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Count_Ships_of_Setup_Position>
+'
+' in: <db_setup>
+'     <l_main_character>
+'
+' out: a Integer value,
+'
+' purpose: count the number of ships in a setup position
+'
+' history:  29.09.2003 Channing - created
+'
+'*****************************************************************************
+Private Function Count_Ships_of_Setup_Position(db_setup As DAO.Database, l_main_character As Long) As Integer
+On Local Error GoTo Count_Ships_of_Setup_Position_Err
+
+Dim rs As DAO.Recordset
+
+  Set rs = db_setup.OpenRecordset("SELECT Sum(trel_stp_play_character_x_item.dd_amount) AS amount, trel_stp_play_character_x_item.fi_item " & _
+    "AS item_type FROM tkey_stp_play_character INNER JOIN trel_stp_play_character_x_item " & _
+    "ON tkey_stp_play_character.id_character = trel_stp_play_character_x_item.fi_character " & _
+    "GROUP BY trel_stp_play_character_x_item.fi_item, tkey_stp_play_character.fi_controlling_character, " & _
+    "tkey_stp_play_character.id_character HAVING (((tkey_stp_play_character.fi_controlling_character)=" & l_main_character & ")) " & _
+    "OR (((tkey_stp_play_character.id_character)=" & l_main_character & "));", dbOpenSnapshot)
+  Count_Ships_of_Setup_Position = Count_Ships_of_Setup_Position + Count_Ships_in_Recordset(rs)
+  rs.Close
+
+  Set rs = db_setup.OpenRecordset("SELECT Sum(trel_stp_play_group_x_item.dd_amount) AS amount, trel_stp_play_group_x_item.fi_item " & _
+    "AS item_type FROM trel_stp_play_group_x_item INNER JOIN tkey_stp_play_group ON " & _
+    "trel_stp_play_group_x_item.fi_group = tkey_stp_play_group.id_group GROUP BY trel_stp_play_group_x_item.fi_item, " & _
+    "tkey_stp_play_group.fi_leading_character HAVING (((tkey_stp_play_group.fi_leading_character)=" & l_main_character & "));", dbOpenSnapshot)
+  Count_Ships_of_Setup_Position = Count_Ships_of_Setup_Position + Count_Ships_in_Recordset(rs)
+  rs.Close
+
+Count_Ships_of_Setup_Position_Exit:
+  Set rs = Nothing
+  Exit Function
+
+Count_Ships_of_Setup_Position_Err:
+  Simulation_Warning Error, "morg_download_setups: Count_Ships_of_Setup_Position", , , err.Number
+  Resume Count_Ships_of_Setup_Position_Exit
+
+End Function
+
+Private Function Count_Ships_in_Recordset(rs As DAO.Recordset) As Integer
+
+  Do While Not rs.EOF
+    If QDLookup("fi_ship_type", "tkey_item", "id_item=" & rs!item_type, 0) > 0 Then
+      Count_Ships_in_Recordset = Count_Ships_in_Recordset + Round(rs!amount)
+    End If
+    rs.MoveNext
+  Loop
+  
+End Function
+
+'*****************************************************************************
+' name: <Find_Area_Not_Used>
+'
+' in: <rs_area>
+'     <rs_download_position>
+'
+' out: --
+'
+' purpose: find an unused area, i.e. an area not being used by another setup as its initial location,
+'          especially for setups with estates or habitations
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Find_Area_Not_Used(ByRef rs_area As DAO.Recordset, ByRef rs_download_position As DAO.Recordset)
+On Local Error GoTo Find_Area_Not_Used_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim i As Integer
+
+  'first try - just random, all types of positions treated equally
+  For i = 1 To ci_FIND_AREA_NOT_USED_MAX_TRIES
+    Random_Recordmove rs_area, Rnd
+    If Find_Area_Not_Used_Search(rs_download_position!fi_game, rs_area!fi_map, rs_area!id_x_coord, rs_area!id_y_coord) Then
+      Exit Sub
+    End If
+  Next
+  
+  'second try - random again, but just regard other setups with estates, habitations or buildings
+  For i = 1 To ci_FIND_AREA_NOT_USED_MAX_TRIES
+    Random_Recordmove rs_area, Rnd
+    If Find_Area_Not_Used_Search(rs_download_position!fi_game, rs_area!fi_map, rs_area!id_x_coord, rs_area!id_y_coord, "(di_estate_count>0 OR di_building_count>0 OR di_habitation_count>0)") Then
+      Exit Sub
+    End If
+  Next
+
+  'third try - sequential, just regarding other setups with estates or habitations
+  rs_area.MoveFirst
+  Do While Not rs_area.EOF
+    If Find_Area_Not_Used_Search(rs_download_position!fi_game, rs_area!fi_map, rs_area!id_x_coord, rs_area!id_y_coord, "(di_estate_count>0 OR di_habitation_count>0)") Then
+      Exit Sub
+    End If
+    rs_area.MoveNext
+  Loop
+  
+  If rs_download_position!di_estate_count > 0 Or rs_download_position!di_habitation_count > 0 Then
+    'could not find an unused area - this is a problem
+    rs_download_position!fi_download_status = ci_DOWNLOAD_STATUS_NOT_DONE 'no auto-release of this position
+    rs_download_position!dm_setup_location_description = rs_download_position!dm_setup_location_description & vbCrLf & "Problem: region #" & rs_area!fi_region & " is already full with players that have estates or habitations."
+    Random_Recordmove rs_area, Rnd
+  Else 'otherwise if no estates or habitations in this positions just place anywhere
+    Random_Recordmove rs_area, Rnd
+  End If
+  
+Find_Area_Not_Used_Exit:
+  Set rs = Nothing
+  Exit Sub
+
+Find_Area_Not_Used_Err:
+  Simulation_Warning Error, "morg_download_setups: Find_Area_Not_Used", , , err.Number
+  Resume Find_Area_Not_Used_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Find_Area_Not_Used_Search>
+'
+' in: <i_game>
+'     <i_map>
+'     <i_x_coord>
+'     <i_y_coord>
+'
+'     the following are optional:
+'     <s_additional_condition>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Find_Area_Not_Used_Search(i_game As Integer, i_map As Integer, i_x_coord As Integer, i_y_coord As Integer, Optional s_additional_condition As String = "") As Boolean
+On Local Error GoTo Find_Area_Not_Used_Search_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+
+  s_sql = "SELECT fi_setup_area_map, fi_setup_area_x_coord, fi_setup_area_y_coord FROM tdta_download_Mystic_Realms_position " & _
+      "WHERE fi_game=" & i_game & " AND fi_setup_area_map=" & i_map & " AND fi_setup_area_x_coord=" & i_x_coord & " AND fi_setup_area_y_coord=" & i_y_coord
+  If s_additional_condition <> "" Then
+    s_sql = s_sql & " AND " & s_additional_condition
+  End If
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Find_Area_Not_Used_Search = rs.EOF 'search successful if no other setup found in this area
+  rs.Close
+
+Find_Area_Not_Used_Search_Exit:
+  Set rs = Nothing
+  Exit Function
+
+Find_Area_Not_Used_Search_Err:
+  Simulation_Warning Error, "morg_download_setups: Find_Area_Not_Used_Search", , , err.Number
+  Resume Find_Area_Not_Used_Search_Exit
+
+End Function
+
+Private Function Update_Existing_Accounts() As Boolean
+
+Dim db_setup As DAO.Database
+Dim rs_orig_account As DAO.Recordset 'account in Seajay.mdb
+Dim rs_setup_account As DAO.Recordset
+Dim rs_download As DAO.Recordset
+
+  Set db_setup = OpenDatabase(gcs_SETUP_DATABASE_DSN, dbDriverNoPrompt, False, "ODBC")
+  
+  Set rs_orig_account = Sim_DB.OpenRecordset("SELECT tkey_Adressen.*, tkey_Spielteilnehmer.*, tdta_download_account.fi_setup_account " & _
+    "FROM (tkey_Adressen INNER JOIN tkey_Spielteilnehmer ON tkey_Adressen.id_Adress_Nr " & _
+    "= tkey_Spielteilnehmer.fi_Adresse) INNER JOIN tdta_download_account ON tkey_Spielteilnehmer.id_Spielteilnehmer " & _
+    "= tdta_download_account.fi_final_account WHERE (((tdta_download_account.fi_download_status)=" & ci_DOWNLOAD_STATUS_SUCCESSFUL & "));", dbOpenSnapshot)
+  Do While Not rs_orig_account.EOF
+    Set rs_setup_account = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_account WHERE id_account=" & rs_orig_account!fi_setup_account, dbOpenDynaset)
+    If rs_setup_account.EOF Then
+      Simulation_Warning "Setup account #" & rs_orig_account!fi_setup_account & " not found (on " & gcs_SETUP_DATABASE_DSN & ") with company database account #" & rs_orig_account!id_Spielteilnehmer, "morg_download_setups: Update_Existing_Accounts"
+    Else
+      'update all accounts that are newer by at least 1 hour (server may not have summer time!)
+      If DateDiff("h", rs_setup_account!dt_Datum_der_Aktualisierung, rs_orig_account!dt_Datum_der_Aktualisierung) > 1 Then
+        rs_setup_account.Edit
+        Copy_Fields rs_setup_account, rs_orig_account, "ds_Vorname", "id_*"
+        If Nz(rs_orig_account!ds_Vorname, "") <> Nz(rs_orig_account!ds_login_name, "") Then 'update first name only if different from login name
+          rs_setup_account!ds_Vorname = rs_orig_account!ds_Vorname
+        End If
+        rs_setup_account.Update
+        'update download table too
+        Set rs_download = Sim_DB.OpenRecordset("SELECT dt_real_date_last_update FROM tdta_download_account WHERE fi_setup_account=" & rs_orig_account!fi_setup_account, dbOpenDynaset)
+        rs_download.Edit
+        rs_download!dt_real_date_last_update = rs_orig_account!dt_Datum_der_Aktualisierung
+        rs_download.Update
+        rs_download.Close
+        Simulation_Remark "Updated data of account #" & rs_orig_account!id_Spielteilnehmer & " ( setup account id# " & rs_orig_account!fi_setup_account & ") to setup system.", "morg_download_setups: Update_Existing_Accounts"
+      End If
+    End If
+    rs_setup_account.Close
+    rs_orig_account.MoveNext
+  Loop
+  rs_orig_account.Close
+  db_setup.Close
+  
+  Update_Existing_Accounts = True
+  
+  Set db_setup = Nothing
+  Set rs_orig_account = Nothing
+  Set rs_setup_account = Nothing
+  Set rs_download = Nothing
+
+End Function
+
+'*****************************************************************************
+' name: <Update_Game>
+'
+' in: <rs_orig_game>          game to be updated
+'     <b_simulation_running>  if this game's simulation currently running or not
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  03.10.2004 Channing - created
+'
+'*****************************************************************************
+Private Function Update_Game(rs_orig_game As DAO.Recordset, b_simulation_running As Boolean) As Boolean
+On Local Error GoTo Update_Game_Err
+
+'update game record to setup database (need to do SQL because recordset causes errors)
+Dim db_setup As DAO.Database
+Dim rs_setup_game As DAO.Recordset
+Dim i_game As Integer
+Dim s_sql As String
+
+  i_game = rs_orig_game!id_game
+  Set db_setup = OpenDatabase(gcs_SETUP_DATABASE_DSN, dbDriverComplete, False, "ODBC")
+  Set rs_setup_game = db_setup.OpenRecordset("SELECT * FROM tkey_stp_conf_game WHERE id_game=" & i_game, dbOpenSnapshot)
+  If Not rs_setup_game.EOF And Not rs_orig_game.EOF Then
+    s_sql = Copy_Fields_For_SQL(rs_setup_game, rs_orig_game, "dl_current_module_date", "id_*", "dm_*")
+    s_sql = s_sql & " dl_current_module_date = " & (rs_orig_game!dl_current_module_date + IIf(CBool(rs_orig_game!db_current_module_date_updated) Or b_simulation_running, 0, -1))
+    rs_setup_game.Close
+    Set rs_setup_game = Nothing
+    db_setup.Execute "UPDATE tkey_stp_conf_game SET " & s_sql & " WHERE id_game=" & i_game, dbFailOnError
+  Else
+    Simulation_Warning "Game #" & i_game & " not found.", "morg_download_setups: Update_Game"
+    rs_setup_game.Close
+  End If
+  db_setup.Close
+  Update_Game = True
+  
+Update_Game_Exit:
+  Set rs_setup_game = Nothing
+  Set db_setup = Nothing
+  Exit Function
+
+Update_Game_Err:
+  Simulation_Warning Error, "morg_download_setups: Update_Game", , , err.Number
+  Resume Update_Game_Exit
+End Function
+
+'*****************************************************************************
+' name: <Download_Setups>
+'
+' in: <rs_current_game>
+'     <l_module_date>
+'
+'     the following are optional:
+'     <b_stop_if_unreleased_accounts>
+'     <b_stop_if_unreleased_positions>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Public Function Download_Setups(rs_current_game As DAO.Recordset, l_module_date As Long, Optional b_stop_if_unreleased_accounts As Boolean = False, Optional b_stop_if_unreleased_positions As Boolean = False, Optional ByRef l_no_of_positions_downloaded As Long) As Boolean
+On Local Error GoTo Download_Setups_Err
+
+Dim l As Long
+Dim i_game As Integer
+
+'go through the download tables and actually download the records which have been marked for 'release'
+
+  Download_Setups = False 'default value
+  i_game = rs_current_game!id_game
+
+  'look for unreleased accounts
+  l = Nz(DCount("fi_setup_account", "tdta_download_account", "fi_download_status=" & ci_DOWNLOAD_STATUS_NOT_DONE), 0)
+  If l > 0 Then
+    Simulation_Warning "There are " & l & " accounts not released yet for download.", "morg_download_setups: Download_Setups"
+    If b_stop_if_unreleased_accounts Then
+      Simulation_Warning "Download was stopped.", "morg_download_setups: Download_Setups"
+      Exit Function
+    End If
+  End If
+  'look for unreleased positions
+  l = Nz(DCount("fi_setup_position", "tdta_download_Mystic_Realms_position", "fi_download_status=" & ci_DOWNLOAD_STATUS_NOT_DONE & " AND dl_module_date_start<=" & l_module_date), 0)
+  If l > 0 Then
+    Simulation_Warning "There are " & l & " positions not released yet for download.", "morg_download_setups: Download_Setups"
+    If b_stop_if_unreleased_positions Then
+      Simulation_Warning "Download was stopped.", "morg_download_setups: Download_Setups"
+      Exit Function
+    End If
+  End If
+  
+  'go through all released accounts and either update existing account or create new one
+  If Not Download_Accounts() Then
+    Simulation_Warning "Account download failed. Download was stopped.", "morg_download_setups: Download_Setups"
+    Exit Function
+  End If
+
+  '# TO DO: download/create all "combined purchase" GOBs so that they can be referred to in following download
+  
+  'download all released positions
+  If Not Download_Positions(i_game, l_module_date, l_no_of_positions_downloaded) Then
+    Simulation_Warning "Position download failed.", "morg_download_setups: Download_Setups"
+    Exit Function
+  End If
+  
+  Download_Setups = True 'success
+  
+Download_Setups_Exit:
+  Exit Function
+
+Download_Setups_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Setups", , , err.Number
+  Resume Download_Setups_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Download_Positions>
+'
+' in: <i_game>
+'     <l_module_date>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'           18.03.2003 Channing - now also uses the setup language for the position language
+'
+'*****************************************************************************
+Private Function Download_Positions(i_game As Integer, l_module_date As Long, ByRef l_no_of_positions_downloaded As Long) As Boolean
+On Local Error GoTo Download_Positions_Err
+
+Dim db_setup As DAO.Database
+Dim db_remap_tables As DAO.Database
+Dim rs_download As DAO.Recordset 'the download table: tdta_download_Mystic_Realms_position
+Dim rs_position_setup As DAO.Recordset 'the position data contained in the setup database
+Dim rs_position As DAO.Recordset 'the position table in Seajay.mdb
+Dim rs_account As DAO.Recordset 'the account belonging to this position
+Dim rs As DAO.Recordset
+
+Dim l_main_character_setup_id As Long 'the setup id of the main character of the position
+Dim l_main_character_id As Long 'the simulation database id of the main character of the position
+Dim gob_setup_location As Game_Object 'general location of setup
+Dim gob_character_location As Game_Object
+Dim gob_group_location As Game_Object
+Dim gob_building_location As Game_Object
+Dim gob_estate_location As Game_Object
+Dim gob_habitation_location As Game_Object
+Dim gob As Game_Object 'for temporary use
+Dim s_backup_path As String
+Dim l_free_text_id_start As Long
+
+  l_free_text_id_start = gcl_PLAYER_TEXT_ID_START
+
+  Set db_setup = OpenDatabase(gcs_SETUP_DATABASE_DSN, dbDriverNoPrompt, False, "ODBC")
+  Set db_remap_tables = OpenDatabase(Directory_Application_Central(True) & gcs_SETUP_FRONTEND_DATABASE)
+  Set rs_download = Sim_DB.OpenRecordset("SELECT tdta_download_Mystic_Realms_position.* FROM tdta_download_Mystic_Realms_position " & _
+    "WHERE (((tdta_download_Mystic_Realms_position.fi_download_status)=" & ci_DOWNLOAD_STATUS_RELEASED & _
+    ") AND ((tdta_download_Mystic_Realms_position.fi_game)=" & i_game & ")) ORDER BY tdta_download_Mystic_Realms_position.fi_setup_position;", dbOpenDynaset)
+  If Not rs_download.EOF Then
+    'backup picture database
+    s_backup_path = Directory_DB_Backup(i_game, l_module_date - 1) 'subtract one because backup day path is previous one
+    Display_on_Status_Bar "Copying " & gcs_PICTURE_DATABASE & " to " & s_backup_path
+    If Not File_XCopy_and_Wait(Directory_Application_Central(True) & gcs_PICTURE_DATABASE, s_backup_path, , "database backup") Then
+      Simulation_Warning "Backup of picture database failed.", "morg_download_setups: Download_Positions"
+    End If
+  End If
+  Do While Not rs_download.EOF 'download all released positions
+    '1) check if account exists and has been successfully downloaded
+    Set rs_account = Sim_DB.OpenRecordset("SELECT tdta_download_account.fi_setup_account FROM tdta_download_account " & _
+      "WHERE (((tdta_download_account.fi_setup_account)=" & Nz(rs_download!fi_setup_account, 0) & ") AND ((tdta_download_account.fi_download_status)=" & ci_DOWNLOAD_STATUS_SUCCESSFUL & ") AND ((Nz([fi_final_account],0))>0));", dbOpenSnapshot)
+    If rs_account.EOF Then
+      Simulation_Warning "Account missing or not successfully downloaded for setup position #" & rs_download!fi_setup_position & ".", "morg_download_setups: Download_Positions"
+      rs_download.Edit
+      rs_download!fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_MANDATORY_DATA
+      rs_download!ds_download_rejection_reason = "Account missing or not successfully downloaded."
+      rs_download.Update
+    ElseIf Nz(rs_download!fi_final_position, 0) = 0 Then 'need to create new position
+      '2) download position (only if account exists now!)
+      Set rs_position_setup = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_position WHERE id_position=" & Nz(rs_download!fi_setup_position, 0), dbOpenSnapshot)
+      If rs_position_setup.EOF Then
+        Simulation_Warning "Setup position #" & Nz(rs_download!fi_setup_position, 0) & " not found.", "morg_download_setups: Download_Positions"
+        rs_download.Edit
+        rs_download!fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_MANDATORY_DATA
+        rs_download!ds_download_rejection_reason = "Setup database position missing."
+        rs_download.Update
+      Else
+        If Download_Single_Position(i_game, l_main_character_setup_id, l_free_text_id_start, l_main_character_id, l_module_date, gob_setup_location, gob_habitation_location, gob_estate_location, gob_character_location, gob_building_location, gob_group_location, rs_download, rs_position, rs_position_setup, db_remap_tables, db_setup) Then
+          l_no_of_positions_downloaded = l_no_of_positions_downloaded + 1
+        End If
+      End If
+      rs_position_setup.Close
+    Else 'error: position already exists
+      Simulation_Warning "Position already exists for setup position #" & rs_download!fi_setup_position & ". Nothing downloaded for this position.", "morg_download_setups: Download_Positions"
+      rs_download.Edit
+      rs_download!fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_OTHER
+      rs_download!ds_download_rejection_reason = "Position already exists."
+      rs_download.Update
+    End If
+    rs_account.Close
+    rs_download.MoveNext
+  Loop
+  rs_download.Close
+  db_setup.Close
+  db_remap_tables.Close
+  
+  Download_Positions = True
+
+Download_Positions_Exit:
+  Set rs_download = Nothing
+  Set rs_position = Nothing
+  Set rs_account = Nothing
+  Set rs_position_setup = Nothing
+  Set rs = Nothing
+  Set db_setup = Nothing
+  Set db_remap_tables = Nothing
+  Exit Function
+
+Download_Positions_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Positions", , , err.Number
+  Resume Download_Positions_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Download_Single_Position>
+'
+' in: <i_game>
+'     <l_main_character_setup_id>
+'     <l_free_text_id_start>
+'     <l_main_character_id>
+'     <l_module_date>
+'     <gob_setup_location>
+'     <gob_habitation_location>
+'     <gob_estate_location>
+'     <gob_character_location>
+'     <gob_building_location>
+'     <gob_group_location>
+'     <rs_download>
+'     <rs_position>
+'     <rs_position_setup>
+'     <db_remap_tables>
+'     <db_setup>
+'
+' out: a Boolean value,
+'
+' purpose:
+'
+' history:  23.11.2004 Channing - created
+'
+'*****************************************************************************
+Private Function Download_Single_Position(i_game As Integer, ByRef l_main_character_setup_id As Long, l_free_text_id_start As Long, l_main_character_id As Long, l_module_date As Long, ByRef gob_setup_location As Game_Object, ByRef gob_habitation_location As Game_Object, gob_estate_location As Game_Object, ByRef gob_character_location As Game_Object, ByRef gob_building_location As Game_Object, ByRef gob_group_location As Game_Object, rs_download As DAO.Recordset, rs_position As DAO.Recordset, rs_position_setup As DAO.Recordset, db_remap_tables As DAO.Database, db_setup As DAO.Database) As Boolean
+On Local Error GoTo Download_Single_Position_Err
+
+Dim gob As Game_Object
+
+  Download_Single_Position = False
+  Simulation_Remark "Downloading setup position #" & rs_download!fi_setup_position & " ...", "morg_download_setups: Download_Positions"
+  Set rs_position = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_position", dbOpenDynaset, dbAppendOnly)
+  rs_position.AddNew
+  Copy_Fields rs_position, rs_position_setup, "id_*" 'copy data in each field with equal name
+  If Not IsNull(rs_position!ds_position_name) Then rs_position!ds_position_name = Capitalize_Words(rs_position!ds_position_name)
+  If Not IsNull(rs_position!ds_position_name_german) Then rs_position!ds_position_name_german = Capitalize_Words(rs_position!ds_position_name_german)
+  rs_position!fi_Spielteilnehmer = Simulation_Account_Id(rs_download!fi_setup_account, db_remap_tables)
+  rs_position!id_position = DMax("id_position", "tkey_Mystic_Realms_position") + 1
+  rs_position!fi_default_map = Game_Default_Map(i_game)
+  Select Case Setup_Language(db_setup, rs_download!fi_setup_account) 'for new languages, extend this case statement
+  Case gcs_ENGLISH
+    rs_position!db_alternative_language = False
+  Case gcs_GERMAN
+    rs_position!db_alternative_language = True
+  End Select
+  rs_position.Update
+  rs_position.Bookmark = rs_position.LastModified 'necessary to get value of auto-number primary key
+  
+  'update download status record
+  rs_download.Edit
+  rs_download!dt_real_date_download = Now()
+  rs_download!fi_final_position = rs_position!id_position
+  rs_download.Update
+  rs_download.Bookmark = rs_download.LastModified
+  
+  'preparation of GOB download
+  l_main_character_setup_id = rs_position_setup!fi_main_character
+  If rs_download!fi_setup_area_map > 0 Then 'use area as general setup location
+    gob_setup_location = Cvt_Gobject(gci_AREA, rs_download!fi_setup_area_map, rs_download!fi_setup_area_x_coord, rs_download!fi_setup_area_y_coord)
+  Else 'assume habitation is setup location
+    gob_setup_location = Cvt_Gobject(gci_HABITATION, rs_download!fi_setup_habitation)
+  End If
+  gob_habitation_location = gob_setup_location 'location of habitations is always equal to general location
+  gob_estate_location = gob_setup_location 'location of estates is always equal to general location
+  gob_character_location = gob_setup_location 'possibly change later
+  gob_building_location = gob_setup_location 'possibly change later
+  gob_group_location = gob_setup_location 'possibly change later
+  
+  '3) download habitations
+  If rs_download!di_habitation_count > 0 Then
+    Download_Habitations i_game, db_remap_tables, db_setup, l_main_character_setup_id, gob_habitation_location, gob, rs_position!id_position, l_free_text_id_start
+    gob_character_location = gob
+    gob_building_location = gob
+    gob_group_location = gob
+  End If
+  
+  '4) download characters (always has a least 1)
+  Download_Characters_of_Position i_game, db_remap_tables, db_setup, l_main_character_setup_id, gob_character_location, l_main_character_id, l_free_text_id_start
+  
+  '5) set habitations owner
+  If rs_download!di_habitation_count > 0 Then
+    Habitations_Set_Owners db_remap_tables, db_setup, l_main_character_setup_id, l_main_character_id
+  End If
+  
+  '6) download estates
+  If rs_download!di_estate_count > 0 Then
+    Download_Estates i_game, db_remap_tables, db_setup, l_main_character_setup_id, gob_estate_location, Cvt_Gobject(gci_CHARACTER, l_main_character_id), gob, rs_position!id_position, l_free_text_id_start
+    If rs_download!di_habitation_count = 0 Then 'do this only if position has no habitations
+      gob_building_location = gob
+    End If
+  End If
+  
+  '7) download buildings
+  If rs_download!di_building_count > 0 Then
+    Download_Buildings i_game, db_remap_tables, db_setup, l_main_character_setup_id, gob_building_location, Cvt_Gobject(gci_CHARACTER, l_main_character_id), gob, l_free_text_id_start
+    gob_character_location = gob
+    gob_group_location = gob
+  End If
+  
+  '8) set ruler residences of habitations & estates
+  If rs_download!di_habitation_count > 0 Or rs_download!di_estate_count > 0 Then
+    Set_Ruling_Residences db_remap_tables, db_setup, l_main_character_setup_id, gob_habitation_location, Cvt_Gobject(gci_CHARACTER, l_main_character_id), gob_character_location, l_free_text_id_start
+  End If
+  
+  '9) download groups & soldier units
+  If rs_download!di_group_count > 0 Then
+    Download_Groups i_game, db_remap_tables, db_setup, l_main_character_setup_id, gob_group_location, Cvt_Gobject(gci_CHARACTER, l_main_character_id), gob_character_location, l_free_text_id_start
+  End If
+  
+  '10) place characters in proper locations
+  Character_Relocation l_main_character_id, gob_character_location
+  
+  '11) recalculate sizes of *all* estates in the setup location (if estates and habitations were generated)
+  If rs_download!di_habitation_count > 0 Or rs_download!di_estate_count > 0 Then
+    Resize_Habitations_Estates_in_Area gob_setup_location 'estates and habitations are assumed to be in setup location
+  End If
+  
+  '12) recheck/determine if =0: character origins (i.e. now possible with newly generated habitations)
+  '   if not possible then generate warning!!!
+  Set_Character_Origins db_remap_tables, db_setup, l_main_character_setup_id
+  
+  '13) set title of choice for main character (e.g. for habitations and estates)
+  Set_Character_Title_Of_Choice l_main_character_id, (rs_download!di_habitation_count > 0), (rs_download!di_estate_count > 0)
+  
+  '14) copy file formats
+  Copy_File_Formats rs_position!id_position, rs_download!fi_setup_position, db_setup
+  
+  '15) update position data
+  rs_position.Edit
+  rs_position!fi_main_character = l_main_character_id
+  rs_position!dl_play_start_module_date = l_module_date
+  rs_position!fi_coat_of_arms = Download_Coat_of_Arms(rs_position, rs_position_setup, db_setup, db_remap_tables)
+  rs_position.Update
+  
+  rs_download.Edit
+  rs_download!fi_download_status = ci_DOWNLOAD_STATUS_SUCCESSFUL
+  rs_download.Update
+  rs_download.Bookmark = rs_download.LastModified
+  
+  Simulation_Remark "Successfully downloaded setup position to player position #" & rs_download!fi_final_position & " to location: " & Print_GOB(gob_setup_location) & ".", "morg_download_setups: Download_Positions"
+  Download_Single_Position = True
+  
+Download_Single_Position_Exit:
+  Exit Function
+
+Download_Single_Position_Err:
+  Rollback
+  Simulation_Warning Error, "morg_download_setups: Download_Single_Position", , , err.Number
+  Resume Download_Single_Position_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Download_Accounts>
+'
+' in: --
+'
+' out: a Boolean value, True if successful
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Download_Accounts() As Boolean
+On Local Error GoTo Download_Accounts_Err
+
+Dim rs_download As DAO.Recordset 'the download table: tdta_download_account
+Dim rs_account_setup As DAO.Recordset 'the account data contained in the setup database
+Dim rs_account As DAO.Recordset 'the account table in Seajay.mdb (tkey_Spielteilnehmer)
+
+  Set rs_download = Sim_DB.OpenRecordset("SELECT tdta_download_account.* FROM tdta_download_account WHERE (tdta_download_account.fi_download_status=" & ci_DOWNLOAD_STATUS_RELEASED & ");", dbOpenDynaset)
+  Do While Not rs_download.EOF 'download all released accounts and accounts missing commercial data
+    Set rs_account_setup = Sim_DB.OpenRecordset("SELECT * FROM tkey_stp_play_account WHERE id_account=" & rs_download!fi_setup_account, dbOpenDynaset)
+    If rs_account_setup.EOF Then
+      Simulation_Warning "Setup account id# " & rs_download!fi_setup_account & " not found.", "morg_download_setups: Download_Accounts"
+    ElseIf rs_account_setup!db_delete = False Then 'ignore accounts that are marked for deletion
+      If CBool(rs_download!db_commercial_data_downloaded) Then
+        Simulation_Warning "Download record for setup account# " & rs_download!fi_setup_account & " cannot already have commercial data downloaded but not have unfinished download status.", "morg_download_setups: Download_Accounts"
+      Else
+        If CBool(rs_download!db_commercial_data_downloaded) <> CBool(rs_account_setup!db_commercial_data_downloaded) Then
+          Simulation_Remark "Download flag for 'commercial data' for setup account# " & rs_download!fi_setup_account & " is not equal to same flag in setup database. Assuming game was restored at some point, so that commercial download status should be set to False.", "morg_download_setups: Download_Accounts"
+          rs_account_setup.Edit
+          rs_account_setup!db_commercial_data_downloaded = False
+          rs_account_setup.Update
+        End If
+        If CBool(rs_account_setup!db_free_data_downloaded) Then 'record must already exist - therefore update
+          Set rs_account = Sim_DB.OpenRecordset("SELECT tkey_Spielteilnehmer.*, tkey_Adressen.* FROM " & _
+            "tkey_Adressen INNER JOIN tkey_Spielteilnehmer ON tkey_Adressen.id_Adress_Nr = tkey_Spielteilnehmer.fi_Adresse " & _
+            "WHERE tkey_Spielteilnehmer.id_Spielteilnehmer=" & Nz(rs_download!fi_final_account, 0), dbOpenDynaset)
+          If rs_account.EOF Then
+            Simulation_Warning "Final account should already exist for setup account# " & rs_download!fi_setup_account & ".", "morg_download_setups: Download_Accounts"
+            rs_download.Edit
+            rs_download!fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_OTHER
+            rs_download!ds_download_rejection_reason = "Final account should already exist."
+            rs_download.Update
+          Else
+            'update existing account in seajay
+            rs_account.Edit
+            Copy_Fields rs_account, rs_account_setup, "id_*"   'copy data in each field with equal name
+            If Nz(rs_account!ds_Vorname, "") = "" And Nz(rs_account!ds_Nachname, "") = "" Then
+              rs_account!ds_Vorname = rs_account_setup!ds_login_name 'use login name if no proper name given
+            End If
+            rs_account.Update
+            rs_account.Bookmark = rs_account.LastModified 'move to previously updated recordset
+            
+            Update_Account_Download_Data rs_download, rs_account, rs_account_setup, False
+            
+            Update_Setup_Data rs_account_setup
+            
+            rs_account.Close
+          End If
+          rs_account.Close
+        Else 'record must not exist - therefore create new one
+          If Nz(rs_download!fi_final_account, 0) > 0 Then
+            Simulation_Warning "Final account already exists for setup account# " & rs_download!fi_setup_account & " although free-data-download flag is not set.", "morg_download_setups: Download_Accounts"
+            rs_download.Edit
+            rs_download!fi_download_status = ci_DOWNLOAD_STATUS_REJECTED_OTHER
+            rs_download!ds_download_rejection_reason = "Final account already exists."
+            rs_download.Update
+          Else
+            'create new account record & copy *all* data
+            Set rs_account = Sim_DB.OpenRecordset("SELECT tkey_Spielteilnehmer.*, tkey_Adressen.* FROM " & _
+              "tkey_Adressen INNER JOIN tkey_Spielteilnehmer ON tkey_Adressen.id_Adress_Nr = tkey_Spielteilnehmer.fi_Adresse", dbOpenDynaset, dbAppendOnly)
+            rs_account.AddNew
+            Copy_Fields rs_account, rs_account_setup, "id_*"  'copy data in each field with equal name
+            If Nz(rs_account!ds_Vorname, "") = "" And Nz(rs_account!ds_Nachname, "") = "" Then
+              rs_account!ds_Vorname = rs_account_setup!ds_login_name 'use login name if no proper name given
+            End If
+            rs_account.Update
+            rs_account.Bookmark = rs_account.LastModified 'move to previously updated recordset
+            
+            Update_Account_Download_Data rs_download, rs_account, rs_account_setup, True
+            
+            Update_Setup_Data rs_account_setup
+            
+            rs_account.Close
+          End If
+       End If
+      End If
+    End If
+    rs_account_setup.Close
+    rs_download.MoveNext
+  Loop
+  rs_download.Close
+  Download_Accounts = True
+  
+Download_Accounts_Exit:
+  Set rs_download = Nothing
+  Set rs_account = Nothing
+  Set rs_account_setup = Nothing
+  Exit Function
+
+Download_Accounts_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Accounts", , , err.Number
+  Resume Download_Accounts_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Update_Account_Download_Data>
+'
+' in: <rs_download>
+'     <rs_target>
+'     <rs_setup>
+'     <b_newly_created>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Update_Account_Download_Data(ByRef rs_download As DAO.Recordset, ByRef rs_target As DAO.Recordset, ByRef rs_setup As DAO.Recordset, b_newly_created As Boolean)
+On Local Error GoTo Update_Account_Download_Data_Err
+
+  'update downloaded account data
+  rs_download.Edit
+  If b_newly_created Then
+    rs_download!dt_real_date_download = Now()
+    rs_download!fi_final_account = rs_target!id_Spielteilnehmer
+  End If
+  rs_download!dt_real_date_last_update = rs_setup!dt_Datum_der_Aktualisierung
+  rs_download!fi_download_status = ci_DOWNLOAD_STATUS_SUCCESSFUL
+  rs_download!db_commercial_data_downloaded = CBool(rs_setup!db_commercial_data_submitted)
+  rs_download.Update
+
+Update_Account_Download_Data_Exit:
+  Exit Sub
+
+Update_Account_Download_Data_Err:
+  Simulation_Warning Error, "morg_download_setups: Update_Account_Download_Data", , , err.Number
+  Resume Update_Account_Download_Data_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Update_Setup_Data>
+'
+' in: <rs_setup>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Update_Setup_Data(ByRef rs_setup As DAO.Recordset)
+On Local Error GoTo Update_Setup_Data_Err
+          
+  'set flags in setup table on everything that was downloaded (either just 'free data' or both free & commercial)
+  rs_setup.Edit
+  rs_setup!db_free_data_downloaded = True
+  rs_setup!db_commercial_data_downloaded = CBool(rs_setup!db_commercial_data_submitted)
+  rs_setup.Update
+
+Update_Setup_Data_Exit:
+  Exit Sub
+
+Update_Setup_Data_Err:
+  Simulation_Warning Error, "morg_download_setups: Update_Setup_Data", , , err.Number
+  Resume Update_Setup_Data_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Download_Characters_of_Position>
+'
+' in: <i_game>
+'     <db_remap_tables>
+'     <db_setup>
+'     <l_main_character_setup_id>
+'     <gob_temp_location>
+'     <l_main_character_id>
+'     <l_free_text_id_start>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Download_Characters_of_Position(i_game As Integer, db_remap_tables As DAO.Database, db_setup As DAO.Database, l_main_character_setup_id As Long, gob_temp_location As Game_Object, ByRef l_main_character_id As Long, l_free_text_id_start As Long)
+On Local Error GoTo Download_Characters_of_Position_Err
+
+Dim rs_setup_character As DAO.Recordset 'character in setup database
+Dim i_main_character_social_class As Integer
+
+  'a) download main character
+  Set rs_setup_character = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_character WHERE id_character=" & l_main_character_setup_id, dbOpenSnapshot)
+  i_main_character_social_class = Nz(rs_setup_character!fi_social_class, gci_SOCIAL_CLASS_COMMON)
+  l_main_character_id = Download_Character(i_game, db_remap_tables, db_setup, rs_setup_character, 0, gob_temp_location, i_main_character_social_class, l_free_text_id_start)
+  rs_setup_character.Close
+  
+  'b) download secondary characters
+  Set rs_setup_character = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_character WHERE fi_controlling_character=" & l_main_character_setup_id, dbOpenSnapshot)
+  While Not rs_setup_character.EOF
+    Download_Character i_game, db_remap_tables, db_setup, rs_setup_character, l_main_character_id, gob_temp_location, i_main_character_social_class, l_free_text_id_start
+    rs_setup_character.MoveNext
+  Wend
+
+Download_Characters_of_Position_Exit:
+  Set rs_setup_character = Nothing
+  Exit Sub
+
+Download_Characters_of_Position_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Characters_of_Position", , , err.Number
+  Resume Download_Characters_of_Position_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Download_Character>
+'
+' in: <i_game>
+'     <db_remap_tables>
+'     <db_setup>
+'     <rs_setup_character>
+'     <l_controlling_character>
+'     <gob_location>
+'     <i_main_character_social_class>
+'     <l_free_text_id_start>
+'
+' out: a Long value,
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Download_Character(i_game As Integer, db_remap_tables As DAO.Database, db_setup As DAO.Database, rs_setup_character As DAO.Recordset, l_controlling_character As Long, gob_location As Game_Object, i_main_character_social_class As Integer, l_free_text_id_start As Long) As Long
+On Local Error GoTo Download_Character_Err
+
+Dim rs_character As DAO.Recordset
+Dim rs_source As DAO.Recordset 'source data from setup-DB
+Dim rs_target As DAO.Recordset 'target data in simulation-DB
+Dim gob_new_character As Game_Object
+Dim v_character_age_boundaries As Variant
+Dim s_name As String
+Dim d_age As Double
+Dim l_free_id_start As Long
+
+  'default value
+  Download_Character = 0
+  
+  '-- character generation --
+  s_name = Trim(rs_setup_character!ds_first_name & " " & rs_setup_character!ds_appellation) 'temporary name
+  l_free_id_start = Get_Free_Player_GOB_Id(gci_CHARACTER, rs_setup_character!fi_people)
+  gob_new_character = Create_GOB(gci_CHARACTER, Cvt_Text_List(s_name, s_name), gob_location, Cvt_Gobject(gci_NO_GAME_OBJECT, 0), l_free_id_start, False)
+  
+  Set rs_character = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character=" & gob_new_character.id & ";", dbOpenDynaset)
+  '1. data phase
+  rs_character.Edit
+  rs_character!fi_creation_origin = gci_CREATION_ORIGIN_PLAYER
+  Copy_Fields rs_character, rs_setup_character, "fi_controlling_character", "id_*"
+  If Not IsNull(rs_character!ds_first_name) Then rs_character!ds_first_name = Capitalize_Words(rs_character!ds_first_name)
+  If Not IsNull(rs_character!ds_family_name) Then rs_character!ds_family_name = Capitalize_Words(rs_character!ds_family_name)
+  If Not IsNull(rs_character!ds_appellation) Then rs_character!ds_appellation = Capitalize_Words(rs_character!ds_appellation)
+  
+  'determine age
+  v_character_age_boundaries = Age_Phase_Boundaries(rs_setup_character!fi_age_phase, CInt(rs_setup_character!fi_race))
+  d_age = Round(Rnd * (v_character_age_boundaries(1) - v_character_age_boundaries(0)) + v_character_age_boundaries(0), ci_GENERATE_CHARACTER_AGE_DECIMALS) 'set random age
+  rs_character!dd_age = d_age
+  rs_character!dd_body_age = d_age 'set body age to same value
+  If rs_setup_character!fi_origin_habitation > 0 Then
+    rs_character!fi_origin_habitation = Simulation_Habitation_Id(rs_setup_character!fi_origin_habitation, db_remap_tables)   'set origin later
+  Else
+    rs_character!fi_origin_habitation = 0
+  End If
+  If rs_setup_character!fi_origin_region > 0 Then
+    rs_character!fi_origin_region = Simulation_Region_Id(rs_setup_character!fi_origin_region, db_remap_tables)  'set origin later
+  Else
+    rs_character!fi_origin_region = 0
+  End If
+  If Nz(rs_setup_character!fi_appearance_text, 0) > 0 Then rs_character!fi_appearance_text = Simulation_Text_Id(i_game, db_setup, db_remap_tables, rs_setup_character!fi_appearance_text, l_free_text_id_start)
+  If Nz(rs_setup_character!fi_greeting_text, 0) > 0 Then rs_character!fi_greeting_text = Simulation_Text_Id(i_game, db_setup, db_remap_tables, rs_setup_character!fi_greeting_text, l_free_text_id_start)
+  If Nz(rs_setup_character!fi_background_text, 0) > 0 Then rs_character!fi_background_text = Simulation_Text_Id(i_game, db_setup, db_remap_tables, rs_setup_character!fi_background_text, l_free_text_id_start)
+  If Nz(rs_setup_character!fi_appearance_picture, 0) > 0 Then rs_character!fi_appearance_picture = Simulation_Picture_Id(db_setup, db_remap_tables, rs_setup_character!fi_appearance_picture)
+  rs_character!fi_controlling_character = l_controlling_character 'set correct controlling character
+  rs_character.Update
+  rs_character.Bookmark = rs_character.LastModified
+    
+  'copy skills (assume no skill records exist yet for this character)
+  Set rs_source = db_setup.OpenRecordset("SELECT * FROM trel_stp_play_character_x_skill WHERE fi_character=" & rs_setup_character!id_character, dbOpenSnapshot)
+  Set rs_target = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_skill", dbOpenDynaset, dbAppendOnly)
+  While Not rs_source.EOF
+    rs_target.AddNew
+    rs_target!fi_character = gob_new_character.id
+    rs_target!fi_skill = rs_source!fi_skill
+    rs_target!dn_effective_skill_level = rs_source!dn_effective_skill_level
+    rs_target!dd_experience_points = Reciprocal_Learning_Curve(rs_source!dn_effective_skill_level)
+    rs_target!db_momentarily_forgotten = False
+    rs_target.Update
+    rs_source.MoveNext
+  Wend
+  rs_source.Close
+  rs_target.Close
+  
+  'copy languages (assume no language records exist yet for this character)
+  Set rs_source = db_setup.OpenRecordset("SELECT * FROM trel_stp_play_character_x_language WHERE fi_character=" & rs_setup_character!id_character, dbOpenSnapshot)
+  Set rs_target = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_language", dbOpenDynaset, dbAppendOnly)
+  While Not rs_source.EOF
+    rs_target.AddNew
+    Copy_Fields rs_target, rs_source, "id_*"
+    rs_target!fi_character = gob_new_character.id 'must use simulation database id
+    rs_target.Update
+    rs_source.MoveNext
+  Wend
+  rs_source.Close
+  rs_target.Close
+  
+  'copy spell symbols (assume no spell symbol records exist yet for this character)
+  Set rs_source = db_setup.OpenRecordset("SELECT * FROM trel_stp_play_character_x_spell_symbol WHERE fi_character=" & rs_setup_character!id_character, dbOpenSnapshot)
+  Set rs_target = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_spell_symbol", dbOpenDynaset, dbAppendOnly)
+  While Not rs_source.EOF
+    rs_target.AddNew
+    rs_target!fi_character = gob_new_character.id
+    rs_target!fi_spell_symbol = rs_source!fi_spell_symbol
+    rs_target.Update
+    rs_source.MoveNext
+  Wend
+  rs_source.Close
+  rs_target.Close
+  
+  'copy character traits (assume no character trait records exist yet for this character)
+  Set rs_source = db_setup.OpenRecordset("SELECT * FROM trel_stp_play_character_x_character_trait WHERE fi_character=" & rs_setup_character!id_character, dbOpenSnapshot)
+  Set rs_target = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_character_trait", dbOpenDynaset, dbAppendOnly)
+  While Not rs_source.EOF
+    rs_target.AddNew
+    rs_target!fi_character = gob_new_character.id
+    rs_target!fi_character_trait = rs_source!fi_character_trait
+    rs_target.Update
+    rs_source.MoveNext
+  Wend
+  rs_source.Close
+  rs_target.Close
+  
+  'change name presentation
+  rs_character.Edit
+  rs_character!cf_name_presented = Compute_Presentation_Name(gob_new_character.id, gcs_ENGLISH, , , , , , , , , , , , rs_character!dn_class_level)
+  rs_character!cf_name_presented_german = Compute_Presentation_Name(gob_new_character.id, gcs_GERMAN, , , , , , , , , , , , rs_character!dn_class_level)
+  rs_character.Update
+    
+  'give items in setup database
+  Set rs_source = db_setup.OpenRecordset("SELECT * FROM trel_stp_play_character_x_item WHERE fi_character=" & rs_setup_character!id_character, dbOpenSnapshot)
+  Set rs_target = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_item", dbOpenDynaset, dbAppendOnly)
+  While Not rs_source.EOF
+    rs_target.AddNew
+    rs_target!fi_character = gob_new_character.id
+    rs_target!fi_item = rs_source!fi_item
+    rs_target!dl_amount = 0
+    rs_target!dn_fraction = 0
+    Change_Item_Amount rs_target, rs_source!dd_amount, False
+    rs_target.Update
+    rs_source.MoveNext
+  Wend
+  rs_source.Close
+  rs_target.Close
+  
+  'give standard items
+  Give_Standard_Items gob_new_character.id, True, False, True 'works because uses Add_Possession_List() - considers existing possessions
+  
+  'put out warrants on serfs
+  Warrant_on_Character gob_new_character, rs_character!fi_social_class, i_main_character_social_class
+  
+  'store id-remapping (trel_remap_id_character)
+  Store_GOB_Mapping i_game, db_remap_tables, gci_CHARACTER, rs_setup_character!id_character, gob_new_character.id
+  
+  Download_Character = gob_new_character.id
+  rs_character.Close
+  
+Download_Character_Exit:
+  Set rs_source = Nothing
+  Set rs_target = Nothing
+  Set rs_character = Nothing
+  Exit Function
+
+Download_Character_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Character", , , err.Number
+  Resume Download_Character_Exit
+  Resume
+
+End Function
+
+'*****************************************************************************
+' name: <Download_Habitations>
+'
+' in: <i_game>
+'     <db_remap_tables>
+'     <db_setup>
+'     <l_main_character_setup_id>
+'     <gob_habitation_location>
+'     <gob_other_GOBs_location>    RETURNS where other GOBs are to be placed
+'     <l_position_id>              needed for eco-init
+'     <l_free_text_id_start>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Download_Habitations(i_game As Integer, db_remap_tables As DAO.Database, db_setup As DAO.Database, l_main_character_setup_id As Long, gob_habitation_location As Game_Object, ByRef gob_other_GOBs_location As Game_Object, l_position_id As Long, l_free_text_id_start As Long)
+On Local Error GoTo Download_Habitations_Err
+
+Dim rs_setup_habitation As DAO.Recordset 'habitation in setup database
+Dim rs_habitation As DAO.Recordset 'habitation in the simulation database
+Dim gob_new_habitation As Game_Object
+Dim gob_new_title As Game_Object
+Dim gob_awarding_title As Game_Object
+Dim s_title_name_append As String
+Dim l_free_id_start As Long
+Dim l_title_based_on  As Long
+Dim l_faith As Long
+Dim b_set_other_GOBs_location As Boolean
+
+  b_set_other_GOBs_location = False
+  
+  'download all habitations
+  Set rs_setup_habitation = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_habitation WHERE fi_current_ruling_character=" & l_main_character_setup_id, dbOpenSnapshot, dbInconsistent) 'possibly insert dbSeeChanges here
+  While Not rs_setup_habitation.EOF
+    '-- generate title --
+    'get "of"-word from dominant language of people
+    If People_Genitive_Pronoun(rs_setup_habitation!fi_people, s_title_name_append) Then
+      If Left(s_title_name_append, 1) = "-" Then
+        s_title_name_append = rs_setup_habitation!ds_habitation_name & Mid(s_title_name_append, 2, Len(s_title_name_append))
+      Else
+        s_title_name_append = s_title_name_append & " " & rs_setup_habitation!ds_habitation_name
+      End If
+    Else
+      s_title_name_append = rs_setup_habitation!ds_habitation_name
+    End If
+    l_title_based_on = QDLookup("fi_std_habitation_ruler_title", "tkey_people", "id_people=" & rs_setup_habitation!fi_people, 0)
+    If l_title_based_on = 0 Then
+      Simulation_Warning "No standard habitation ruler title given for people #" & rs_setup_habitation!fi_people & ". Could not download habitations.", "morg_download_setups: Download_Habitations"
+      Exit Sub
+    End If
+    l_free_id_start = Get_Free_Player_GOB_Id(gci_TITLE, rs_setup_habitation!fi_people)
+    gob_new_title = Cvt_Gobject(gci_TITLE, Create_Title_from_Prototype(l_free_id_start, l_title_based_on, s_title_name_append))
+        
+    l_free_id_start = Get_Free_Player_GOB_Id(gci_HABITATION, rs_setup_habitation!fi_people)
+    gob_new_habitation = Create_GOB(gci_HABITATION, Cvt_Text_List(rs_setup_habitation!ds_habitation_name, rs_setup_habitation!ds_habitation_name), Location_Of_Until(gob_habitation_location, gci_AREA), gob_new_title, l_free_id_start, False)
+    If gob_habitation_location.type <> gci_AREA Then
+      Simulation_Warning "Incorrect setup location of " & Print_GOB(gob_habitation_location) & " given for habitation #" & gob_new_habitation.id & ". Now placing in area of this location.", "morg_download_setups: Download_Habitations"
+    End If
+    If Not b_set_other_GOBs_location Then 'take first habitation as location for other GOBs
+      gob_other_GOBs_location = gob_new_habitation
+      b_set_other_GOBs_location = True
+    End If
+    Set rs_habitation = Sim_DB.OpenRecordset("SELECT * FROM tkey_habitation WHERE id_habitation=" & gob_new_habitation.id & ";", dbOpenDynaset, dbSeeChanges)
+    rs_habitation.Edit
+    Copy_Fields rs_habitation, rs_setup_habitation, "fi_current_ruler", "fi_traditional_ruler", "id_*"
+    If Not IsNull(rs_habitation!ds_habitation_name) Then rs_habitation!ds_habitation_name = Capitalize_Words(rs_habitation!ds_habitation_name)
+    If Nz(rs_habitation!fi_region, 0) = 0 Then rs_habitation!fi_region = Region_Of(gob_habitation_location, True).id
+    If Nz(rs_habitation!fi_traditional_region, 0) = 0 Then rs_habitation!fi_traditional_region = rs_habitation!fi_region
+    rs_habitation!fi_creation_origin = gci_CREATION_ORIGIN_PLAYER
+    If Nz(rs_setup_habitation!fi_appearance_text, 0) > 0 Then rs_habitation!fi_appearance_text = Simulation_Text_Id(i_game, db_setup, db_remap_tables, rs_setup_habitation!fi_appearance_text, l_free_text_id_start)
+    If Nz(rs_setup_habitation!fi_entry_text, 0) > 0 Then rs_habitation!fi_entry_text = Simulation_Text_Id(i_game, db_setup, db_remap_tables, rs_setup_habitation!fi_entry_text, l_free_text_id_start)
+    If Nz(rs_setup_habitation!fi_background_text, 0) > 0 Then rs_habitation!fi_background_text = Simulation_Text_Id(i_game, db_setup, db_remap_tables, rs_setup_habitation!fi_background_text, l_free_text_id_start)
+    If Nz(rs_setup_habitation!fi_appearance_picture, 0) > 0 Then rs_habitation!fi_appearance_picture = Simulation_Picture_Id(db_setup, db_remap_tables, rs_setup_habitation!fi_appearance_picture)
+    rs_habitation!fi_ruler_residence = 0 'set temporarily to 0
+    
+    'add population
+    l_faith = Nz(rs_setup_habitation!fi_faith, 0)
+    If l_faith = 0 Then
+      l_faith = QDLookup("fi_dominant_faith", "tkey_people", "id_people=" & rs_setup_habitation!fi_people, 0)
+      If l_faith = 0 Then
+        l_faith = Setup_Character_Faith(db_setup, l_main_character_setup_id)
+      End If
+    End If
+    Habitation_Add_Population rs_habitation, rs_setup_habitation!dl_inhabitants, rs_setup_habitation!fi_people, rs_setup_habitation!fi_race, l_faith
+    
+    'add defenses
+    If CBool(rs_setup_habitation!db_has_wall) Then
+      rs_habitation!fi_wall_fortification_type = ci_GENERATE_HABITATION_FORTIFICATION_TYPE
+    Else
+      rs_habitation!fi_wall_fortification_type = 0
+    End If
+    Habitation_Calc_Defenses_and_Size rs_habitation, CBool(rs_setup_habitation!db_has_wall), gob_habitation_location
+    
+    Create_Market gob_new_habitation.id
+    
+    'set awarder of title to region ruler and use as holder of legal charter if applicable
+    If CBool(rs_setup_habitation!db_habitation_is_free_town) Then
+      gob_awarding_title = Owner_Of(Realm_Of(gob_habitation_location), , True)
+    Else
+      gob_awarding_title = Owner_Of(Region_Of(gob_habitation_location), , True)
+    End If
+    If CBool(rs_setup_habitation!db_habitation_gives_up_legal_charter) Then
+      rs_habitation!fi_legal_charter = gob_awarding_title.id
+    End If
+    
+    'set awarding title of title that rules this habitation
+    If gob_awarding_title.type = gci_TITLE Then
+      Sim_DB.Execute "UPDATE tkey_title SET fi_awarding_character = 0, fi_awarding_alliance = 0, fi_awarding_title_holder =" & gob_awarding_title.id & " WHERE (((tkey_title.id_title)=" & gob_new_title.id & "));"
+    End If
+    
+    Store_GOB_Mapping i_game, db_remap_tables, gci_HABITATION, rs_setup_habitation!id_habitation, gob_new_habitation.id
+    
+    rs_habitation!cf_ordering_game_position = l_position_id
+    rs_habitation.Update
+    
+    Eco_Init_Habitation gob_new_habitation.id, True, Economic_Period_Days(i_game), True 'initialize the habitation for economic purposes
+    
+    rs_setup_habitation.MoveNext
+  Wend
+
+Download_Habitations_Exit:
+  Set rs_setup_habitation = Nothing
+  Set rs_habitation = Nothing
+  Exit Sub
+
+Download_Habitations_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Habitations", , , err.Number
+  Resume Download_Habitations_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Habitation_Calc_Defenses_and_Size>
+'
+' in: <rs_habitation>
+'     <b_calc_wall_length>
+'     <gob_location>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Habitation_Calc_Defenses_and_Size(rs_habitation As DAO.Recordset, b_calc_wall_length As Boolean, gob_location As Game_Object)
+On Local Error GoTo Habitation_Calc_Defenses_and_Size_Err
+
+Dim d_area_size_in_hectars As Double
+Dim d_size As Double
+Dim d_wall_length As Double
+Dim n_density_level As Single
+Dim i_number_of_towers As Integer
+  
+  Do
+    'calculate the size of the habitation
+    d_size = Habitation_Calc_Size(rs_habitation!id_habitation, n_density_level)
+    
+    'calculate the length of the wall
+    If b_calc_wall_length And d_size > 0 Then
+      d_wall_length = Habitation_Calc_Wall_Length(rs_habitation!id_habitation, d_size)
+      i_number_of_towers = Habitation_Calc_No_of_Towers(d_wall_length)
+      If d_wall_length > 0 Then Exit Do
+    Else
+      Exit Do
+    End If
+  Loop
+    
+  'store result
+  rs_habitation!dn_size = d_size
+  If b_calc_wall_length Then
+    rs_habitation!dd_wall_length = d_wall_length
+    rs_habitation!di_number_of_towers = i_number_of_towers
+  End If
+
+Habitation_Calc_Defenses_and_Size_Exit:
+  Exit Sub
+
+Habitation_Calc_Defenses_and_Size_Err:
+  Simulation_Warning Error, "morg_download_setups: Habitation_Calc_Defenses_and_Size", , , err.Number
+  Resume Habitation_Calc_Defenses_and_Size_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Habitation_Add_Population>
+'
+' in: <rs_habitation>
+'     <l_size>
+'     <l_people>
+'     <l_race>
+'     <l_faith>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Habitation_Add_Population(rs_habitation As DAO.Recordset, l_size As Long, l_people As Long, l_race As Long, l_faith As Long)
+On Local Error GoTo Habitation_Add_Population_Err
+
+Dim rs_profession As DAO.Recordset
+Dim rs_subgroup As DAO.Recordset
+Dim s_sql As String
+Dim l_urban_pop_group As Long 'the id of the newly generated urban pop group
+
+  If l_size <= 0 Then Exit Sub   'size must be greater 0
+
+  '-- generate an urban population group --
+  l_urban_pop_group = DMax("id_urban_pop_group", "tkey_urban_pop_group") + 1
+  Sim_DB.Execute "INSERT INTO tkey_urban_pop_group ( fi_habitation, id_urban_pop_group, fi_people, fi_race, fi_faith, dn_tax_rate, dn_children, dn_grown_females, dn_grown_males, dd_investment_productivity, dn_morale, dn_loyalty ) " & _
+                 "SELECT " & rs_habitation!id_habitation & " AS Expr1, " & l_urban_pop_group & " AS Expr2, " & l_people & " AS Expr3, " & l_race & " AS Expr4, " & l_faith & " AS Expr5, 0.1 AS Expr6, 0.3 AS Expr7, 0.33 AS Expr8, 0.33 AS Expr9, 1 AS Expr10, 3 AS Expr11, 3 AS Expr12;", dbFailOnError
+  'set age group percentages to standard values for this people
+  Sim_DB.Execute "UPDATE tkey_people INNER JOIN tkey_urban_pop_group ON tkey_people.id_people = tkey_urban_pop_group.fi_people SET " & _
+                "tkey_urban_pop_group.dn_children = [dn_children_urban], tkey_urban_pop_group.dn_grown_females = [dn_grown_females_urban], " & _
+                "tkey_urban_pop_group.dn_grown_males = [dn_grown_males_urban] WHERE (((tkey_urban_pop_group.id_urban_pop_group)=" & l_urban_pop_group & "));"
+  
+  '-- calculate the net frequency of each profession category of a people --
+  s_sql = "SELECT DISTINCTROW trel_people_x_profession_category.fi_people, trel_people_x_profession_category.fi_profession_category, dn_frequency_factor*dn_frequency AS net_frequency, dn_wealth_factor*dn_standard_wealth AS net_wealth, dn_income_factor*dn_productivity AS net_income"
+  s_sql = s_sql & " FROM tfix_profession_category INNER JOIN (tkey_people INNER JOIN trel_people_x_profession_category ON tkey_people.id_people = trel_people_x_profession_category.fi_people) ON tfix_profession_category.id_profession_category = trel_people_x_profession_category.fi_profession_category"
+  s_sql = s_sql & " WHERE ((trel_people_x_profession_category.fi_people=" & l_people & "));"
+  Set rs_profession = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+
+  '-- select all subgroups belonging to this urban pop group --
+  s_sql = "SELECT DISTINCTROW trel_urban_pop_subgroup.*"
+  s_sql = s_sql & " FROM trel_urban_pop_subgroup"
+  s_sql = s_sql & " WHERE ((trel_urban_pop_subgroup.fi_urban_pop_group=" & l_urban_pop_group & "));"
+  Set rs_subgroup = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbAppendOnly)
+
+  '-- create or update a subgroup for each profession category --
+  While Not rs_profession.EOF
+    rs_subgroup.AddNew
+    rs_subgroup!fi_urban_pop_group = l_urban_pop_group
+    rs_subgroup!fi_profession_category = rs_profession!fi_profession_category
+    rs_subgroup!dl_number_of_individuals = Random_Round(rs_profession!net_frequency * l_size, Rnd)
+    rs_subgroup!dn_wealth = rs_profession!net_wealth
+    rs_subgroup!dn_income = rs_profession!net_income
+    If rs_subgroup!dl_number_of_individuals > 0 Then
+      rs_subgroup.Update
+    End If
+    rs_profession.MoveNext
+  Wend
+
+  rs_profession.Close
+  rs_subgroup.Close
+
+Habitation_Add_Population_Exit:
+  Set rs_profession = Nothing
+  Set rs_subgroup = Nothing
+  Exit Sub
+
+Habitation_Add_Population_Err:
+  Simulation_Warning Error, "morg_download_setups: Habitation_Add_Population", , , err.Number
+  Resume Habitation_Add_Population_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Download_Groups>
+'
+' in: <db_remap_tables>
+'     <db_setup>
+'     <l_main_character_setup_id>
+'     <gob_group_location>
+'     <gob_owner>
+'     <gob_character_location>    RETURNS where characters are to be placed
+'     <l_free_text_id_start>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Download_Groups(i_game As Integer, db_remap_tables As DAO.Database, db_setup As DAO.Database, l_main_character_setup_id As Long, gob_group_location As Game_Object, gob_owner As Game_Object, ByRef gob_character_location As Game_Object, l_free_text_id_start As Long)
+On Local Error GoTo Download_Groups_Err
+
+Dim rs_setup_group As DAO.Recordset 'group in setup database
+Dim rs_setup_soldier_unit As DAO.Recordset 'soldier units in setup database
+Dim rs_group As DAO.Recordset 'group in the simulation database
+Dim rs_soldier_unit As DAO.Recordset 'soldier units in the simulation database
+Dim rs_source_item As DAO.Recordset
+Dim rs_target_item As DAO.Recordset
+Dim gob_new_group As Game_Object
+Dim gob_new_soldier_unit As Game_Object
+Dim b_set_character_location As Boolean
+Dim l_main_character_people As Long
+Dim l_free_id_start As Long
+Dim l_soldier_amount As Long
+
+  'download all groups
+  l_main_character_people = Setup_Character_People(db_setup, l_main_character_setup_id)
+  Set rs_setup_group = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_group WHERE fi_leading_character=" & l_main_character_setup_id, dbOpenSnapshot)
+  While Not rs_setup_group.EOF
+    l_free_id_start = Get_Free_Player_GOB_Id(gci_GROUP, l_main_character_people)
+    gob_new_group = Create_GOB(gci_GROUP, Cvt_Text_List(Nz(rs_setup_group!ds_group_name, ""), Nz(rs_setup_group!ds_group_name, "")), gob_group_location, gob_owner, l_free_id_start, False)
+    If Not b_set_character_location Then 'take first group as location for characters
+      gob_character_location = gob_new_group
+      b_set_character_location = True
+    End If
+    Set rs_group = Sim_DB.OpenRecordset("SELECT * FROM tkey_group WHERE id_group=" & gob_new_group.id & ";", dbOpenDynaset, dbSeeChanges)
+    rs_group.Edit
+    Copy_Fields rs_group, rs_setup_group, "fi_leading_character", "id_*"
+    If Not IsNull(rs_group!ds_group_name) Then rs_group!ds_group_name = Capitalize_Words(rs_group!ds_group_name)
+    If Not IsNull(rs_group!ds_group_name_german) Then rs_group!ds_group_name_german = Capitalize_Words(rs_group!ds_group_name_german)
+    rs_group.Update
+    Store_GOB_Mapping i_game, db_remap_tables, gci_GROUP, rs_setup_group!id_group, gob_new_group.id
+    
+    'get soldier units
+    l_soldier_amount = 0
+    Set rs_setup_soldier_unit = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_soldier_unit WHERE fi_group=" & rs_setup_group!id_group, dbOpenSnapshot)
+    While Not rs_setup_soldier_unit.EOF
+      l_free_id_start = Get_Free_Player_GOB_Id(gci_SOLDIER_UNIT, l_main_character_people)
+      l_soldier_amount = l_soldier_amount + rs_setup_soldier_unit!dl_amount
+      gob_new_soldier_unit = Create_GOB(gci_SOLDIER_UNIT, Empty_Text_List, gob_new_group, gob_owner, l_free_id_start, False, rs_setup_soldier_unit!dl_amount, rs_setup_soldier_unit!fi_soldier_type)
+      Set rs_soldier_unit = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_unit WHERE id_soldier_unit=" & gob_new_soldier_unit.id & ";", dbOpenDynaset, dbSeeChanges)
+      rs_soldier_unit.Edit
+      Copy_Fields rs_soldier_unit, rs_setup_soldier_unit, "fi_owning_character", "fi_group", "id_*"
+      rs_soldier_unit!dd_experience_points = Reciprocal_Learning_Curve(CDbl(rs_soldier_unit!dn_experience_level))
+      rs_soldier_unit!fi_origin_people = l_main_character_people
+      rs_soldier_unit.Update
+      rs_soldier_unit.Close
+      Store_GOB_Mapping i_game, db_remap_tables, gci_SOLDIER_UNIT, rs_setup_soldier_unit!id_soldier_unit, gob_new_soldier_unit.id
+      rs_setup_soldier_unit.MoveNext
+    Wend
+    rs_setup_soldier_unit.Close
+    
+    'give items in setup database
+    Set rs_source_item = db_setup.OpenRecordset("SELECT * FROM trel_stp_play_group_x_item WHERE fi_group=" & rs_setup_group!id_group, dbOpenSnapshot)
+    Set rs_target_item = Sim_DB.OpenRecordset("SELECT * FROM trel_group_x_item", dbOpenDynaset, dbAppendOnly + dbSeeChanges)
+    While Not rs_source_item.EOF
+      If Nz(rs_source_item!dd_amount, 0) > 0 Then
+        rs_target_item.AddNew
+        rs_target_item!fi_group = gob_new_group.id
+        rs_target_item!fi_item = rs_source_item!fi_item
+        rs_target_item!dl_amount = 0
+        rs_target_item!dn_fraction = 0
+        Change_Item_Amount rs_target_item, rs_source_item!dd_amount, False
+        rs_target_item.Update
+      End If
+      rs_source_item.MoveNext
+    Wend
+    rs_source_item.Close
+    rs_target_item.Close
+    
+    If l_soldier_amount > 0 Then
+      Give_Item_To gob_new_group, gcl_ITEM_FOOD, CDbl(l_soldier_amount) * cn_GENERATE_GROUP_FOOD_AMT_PER_SOLDIER
+    End If
+    
+    rs_setup_group.MoveNext
+    
+  Wend
+
+Download_Groups_Exit:
+  Set rs_setup_group = Nothing
+  Set rs_setup_soldier_unit = Nothing
+  Set rs_group = Nothing
+  Set rs_soldier_unit = Nothing
+  Set rs_source_item = Nothing
+  Set rs_target_item = Nothing
+  Exit Sub
+
+Download_Groups_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Groups", , , err.Number
+  Resume Download_Groups_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Download_Buildings>
+'
+' in: <i_game>
+'     <db_remap_tables>
+'     <db_setup>
+'     <l_main_character_setup_id>
+'     <gob_building_location>
+'     <gob_owner>
+'     <gob_other_GOBs_location>   RETURNS where characters are to be placed
+'     <l_free_text_id_start>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Download_Buildings(i_game As Integer, db_remap_tables As DAO.Database, db_setup As DAO.Database, l_main_character_setup_id As Long, gob_building_location As Game_Object, gob_owner As Game_Object, ByRef gob_other_GOBs_location As Game_Object, l_free_text_id_start As Long)
+On Local Error GoTo Download_Buildings_Err
+
+Dim rs_setup_building As DAO.Recordset 'building in setup database
+Dim rs_building As DAO.Recordset 'building in the simulation database
+Dim rs_building_type As DAO.Recordset 'the building type
+Dim rs_soldier_unit As DAO.Recordset 'soldier units in the simulation database
+Dim gob_new_building As Game_Object
+Dim gob_final_location As Game_Object 'used to store final location for building
+Dim txt_building_name As Text_List
+Dim txt_location_name As Text_List
+Dim b_set_other_GOBs_location As Boolean
+Dim b_is_ruling_residence As Boolean
+Dim l_location_id As Long 'used as id for alternative location
+Dim l_people_of_pop_group As Long 'also used for determine free id search start
+Dim l_free_id_start As Long
+
+  'download all buildings
+  Set rs_setup_building = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_building WHERE fi_personal_possession=" & l_main_character_setup_id, dbOpenSnapshot)
+  While Not rs_setup_building.EOF
+    If Is_Ruling_Residence_of_Habitation(db_setup, rs_setup_building!id_building, l_location_id, l_people_of_pop_group) Then
+      b_is_ruling_residence = True
+      gob_final_location = Cvt_Gobject(gci_HABITATION, Simulation_Habitation_Id(l_location_id, db_remap_tables))
+    ElseIf Is_Ruling_Residence_of_Estate(db_setup, rs_setup_building!id_building, l_location_id, l_people_of_pop_group) Then
+      b_is_ruling_residence = True
+      gob_final_location = Cvt_Gobject(gci_ESTATE, Simulation_Estate_Id(l_location_id, db_remap_tables))
+    Else
+      l_people_of_pop_group = Setup_Character_People(db_setup, l_main_character_setup_id)
+      b_is_ruling_residence = False
+      gob_final_location = gob_building_location
+    End If
+    txt_building_name = Cvt_Text_List(Nz(rs_setup_building!ds_building_name, ""), Nz(rs_setup_building!ds_building_name_german, ""))
+    If txt_building_name.text_german = "" Then
+      txt_building_name.text_german = txt_building_name.text
+    ElseIf txt_building_name.text = "" Then
+      txt_building_name.text = txt_building_name.text_german
+    End If
+    l_free_id_start = Get_Free_Player_GOB_Id(gci_BUILDING, l_people_of_pop_group)
+    gob_new_building = Create_GOB(gci_BUILDING, txt_building_name, gob_final_location, gob_owner, l_free_id_start, False)
+    If Not b_set_other_GOBs_location Then 'take first building as location for characters and groups
+      gob_other_GOBs_location = gob_new_building
+      b_set_other_GOBs_location = True
+    End If
+    Set rs_building = Sim_DB.OpenRecordset("SELECT * FROM tkey_building WHERE id_building=" & gob_new_building.id & ";", dbOpenDynaset, dbSeeChanges)
+    rs_building.Edit
+    Copy_Fields rs_building, rs_setup_building, "fi_titular_possession", "fi_personal_possession", "id_*"
+    If Not IsNull(rs_building!ds_building_name) Then rs_building!ds_building_name = Capitalize_Words(rs_building!ds_building_name)
+    If Not IsNull(rs_building!ds_building_name_german) Then rs_building!ds_building_name_german = Capitalize_Words(rs_building!ds_building_name_german)
+    rs_building!fi_creation_origin = gci_CREATION_ORIGIN_PLAYER
+    If Nz(rs_setup_building!fi_appearance_text, "") > 0 Then rs_building!fi_appearance_text = Simulation_Text_Id(i_game, db_setup, db_remap_tables, rs_setup_building!fi_appearance_text, l_free_text_id_start)
+    If Nz(rs_setup_building!fi_entry_text, "") > 0 Then rs_building!fi_entry_text = Simulation_Text_Id(i_game, db_setup, db_remap_tables, rs_setup_building!fi_entry_text, l_free_text_id_start)
+    If Nz(rs_setup_building!fi_appearance_picture, "") > 0 Then rs_building!fi_appearance_picture = Simulation_Picture_Id(db_setup, db_remap_tables, rs_setup_building!fi_appearance_picture)
+    Set rs_building_type = Sim_DB.OpenRecordset("SELECT * FROM tfix_building_type WHERE id_building_type=" & rs_building!fi_building_type & ";", dbOpenSnapshot)
+    If Not rs_building_type.EOF Then
+      If Is_Empty_Text_List(txt_building_name) Then
+        txt_location_name = Name_Of(gob_final_location)
+        txt_building_name = Cvt_Text_List(rs_building_type!ds_type_name & " in " & txt_location_name.text, rs_building_type!ds_type_name_german & " in " & txt_location_name.text)
+        rs_building!ds_name = txt_building_name.text
+        rs_building!ds_name_german = txt_building_name.text_german
+      End If
+      If rs_building!fi_site = 0 Then rs_building!fi_site = rs_building_type!fi_default_building_site
+      If rs_building!fi_appearance_picture = 0 Then rs_building!fi_appearance_picture = rs_building_type!fi_default_appearance_picture
+    End If
+    rs_building.Update
+    If b_is_ruling_residence Then
+      If Is_Empty_Text_List(txt_location_name) Then txt_location_name = Name_Of(gob_final_location)
+      If gob_final_location.type = gci_HABITATION Then
+        Generate_Guarding_Garrison gob_new_building, rs_building_type, txt_building_name, txt_location_name.text, gob_owner, 0, l_people_of_pop_group, gob_final_location.id
+      ElseIf gob_final_location.type = gci_ESTATE Then
+        Generate_Guarding_Garrison gob_new_building, rs_building_type, txt_building_name, txt_location_name.text, gob_owner, gob_final_location.id, l_people_of_pop_group
+      End If
+    End If
+    rs_building_type.Close
+    
+    Store_GOB_Mapping i_game, db_remap_tables, gci_BUILDING, rs_setup_building!id_building, gob_new_building.id
+    
+    rs_setup_building.MoveNext
+  Wend
+
+Download_Buildings_Exit:
+  Set rs_building_type = Nothing
+  Set rs_setup_building = Nothing
+  Set rs_building = Nothing
+  Set rs_soldier_unit = Nothing
+  Exit Sub
+
+Download_Buildings_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Buildings", , , err.Number
+  Resume Download_Buildings_Exit
+
+End Sub
+
+Private Sub Store_GOB_Mapping(i_game As Integer, db_remap_tables As DAO.Database, i_type As Integer, l_setup_id As Long, l_final_id As Long)
+On Local Error GoTo Store_GOB_Mapping_Err
+
+Dim rs As DAO.Recordset
+Dim s_type As String
+
+  s_type = Replace_Str(Gobject_Type_Name(i_type), " ", "_")
+  Set rs = db_remap_tables.OpenRecordset("SELECT * FROM trel_remap_id_" & s_type & " WHERE fi_" & s_type & "_setup = " & l_setup_id, dbOpenDynaset, dbAppendOnly)
+  If rs.EOF Then
+    rs.AddNew
+    rs!fi_game = i_game
+    rs("fi_" & s_type & "_setup").Value = l_setup_id
+    rs("fi_" & s_type & "_original").Value = l_final_id
+    rs.Update
+    rs.Close
+  Else
+    Simulation_Warning "Setup character #" & l_setup_id & " already has a mapping. Cannot map to #" & l_final_id & ".", "morg_download_setups: Store_GOB_Mapping"
+  End If
+  Set rs = Nothing
+  
+Store_GOB_Mapping_Exit:
+  Exit Sub
+
+Store_GOB_Mapping_Err:
+  Simulation_Warning Error, "morg_download_setups: Store_GOB_Mapping", , , err.Number
+  Resume Store_GOB_Mapping_Exit
+
+End Sub
+
+Private Function Download_Text(db_setup As DAO.Database, rs_download As DAO.Recordset, l_setup_text_id As Long, l_free_text_id_start As Long) As Long
+
+'returns id of generated text (=0 if none generated)
+Dim rs_source As DAO.Recordset 'text in setup database
+
+  Set rs_source = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_text WHERE id_text=" & l_setup_text_id, dbOpenSnapshot)
+  If rs_source.EOF Then
+    Simulation_Warning "Unknown setup text #" & l_setup_text_id, "morg_download_setup: Download_Text"
+    Exit Function
+  End If
+  rs_download!fi_text_setup = l_setup_text_id
+  Download_Text = Create_Text(gci_CREATION_ORIGIN_PLAYER, l_free_text_id_start)  'create new text record in simulation database
+  Add_to_Text Download_Text, Cvt_Text_List(Nz(rs_source!dm_text, ""), Nz(rs_source!dm_text_german, "")), False
+  rs_download!fi_text_original = Download_Text
+  rs_source.Close
+  Set rs_source = Nothing
+  
+End Function
+
+'*****************************************************************************
+' name: <Download_Picture>
+'
+' in: <db_setup>
+'     <rs_download>
+'     <l_setup_picture_id>
+'
+' out: a Long value,
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Download_Picture(db_setup As DAO.Database, rs_download As DAO.Recordset, l_setup_picture_id As Long) As Long
+On Local Error GoTo Download_Picture_Err
+
+'returns id of generated picture (=0 if none generated)
+Dim rs_picture As DAO.Recordset 'picture table (Myr_Pics.mdb)
+Dim rs_source As DAO.Recordset 'picture in setup database
+
+  Set rs_source = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_picture WHERE id_picture=" & l_setup_picture_id, dbOpenSnapshot)
+  If rs_source.EOF Then
+    Simulation_Warning "Unknown setup picture #" & l_setup_picture_id, "morg_download_setup: Download_picture"
+    Exit Function
+  End If
+  Set rs_picture = Sim_DB.OpenRecordset("SELECT * FROM tkey_picture WHERE id_picture>=" & cl_PICTURE_ID_PLAYER_START & " ORDER BY id_picture;", dbOpenDynaset)
+  If rs_picture.EOF Then
+    Download_Picture = cl_PICTURE_ID_PLAYER_START
+  Else
+    rs_picture.MoveLast
+    Download_Picture = rs_picture!id_picture + 1
+  End If
+  rs_picture.AddNew
+  rs_picture!id_picture = Download_Picture
+  rs_picture!fi_picture_source = ci_PICTURE_SOURCE_PLAYER_SUBMISSION
+  rs_picture.Update
+  rs_picture.Close
+  
+  Copy_Picture_Data Download_Picture, rs_source 'copy the actual picture data into an OLE table field
+  
+  rs_download!fi_picture_original = Download_Picture 'store mapping
+  
+  rs_source.Close
+  
+Download_Picture_Exit:
+  Set rs_picture = Nothing
+  Set rs_source = Nothing
+  Exit Function
+
+Download_Picture_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Picture", , , err.Number
+  Resume Download_Picture_Exit
+
+End Function
+
+Private Sub Habitations_Set_Owners(db_remap_tables As DAO.Database, db_setup As DAO.Database, l_main_character_setup_id As Long, l_main_character_id As Long)
+
+Dim rs_setup_habitation As DAO.Recordset 'habitation in setup database
+
+  'go through all habitations
+  Set rs_setup_habitation = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_habitation WHERE fi_current_ruling_character=" & l_main_character_setup_id, dbOpenSnapshot)
+  While Not rs_setup_habitation.EOF
+    'give title to main character
+    Sim_DB.Execute "UPDATE tkey_title SET tkey_title.fi_title_holder = " & l_main_character_id & _
+                  " WHERE (((tkey_title.id_title)=" & QDLookup("fi_current_ruler", "tkey_habitation", "id_habitation=" & _
+                  Simulation_Habitation_Id(rs_setup_habitation!id_habitation, db_remap_tables)) & "));"
+    rs_setup_habitation.MoveNext
+  Wend
+  Set rs_setup_habitation = Nothing
+
+End Sub
+
+Private Sub Character_Relocation(l_main_character_id As Long, gob_character_location As Game_Object)
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT id_character FROM tkey_character WHERE id_character=" & l_main_character_id & " OR fi_controlling_character=" & l_main_character_id, dbOpenSnapshot)
+  While Not rs.EOF
+    Relocate_GObject Cvt_Gobject(gci_CHARACTER, rs!id_character), gob_character_location
+    rs.MoveNext
+  Wend
+  Set rs = Nothing
+
+End Sub
+
+'*****************************************************************************
+' name: <Download_Estates>
+'
+' in: <i_game>
+'     <db_remap_tables>
+'     <db_setup>
+'     <l_main_character_setup_id>
+'     <gob_estate_location>
+'     <gob_owner>
+'     <gob_building_location>     RETURNS where other GOBs are to be placed
+'     <l_position_id>             needed for eco-init
+'     <l_free_text_id_start>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Download_Estates(i_game As Integer, db_remap_tables As DAO.Database, db_setup As DAO.Database, l_main_character_setup_id As Long, gob_estate_location As Game_Object, gob_owner As Game_Object, ByRef gob_building_location As Game_Object, l_position_id As Long, l_free_text_id_start As Long)
+On Local Error GoTo Download_Estates_Err
+
+Dim rs_setup_estate As DAO.Recordset 'estate in setup database
+Dim rs_estate As DAO.Recordset 'estate in the simulation database
+Dim rs_tillage_type As DAO.Recordset
+Dim gob_new_estate As Game_Object
+Dim gob_new_title As Game_Object
+Dim gob_awarding_title As Game_Object
+Dim s_title_name_append As String
+Dim l_free_id_start As Long
+Dim l_title_based_on As Long
+Dim l_population_faith As Long
+Dim b_set_building_location As Boolean
+
+  b_set_building_location = False
+  
+  'download all estates
+  Set rs_setup_estate = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_estate WHERE fi_current_ruling_character=" & l_main_character_setup_id, dbOpenSnapshot)
+  While Not rs_setup_estate.EOF
+    '-- generate title --
+    'get "of"-word from dominant language of people
+    If People_Genitive_Pronoun(rs_setup_estate!fi_people, s_title_name_append) Then
+      If Left(s_title_name_append, 1) = "-" Then
+        s_title_name_append = rs_setup_estate!ds_estate_name & Mid(s_title_name_append, 2, Len(s_title_name_append))
+      Else
+        s_title_name_append = s_title_name_append & " " & rs_setup_estate!ds_estate_name
+      End If
+    Else
+      s_title_name_append = rs_setup_estate!ds_estate_name
+    End If
+    l_title_based_on = QDLookup("fi_std_estate_ruler_title", "tkey_people", "id_people=" & rs_setup_estate!fi_people, 0)
+    If l_title_based_on = 0 Then
+      Simulation_Warning "No standard estate ruler title given for people #" & rs_setup_estate!fi_people & ". Could not download estates.", "morg_download_setups: Download_Estates"
+      Exit Sub
+    End If
+    l_free_id_start = Get_Free_Player_GOB_Id(gci_TITLE, rs_setup_estate!fi_people)
+    gob_new_title = Cvt_Gobject(gci_TITLE, Create_Title_from_Prototype(l_free_id_start, l_title_based_on, s_title_name_append))
+    
+    '-- generate estate --
+    l_free_id_start = Get_Free_Player_GOB_Id(gci_ESTATE, rs_setup_estate!fi_people)
+    gob_new_estate = Create_GOB(gci_ESTATE, Cvt_Text_List(rs_setup_estate!ds_estate_name, rs_setup_estate!ds_estate_name), Location_Of_Until(gob_estate_location, gci_AREA), gob_new_title, l_free_id_start, False)
+    If gob_estate_location.type <> gci_AREA Then
+      Simulation_Warning "Incorrect setup location of " & Print_GOB(gob_estate_location) & " given for estate #" & gob_new_estate.id & ". Now placing in area of this location.", "morg_download_setups: Download_Estates"
+    End If
+    If Not b_set_building_location Then 'take first estate as location for buildings
+      gob_building_location = gob_new_estate
+      b_set_building_location = True
+    End If
+    Set rs_estate = Sim_DB.OpenRecordset("SELECT * FROM tkey_estate WHERE id_estate=" & gob_new_estate.id & ";", dbOpenDynaset, dbSeeChanges)
+    rs_estate.Edit
+    Copy_Fields rs_estate, rs_setup_estate, "fi_current_ruler", "fi_traditional_ruler", "id_*"
+    If Not IsNull(rs_estate!ds_estate_name) Then rs_estate!ds_estate_name = Capitalize_Words(rs_estate!ds_estate_name)
+    rs_estate!dn_size = Calc_Estate_Size(gob_estate_location, rs_setup_estate!dl_inhabitants, rs_setup_estate!fi_people)
+    rs_estate!fi_creation_origin = gci_CREATION_ORIGIN_PLAYER
+    If Nz(rs_setup_estate!fi_appearance_text, 0) > 0 Then rs_estate!fi_appearance_text = Simulation_Text_Id(i_game, db_setup, db_remap_tables, rs_setup_estate!fi_appearance_text, l_free_text_id_start)
+    If Nz(rs_setup_estate!fi_appearance_picture, 0) > 0 Then rs_estate!fi_appearance_picture = Simulation_Picture_Id(db_setup, db_remap_tables, rs_setup_estate!fi_appearance_picture)
+    rs_estate!fi_ruler_residence = 0 'set temporarily to 0
+    rs_estate!cf_ordering_game_position = l_position_id
+    Set rs_tillage_type = Sim_DB.OpenRecordset("SELECT trel_people_x_tillage_type.fi_tillage_type FROM tfix_tillage_type INNER JOIN " & _
+      "trel_people_x_tillage_type ON tfix_tillage_type.id_tillage_type = trel_people_x_tillage_type.fi_tillage_type " & _
+      "WHERE (((trel_people_x_tillage_type.fi_people) = " & rs_setup_estate!fi_people & ")) ORDER BY tfix_tillage_type.dn_yield_per_hectar " & _
+      "DESC;", dbOpenSnapshot)
+    If Not rs_tillage_type.EOF Then
+      rs_estate!fi_tillage_type = rs_tillage_type!fi_tillage_type
+    Else
+      Simulation_Warning "Could not find a tillage type for estate #" & rs_estate!id_estate & ". Defaulting to tillage type #" & gci_TILLAGE_TYPE_MIXTURE_OF_CROPS_AND_HERDING & ".", "morg_download_setups: Download_Estates"
+      rs_estate!fi_tillage_type = gci_TILLAGE_TYPE_MIXTURE_OF_CROPS_AND_HERDING
+    End If
+    rs_tillage_type.Close
+    rs_estate.Update
+    
+    'set awarder of title to region ruler
+    gob_awarding_title = Owner_Of(Region_Of(gob_estate_location), , True)
+    If gob_awarding_title.type = gci_TITLE Then
+      Sim_DB.Execute "UPDATE tkey_title SET fi_awarding_character = 0, fi_awarding_alliance = 0, fi_awarding_title_holder =" & gob_awarding_title.id & " WHERE (((tkey_title.id_title)=" & gob_new_title.id & "));"
+    End If
+    Sim_DB.Execute "UPDATE tkey_title SET tkey_title.fi_title_holder = " & gob_owner.id & " WHERE (((tkey_title.id_title)=" & gob_new_title.id & "));"
+    
+    'add population (standard function outside of this module)
+    l_population_faith = Nz(rs_setup_estate!fi_faith, 0)
+    If l_population_faith = 0 Then
+      l_population_faith = QDLookup("fi_dominant_faith", "tkey_people", "id_people=" & rs_setup_estate!fi_people)
+    End If
+    Estate_Population_Generation gob_new_estate.id, rs_setup_estate!dl_inhabitants, rs_setup_estate!fi_people, rs_setup_estate!fi_race, l_population_faith, rs_estate!fi_tillage_type
+    
+    Store_GOB_Mapping i_game, db_remap_tables, gci_ESTATE, rs_setup_estate!id_estate, gob_new_estate.id
+    
+    Eco_Init_Estate gob_new_estate.id, True, False, True 'initialize the estate for economic purposes
+    
+    rs_setup_estate.MoveNext
+    rs_estate.Close
+  Wend
+
+Download_Estates_Exit:
+  Set rs_setup_estate = Nothing
+  Set rs_estate = Nothing
+  Set rs_tillage_type = Nothing
+  Exit Sub
+
+Download_Estates_Err:
+Stop 'exmamine problems
+  Simulation_Warning Error, "morg_download_setups: Download_Estates", , , err.Number
+  Resume Download_Estates_Exit
+Resume
+End Sub
+
+'*****************************************************************************
+' name: <Generate_Guarding_Garrison>
+'
+' in: <gob_building_location>
+'     <rs_building_type>
+'     <txt_building_name>
+'     <s_main_location_name>
+'     <gob_owner>
+'     <l_origin_rural_pop_group>
+'     <l_people>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Generate_Guarding_Garrison(gob_building_location As Game_Object, rs_building_type As DAO.Recordset, txt_building_name As Text_List, s_main_location_name As String, gob_owner As Game_Object, l_origin_rural_pop_group As Long, l_people As Long, Optional l_ruling_residence_of_habitation As Long = 0)
+On Local Error GoTo Generate_Guarding_Garrison_Err
+
+Dim rs_people As DAO.Recordset
+Dim gob_new_group As Game_Object
+Dim gob_new_soldier_unit As Game_Object
+Dim s_building_genitive_name_german As String
+Dim l_melee_soldier_type As Long, l_ranged_soldier_type As Long
+Dim l_soldier_amount As Long 'temporary value
+Dim l_soldiers_generated As Long 'total amount generated
+Dim l_free_id_start As Long
+Dim n_experience As Single
+
+  s_building_genitive_name_german = rs_building_type!ds_type_name_german
+  If rs_building_type!fi_name_gender_german = gci_GENDER_FEMALE Then
+    If Right(s_building_genitive_name_german, 1) = "r" Then
+      s_building_genitive_name_german = s_building_genitive_name_german & "s"
+    Else
+      s_building_genitive_name_german = s_building_genitive_name_german & "es"
+    End If
+  End If
+  s_building_genitive_name_german = s_building_genitive_name_german & " in " & s_main_location_name
+  l_free_id_start = Get_Free_GOB_Id(gci_GROUP, l_people)
+  gob_new_group = Create_GOB(gci_GROUP, Cvt_Text_List("garrison of the " & txt_building_name.text, "Besatzung " & Definite_Article(gcs_GERMAN, rs_building_type!fi_name_gender_german, gci_CASE_GENITIVE) & " " & s_building_genitive_name_german), _
+                      gob_building_location, gob_owner, l_free_id_start, False)
+  
+  'determine soldier types
+  Set rs_people = Sim_DB.OpenRecordset("SELECT * FROM tkey_people WHERE id_people=" & l_people, dbOpenSnapshot)
+  If Not rs_people.EOF Then
+    l_melee_soldier_type = rs_people!fi_std_melee_soldier_type
+    l_ranged_soldier_type = rs_people!fi_std_missile_soldier_type
+  End If
+  rs_people.Close
+  If l_melee_soldier_type = 0 And l_ranged_soldier_type = 0 Then
+    Simulation_Warning "People #" & l_people & " does not have any standard soldier types.", "morg_download_setups: Generate_Guarding_Garrison"
+  End If
+  l_soldiers_generated = 0
+  
+  'first type of soldiers
+  If l_melee_soldier_type > 0 Then
+    l_soldier_amount = CLng(cn_GENERATE_GARRISON_MELEE_SOLDIER_AMOUNT * Random_Variation(cn_GENERATE_GARRISON_SOLDIER_NUMBER_VARIATION, Rnd))
+    If l_ranged_soldier_type = 0 Then
+      l_soldier_amount = l_soldier_amount + CLng(cn_GENERATE_GARRISON_RANGED_SOLDIER_AMOUNT * Random_Variation(cn_GENERATE_GARRISON_SOLDIER_NUMBER_VARIATION, Rnd))
+    End If
+    l_soldiers_generated = l_soldiers_generated + l_soldier_amount
+    l_free_id_start = Get_Free_GOB_Id(gci_SOLDIER_UNIT, l_people)
+    gob_new_soldier_unit = Create_GOB(gci_SOLDIER_UNIT, txt_dummy, gob_new_group, gob_owner, l_free_id_start, False, CDbl(l_soldier_amount), l_melee_soldier_type)
+    n_experience = Maximum(1, Random_Variation(cn_GENERATE_GARRISON_SOLDIER_LEVEL * cn_GENERATE_GARRISON_SOLDIER_LEVEL_VARIATION, Rnd))
+    Sim_DB.Execute "UPDATE tkey_soldier_unit SET fi_soldier_type = " & l_melee_soldier_type & ", " & _
+      "fi_origin_rural_pop_group = " & l_origin_rural_pop_group & ", " & _
+      "fi_origin_people = " & l_people & ", " & _
+      "dn_experience_level = " & Str(n_experience) & ", " & _
+      "dd_experience_points = " & Str(Reciprocal_Learning_Curve(CDbl(n_experience))) & ", " & _
+      "dn_daily_pay = " & Str(cn_GENERATE_GARRISON_SOLDIER_DAILY_PAY) & ", " & _
+      "dn_payments_made = " & Str(cn_GENERATE_GARRISON_SOLDIER_ADVANCED_PAYMENTS) & _
+      " WHERE id_soldier_unit = " & gob_new_soldier_unit.id & ";", dbFailOnError
+  End If
+
+  'second type of soldiers
+  If l_ranged_soldier_type > 0 Then
+    l_soldier_amount = CLng(cn_GENERATE_GARRISON_RANGED_SOLDIER_AMOUNT * Random_Variation(cn_GENERATE_GARRISON_SOLDIER_NUMBER_VARIATION, Rnd))
+    If l_melee_soldier_type = 0 Then
+      l_soldier_amount = l_soldier_amount + CLng(cn_GENERATE_GARRISON_MELEE_SOLDIER_AMOUNT * Random_Variation(cn_GENERATE_GARRISON_SOLDIER_NUMBER_VARIATION, Rnd))
+    End If
+    l_soldiers_generated = l_soldiers_generated + l_soldier_amount
+    l_free_id_start = Get_Free_GOB_Id(gci_SOLDIER_UNIT, l_people)
+    gob_new_soldier_unit = Create_GOB(gci_SOLDIER_UNIT, txt_dummy, gob_new_group, gob_owner, l_free_id_start, False, CDbl(l_soldier_amount), l_ranged_soldier_type)
+    n_experience = Maximum(1, Random_Variation(cn_GENERATE_GARRISON_SOLDIER_LEVEL * cn_GENERATE_GARRISON_SOLDIER_LEVEL_VARIATION, Rnd))
+    Sim_DB.Execute "UPDATE tkey_soldier_unit SET fi_soldier_type = " & l_ranged_soldier_type & ", " & _
+      "fi_origin_rural_pop_group = " & l_origin_rural_pop_group & ", " & _
+      "fi_origin_people = " & l_people & ", " & _
+      "dn_experience_level = " & Str(n_experience) & ", " & _
+      "dd_experience_points = " & Str(Reciprocal_Learning_Curve(CDbl(n_experience))) & ", " & _
+      "dn_daily_pay = " & Str(cn_GENERATE_GARRISON_SOLDIER_DAILY_PAY) & ", " & _
+      "dn_payments_made = " & Str(cn_GENERATE_GARRISON_SOLDIER_ADVANCED_PAYMENTS) & _
+      " WHERE id_soldier_unit = " & gob_new_soldier_unit.id & ";", dbFailOnError
+  End If
+  
+  'give 15 food per soldier
+  Give_Item_To gob_new_group, gcl_ITEM_FOOD, CDbl(l_soldiers_generated) * cn_GENERATE_GROUP_FOOD_AMT_PER_SOLDIER
+  
+  'set guard duty
+  If l_ruling_residence_of_habitation > 0 Then
+    'create/change duty records for guarding habitation
+    If IsNull(QDLookup("fi_group", "tdta_group_duty", "fi_group=" & gob_new_group.id)) Then
+      Sim_DB.Execute "INSERT INTO tdta_group_duty ( fi_group, fi_duty_type, fi_target_habitation ) " & _
+                 "SELECT " & gob_new_group.id & " AS Expr1, " & gci_DUTY_TYPE_GUARD & " AS Expr2, " & l_ruling_residence_of_habitation & " AS Expr3;", dbFailOnError
+    Else
+      Sim_DB.Execute "UPDATE tdta_group_duty SET fi_duty_type = " & gci_DUTY_TYPE_GUARD & ", fi_target_habitation = " & l_ruling_residence_of_habitation & _
+                     " WHERE (((tdta_group_duty.fi_group)=" & gob_new_group.id & "));"
+    End If
+  Else
+    'create/change duty records for guarding building
+    If IsNull(QDLookup("fi_group", "tdta_group_duty", "fi_group=" & gob_new_group.id)) Then
+      Sim_DB.Execute "INSERT INTO tdta_group_duty ( fi_group, fi_duty_type, fi_target_building ) " & _
+                 "SELECT " & gob_new_group.id & " AS Expr1, " & gci_DUTY_TYPE_GUARD & " AS Expr2, " & gob_building_location.id & " AS Expr3;", dbFailOnError
+    Else
+      Sim_DB.Execute "UPDATE tdta_group_duty SET fi_duty_type = " & gci_DUTY_TYPE_GUARD & ", fi_target_building = " & gob_building_location.id & _
+                     " WHERE (((tdta_group_duty.fi_group)=" & gob_new_group.id & "));"
+    End If
+  End If
+  
+Generate_Guarding_Garrison_Exit:
+  Set rs_people = Nothing
+  Exit Sub
+
+Generate_Guarding_Garrison_Err:
+  Simulation_Warning Error, "morg_download_setups: Generate_Guarding_Garrison", , , err.Number
+  Resume Generate_Guarding_Garrison_Exit
+
+End Sub
+
+Private Function Is_Ruling_Residence_of_Habitation(db_setup As DAO.Database, l_setup_building_id As Long, ByRef l_setup_habitation_id As Long, Optional ByRef l_people_of_pop_group As Long) As Boolean
+
+Dim rs_habitation As DAO.Recordset
+
+  Set rs_habitation = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_habitation WHERE fi_ruler_residence=" & l_setup_building_id, dbOpenSnapshot)
+  If rs_habitation.EOF Then
+    Is_Ruling_Residence_of_Habitation = False
+  Else
+    Is_Ruling_Residence_of_Habitation = True
+    l_setup_habitation_id = rs_habitation!id_habitation
+    l_people_of_pop_group = rs_habitation!fi_people
+  End If
+  rs_habitation.Close
+  
+End Function
+
+Private Function Is_Ruling_Residence_of_Estate(db_setup As DAO.Database, l_setup_building_id As Long, ByRef l_setup_estate_id As Long, Optional ByRef l_people_of_pop_group As Long) As Boolean
+
+Dim rs_estate As DAO.Recordset
+
+  Set rs_estate = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_estate WHERE fi_ruler_residence=" & l_setup_building_id, dbOpenSnapshot)
+  If rs_estate.EOF Then
+    Is_Ruling_Residence_of_Estate = False
+  Else
+    Is_Ruling_Residence_of_Estate = True
+    l_setup_estate_id = rs_estate!id_estate
+    l_people_of_pop_group = rs_estate!fi_people
+  End If
+  rs_estate.Close
+  Set rs_estate = Nothing
+  
+End Function
+
+Private Sub Set_Ruling_Residences(db_remap_tables As DAO.Database, db_setup As DAO.Database, l_main_character_setup_id As Long, gob_habitation_location As Game_Object, gob_owner As Game_Object, gob_character_location As Game_Object, l_free_text_id_start As Long)
+
+Dim rs_setup As DAO.Recordset
+Dim rs_target As DAO.Recordset
+
+  Set rs_setup = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_habitation WHERE fi_current_ruling_character=" & l_main_character_setup_id, dbOpenSnapshot)
+  While Not rs_setup.EOF
+    Set rs_target = Sim_DB.OpenRecordset("SELECT fi_ruler_residence FROM tkey_habitation WHERE id_habitation=" & Simulation_Habitation_Id(rs_setup!id_habitation, db_remap_tables), dbOpenDynaset)
+    If Not rs_target.EOF Then
+      rs_target.Edit
+      rs_target!fi_ruler_residence = Simulation_Building_Id(rs_setup!fi_ruler_residence, db_remap_tables)
+      rs_target.Update
+    End If
+    rs_target.Close
+    rs_setup.MoveNext
+  Wend
+  rs_setup.Close
+  Set rs_setup = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_estate WHERE fi_current_ruling_character=" & l_main_character_setup_id, dbOpenSnapshot)
+  While Not rs_setup.EOF
+    Set rs_target = Sim_DB.OpenRecordset("SELECT fi_ruler_residence FROM tkey_estate WHERE id_estate=" & Simulation_Estate_Id(rs_setup!id_estate, db_remap_tables), dbOpenDynaset)
+    If Not rs_target.EOF Then
+      rs_target.Edit
+      rs_target!fi_ruler_residence = Simulation_Building_Id(rs_setup!fi_ruler_residence, db_remap_tables)
+      rs_target.Update
+    End If
+    rs_target.Close
+    rs_setup.MoveNext
+  Wend
+  rs_setup.Close
+  Set rs_setup = Nothing
+  Set rs_target = Nothing
+  
+End Sub
+
+'*****************************************************************************
+' name: <Set_Character_Origins>
+'
+' in: <db_remap_tables>
+'     <db_setup>
+'     <l_main_character_setup_id>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Set_Character_Origins(db_remap_tables As DAO.Database, db_setup As DAO.Database, l_main_character_setup_id As Long)
+On Local Error GoTo Set_Character_Origins_Err
+
+Dim rs_setup As DAO.Recordset
+Dim rs_target As DAO.Recordset
+
+  Set rs_setup = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_character WHERE id_character=" & l_main_character_setup_id & " OR fi_controlling_character=" & l_main_character_setup_id, dbOpenSnapshot)
+  While Not rs_setup.EOF
+    Set rs_target = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character=" & Simulation_Character_Id(rs_setup!id_character, db_remap_tables), dbOpenDynaset)
+    If rs_target!fi_origin_habitation = 0 And rs_target!fi_origin_region = 0 And (Nz(rs_setup!fi_origin_habitation, 0) > 0 Or Nz(rs_setup!fi_origin_region, 0) > 0) Then
+      rs_target.Edit
+      If rs_setup!fi_origin_habitation > 0 Then rs_target!fi_origin_habitation = Simulation_Habitation_Id(rs_setup!fi_origin_habitation, db_remap_tables)
+      If rs_setup!fi_origin_region > 0 Then rs_target!fi_origin_region = Simulation_Region_Id(rs_setup!fi_origin_region, db_remap_tables)
+      If rs_target!fi_origin_habitation = 0 And rs_target!fi_origin_region = 0 Then
+        Simulation_Warning "Could not determine origin for character #" & rs_target!id_character & ".", "morg_download_setups: Set_Character_Origins"
+      End If
+      rs_target.Update
+    End If
+    rs_setup.MoveNext
+  Wend
+  
+Set_Character_Origins_Exit:
+  Set rs_setup = Nothing
+  Set rs_target = Nothing
+  Exit Sub
+
+Set_Character_Origins_Err:
+  Simulation_Warning Error, "morg_download_setups: Set_Character_Origins", , , err.Number
+  Resume Set_Character_Origins_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Set_Character_Title_Of_Choice>
+'
+' in: <l_main_character_id>
+'     <b_has_habitation>
+'     <b_has_estate>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Set_Character_Title_Of_Choice(l_main_character_id As Long, b_has_habitation As Boolean, b_has_estate As Boolean)
+On Local Error GoTo Set_Character_Title_Of_Choice_Err
+
+Dim rs_title As DAO.Recordset
+
+  If b_has_habitation Then
+    Set rs_title = Sim_DB.OpenRecordset("SELECT tkey_title.id_title FROM tkey_title INNER JOIN tkey_habitation ON tkey_title.id_title = tkey_habitation.fi_current_ruler WHERE (tkey_title.fi_title_holder=" & l_main_character_id & ") AND (tkey_habitation.id_habitation>0);", dbOpenSnapshot)
+    If rs_title.EOF Then
+      Simulation_Warning "No habitation with title for character #" & l_main_character_id & " found.", "morg_download_setups: Set_Character_Title_Of_Choice"
+      rs_title.Close
+    Else
+      Sim_DB.Execute "UPDATE tkey_character SET fi_title_of_choice = " & rs_title!id_title & " WHERE id_character=" & l_main_character_id & ";", dbFailOnError
+      rs_title.Close
+      Exit Sub
+    End If
+  End If
+  If b_has_estate Then
+    Set rs_title = Sim_DB.OpenRecordset("SELECT tkey_title.id_title FROM tkey_title INNER JOIN tkey_estate ON tkey_title.id_title = tkey_estate.fi_current_ruler WHERE (tkey_title.fi_title_holder=" & l_main_character_id & ") AND (tkey_estate.id_estate>0);", dbOpenSnapshot)
+    If rs_title.EOF Then
+      Simulation_Warning "No estate with title for character #" & l_main_character_id & " found.", "morg_download_setups: Set_Character_Title_Of_Choice"
+      rs_title.Close
+    Else
+      Sim_DB.Execute "UPDATE tkey_character SET fi_title_of_choice = " & rs_title!id_title & " WHERE id_character=" & l_main_character_id & ";", dbFailOnError
+      rs_title.Close
+      Exit Sub
+    End If
+  End If
+
+Set_Character_Title_Of_Choice_Exit:
+  Set rs_title = Nothing
+  Exit Sub
+
+Set_Character_Title_Of_Choice_Err:
+  Simulation_Warning Error, "morg_download_setups: Set_Character_Title_Of_Choice", , , err.Number
+  Resume Set_Character_Title_Of_Choice_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Warrant_on_Character>
+'
+' in: <gob_character>
+'     <i_character_social_class>
+'     <i_main_character_social_class>
+'
+' out: a Boolean value,
+'
+' purpose: put warrant on character if a serf and main character is not a noble
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Warrant_on_Character(gob_character As Game_Object, i_character_social_class As Integer, i_main_character_social_class As Integer) As Boolean
+On Local Error GoTo Warrant_on_Character_Err
+
+Dim gob_origin As Game_Object
+Dim gob_region As Game_Object
+Dim txt_warrant As Text_List
+Dim l_minor_offenses As Long
+
+  If i_main_character_social_class <> gci_SOCIAL_CLASS_PRIVILEGED Then
+    If i_character_social_class = gci_SOCIAL_CLASS_BONDED Then
+      gob_origin = Origin_Of(gob_character)
+      Select Case gob_origin.type
+      Case gci_HABITATION
+        gob_region = Region_Of(gob_origin)
+      Case gci_REGION
+        gob_region = gob_origin
+      Case Else
+        gob_region = Region_Of(gob_character)
+      End Select
+      l_minor_offenses = CLng(gcl_OFFENSES_MINOR_ESCAPE * Random_Variation(cn_WARRANT_SERF_MINOR_OFFENSES_RND_VARIATION, Rnd))
+      txt_warrant = Fill_Template_Text_List(Get_Text(cl_TEXT_WARRANT_ESCAPED_SERF))
+      Create_Warrant 0, 1, 0, gob_character, gob_region.id, l_minor_offenses, gcl_OFFENSES_MAJOR_ESCAPE, txt_warrant, gcn_BOUNTY_ESCAPE * l_minor_offenses / gcl_OFFENSES_MINOR_ESCAPE, False, cn_WARRANT_SERF_BOUNTY_RND_VARIATION
+    End If
+  End If
+  
+Warrant_on_Character_Exit:
+  Exit Function
+
+Warrant_on_Character_Err:
+  Simulation_Warning Error, "morg_download_setups: Warrant_on_Character", , , err.Number
+  Resume Warrant_on_Character_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Resize_Habitations_Estates_in_Area>
+'
+' in: <gob_area>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Resize_Habitations_Estates_in_Area(gob_area As Game_Object)
+On Local Error GoTo Resize_Habitations_Estates_in_Area_Err
+
+Dim rs_estate As DAO.Recordset
+Dim rs_habitation As DAO.Recordset
+Dim n_sum_sizes As Single
+
+  n_sum_sizes = Nz(DSum("dn_size", "tkey_estate", "fi_map=" & gob_area.id & " AND fi_x_coord=" & gob_area.id2 & " AND fi_y_coord=" & gob_area.id3), 0)
+  n_sum_sizes = n_sum_sizes + Nz(DSum("dn_size", "tkey_habitation", "fi_map=" & gob_area.id & " AND fi_x_coord=" & gob_area.id2 & " AND fi_y_coord=" & gob_area.id3), 0)
+  If n_sum_sizes > cn_RESIZE_HABITATIONS_ESTATES_THRESHOLD Then
+    If n_sum_sizes > cn_RESIZE_HABITATIONS_ESTATES_SIZE_WARNING Then
+      Simulation_Warning "Sum of habitation and estates sizes in area " & Print_GOB(gob_area) & " is " & Format(n_sum_sizes, "percent") & ".", "morg_download_setups: Resize_Habitations_Estates_in_Area"
+    End If
+    Set rs_estate = Sim_DB.OpenRecordset("SELECT * FROM tkey_estate WHERE fi_map=" & gob_area.id & " AND fi_x_coord=" & gob_area.id2 & " AND fi_y_coord=" & gob_area.id3, dbOpenDynaset)
+    While Not rs_estate.EOF
+      If rs_estate!dn_size <= 0 Then
+        Simulation_Warning "Estate #" & rs_estate!id_estate & " has an invalid size of " & Format(rs_estate!dn_size, "percent") & ".", "morg_download_setups: Resize_Habitations_Estates_in_Area"
+      Else
+        rs_estate.Edit
+        rs_estate!dn_size = rs_estate!dn_size / n_sum_sizes
+        rs_estate.Update
+      End If
+      rs_estate.MoveNext
+    Wend
+    Set rs_habitation = Sim_DB.OpenRecordset("SELECT * FROM tkey_habitation WHERE fi_map=" & gob_area.id & " AND fi_x_coord=" & gob_area.id2 & " AND fi_y_coord=" & gob_area.id3, dbOpenDynaset)
+    While Not rs_habitation.EOF
+      If rs_habitation!dn_size <= 0 Then
+        Simulation_Warning "Habitation #" & rs_habitation!id_habitation & " has an invalid size of " & Format(rs_habitation!dn_size, "percent") & ".", "morg_download_setups: Resize_Habitations_Estates_in_Area"
+      Else
+        rs_habitation.Edit
+        rs_habitation!dn_size = rs_habitation!dn_size / n_sum_sizes
+        rs_habitation.Update
+      End If
+      rs_habitation.MoveNext
+    Wend
+  End If
+  
+Resize_Habitations_Estates_in_Area_Exit:
+  Set rs_estate = Nothing
+  Set rs_habitation = Nothing
+  Exit Sub
+
+Resize_Habitations_Estates_in_Area_Err:
+  Simulation_Warning Error, "morg_download_setups: Resize_Habitations_Estates_in_Area", , , err.Number
+  Resume Resize_Habitations_Estates_in_Area_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Download_Coat_of_Arms>
+'
+' in: <rs_position>
+'     <rs_position_setup>
+'     <db_setup>
+'     <db_remap_tables>
+'
+' out: a Long value,
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Download_Coat_of_Arms(rs_position As DAO.Recordset, rs_position_setup As DAO.Recordset, db_setup As DAO.Database, db_remap_tables As DAO.Database) As Long
+On Local Error GoTo Download_Coat_of_Arms_Err
+
+Dim rs As DAO.Recordset
+Dim txt As Text_List
+Dim l_picture As Long
+
+  'Stop '### examine why this does not work
+  
+  '## TO DO: find out why the error: The Microsoft Jet database engine cannot find the input table or query 'tkey_stp_play_text'. comes here
+  Set rs = db_setup.OpenRecordset("SELECT * FROM tkey_stp_play_text WHERE id_text=" & rs_position_setup!fi_coat_of_arms_text, dbOpenSnapshot)
+  If Not rs.EOF Then
+    txt = Cvt_Text_List(Nz(rs!dm_text, ""), Nz(rs!dm_text_german, ""))
+  Else
+    txt = Empty_Text_List
+  End If
+  If QDLookup("fi_coat_of_arms_picture", "tkey_coat_of_arms", "id_coat_of_arms=" & Nz(rs_position!fi_coat_of_arms, 0), 0) > 0 Then l_picture = Simulation_Picture_Id(db_setup, db_remap_tables, rs_position_setup!fi_coat_of_arms_picture)
+  If l_picture > 0 Or Not Is_Empty_Text_List(txt) Then
+    Download_Coat_of_Arms = Create_Coat_of_Arms(txt, l_picture, Nz(rs_position_setup!dh_community_link, ""))
+  End If
+  rs.Close
+
+Download_Coat_of_Arms_Exit:
+  Set rs = Nothing
+  Exit Function
+
+Download_Coat_of_Arms_Err:
+  Simulation_Warning Error, "morg_download_setups: Download_Coat_of_Arms", , , err.Number
+  Resume Download_Coat_of_Arms_Exit
+Resume
+End Function
+
+Private Sub Create_Market(l_habitation As Long)
+
+  Sim_DB.Execute "INSERT INTO tkey_market ( fi_habitation ) SELECT " & l_habitation & " AS Expr1;"
+
+End Sub
+
+'*****************************************************************************
+' name: <Get_Free_Player_GOB_Id>
+'
+' in: <i_type>
+'     <l_people>
+'
+' out: a Long value,
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Function Get_Free_Player_GOB_Id(i_type As Integer, l_people As Long) As Long
+On Local Error GoTo Get_Free_Player_GOB_Id_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim i As Integer
+Dim l_id As Long
+
+  Select Case i_type
+  Case gci_BUILDING
+    s_sql = "SELECT tkey_building.id_building AS id " & _
+        "FROM (tkey_character INNER JOIN tkey_title ON tkey_character.id_character = tkey_title.fi_title_holder) INNER JOIN tkey_building ON tkey_title.id_title = tkey_building.fi_titular_possession " & _
+        "WHERE tkey_building.fi_titular_possession>0 AND tkey_character.id_character>" & cl_GET_FREE_PLAYER_GOB_TEST_ID_MAX & " AND tkey_character.fi_people=" & l_people & ";"
+  Case gci_CHARACTER
+    s_sql = "SELECT id_character AS id FROM tkey_character WHERE id_character>" & cl_GET_FREE_PLAYER_GOB_TEST_ID_MAX & " AND fi_people=" & l_people & ";"
+  Case gci_GROUP
+    s_sql = "SELECT tkey_group.id_group AS id " & _
+          "FROM tkey_character INNER JOIN tkey_group ON tkey_character.id_character = tkey_group.fi_leading_character " & _
+          "WHERE (((tkey_group.id_group)>" & cl_GET_FREE_PLAYER_GOB_TEST_ID_MAX & ") AND ((tkey_character.fi_people)=" & l_people & "));"
+  Case gci_ESTATE
+    s_sql = "SELECT tkey_estate.id_estate AS id " & _
+          "FROM tkey_rural_pop_group INNER JOIN tkey_estate ON tkey_rural_pop_group.fi_estate = tkey_estate.id_estate " & _
+          "WHERE tkey_estate.id_estate>" & cl_GET_FREE_PLAYER_GOB_TEST_ID_MAX & " AND tkey_rural_pop_group.fi_people=" & l_people & ";"
+  Case gci_HABITATION
+    s_sql = "SELECT tkey_habitation.id_habitation AS id " & _
+            "FROM tkey_urban_pop_group INNER JOIN tkey_habitation ON tkey_urban_pop_group.fi_habitation = tkey_habitation.id_habitation " & _
+            "WHERE (((tkey_habitation.id_habitation)>" & cl_GET_FREE_PLAYER_GOB_TEST_ID_MAX & ") AND ((tkey_urban_pop_group.fi_people)=" & l_people & "));"
+  Case gci_TITLE
+    s_sql = "SELECT tkey_title.id_title AS id " & _
+            "FROM tkey_character INNER JOIN tkey_title ON tkey_character.id_character = tkey_title.fi_title_holder " & _
+            "WHERE (((tkey_title.id_title)>" & cl_GET_FREE_PLAYER_GOB_TEST_ID_MAX & ") AND ((tkey_character.fi_people)=" & l_people & "));"
+  Case gci_SOLDIER_UNIT
+    s_sql = "SELECT tkey_soldier_unit.id_soldier_unit AS id " & _
+            "FROM tkey_character INNER JOIN tkey_soldier_unit ON tkey_character.id_character = tkey_soldier_unit.fi_owning_character " & _
+            "WHERE (((tkey_soldier_unit.id_soldier_unit)>" & cl_GET_FREE_PLAYER_GOB_TEST_ID_MAX & ") AND ((tkey_character.fi_people)=" & l_people & "));"
+  Case Else
+    Simulation_Warning "No free GOB id determination for " & Gobject_Type_Name(i_type, , True) & ". Now taking default free id start of " & cl_GET_FREE_PLAYER_GOB_ID_DEFAULT & ".", "morg_download_setups: Get_Free_Player_GOB_Id"
+    Get_Free_Player_GOB_Id = cl_GET_FREE_PLAYER_GOB_ID_DEFAULT
+    Exit Function
+  End Select
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Could not find any existing " & Gobject_Type_Name(i_type, , True) & " of people #" & l_people & ". Now taking default free id start of #" & cl_GET_FREE_PLAYER_GOB_ID_DEFAULT & ".", "morg_download_setups: Get_Free_Player_GOB_Id"
+    Get_Free_Player_GOB_Id = cl_GET_FREE_PLAYER_GOB_ID_DEFAULT
+  Else
+    i = 0
+    Do
+      i = i + 1
+      Random_Recordmove rs, Rnd
+      l_id = Get_Free_GOB_Id(i_type, rs!id, True, cl_GET_FREE_PLAYER_GOB_ID_DISTANCE, cl_GET_FREE_PLAYER_GOB_ID_MAX_ATTEMPTS, True)
+    Loop Until l_id > 0 Or i >= cl_GET_FREE_PLAYER_GOB_ID_MAX_LOOPS
+    If l_id = 0 Then
+      Random_Recordmove rs, Rnd
+      l_id = rs!id
+      Simulation_Remark "Could not find a free id number between existing " & Gobject_Type_Name(i_type, , True) & " of people #" & l_people & ". Now taking id #" & l_id & ".", "morg_download_setups: Get_Free_Player_GOB_Id"
+    End If
+    Get_Free_Player_GOB_Id = l_id
+  End If
+  rs.Close
+  
+Get_Free_Player_GOB_Id_Exit:
+  Set rs = Nothing
+  Exit Function
+
+Get_Free_Player_GOB_Id_Err:
+  Simulation_Warning Error, "morg_download_setups: Get_Free_Player_GOB_Id", , , err.Number
+  Resume Get_Free_Player_GOB_Id_Exit
+
+End Function
+
+Private Function Calc_Estate_Size(gob_area As Game_Object, l_inhabitants As Long, l_people As Long) As Single
+
+Dim n_population_density As Single
+
+  n_population_density = QDLookup("dn_population_density", "tkey_people", "id_people=" & l_people)
+  Calc_Estate_Size = l_inhabitants / n_population_density / Area_Size(gob_area)
+  
+End Function
+
+Private Sub Copy_File_Formats(l_position As Long, l_position_setup As Long, db_setup As DAO.Database)
+'copies report file formats
+
+Dim rs_target As DAO.Recordset
+Dim rs_origin As DAO.Recordset
+  
+  Set rs_origin = db_setup.OpenRecordset("SELECT * FROM trel_stp_play_position_x_file_format WHERE fi_position=" & l_position_setup, dbOpenSnapshot)
+  Set rs_target = Sim_DB.OpenRecordset("trel_Mystic_Realms_position_x_file_format", , dbAppendOnly)
+  Do While Not rs_origin.EOF
+    rs_target.AddNew
+    Copy_Fields rs_target, rs_origin, "fi_position", "id_*"
+    rs_target!fi_position = l_position
+    rs_target.Update
+    rs_origin.MoveNext
+  Loop
+  rs_origin.Close
+  rs_target.Close
+  Set rs_target = Nothing
+  Set rs_origin = Nothing
+  
+End Sub
+
+'*****************************************************************************
+' name: <Copy_Picture_Data>
+'
+' in: <l_picture_id>
+'     <rs_setup_picture>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Copy_Picture_Data(l_picture_id As Long, rs_setup_picture As DAO.Recordset)
+On Local Error GoTo Copy_Picture_Data_Err
+
+Dim s_path As String
+Dim s_old_file_pathname As String
+Dim s_new_file_pathname As String
+
+  'remove any existing files & get new file
+  s_path = Current_DBPath(True)
+  If Dir(s_path & cs_PICTURE_TEMP_FILE_NAME & ".*") <> "" Then Kill s_path & cs_PICTURE_TEMP_FILE_NAME & ".*"
+  s_old_file_pathname = s_path & cs_PICTURE_TEMP_FILE_NAME & "." & rs_setup_picture!ds_filename_extension
+  s_new_file_pathname = s_path & cs_PICTURE_TEMP_FILE_NAME & "." & "bmp"
+
+  Save_as_Graphics_File rs_setup_picture, s_old_file_pathname
+  Convert_To_Graphical_File_Format s_old_file_pathname, s_new_file_pathname
+  Do While Dir(s_new_file_pathname) = ""
+    If MsgBox("Need to convert temporary graphics file (" & s_old_file_pathname & ") manually to BMP format." & vbCrLf & _
+      "Press OK when done.", vbOKCancel) = vbCancel Then
+      GoTo Copy_Picture_Data_Exit
+    End If
+  Loop
+  Load_Picture l_picture_id, s_new_file_pathname
+  
+Copy_Picture_Data_Exit:
+  'remove any existing files
+  If Dir(s_path & cs_PICTURE_TEMP_FILE_NAME & ".*") <> "" Then Kill s_path & cs_PICTURE_TEMP_FILE_NAME & ".*"
+  Exit Sub
+
+Copy_Picture_Data_Err:
+  Simulation_Warning Error, "morg_download_setups: Copy_Picture_Data", , , err.Number
+  Resume Copy_Picture_Data_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Save_as_Graphics_File>
+'
+' in: <rs_setup_picture>
+'     <s_file_pathame>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Save_as_Graphics_File(rs_setup_picture As DAO.Recordset, s_file_pathame As String)
+On Local Error GoTo Save_as_Graphics_File_Err
+
+Dim i_file As Integer
+Dim l_file_length As Long
+Dim y_chunk() As Byte
+
+  'open a file for writing
+  i_file = FreeFile
+  
+  Open s_file_pathame For Binary Access Write As i_file
+  
+  'allocate memory
+  l_file_length = rs_setup_picture!do_picture.FieldSize
+  ReDim y_chunk(1 To l_file_length)
+
+  'get it from the database
+  y_chunk() = rs_setup_picture!do_picture.GetChunk(0, l_file_length)
+  ' ...and put it into the file
+  Put i_file, , y_chunk()
+
+  'close all
+  Close i_file
+
+Save_as_Graphics_File_Exit:
+  Erase y_chunk
+  Exit Sub
+
+Save_as_Graphics_File_Err:
+  Simulation_Warning Error, "morg_download_setups: Save_as_Graphics_File", , , err.Number
+  Resume Save_as_Graphics_File_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Load_Picture>
+'
+' in: <l_picture_id>
+'     <s_file_pathname>
+'
+' out: --
+'
+' purpose:
+'
+' history:  14.04.2002 Channing - created
+'
+'*****************************************************************************
+Private Sub Load_Picture(l_picture_id As Long, s_file_pathname As String)
+On Local Error GoTo Load_Picture_Err
+
+Dim ctl As Control
+
+  DoCmd.OpenForm "frm_temp_pic_load", acNormal, , "[id_picture]=" & l_picture_id, , acHidden
+  Set ctl = Forms!frm_temp_pic_load!do_bmp_picture
+  ctl.Class = "Paint.picture" 'for loading bitmaps
+  ctl.OLETypeAllowed = acOLEEmbedded
+  ctl.SourceDoc = s_file_pathname
+  ctl.Action = acOLECreateEmbed
+  DoCmd.Close acForm, "frm_temp_pic_load" 'exit & save record
+  
+Load_Picture_Exit:
+  Set ctl = Nothing
+  Exit Sub
+
+Load_Picture_Err:
+  Simulation_Warning Error, "morg_download_setups: Load_Picture", , , err.Number
+  Resume Load_Picture_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Setup_Download_Intermittently>
+'
+' in: <i_game>
+'
+'     the following are optional:
+'     <b_pre_download_only>
+'     <b_ignore_next_entry_date>
+'
+' out: a Boolean value, True if successful
+'
+' purpose: execute an 'out-of-schedule' download of setups, ignoring scheduled dates for joining
+'
+' history:  09.05.2002 Channing - created
+'
+'*****************************************************************************
+Public Function Setup_Download_Intermittently(i_game As Integer, Optional b_pre_download_only As Boolean = False, Optional b_ignore_next_entry_date As Boolean = False) As Boolean
+On Local Error GoTo Setup_Download_Intermittently_Err
+
+Dim l_positions As Long
+Dim rs_game As DAO.Recordset
+
+  If QDLookup("ds_database_name", "tfix_database_parameters") Like "*" & gcs_ORIG_DATABASE_KEYWORD & "*" Then
+    MsgBox "No setup downloads into original database!"
+    Exit Function
+  End If
+  
+  If i_game = 0 Then i_game = Nz(InputBox("Enter game number:", gcs_PROGRAMNAME, 0), 0)
+  If i_game > 0 Then
+    Set rs_game = Sim_DB.OpenRecordset("SELECT * FROM tkey_Mystic_Realms_game WHERE id_game=" & i_game, dbOpenDynaset)
+    gi_Game = i_game
+    If Pre_Download_Setups(rs_game, Current_Date(, True, i_game), True, , b_ignore_next_entry_date) Then
+      DoCmd.OpenForm "fdlg_setup_account_for_download", , , , , acDialog
+      DoCmd.OpenForm "fdlg_setup_position_for_download", , , , , acDialog
+      If Not b_pre_download_only Then
+        If Download_Setups(rs_game, Current_Date(, True, i_game), , , l_positions) Then
+          MsgBox l_positions & " positions were downloaded."
+          
+          'now calculate cf-fields
+          Display_on_Status_Bar "calculating positions belonging to ..."
+          Recalculate_Positional_Fields
+          Clear_Status_Bar
+          
+          DoCmd.OpenForm "fmnu_send_player_turn"
+          Setup_Download_Intermittently = True
+        Else
+          MsgBox "There were errors downloading positions." & vbCrLf & "Only " & l_positions & " positions were downloaded."
+        End If
+      Else
+        Setup_Download_Intermittently = True
+      End If
+    End If
+  Else
+    MsgBox "Enter a proper game number."
+  End If
+  
+Setup_Download_Intermittently_Exit:
+  Set rs_game = Nothing
+  Exit Function
+
+Setup_Download_Intermittently_Err:
+  Simulation_Warning Error, "morg_download_setups: Setup_Download_Intermittently", , , err.Number
+  Resume Setup_Download_Intermittently_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Correct_Download_Flags>
+'
+' in: --
+'
+' out: --
+'
+' purpose: when a game day is restored the download flags in the
+'          setup database may have incorrect settings; this
+'          routine checks and corrects them
+'
+' history:  12.07.2003 Channing - created
+'
+'*****************************************************************************
+Public Sub Correct_Download_Flags()
+On Local Error GoTo Correct_Download_Flags_Err
+
+Dim rs_account_setup As DAO.Recordset 'the account data contained in the setup database
+Dim rs_download As DAO.Recordset 'the download table: tdta_download_account
+Dim l_account As Long
+Dim b_download_record_exists As Boolean
+
+  Set rs_account_setup = Sim_DB.OpenRecordset("SELECT * FROM tkey_stp_play_account WHERE db_delete=False AND db_admin=False AND db_development=False AND (db_commercial_data_submitted<>False OR db_free_data_downloaded<>False)", dbOpenDynaset)
+  Do While Not rs_account_setup.EOF 'download all released accounts and accounts missing commercial data
+    Set rs_download = Sim_DB.OpenRecordset("SELECT tdta_download_account.* FROM tdta_download_account WHERE (tdta_download_account.fi_setup_account=" & rs_account_setup!id_account & ");", dbOpenDynaset)
+    If rs_download.EOF Then
+      b_download_record_exists = False
+    ElseIf Nz(rs_download!fi_final_account, 0) = 0 Then
+      b_download_record_exists = False
+    Else
+      b_download_record_exists = True
+    End If
+    If Not b_download_record_exists Then
+      l_account = QDLookup("id_Spielteilnehmer", "tkey_Spielteilnehmer", "ds_login_name='" & rs_account_setup!ds_login_name & "'", 0)
+      If l_account = 0 Then
+        Simulation_Remark "Download flags for setup account id# " & rs_account_setup!id_account & " are set to False. This is assuming that the game was restored at some point, if that is not the case then set these back by hand", "morg_download_setups: Correct_Download_Flags"
+        rs_account_setup.Edit
+        rs_account_setup!db_free_data_downloaded = False
+        rs_account_setup!db_commercial_data_submitted = False
+        rs_account_setup.Update
+      Else
+        Simulation_Warning "Company database account #" & l_account & " seems to match setup database account #" & rs_account_setup!id_account & " but there is no entry in [tdta_download_account]. Please add this entry by hand if the two records match", "morg_download_setups: Correct_Download_Flags"
+      End If
+    ElseIf CBool(rs_download!db_commercial_data_downloaded) = False And CBool(rs_account_setup!db_commercial_data_downloaded) <> False Then
+      Simulation_Remark "Commercial data download flag for setup account id# " & rs_download!fi_setup_account & " is set to False. This is assuming that the game was restored at some point, if that is not the case then reset this to True by hand", "morg_download_setups: Correct_Download_Flags"
+      rs_account_setup.Edit
+      rs_account_setup!db_commercial_data_submitted = False
+      rs_account_setup.Update
+    End If
+    rs_download.Close
+    rs_account_setup.MoveNext
+  Loop
+  rs_account_setup.Close
+  
+Correct_Download_Flags_Exit:
+  Set rs_account_setup = Nothing
+  Set rs_download = Nothing
+  Exit Sub
+
+Correct_Download_Flags_Err:
+  Simulation_Warning Error, "morg_download_setups: Correct_Download_Flags", , , err.Number
+  Resume Correct_Download_Flags_Exit
+
+End Sub
+

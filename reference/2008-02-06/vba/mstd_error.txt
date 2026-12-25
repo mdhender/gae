@@ -1,0 +1,396 @@
+Attribute VB_Name = "mstd_error"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_error
+'
+' PURPOSE: contains the simulation error handling routines
+'
+' HISTORY: 29.08.1998 Channing - created
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          30.10.1999 Channing - added Fix_Error
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cs_REMARK_TEXT_DIVIDER = ": " 'characters which divide constant status bar text and actual remark text
+
+'-- error codes --
+Const cl_ERROR_UNRECOGNIZED_DATA_FORMAT1 = 3343
+Const cl_ERROR_UNRECOGNIZED_DATA_FORMAT2 = 64330
+
+'-- maximum number of simulation log records --
+Const cb_SIMULATION_LOG_IMPOSE_MAX_RECORD_LIMIT As Boolean = True
+Const cl_SIMULATION_LOG_MAX_ENTRIES = 100000
+
+' -- constants for the msgbox --
+Global Const gci_ID_YES = 6
+Global Const gci_QUERY_MSGBOX = 36
+Global Const gci_WARNING_MSGBOX = 48
+Global Const gci_STOP_MSGBOX = 16
+Global Const gci_INFO_MSGBOX = 64
+
+Global gi_Hourglass_Count As Integer
+
+'*****************************************************************************
+' name: <Warning>
+'
+' purpose: universal warning routine for errors
+'
+' history: unknown - created
+'          03.08.1996 Channing - made comment header
+'
+'*****************************************************************************
+Public Sub Warning(ByVal s_err_txt As String, ByVal s_err_proc As String)
+On Error Resume Next
+  
+  DoCmd.Hourglass False
+  Application.Echo True
+  Beep
+  MsgBox "Program error has occured in <" & s_err_proc & ">." & vbCrLf & vbCrLf & s_err_txt, gci_WARNING_MSGBOX, gcs_PROGRAMNAME
+
+End Sub
+
+'*****************************************************************************
+' name: <Simulation_Warning>
+'
+' in: <s_error_text>          the error text
+'     <s_error_procedure>     the module and procedure name wherein the error occured
+'
+'     the following are optional:
+'     <v_debug_output>        a boolean variable determining whether to output to debug window or not
+'                             (default debug output option is FALSE)
+'     <v_status_bar_output>   a boolean variable
+'                             if TRUE then the error text will be output to the status bar
+'     <l_error_number>        the error number can explicitly be given here,
+'                             otherwise the error object will be examined
+'
+' out: -
+'
+' purpose: records an error in the simulation log
+'          with module day, time stamp, and error flag set
+'
+' history: 02.08.1996 Channing - created
+'          22.11.1996 Channing - added debug output functionality
+'          30.10.1999 Channing - added fixing of some errors
+'          30.10.1999 Channing - split off procedure name from error text
+'
+'*****************************************************************************
+Public Sub Simulation_Warning(s_error_text As String, s_error_procedure As String, Optional v_debug_output As Variant, Optional v_status_bar_output As Variant, Optional ByVal l_error_number As Long = 0)
+If gb_Stop_on_Errors Then
+  On Local Error GoTo 0
+Else
+  On Local Error GoTo Simulation_Warning_Err
+End If
+
+Dim rs As DAO.Recordset
+Dim b_debug_output As Boolean
+Dim b_status_bar_output As Boolean
+
+  ' -- records an error in the simulation log --
+  'with module day, time stamp, and error flag set
+  If gl_Module_Date > 0 And gi_Game > 0 Then
+    '-- determine output status --
+    If IsMissing(v_debug_output) Then
+      b_debug_output = gb_Debug_Output
+    Else
+      b_debug_output = CBool(v_debug_output)
+    End If
+    If IsMissing(v_status_bar_output) Then
+      b_status_bar_output = gb_Debug_Output_to_Status_Bar
+    Else
+      b_status_bar_output = CBool(v_debug_output)
+    End If
+    
+    '-- output error to debug window --
+    If b_debug_output Then
+      Debug.Print "ERROR: " & Trim(s_error_text) & " in " & Trim(s_error_procedure) & " - occured on " & Date & " at " & Time & " during simulation of module day# " & gl_Module_Date
+    End If
+    
+    '-- output error to to status bar --
+    If b_status_bar_output Then
+      Display_on_Status_Bar "ERROR: " & Trim(s_error_text) & " in " & Trim(s_error_procedure) & " at " & Time & " during simulation of module day# " & gl_Module_Date
+    End If
+    
+    '-- database recording of error
+    Set rs = Sim_DB.OpenRecordset("tdta_simulation_log", dbOpenDynaset, dbSeeChanges)
+    
+    '-- check if maximum number of records has been reached --
+    If cb_SIMULATION_LOG_IMPOSE_MAX_RECORD_LIMIT Then
+      Select Case Null_to_Zero(DCount("id_simulation_log_entry", "tdta_simulation_log"))
+      Case cl_SIMULATION_LOG_MAX_ENTRIES To cl_SIMULATION_LOG_MAX_ENTRIES + 1
+        rs.AddNew
+        rs!fi_game = gi_Game
+        rs!dl_module_day = gl_Module_Date
+        rs!db_error = True
+        rs!ds_entry_text = "Simulation Log overflow. Maximum number of entries reached."
+        rs!ds_procedure = "mstd_error: Simulation_Warning"
+        rs.Update
+        rs.Close
+        
+        'attempt to fix error before exiting
+        Fix_Error l_error_number, s_error_text
+        Exit Sub
+        
+      Case Is > cl_SIMULATION_LOG_MAX_ENTRIES + 1
+        'attempt to fix error before exiting
+        Fix_Error l_error_number, s_error_text
+        Exit Sub
+        
+      End Select
+    End If
+    
+    rs.AddNew
+    rs!fi_game = gi_Game
+    rs!dl_module_day = gl_Module_Date
+    rs!db_error = True
+    rs!ds_entry_text = Left(Trim(s_error_text), rs.Fields("ds_entry_text").Size)
+    rs!ds_procedure = Trim(s_error_procedure)
+    rs!dl_error_code = l_error_number
+    
+    '-- some errors can/need to be fixed --
+    rs!db_error_fixed = Fix_Error(l_error_number, s_error_text)
+    
+    rs.Update
+    rs.Close
+
+  Else
+    Warning "There is no module date or game id yet!" & vbCrLf & "Could not record the following simulation warning:" & _
+      vbCrLf & s_error_text & vbCrLf & "in " & s_error_procedure, "mstd_error: Simulation_Warning"
+    If gi_Game <= 0 Then Call Current_Game 'get a game number
+    If gl_Module_Date <= 0 And gi_Game > 0 Then gl_Module_Date = Current_Date 'get a module date
+    If b_debug_output Or gb_Debug_Output Then
+      Debug.Print "ERROR: " & s_error_text & " - occured on " & Date & " at " & Time & " during simulation of module day# " & gl_Module_Date
+    End If
+  End If
+
+  If gb_Stop_on_Errors Then
+    Beep
+    Stop
+  End If
+
+Simulation_Warning_Exit:
+  Exit Sub
+
+Simulation_Warning_Err:
+  Warning Error, "mstd_error: Simulation_Warning"
+  Resume Simulation_Warning_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Simulation_Remark>
+'
+' in: <s_remark_text>         the remark text, will possibly be combined with the status bar text
+'     <s_error_procedure>     the module and procedure name wherein the error occured
+'
+'     the following are optional:
+'     <b_debug_output>        an optional boolean variable determining whether to output to debug window or not
+'                             default debug output option is FALSE)
+'     <b_status_bar_output>   if TRUE then the remark text will be output to the status bar too
+'     <s_new_status_bar_text> this text will always be displayed left of the the remark text
+'                             if left empty then the previous used text of this parameter will be used
+'                             this allows remark texts to be placed in certain contexts
+'
+' out: -
+'
+' purpose: records an remark in the simulation log (i.e. is less critical than an error)
+'          with module day, time stamp, and error flag set;
+'          the remark text will often also be displayed on the status bar
+'
+' history: 02.08.1996 Channing - created
+'          22.11.1996 Channing - added debug output functionality
+'          09.09.1998 Channing - added status bar functionality
+'          30.10.1999 Channing - split off procedure name from remark text
+'
+'*****************************************************************************
+Public Sub Simulation_Remark(s_remark_text As String, s_error_procedure As String, Optional v_debug_output As Variant, Optional b_status_bar_output As Boolean = True, Optional b_new_status_bar_text As Boolean = False)
+On Local Error GoTo Simulation_Remark_Err
+
+Dim rs As DAO.Recordset
+Dim i_answer As Integer
+Dim b_debug_output As Boolean
+Static s_status_bar_text As String
+
+  ' -- records an error in the simulation log --
+  'with module day, time stamp, and error flag set
+  If gl_Module_Date > 0 Then
+    '-- determine output status --
+    If IsMissing(v_debug_output) Then
+      b_debug_output = gb_Debug_Output
+    Else
+      b_debug_output = CBool(v_debug_output)
+    End If
+    
+    '-- output error to debug window --
+    If b_debug_output Then
+      Debug.Print "remark: " & s_remark_text & " - occured on " & Date & " at " & Time & " during simulation of module day# " & gl_Module_Date
+    End If
+    
+    '-- output to status bar --
+    If b_status_bar_output Then
+      If b_new_status_bar_text Then
+        s_status_bar_text = Trim(s_remark_text)
+        Display_on_Status_Bar s_status_bar_text
+      Else
+        Display_on_Status_Bar s_status_bar_text & cs_REMARK_TEXT_DIVIDER & Trim(s_remark_text)
+      End If
+    End If
+    
+    '-- database recording of remark --
+  
+    Set rs = Sim_DB.OpenRecordset("tdta_simulation_log", dbOpenDynaset, dbSeeChanges)
+    
+    '-- check if maximum number of records has been reached --
+    If cb_SIMULATION_LOG_IMPOSE_MAX_RECORD_LIMIT Then
+      Select Case CLng(Null_to_Zero(DCount("id_simulation_log_entry", "tdta_simulation_log")))
+      Case cl_SIMULATION_LOG_MAX_ENTRIES To cl_SIMULATION_LOG_MAX_ENTRIES + 1
+        rs.AddNew
+        rs!fi_game = gi_Game
+        rs!dl_module_day = gl_Module_Date
+        rs!db_error = True
+        rs!ds_entry_text = "Simulation Log overflow. Maximum number of entries reached."
+        rs!ds_procedure = "mstd_error: Simulation_Remark"
+        rs.Update
+        rs.Close
+        Exit Sub
+      Case Is > cl_SIMULATION_LOG_MAX_ENTRIES + 1
+        Exit Sub
+      End Select
+    End If
+    
+
+    rs.AddNew
+    rs!dl_module_day = gl_Module_Date
+    rs!fi_game = gi_Game
+    rs!db_error = False
+    rs!ds_procedure = Trim(s_error_procedure)
+    If b_status_bar_output Then
+      If b_new_status_bar_text Then
+        rs!ds_entry_text = Left(s_status_bar_text, rs.Fields("ds_entry_text").Size)
+      Else
+        If Trim(Null_to_Empty_String(s_status_bar_text)) = "" Then
+          rs!ds_entry_text = Left(Trim(s_remark_text), rs!ds_entry_text.Size)
+        Else
+          rs!ds_entry_text = Left(s_status_bar_text & cs_REMARK_TEXT_DIVIDER & Trim(s_remark_text), rs!ds_entry_text.Size)
+        End If
+      End If
+    Else
+      rs!ds_entry_text = Left(Trim(s_remark_text), rs.Fields("ds_entry_text").Size)
+    End If
+    rs.Update
+    rs.Close
+    
+  Else
+    Call MsgBox("There is no module date or game id yet!" & vbCrLf & "Could not record simulation remark.", gci_WARNING_MSGBOX)
+    If gi_Game <= 0 Then Call Current_Game 'get a game number
+    If gl_Module_Date <= 0 And gi_Game > 0 Then gl_Module_Date = Current_Date 'get a module date
+    
+  End If
+
+Simulation_Remark_Exit:
+  Exit Sub
+
+Simulation_Remark_Err:
+  Warning Error, "mstd_error: Simulation_Remark"
+  Resume 'Simulation_Remark_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Display_on_Status_Bar>
+'
+' in: <s_display_text>
+'
+' out: --
+'
+' purpose: display a string to the status bar
+'
+' history:  30.10.1999 Channing - created
+'
+'*****************************************************************************
+Public Sub Display_on_Status_Bar(s_display_text As String)
+On Local Error GoTo Display_on_Status_Bar_Err
+
+  SysCmd acSysCmdSetStatus, s_display_text
+  
+Display_on_Status_Bar_Exit:
+  Exit Sub
+
+Display_on_Status_Bar_Err:
+  Simulation_Warning Error, "mstd_error: Display_on_Status_Bar", , , err.Number
+  Resume Display_on_Status_Bar_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Fix_Error>
+'
+' in: <l_error_number>
+'     <s_error_text>
+'
+' out: a Boolean value, TRUE if the error was fixed, FALSE if it remanins unfixed
+'
+' purpose: among other things, repair a corrupted company database
+'
+' history:  30.10.1999 Channing - created
+'
+'*****************************************************************************
+Private Function Fix_Error(l_error_number As Long, s_error_text As String) As Boolean
+On Local Error GoTo Fix_Error_Err
+
+Dim i1 As Integer
+Dim i2 As Integer
+Dim s_db_file As String
+
+  Fix_Error = False 'default value
+  
+  Select Case l_error_number
+  Case cl_ERROR_UNRECOGNIZED_DATA_FORMAT1, cl_ERROR_UNRECOGNIZED_DATA_FORMAT2
+    If InStr(1, s_error_text, gcs_COMPANY_DATABASE) > 0 Then 'linked company database needs repairing
+      i1 = InStr(1, s_error_text, "'")
+      i2 = InStr(i1 + 1, s_error_text, "'")
+      s_db_file = Mid(s_error_text, i1 + 1, i2 - i1 - 1)
+      DBEngine.RepairDatabase s_db_file
+      Fix_Error = True 'was successful
+    End If
+  End Select
+  
+Fix_Error_Exit:
+  Exit Function
+
+Fix_Error_Err:
+  Simulation_Warning Error, "mstd_error: Fix_Error", , , err.Number
+  Resume Fix_Error_Exit
+
+End Function
+
+Public Sub Hourglass_Off(Optional b_enforce As Boolean = False)
+On Error Resume Next
+
+  If Not b_enforce Then
+    gi_Hourglass_Count = 0
+    DoCmd.Hourglass False
+  Else
+    If gi_Hourglass_Count <= 1 Then
+      DoCmd.Hourglass False
+      gi_Hourglass_Count = 0
+    Else
+      gi_Hourglass_Count = gi_Hourglass_Count - 1
+    End If
+  End If
+
+End Sub
+
+Public Sub Hourglass_On()
+On Error Resume Next
+
+  If gi_Hourglass_Count <= 0 Then
+    DoCmd.Hourglass True
+    gi_Hourglass_Count = 1
+  Else
+    gi_Hourglass_Count = gi_Hourglass_Count + 1
+  End If
+      
+End Sub

@@ -1,0 +1,1370 @@
+Attribute VB_Name = "mstd_soldier"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_soldier
+'
+' PURPOSE:  contains generally applicable routines
+'           for the treatment of soldier types and units
+'
+' HISTORY: 26.07.1997 Channing - created
+'          29.06.1999 Alexis - temporary implementing of Soldier_Unit_*Skill_Level
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+Const cn_NONCOMBATANT_SOLDIER_UNIT_COMBAT_ABILITY = 0 'combat abilty of soldier units belonging to the non-combatant soldier type category
+Const cd_CHARACTER_TRAIT_VALUE_SOLDIER_UNIT_BASIC_TRAIT_PROBABILITY = 0.9
+Const ci_MAX_BODY_ZONES = 20 'the maximum number of distinct body zones
+
+Public Function Soldier_Unit_Ableness(l_soldier_unit As Long, Optional b_ignore_physical_handicap As Boolean = False, Optional ByVal v_current_freshness As Variant, Optional ByVal v_current_health As Variant, Optional ByVal v_current_soul_health As Variant, Optional ByVal v_inside_spirit_space As Variant) As Double
+On Local Error GoTo Soldier_Unit_Ableness_Err
+
+Dim rs As DAO.Recordset
+      
+  '-- default assumption is 100% OK --
+  Soldier_Unit_Ableness = 1
+  
+  If l_soldier_unit <= 0 Then
+    Simulation_Warning "Invalid soldier unit #" & l_soldier_unit & " given", "mstd_soldier: Soldier_Unit_Ableness"
+    Exit Function
+  End If
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.dn_freshness, tkey_soldier_unit.dn_unwounded, tkey_soldier_unit.fi_soldier_type, tkey_soldier_unit.db_soul_materializing FROM tkey_soldier_unit WHERE (((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit & "));", dbOpenSnapshot)
+
+  If Not rs.EOF Then
+    '-- get the values for all the missing parameters and convert the type of existing ones --
+    If IsMissing(v_current_freshness) Then
+      v_current_freshness = rs!dn_freshness
+    Else
+      v_current_freshness = CDbl(v_current_freshness)
+    End If
+    If IsMissing(v_current_health) Then
+      v_current_health = rs!dn_unwounded
+    Else
+      v_current_health = CDbl(v_current_health)
+    End If
+    If IsMissing(v_inside_spirit_space) Then
+      v_inside_spirit_space = Not Area_on_Material_Plane(Coords_Of(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit))) Or (QDLookup("db_separated_soul", "tkey_soldier_type", "[id_soldier_type]=" & rs!fi_soldier_type) And Not CBool(rs!db_soul_materializing))
+    Else
+      v_inside_spirit_space = CBool(v_inside_spirit_space)
+    End If
+        
+    '-- health & ailment calculations --
+    Soldier_Unit_Ableness = Soldier_Unit_Ableness * Sqr(v_current_freshness) * v_current_health
+      
+    '-- mental & physical handicaps for ailments (only outside of spirit space) --
+    If Not v_inside_spirit_space Then
+      Soldier_Unit_Ableness = Soldier_Unit_Ableness * Mental_Handicap_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_INTELLIGENCE), QDLookup("dn_intelligence", "tkey_race", "id_race=" & Soldier_Unit_Race(l_soldier_unit)))
+    End If
+          
+  Else
+    Simulation_Warning " Unknown soldier id# " & l_soldier_unit & "", "mstd_soldier: Soldier_Unit_Ableness"
+  End If
+  rs.Close
+  
+Soldier_Unit_Ableness_Exit:
+  Exit Function
+Soldier_Unit_Ableness_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Ableness", , , err.Number
+  GoTo Soldier_Unit_Ableness_Exit
+
+End Function
+
+Public Function Soldier_Unit_Special_Attack_Vulnerability_Factor(l_soldier_unit_id As Long, l_special_attack As Long) As Double
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+
+  s_sql = "SELECT tkey_soldier_type.fi_race, tkey_soldier_type.fi_mutation " & _
+          "FROM tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type " & _
+          "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit_id & "));"
+
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  
+  Soldier_Unit_Special_Attack_Vulnerability_Factor = Vulnerability_Factor_vs_Special_Attack(0, l_special_attack, rs!fi_race, rs!fi_mutation)
+  
+  rs.Close
+  
+End Function
+
+Public Function Soldier_Unit_Physical_Attack_Vulnerability_Factor(l_soldier_unit_id As Long, l_physical_attack As Long) As Double
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+
+  s_sql = "SELECT tkey_soldier_type.fi_race, tkey_soldier_type.fi_mutation " & _
+          "FROM tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type " & _
+          "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit_id & "));"
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Soldier_Unit_Physical_Attack_Vulnerability_Factor = Vulnerability_Factor_vs_Physical_Attack(0, l_physical_attack, rs!fi_race, rs!fi_mutation)
+  rs.Close
+  
+End Function
+
+Public Function Soldier_Unit_Daytime_Vulnerability_Factor(l_soldier_unit_id As Long, i_daytime As Integer) As Double
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+
+  s_sql = "SELECT tkey_soldier_type.fi_race, tkey_soldier_type.fi_mutation " & _
+          "FROM tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type " & _
+          "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit_id & "));"
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Soldier_Unit_Daytime_Vulnerability_Factor = Vulnerability_Factor_vs_Daytime(0, i_daytime, rs!fi_race, rs!fi_mutation)
+  rs.Close
+  
+End Function
+
+'*****************************************************************************
+' name: <Soldier_Unit_Attribute_Level>
+'
+' in: <l_soldier_unit> the soldier whose attribute level is needed
+'
+' out: returns the effective attribute level modified by ailments
+'
+' purpose: give attribute levels modified by any ailments
+'
+' history:  19.09.1997 Channing - created
+'           10.03.2000 Björn - added mutations
+'           23.03.2000 Channing - debugged mutation SQL-query
+'
+'*****************************************************************************
+Public Function Soldier_Unit_Attribute_Level(l_soldier_unit As Long, s_attribute As String) As Single
+On Local Error GoTo Soldier_Unit_Attribute_Level_Err
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim d_attribute_factor As Double
+
+  d_attribute_factor = 1 'initial neutral value
+  
+  'ailments
+  If s_attribute <> "life" Then 'ailments do not affect life
+    s_sql = "SELECT tfix_ailment.dn_" & LCase(s_attribute) & "_factor AS attribute_factor FROM tfix_ailment INNER JOIN trel_soldier_unit_x_ailment ON tfix_ailment.id_ailment = trel_soldier_unit_x_ailment.fi_ailment " & _
+            "WHERE (((trel_soldier_unit_x_ailment.fi_soldier_unit)=" & l_soldier_unit & ") AND ((trel_soldier_unit_x_ailment.db_momentarily_ineffective)=False));"
+    Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+    While Not rs.EOF
+      d_attribute_factor = d_attribute_factor * rs!attribute_factor
+      rs.MoveNext
+    Wend
+    rs.Close
+  End If
+
+  'mutations
+  s_sql = "SELECT tkey_mutation.dn_" & LCase(s_attribute) & "_factor AS attribute_factor " & _
+          "FROM tkey_mutation INNER JOIN (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) ON tkey_mutation.id_mutation = tkey_soldier_type.fi_mutation " & _
+          "WHERE tkey_mutation.id_mutation <> 0 AND tkey_soldier_unit.id_soldier_unit=" & l_soldier_unit & " ;"
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  While Not rs.EOF
+    d_attribute_factor = d_attribute_factor * rs!attribute_factor
+    rs.MoveNext
+  Wend
+  rs.Close
+  
+  'race
+  s_sql = "SELECT tkey_race.dn_" & LCase(s_attribute) & " AS attribute_level " & _
+          "FROM tkey_race INNER JOIN (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) ON tkey_race.id_race = tkey_soldier_type.fi_race " & _
+          "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit & "));"
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "Attribute level not found for attribute: " & s_attribute & "", "mstd_soldier: Soldier_Unit_Attribute_Level"
+    Soldier_Unit_Attribute_Level = gci_MEDIUM_ATTRIBUTE * d_attribute_factor
+  Else
+    Soldier_Unit_Attribute_Level = rs!attribute_level * d_attribute_factor
+  End If
+  
+Soldier_Unit_Attribute_Level_Exit:
+  Exit Function
+  
+Soldier_Unit_Attribute_Level_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Attribute_Level", , , err.Number
+  GoTo Soldier_Unit_Attribute_Level_Exit
+  
+End Function
+
+'************************************************************************
+'
+' name: Soldier_Unit_Armor_Defense_Worn
+'
+' in: <l_soldier_unit> the soldier unit whose armor defense is to be calculated
+'
+'     the following are optional:
+'     <v_equipped>        a boolean value, the equipment status of the soldiers may be given here
+'                         if it varies from the value stored in the table
+'     <l_physical_attack> the physical attack against the armor defense is to be calculated,
+'                         if left away the average or minimum of all wounding attacks (bash, chop, cut, puncture) will be calculated
+'     <l_body_zone>       the body zone being hit,
+'                         if left away or set to -1, then all body zones (i.e. the whole body) will be used
+'     <b_add_natural_armor> if TRUE then any natural armor due to race will be added,
+'                         the default value is TRUE
+'     <b_select_minimum>  if TRUE then the lowest defense value out of the values for the given physical attacks will be selected,
+'                         if FALSE then the average defense value out the given physical attacks will be selected,
+'                         the default value is TRUE
+'
+' out: <double> the minimum or average armor defense value
+'
+' purpose: used e.g. for threat value calculation,
+'          can be used whenever the defense for a certain body zone and a certain physcial attack is needed
+'
+' history: 05.05.1998 Channing - created
+'
+'******************************************************************************
+Public Function Soldier_Unit_Armor_Defense_Worn(l_soldier_unit As Long, Optional v_equipped As Variant, Optional l_physical_attack As Long = gcl_PHYSICAL_ATTACK_ALL_WOUNDING, Optional l_body_zone As Long = gcl_ARMOR_DEFENSE_WORN_ALL_BODY_ZONES, Optional b_add_natural_armor = True, Optional b_select_minimum As Boolean = True) As Double
+On Local Error GoTo Soldier_Unit_Armor_Defense_Worn_Err
+
+Dim rs As DAO.Recordset
+Dim rs_body_zone As DAO.Recordset
+Dim s_sql As String
+Dim s_sql_insert As String
+
+Dim l_soldier_type As Long
+Dim l_natural_armor As Long
+Dim i_loop 'count the physical attack loops
+Dim i_number_of_single_physical_attacks As Integer
+Dim l_single_physical_attack As Long
+Dim d_armor_defense As Double
+
+  Soldier_Unit_Armor_Defense_Worn = 0 'default value
+
+  '-- get necessary data from soldier type and race --
+  s_sql = "SELECT tkey_soldier_type.id_soldier_type, tkey_soldier_unit.db_equipped, tkey_race.db_monster_type, tkey_race.fi_natural_armor " & _
+          "FROM (tkey_race INNER JOIN tkey_soldier_type ON tkey_race.id_race = tkey_soldier_type.fi_race) INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type " & _
+          "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit & "));"
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot) 'get the defense value for natural armor
+  l_soldier_type = rs!id_soldier_type 'store the soldier type
+  l_natural_armor = rs!fi_natural_armor 'store any natural armor worn
+  If rs!db_monster_type Then 'if monster type race then change field name for table 'tfix_body_zone'
+    s_sql_insert = gcs_AREA_FIELD_NAME_EXTENSION_FOR_BEAST
+  Else
+    s_sql_insert = ""
+  End If
+  If IsMissing(v_equipped) Then
+    v_equipped = CBool(rs!db_equipped)
+  Else
+    v_equipped = CBool(v_equipped)
+  End If
+  rs.Close
+  
+  '-- consider defense value for each physical attack --
+  i_loop = 0
+  i_number_of_single_physical_attacks = 0
+  While 2 ^ i_loop <= l_physical_attack 'go through each bit
+    l_single_physical_attack = 2 ^ i_loop
+    If (l_single_physical_attack And l_physical_attack) <> 0 Then 'if appropriate bit is set
+      d_armor_defense = 0 'temporary storage of defense value
+    
+      '-- sum up armor value of all items worn --
+      If v_equipped Then 'disregard if no equipment is being worn
+        If l_body_zone = gcl_ARMOR_DEFENSE_WORN_ALL_BODY_ZONES Then 'simply take all body zones
+          s_sql = "SELECT Sum([trel_armor_defense_vs_physical_attack].[dn_defense_value]*[trel_soldier_type_x_item_worn].[dl_amount]*[tfix_body_zone].[dn_area" & s_sql_insert & "]) AS defense_total " & _
+                  "FROM trel_armor_defense_vs_physical_attack INNER JOIN tkey_item ON trel_armor_defense_vs_physical_attack.fi_armor_type = tkey_item.fi_armor_protection_type, tfix_body_zone INNER JOIN trel_soldier_type_x_item_worn ON tfix_body_zone.id_body_zone = trel_soldier_type_x_item_worn.fi_body_zone " & _
+                  "WHERE (((tkey_item.fi_armor_protection_type)>0) AND ((trel_armor_defense_vs_physical_attack.fi_physical_attack)=" & l_single_physical_attack & ") AND ((tfix_body_zone.dn_area" & s_sql_insert & ")>0) AND ((trel_soldier_type_x_item_worn.fi_soldier_type)=" & l_soldier_type & "));"
+
+          Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+          d_armor_defense = d_armor_defense + Null_to_Zero(rs!defense_total)
+          rs.Close
+        Else 'or else sum up defense value for each body zone
+          s_sql = "SELECT tfix_body_zone.id_body_zone, tfix_body_zone.dn_area" & s_sql_insert & " AS area " & _
+                  "FROM tfix_body_zone WHERE (((Bitwise_And(tfix_body_zone.id_body_zone," & l_body_zone & "))<>0) AND ((tfix_body_zone.dn_area" & s_sql_insert & ")>0) AND ((tfix_body_zone.db_combined)=False));"
+          Set rs_body_zone = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+          While Not rs_body_zone.EOF
+            s_sql = "SELECT Sum(trel_armor_defense_vs_physical_attack.dn_defense_value*trel_soldier_type_x_item_worn.dl_amount) AS defense_total " & _
+                    "FROM trel_soldier_type_x_item_worn INNER JOIN (trel_armor_defense_vs_physical_attack INNER JOIN tkey_item ON trel_armor_defense_vs_physical_attack.fi_armor_type = tkey_item.fi_armor_protection_type) ON trel_soldier_type_x_item_worn.fi_item = tkey_item.id_item " & _
+                    "WHERE (((Bitwise_And([trel_soldier_type_x_item_worn].[fi_body_zone]," & rs_body_zone!id_body_zone & "))<>0) AND ((tkey_item.fi_armor_protection_type)>0) AND ((trel_armor_defense_vs_physical_attack.fi_physical_attack)=" & l_single_physical_attack & ") AND ((trel_soldier_type_x_item_worn.fi_soldier_type)=" & l_soldier_type & "));"
+            Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+            d_armor_defense = d_armor_defense + Null_to_Zero(rs!defense_total) * rs_body_zone!Area
+            rs.Close
+            rs_body_zone.MoveNext
+          Wend
+          rs_body_zone.Close
+        End If
+      End If
+      
+      '-- add natural armor --
+      If b_add_natural_armor And l_natural_armor > 0 Then
+        s_sql = "SELECT dn_defense_value FROM trel_armor_defense_vs_physical_attack " & _
+                "WHERE (((trel_armor_defense_vs_physical_attack.fi_armor_type)=" & l_natural_armor & ") AND ((trel_armor_defense_vs_physical_attack.fi_physical_attack)=" & l_single_physical_attack & "));"
+        Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot) 'get the defense value for natural armor
+        If Not rs.EOF Then
+          d_armor_defense = d_armor_defense + rs!dn_defense_value
+        End If
+        rs.Close
+      End If
+      
+      '-- how to select the final defense value in combination with the other physical attacks --
+      If b_select_minimum Then
+        If i_number_of_single_physical_attacks = 0 Then 'this is the first single physical attack calculated
+          Soldier_Unit_Armor_Defense_Worn = d_armor_defense
+        Else
+          If d_armor_defense < Soldier_Unit_Armor_Defense_Worn Then Soldier_Unit_Armor_Defense_Worn = d_armor_defense
+        End If
+      Else 'sum up to calculate average
+        Soldier_Unit_Armor_Defense_Worn = Soldier_Unit_Armor_Defense_Worn + d_armor_defense
+      End If
+      i_number_of_single_physical_attacks = i_number_of_single_physical_attacks + 1 'add up the number of single physical attacks
+      
+    End If
+    i_loop = i_loop + 1
+  Wend
+  
+  '-- calculate the average if not selecting the minimum --
+  If Not b_select_minimum Then
+    If i_number_of_single_physical_attacks <= 0 Then
+      Simulation_Warning "No appropriate physical attacks found for armor defense of soldier unit #" & l_soldier_unit & " against physical attack #" & l_physical_attack & "", "mstd_character: Soldier_Unit_Armor_Defense_Worn"
+    Else
+      Soldier_Unit_Armor_Defense_Worn = Soldier_Unit_Armor_Defense_Worn / i_number_of_single_physical_attacks
+    End If
+  End If
+
+Soldier_Unit_Armor_Defense_Worn_Exit:
+  Exit Function
+
+Soldier_Unit_Armor_Defense_Worn_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Armor_Defense_Worn", , , err.Number
+  Resume Soldier_Unit_Armor_Defense_Worn_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Calc_Soldier_Unit_Combat_Ability>
+'
+' in: <n_experience_level>
+'     <b_non_combatant>
+'     <n_race_min_combat_skill>
+'
+' out: a Double value,
+'
+' purpose:
+'
+' history:  23.03.2000 Channing - created
+'
+'*****************************************************************************
+Public Function Calc_Soldier_Unit_Combat_Ability(n_experience_level As Single, b_non_combatant As Boolean, n_race_min_combat_skill As Single) As Double
+On Local Error GoTo Calc_Soldier_Unit_Combat_Ability_Err
+
+  If b_non_combatant Then
+    Calc_Soldier_Unit_Combat_Ability = Maximum(cn_NONCOMBATANT_SOLDIER_UNIT_COMBAT_ABILITY, n_race_min_combat_skill)
+  Else
+    Calc_Soldier_Unit_Combat_Ability = Maximum(n_experience_level, n_race_min_combat_skill)
+  End If
+  
+Calc_Soldier_Unit_Combat_Ability_Exit:
+  Exit Function
+
+Calc_Soldier_Unit_Combat_Ability_Err:
+  Simulation_Warning Error, "mstd_soldier: Calc_Soldier_Unit_Combat_Ability", , , err.Number
+  Resume Calc_Soldier_Unit_Combat_Ability_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Soldier_Unit_Skill_Level>
+'
+' in: <l_soldier_unit>
+'     <i_skill>
+'
+' out: a Single value,
+'
+' purpose: the acquired skill level of a soldier unit
+'
+' history:  29.06.1999 Alexis - created
+'           23.03.2000 Channing - added attribute factors
+'
+'*****************************************************************************
+Public Function Soldier_Unit_Skill_Level(l_soldier_unit As Long, i_skill As Integer) As Single
+On Local Error GoTo Soldier_Unit_Skill_Level_Err
+
+Dim rs As DAO.Recordset
+Dim rs_skill As DAO.Recordset
+Dim d_attribute_factor As Double
+
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_soldier_type_x_skill.dn_level_factor, tkey_soldier_unit.dn_experience_level FROM (tkey_soldier_type INNER JOIN tkey_soldier_unit ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type) INNER JOIN trel_soldier_type_x_skill ON tkey_soldier_type.fi_soldier_type_category = trel_soldier_type_x_skill.fi_soldier_type " & _
+                            "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit & ") AND ((trel_soldier_type_x_skill.fi_skill)=" & i_skill & "));", dbOpenSnapshot)
+  If rs.EOF Then
+    Soldier_Unit_Skill_Level = 0
+    'implement amateur skill levels??
+  Else
+    Set rs_skill = Sim_DB.OpenRecordset("SELECT tfix_skill.* FROM tfix_skill WHERE ((tfix_skill.id_skill)=" & i_skill & ");", dbOpenSnapshot)
+    
+    '-- calculate factors for attributes --
+    d_attribute_factor = 1
+    If rs_skill!dn_charisma_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_CHARISMA)) ^ rs_skill!dn_charisma_factor_exponent
+    End If
+    If rs_skill!dn_intelligence_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_INTELLIGENCE)) ^ rs_skill!dn_intelligence_factor_exponent
+    End If
+    If rs_skill!dn_supernaturalism_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_SUPERNATURALISM)) ^ rs_skill!dn_supernaturalism_factor_exponent
+    End If
+    If rs_skill!dn_willpower_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_WILLPOWER)) ^ rs_skill!dn_willpower_factor_exponent
+    End If
+    If rs_skill!dn_morality_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_MORALITY)) ^ rs_skill!dn_morality_factor_exponent
+    End If
+    If rs_skill!dn_consistency_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_CONSISTENCY)) ^ rs_skill!dn_consistency_factor_exponent
+    End If
+    If rs_skill!dn_agility_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_AGILITY)) ^ rs_skill!dn_agility_factor_exponent
+    End If
+    If rs_skill!dn_beauty_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_BEAUTY)) ^ rs_skill!dn_beauty_factor_exponent
+    End If
+    If rs_skill!dn_constitution_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_CONSTITUTION)) ^ rs_skill!dn_constitution_factor_exponent
+    End If
+    If rs_skill!dn_quickness_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_QUICKNESS)) ^ rs_skill!dn_quickness_factor_exponent
+    End If
+    If rs_skill!dn_strength_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_STRENGTH)) ^ rs_skill!dn_strength_factor_exponent
+    End If
+    If rs_skill!dn_perception_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_PERCEPTION)) ^ rs_skill!dn_perception_factor_exponent
+    End If
+    If rs_skill!dn_size_factor_exponent <> 0 Then
+      d_attribute_factor = d_attribute_factor * Attribute_Effect_Factor(Soldier_Unit_Attribute_Level(l_soldier_unit, gcs_ATTRIBUTE_SIZE)) ^ rs_skill!dn_size_factor_exponent
+    End If
+    
+    Soldier_Unit_Skill_Level = Null_to_Zero(rs!dn_experience_level) * Null_to_Zero(rs!dn_level_factor)
+  End If
+  rs.Close
+  
+Soldier_Unit_Skill_Level_Exit:
+  Exit Function
+
+Soldier_Unit_Skill_Level_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Skill_Level", , , err.Number
+  Resume Soldier_Unit_Skill_Level_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Soldier_Unit_Eff_Skill_Level>
+'
+' in: <l_soldier_unit>
+'     <i_skill>
+'
+' out: a Single value, the effective, current skill level
+'
+' purpose: the effective, current skill level of a soldier unit
+'
+' history:  29.06.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Soldier_Unit_Eff_Skill_Level(l_soldier_unit As Long, i_skill As Integer) As Single
+On Local Error GoTo Soldier_Unit_Eff_Skill_Level_Err
+  
+  Soldier_Unit_Eff_Skill_Level = Soldier_Unit_Skill_Level(l_soldier_unit, i_skill) * Soldier_Unit_Ableness(l_soldier_unit)
+
+Soldier_Unit_Eff_Skill_Level_Exit:
+  Exit Function
+
+Soldier_Unit_Eff_Skill_Level_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Eff_Skill_Level", , , err.Number
+  Resume Soldier_Unit_Eff_Skill_Level_Exit
+
+End Function
+
+Public Sub Soldier_Unit_Apply_Ailment(l_soldier_unit As Long, i_ailment As Integer)
+
+ Sim_DB.Execute "INSERT INTO trel_soldier_unit_x_ailment ( fi_soldier_unit, fi_ailment ) SELECT " & l_soldier_unit & " AS Expr1, " & i_ailment & " AS Expr2;"
+
+End Sub
+
+Public Sub Soldier_Unit_Unapply_Ailment(l_soldier_unit As Long, i_ailment As Integer)
+
+ Sim_DB.Execute "DELETE * FROM trel_soldier_unit_x_ailment WHERE fi_soldier_unit=" & l_soldier_unit & " AND fi_ailment=" & i_ailment & ";"
+
+End Sub
+
+'*****************************************************************************
+' name: <Soldier_Unit_Size>
+'
+' in: <l_soldier_unit> an id of a soldier unit
+'
+' out: a Long value, with the size of the soldier unit
+'
+' purpose: this one is easier to use then the database query
+'
+' history:  24.08.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Soldier_Unit_Size(l_soldier_unit As Long) As Long
+On Local Error GoTo Soldier_Unit_Size_Err
+
+  Soldier_Unit_Size = Null_to_Zero(QDLookup("dl_amount", "tkey_soldier_unit", "id_soldier_unit=" & l_soldier_unit))
+
+Soldier_Unit_Size_Exit:
+  Exit Function
+
+Soldier_Unit_Size_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Size", , , err.Number
+  Resume Soldier_Unit_Size_Exit
+End Function
+
+'*****************************************************************************
+' name: <Change_Soldier_Unit_Size>
+'
+' in: <l_soldier_unit> the soldier unit's id
+'     <l_new_size> the number of soldier should be within given unit
+'
+' out: --
+'
+' purpose: to change the number of soldiers within a unit, i.e. if it's splitted
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Sub Change_Soldier_Unit_Size(l_soldier_unit As Long, l_new_size As Long)
+On Local Error GoTo Change_Soldier_Unit_Size_Err
+
+Dim rs As DAO.Recordset
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT dl_amount FROM tkey_soldier_unit WHERE id_soldier_unit = " & l_soldier_unit, dbOpenDynaset, dbSeeChanges)
+  rs.Edit
+  rs!dl_amount = l_new_size
+  rs.Update
+  rs.Close
+  
+Change_Soldier_Unit_Size_Exit:
+  Exit Sub
+
+Change_Soldier_Unit_Size_Err:
+  Simulation_Warning Error, "mstd_soldier: Change_Soldier_Unit_Size", , , err.Number
+  Resume Change_Soldier_Unit_Size_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Divide_Soldier_Unit>
+'
+' in: <l_old_soldier_unit> the soldier unit that will be divided
+'     <l_new_soldier_unit> the new soldier unit
+'     <l_soldiers_stay_in_old_soldier_unit> the number of soldiers that remain in the old group.
+'                                           If greater than the total number of soldiers within
+'                                           this unit, the unit will not be splitted
+'
+'
+' out: --
+'
+' purpose: to divide a soldier unit in two partm i.g. for guard services
+'
+' history:  16.07.2000 Björn - created
+'
+'*****************************************************************************
+Public Sub Divide_Soldier_Unit(l_old_soldier_unit As Long, ByRef l_new_soldier_unit As Long, l_soldiers_stay_in_old_soldier_unit As Long)
+On Local Error GoTo Divide_Soldier_Unit_Err
+Dim l_amount As Long
+  
+  l_amount = Soldier_Unit_Size(l_old_soldier_unit)
+  If l_soldiers_stay_in_old_soldier_unit > l_amount Then
+    If Not Duplicate_Soldier_Unit(l_old_soldier_unit, l_new_soldier_unit) Then
+      ' simluation warning
+    End If
+    Change_Soldier_Unit_Size l_old_soldier_unit, l_soldiers_stay_in_old_soldier_unit
+    Change_Soldier_Unit_Size l_new_soldier_unit, l_old_soldier_unit - l_soldiers_stay_in_old_soldier_unit
+  End If
+  
+Divide_Soldier_Unit_Exit:
+  Exit Sub
+
+Divide_Soldier_Unit_Err:
+  Simulation_Warning Error, "mstd_soldier: Divide_Soldier_Unit", , , err.Number
+  Resume Divide_Soldier_Unit_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Duplicate_Soldier_Unit>
+'
+' in: <l_prototype_soldier_unit> the unit that will be duplicated
+'
+'     the following are optional:
+'     <l_new_soldier_unit> the new unit's id; if not given, the function will return one
+'
+' out: a Boolean value, TRUE if the duplicating was successful
+'
+' purpose: to duplicate a soldier unit, e.g. to split it
+'
+' history:  16.07.2000 Björn    - created
+'           27.07.2003 Channing - now actually uses the new id if given
+'
+'*****************************************************************************
+Public Function Duplicate_Soldier_Unit(l_prototype_soldier_unit As Long, Optional ByRef l_new_soldier_unit As Long = 0) As Boolean
+On Local Error GoTo Duplicate_Soldier_Unit_Err
+
+Dim rs As DAO.Recordset
+Dim rs_clone As DAO.Recordset
+Dim fld As Field
+Dim v As Variant
+Dim l As Long
+  
+  Duplicate_Soldier_Unit = False ' default value
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_unit WHERE id_soldier_unit = " & l_prototype_soldier_unit, dbOpenDynaset, dbSeeChanges)
+  If rs.EOF Then
+    ' simulation_warning
+    Exit Function
+  Else
+    Set rs_clone = rs.Clone
+    Do Until rs.EOF
+      rs.MoveNext
+    Loop
+    rs.AddNew
+    For Each fld In rs.Fields
+      rs(fld.SourceField) = rs_clone(fld.SourceField)
+    Next
+    If l_new_soldier_unit = 0 Then
+      l_new_soldier_unit = Get_Free_GOB_Id(gci_SOLDIER_UNIT, l_prototype_soldier_unit, False)
+    End If
+    rs!id_soldier_unit = l_new_soldier_unit
+    rs.Update
+  End If
+  Duplicate_Soldier_Unit = True
+    
+Duplicate_Soldier_Unit_Exit:
+  Exit Function
+
+Duplicate_Soldier_Unit_Err:
+  Simulation_Warning Error, "mstd_soldier: Duplicate_Soldier_Unit", , , err.Number
+  Resume Duplicate_Soldier_Unit_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Soldier_Unit_Multiple_Eff_Skill_Level>
+'
+' in: <l_soldier_unit>          the soldier unit
+'     <i_skill>                 primary skill id
+'     <v_other_skills>          always a pair of numbers: a secondary skill id + a modifier of this result
+'                               if the last one is 1, it can be omitted
+'
+' out: a Double value, describing the skill level
+'
+' purpose: to shorten time and code this function calculates some sort of skill level, based on more than one skill
+'
+' history:  09.03.2000 Björn * created (by using the Multiple_Eff_Skill_Level function)
+'
+'*****************************************************************************
+Public Function Soldier_Unit_Multiple_Eff_Skill_Level(l_soldier_unit As Long, i_skill As Integer, ParamArray v_other_skills()) As Double
+On Local Error GoTo Soldier_Unit_Multiple_Eff_Skill_Level_Err
+
+Dim i As Integer
+      
+  Soldier_Unit_Multiple_Eff_Skill_Level = Soldier_Unit_Eff_Skill_Level(l_soldier_unit, i_skill)
+  
+    i = LBound(v_other_skills)
+    Do While i <= UBound(v_other_skills)
+      If i = UBound(v_other_skills) Then
+        Soldier_Unit_Multiple_Eff_Skill_Level = Maximum(Soldier_Unit_Multiple_Eff_Skill_Level, Soldier_Unit_Eff_Skill_Level(l_soldier_unit, CInt(v_other_skills(i))))
+      Else
+        Soldier_Unit_Multiple_Eff_Skill_Level = Maximum(Soldier_Unit_Multiple_Eff_Skill_Level, v_other_skills(i + 1) * Soldier_Unit_Eff_Skill_Level(l_soldier_unit, CInt(v_other_skills(i))))
+      End If
+      i = i + 2
+    Loop
+
+Soldier_Unit_Multiple_Eff_Skill_Level_Exit:
+  Exit Function
+
+Soldier_Unit_Multiple_Eff_Skill_Level_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Multiple_Eff_Skill_Level", , , err.Number
+  Resume Soldier_Unit_Multiple_Eff_Skill_Level_Exit
+End Function
+
+'*****************************************************************************
+' name: <Soldier_Unit_Belongs_To_People>
+'
+' in: <l_soldier_unit>    any soldier unit
+'
+' out: a Long value, containing a people
+'
+' purpose: used to determine to which people this soldier unit belongs
+'
+' history:  26.09.2000 Alexis - created
+'
+'*****************************************************************************
+Public Function Soldier_Unit_Belongs_To_People(l_soldier_unit As Long) As Long
+On Local Error GoTo Soldier_Unit_Belongs_To_People_Err
+
+  Dim rs As DAO.Recordset
+  
+  Soldier_Unit_Belongs_To_People = 0
+  
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.fi_origin_rural_pop_group, tkey_rural_pop_group.fi_people, tkey_soldier_unit.fi_origin_urban_pop_group, tkey_urban_pop_group.fi_people, tkey_soldier_unit.fi_origin_people " & _
+                                "FROM tkey_urban_pop_group INNER JOIN (tkey_rural_pop_group INNER JOIN tkey_soldier_unit ON tkey_rural_pop_group.fi_estate = tkey_soldier_unit.fi_origin_rural_pop_group) ON tkey_urban_pop_group.id_urban_pop_group = tkey_soldier_unit.fi_origin_urban_pop_group " & _
+                                "WHERE (((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit & "));", dbOpenSnapshot)
+  If rs.EOF Then
+    Simulation_Warning "No data for soldier unit #" & l_soldier_unit, "mstd_soldier: Soldier_Unit_Belongs_To_People", , , err.Number
+  Else
+    ' check rural origin
+    If (Nz(rs!fi_origin_rural_pop_group, 0) > 0) And (Nz(rs("tkey_rural_pop_group.fi_people"), 0) > 0) Then
+      Soldier_Unit_Belongs_To_People = rs("tkey_rural_pop_group.fi_people")
+    ' check urban origin
+    ElseIf (Nz(rs!fi_origin_urban_pop_group, 0) > 0) And (Nz(rs("tkey_urban_pop_group.fi_people"), 0) > 0) Then
+      Soldier_Unit_Belongs_To_People = rs("tkey_urban_pop_group.fi_people")
+    ' use default value
+    Else
+      Soldier_Unit_Belongs_To_People = Nz(rs!fi_origin_people, 0)
+    End If
+  End If
+  rs.Close
+
+Soldier_Unit_Belongs_To_People_Exit:
+  Exit Function
+
+Soldier_Unit_Belongs_To_People_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Belongs_To_People", , , err.Number
+  Resume Soldier_Unit_Belongs_To_People_Exit
+End Function
+
+'*****************************************************************************
+' name: <Character_Trait_Value_Soldier_Unit>
+'
+' in: <l_soldier_unit> the soldier unit's id
+'     <l_trait>        the character trait to be evaluated
+'
+' out: a Single value, returns a value between 1 and 5 with 3 as the average
+'
+' purpose: scale the character trait into the standard 0-6 scale to make it
+'          compatible with skill levels and attribute values, as done in
+'          Character_Trait_Value but now for a soldier unit
+'
+' history:  13.05.2001 Björn - created
+'
+'*****************************************************************************
+Public Function Character_Trait_Value_Soldier_Unit(l_soldier_unit As Long, l_trait As Long) As Single
+On Local Error GoTo Character_Trait_Value_Soldier_Unit_Err
+
+Dim rs As DAO.Recordset
+Dim l_race As Long
+Dim s_sql As String
+  
+  l_race = QDLookup("fi_race", "tkey_soldier_type", "id_soldier_type = " & QDLookup("fi_soldier_type", "tkey_soldier_unit", "id_soldier_unit = " & l_soldier_unit, 0), 0)
+  s_sql = "SELECT trel_race_x_character_trait.dn_frequency, tfix_character_trait.dn_basic_variation, " & _
+          "tfix_character_trait.dn_extreme_variation FROM tfix_character_trait " & _
+          "INNER JOIN trel_race_x_character_trait ON tfix_character_trait.id_character_trait = trel_race_x_character_trait.fi_character_trait " & _
+          "WHERE (((trel_race_x_character_trait.fi_race)= " & l_race & ") AND ((trel_race_x_character_trait.fi_character_trait)= " & l_trait & "))"
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  
+  If rs.EOF Then
+    Character_Trait_Value_Soldier_Unit = gci_MEDIUM_ATTRIBUTE
+    Exit Function
+  End If
+  
+  If Random_Roll < rs!dn_frequency Then
+    If Random_Roll < cd_CHARACTER_TRAIT_VALUE_SOLDIER_UNIT_BASIC_TRAIT_PROBABILITY Then
+      Character_Trait_Value_Soldier_Unit = gci_MEDIUM_ATTRIBUTE + rs!dn_basic_variation
+    Else
+      Character_Trait_Value_Soldier_Unit = gci_MEDIUM_ATTRIBUTE + rs!dn_extreme_variation
+    End If
+  End If
+  
+Character_Trait_Value_Soldier_Unit_Exit:
+  Exit Function
+
+Character_Trait_Value_Soldier_Unit_Err:
+  Simulation_Warning Error, "mstd_soldier: Character_Trait_Value_Soldier_Unit", , , err.Number
+  Resume Character_Trait_Value_Soldier_Unit_Exit
+
+End Function
+
+Public Function Soldier_Unit_Race(l_soldier_unit As Long) As Long
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT tkey_soldier_type.fi_race FROM tkey_soldier_type INNER JOIN tkey_soldier_unit " & _
+    "ON tkey_soldier_type.id_soldier_type = tkey_soldier_unit.fi_soldier_type WHERE " & _
+    "(((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit & "));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    Soldier_Unit_Race = rs!fi_race
+  End If
+  rs.Close
+  
+End Function
+
+Public Function Soldier_Unit_Gender(l_soldier_unit As Long) As Long
+
+  Soldier_Unit_Gender = QDLookup("fi_dominant_sex", "tkey_people", "id_people=" & Soldier_Unit_People(l_soldier_unit), 0)
+  
+End Function
+
+Public Function Soldier_Unit_People(l_soldier_unit As Long) As Long
+
+Dim rs As DAO.Recordset
+
+  Soldier_Unit_People = 0
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_unit WHERE " & _
+    "(((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit & "));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    If rs!fi_origin_rural_pop_group > 0 Then
+      Soldier_Unit_People = QDLookup("fi_people", "tkey_rural_pop_group", "fi_estate=" & rs!fi_origin_rural_pop_group, 0)
+    ElseIf rs!fi_origin_urban_pop_group > 0 Then
+      Soldier_Unit_People = QDLookup("fi_people", "tkey_urban_pop_group", "id_urban_pop_group=" & rs!fi_origin_urban_pop_group, 0)
+    ElseIf rs!fi_origin_people > 0 Then
+      Soldier_Unit_People = rs!fi_origin_people
+    End If
+  End If
+  rs.Close
+  
+End Function
+
+Public Function Soldier_Unit_Origin(l_soldier_unit As Long) As Game_Object
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_unit WHERE " & _
+    "(((tkey_soldier_unit.id_soldier_unit)=" & l_soldier_unit & "));", dbOpenSnapshot)
+  If Not rs.EOF Then
+    If rs!fi_origin_rural_pop_group > 0 Then
+      Soldier_Unit_Origin = Cvt_Gobject(gci_ESTATE, rs!fi_origin_rural_pop_group)
+    ElseIf rs!fi_origin_urban_pop_group > 0 Then
+      Soldier_Unit_Origin = Cvt_Gobject(gci_HABITATION, QDLookup("fi_habitation", "tkey_urban_pop_group", "id_urban_pop_group=" & rs!fi_origin_urban_pop_group))
+    ElseIf rs!fi_origin_people > 0 Then
+      Soldier_Unit_Origin = Cvt_Gobject(gci_PEOPLE, rs!fi_origin_people)
+    End If
+  End If
+  rs.Close
+  
+End Function
+
+Public Function Soldier_Unit_Type(l_soldier_unit As Long) As Long
+
+  Soldier_Unit_Type = QDLookup("fi_soldier_type", "tkey_soldier_unit", "id_soldier_unit = " & l_soldier_unit)
+  
+End Function
+
+Public Function Soldier_Unit_Min_Combat_Skill(l_soldier_unit As Long) As Single
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_type WHERE id_soldier_type=" & Soldier_Unit_Type(l_soldier_unit), dbOpenSnapshot)
+  If Not rs.EOF Then
+    Soldier_Unit_Min_Combat_Skill = QDLookup("dn_min_combat_skill", "tkey_race", "id_race=" & rs!fi_race, dbOpenSnapshot)
+    If rs!fi_mutation > 0 Then
+      Soldier_Unit_Min_Combat_Skill = Maximum(Soldier_Unit_Min_Combat_Skill, QDLookup("dn_min_combat_skill", "tkey_mutation", "id_mutation=" & rs!fi_mutation, dbOpenSnapshot))
+    End If
+  End If
+  rs.Close
+  
+End Function
+
+Public Function Soldier_Unit_Attack_Value(l_soldier_unit As Long) As Single
+
+Dim rs As DAO.Recordset
+
+  Set rs = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_type WHERE id_soldier_type=" & Soldier_Unit_Type(l_soldier_unit), dbOpenSnapshot)
+  If Not rs.EOF Then
+    Soldier_Unit_Attack_Value = QDLookup("dn_attack_value", "tkey_race", "id_race=" & rs!fi_race, dbOpenSnapshot)
+    If rs!fi_mutation > 0 Then
+      Soldier_Unit_Attack_Value = Soldier_Unit_Attack_Value + QDLookup("dn_attack_value", "tkey_mutation", "id_mutation=" & rs!fi_mutation, dbOpenSnapshot)
+    End If
+  End If
+  rs.Close
+  
+End Function
+
+'*****************************************************************************
+' name: <Soldier_Unit_Hindrance>
+'
+' in: <l_soldier_unit>
+'
+'     the following are optional:
+'     <v_inside_spirit_space>     for performance
+'
+' out: a Double value, the factor to be applied to various things (like traveling)
+'
+' purpose: calculate a hindrance factor for soldier units too
+'
+' history:  10.10.2001 Channing - created
+'
+'*****************************************************************************
+Public Function Soldier_Unit_Hindrance(l_soldier_unit As Long, Optional v_inside_spirit_space As Variant) As Double
+On Local Error GoTo Soldier_Unit_Hindrance_Err
+
+Dim rs As DAO.Recordset 'the items per equipment constellation
+Dim rs_armor_type As DAO.Recordset 'the armor types
+Dim rs_body_zone As DAO.Recordset
+Dim s_sql As String
+Dim l_count As Long
+Dim l_amount As Long 'amount of items of the same type
+Dim l_armor_hindrance_type As Long 'the armor type to which the item refers to
+Dim d_body_zone_factor(ci_MAX_BODY_ZONES - 1) As Double 'the factor per distinct (=non-combination) body zone where id_body_zone = 2^index
+Dim i_body_zone_index As Integer 'indexes the body zone factors
+Dim b_inside_spirit_space As Boolean
+
+  If IsMissing(v_inside_spirit_space) Then
+    b_inside_spirit_space = Is_Inside_Spirit_Space(Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit))
+  Else
+    b_inside_spirit_space = CBool(v_inside_spirit_space)
+  End If
+  If b_inside_spirit_space Then
+    Soldier_Unit_Hindrance = 1 'no hindrance inside spirit space
+    GoTo Soldier_Unit_Hindrance_Exit
+  End If
+  
+  Soldier_Unit_Hindrance = 1 'default value
+  
+  '-- initialize the factor for each (distinct) body zone to neutral value --
+  For i_body_zone_index = 0 To UBound(d_body_zone_factor)
+    d_body_zone_factor(i_body_zone_index) = 1
+  Next
+
+  s_sql = "SELECT trel_soldier_type_x_item_worn.*, tfix_armor_type.dn_hindrance_factor " & _
+          "FROM tfix_armor_type INNER JOIN (tkey_item INNER JOIN trel_soldier_type_x_item_worn ON tkey_item.id_item = trel_soldier_type_x_item_worn.fi_item) ON tfix_armor_type.id_armor_type = tkey_item.fi_armor_hindrance_type " & _
+          "WHERE (tkey_item.fi_armor_hindrance_type > 0) AND (trel_soldier_type_x_item_worn.fi_soldier_type = " & Soldier_Unit_Type(l_soldier_unit) & " ) " & _
+          "ORDER BY trel_soldier_type_x_item_worn.fi_item;"
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  '-- count the number of times each item is equipped, so that nothing gets used twice --
+  While Not rs.EOF
+    l_amount = rs!dl_amount 'determine the amount equipped
+    '-- calculate the hindrance factor for each distinct body zone --
+    If l_amount > 0 Then
+      For i_body_zone_index = 0 To UBound(d_body_zone_factor) 'go through all distinct (=non-combination) body zones
+        If rs!fi_body_zone And (2 ^ i_body_zone_index) Then 'see if possibly combined body zone includes this distinct body zone
+          d_body_zone_factor(i_body_zone_index) = d_body_zone_factor(i_body_zone_index) * (rs!dn_hindrance_factor ^ l_amount)
+        End If
+      Next
+    End If
+    
+    rs.MoveNext 'go to the next item of the equipment
+  Wend
+  rs.Close
+  
+  '-- calculate total factor by weighting the distinct (=non-combination) body zones --
+  s_sql = "SELECT tfix_body_zone.* FROM tfix_body_zone WHERE (((tfix_body_zone.db_combined)=False) AND ((tfix_body_zone.id_body_zone)>0));"
+  Set rs_body_zone = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  i_body_zone_index = 0
+  Soldier_Unit_Hindrance = 0
+  While Not rs_body_zone.EOF And i_body_zone_index <= UBound(d_body_zone_factor)
+    Soldier_Unit_Hindrance = Soldier_Unit_Hindrance + d_body_zone_factor(i_body_zone_index) * rs_body_zone!dn_hindrance_weighting
+    i_body_zone_index = i_body_zone_index + 1
+    rs_body_zone.MoveNext
+  Wend
+  If Soldier_Unit_Hindrance = 0 Then Soldier_Unit_Hindrance = 1
+  rs_body_zone.Close
+
+  Soldier_Unit_Hindrance = Round(Soldier_Unit_Hindrance, gci_SNG_EXACT)
+  
+Soldier_Unit_Hindrance_Exit:
+  Exit Function
+
+Soldier_Unit_Hindrance_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Hindrance", , , err.Number
+  Resume Soldier_Unit_Hindrance_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Paste_Data_into_Recordset>
+'
+' in: <rs_target>
+'     <rs_source1>
+'     <rs_source2>
+'
+' purpose: used to paste data from one (or two) recordset into another.
+'          copies values from fields with the same names, target recordsets should
+'          already be .edit and has to make a .update later on
+'
+' history:  20.04.2002 Alexis - created
+'
+'*****************************************************************************
+Private Sub Paste_Data_into_Recordset(rs_target As DAO.Recordset, rs_source1 As DAO.Recordset, rs_source2 As DAO.Recordset)
+On Local Error GoTo Paste_Data_into_Recordset_Err
+  Dim b_found As Boolean
+  Dim i As Integer, j As Integer
+
+  ' copy fields with same names
+  For i = 0 To rs_target.Fields.count - 1
+    b_found = False
+    If Not IsNothing(rs_source1) Then
+      For j = 0 To rs_source1.Fields.count - 1      ' check in rs_source1...
+        If rs_target(i).name = rs_source1(j).name Then
+          Debug.Print rs_target(i).name & "=" & rs_source1(j)
+          rs_target(i) = rs_source1(j)
+          b_found = True
+          j = rs_source1.Fields.count
+        End If
+      Next
+    End If
+    If Not (b_found Or IsNothing(rs_source2)) Then
+      For j = 0 To rs_source2.Fields.count - 1   ' ...or in rs_source2
+        If rs_target(i).name = rs_source2(j).name Then
+          Debug.Print rs_target(i).name & "=" & rs_source2(j)
+          rs_target(i) = rs_source2(j)
+          b_found = True
+          j = rs_source1.Fields.count
+        End If
+      Next
+    End If
+  Next
+
+Paste_Data_into_Recordset_Exit:
+  Exit Sub
+
+Paste_Data_into_Recordset_Err:
+  Simulation_Warning Error, "mstd_soldier: Paste_Data_into_Recordset", , , err.Number
+  Resume Paste_Data_into_Recordset_Exit
+End Sub
+
+'*****************************************************************************
+' name: <Soldier_Unit_Convert_To_Characters>
+'
+' in: <l_soldier_unit>
+'
+' out: a Boolean value, set to FALSE, if convertion at current location not allowed or
+'                  characters already exist, or soldier unit is not existent
+'
+' purpose: used to create a bunch of characters that are equivalent to the given solider-unit
+'
+' history:  29.03.2002 Alexis - created
+'           20.04.2002 Alexis - continued implementation
+'
+'*****************************************************************************
+Public Function Soldier_Unit_Convert_To_Characters(l_soldier_unit As Long) As Boolean
+On Local Error GoTo Soldier_Unit_Convert_To_Characters_Err
+
+  Dim l_character As Long
+  Dim gob_soldier As Game_Object
+  Dim gob_location As Game_Object
+  Dim rs_character As DAO.Recordset
+  Dim rs_soldier As DAO.Recordset
+    Dim l_people As Long
+    Dim rs_people As DAO.Recordset
+    Dim rs_temp As DAO.Recordset
+    Dim rs_nothing As DAO.Recordset
+    Dim rs_data As DAO.Recordset
+  
+  Dim i As Integer, j As Integer
+  Dim b_found As Boolean
+
+  Set rs_nothing = Nothing
+
+  ' make consistency checks
+  gob_soldier = Cvt_Gobject(gci_SOLDIER_UNIT, l_soldier_unit)
+  gob_location = Physical_Location_Of(gob_soldier)
+  Soldier_Unit_Convert_To_Characters = False
+  If DCount("fi_character", "tdta_character_representing_soldier", "fi_soldier_unit=" & l_soldier_unit) > 0 Then Exit Function
+  If Not Value_In_Set(Physical_Location_Of(gob_soldier).type, gci_HABITATION, gci_AREA, gci_ESTATE, gci_BUILDING) Then Exit Function
+    ' get some data
+  Set rs_soldier = Sim_DB.OpenRecordset("SELECT * FROM tkey_soldier_unit,tkey_soldier_type,tkey_group,tkey_race " & _
+                                        "WHERE (id_soldier_unit=" & l_soldier_unit & ")AND(id_soldier_type=fi_soldier_type)AND(id_group=fi_group)AND(id_race=fi_race)", dbOpenSnapshot)
+  If rs_soldier.EOF Then Exit Function
+  
+  ' generate prototype of character
+    l_people = Soldier_Unit_Belongs_To_People(l_soldier_unit)
+    If l_people = 0 Then l_people = Character_Random_People(gob_location)
+    Set rs_people = Sim_DB.OpenRecordset("SELECT * FROM tkey_people WHERE id_people=" & l_people, dbOpenSnapshot)
+  ' main record
+  l_character = Generate_Character(500, Location_Of(gob_soldier), l_people, rs_soldier!fi_character_class_equivalent, rs_soldier!dn_experience_level, rs_soldier!id_race, rs_people!fi_dominant_faith, , , , , , , rs_soldier!fi_mutation, , gci_CREATION_ORIGIN_COURSE_OF_GAME, True)
+    ' create equipment
+    '# TO DO #
+    
+    ' edit main record
+    Set rs_character = Sim_DB.OpenRecordset("SELECT * FROM tkey_character WHERE id_character=" & l_character, dbOpenDynaset, dbSeeChanges)
+    If rs_character.EOF Then Exit Function
+    rs_character.Edit
+      Paste_Data_into_Recordset rs_character, rs_soldier, rs_people
+      ' copy other data
+    rs_character!fi_controlling_character = rs_soldier!fi_owning_character
+    rs_character!fi_current_usage = gci_CURRENT_USAGE_ACTIVE_NPC
+    rs_character!dd_current_freshness = rs_soldier!dn_freshness
+    rs_character!db_imprisoned = rs_soldier!db_prisoners
+    rs_character!fi_combat_tactic = rs_soldier!fi_tactic
+    rs_character!dd_current_health = rs_soldier!dn_unwounded
+    rs_character!cf_ordering_game_position = rs_soldier!cf_ordering_game_position
+    rs_character!cf_ordering_game = rs_soldier!cf_ordering_game
+    rs_character!cf_physical_game = rs_soldier!cf_physical_game
+    rs_character!fi_celestial_rank = rs_soldier!fi_celestial_rank
+    rs_character.Update
+  ' tdta_character_duty
+    Set rs_data = Sim_DB.OpenRecordset("SELECT * FROM tdta_group_duty WHERE fi_group=" & rs_soldier!fi_group, dbOpenSnapshot)
+    Do Until rs_data.EOF
+      Set rs_temp = Sim_DB.OpenRecordset("SELECT * FROM tdta_character_duty WHERE (fi_character=" & l_character & ")AND(fi_duty_type=" & rs_data("fi_duty_type") & ")", dbOpenDynaset, dbSeeChanges)
+      If rs_temp.EOF Then
+        rs_temp.AddNew
+        rs_temp!fi_character = l_character
+      Else
+        rs_temp.Edit
+      End If
+      Paste_Data_into_Recordset rs_temp, rs_data, rs_nothing
+      rs_temp.Update
+      rs_temp.Close
+      rs_data.MoveNext
+    Loop
+    rs_data.Close
+  ' tdta_equipment  (fi_travel_equipment, fi_combat_equipment)?
+    Set rs_temp = Sim_DB.OpenRecordset("SELECT * FROM tdta_equipment WHERE id_equipment=" & rs_character!fi_combat_equipment, dbOpenDynaset, dbSeeChanges)
+    If rs_temp.EOF Then GoTo Soldier_Unit_Convert_To_Characters_Err
+    rs_temp.Edit
+      Paste_Data_into_Recordset rs_temp, rs_soldier, rs_nothing
+    rs_temp.Update
+    rs_temp.Close
+  ' trel_character_x_ailment
+    Set rs_data = Sim_DB.OpenRecordset("SELECT * FROM trel_soldier_unit_x_ailment WHERE fi_soldier_unit=" & rs_soldier!id_soldier_unit, dbOpenSnapshot)
+    Set rs_temp = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_ailment WHERE fi_character=" & l_character, dbOpenDynaset, dbSeeChanges)
+    Do Until rs_data.EOF
+      rs_temp.AddNew
+        rs_temp!fi_character = l_character
+        rs_temp!di_multiple_application = 1
+        Paste_Data_into_Recordset rs_temp, rs_data, rs_nothing
+      rs_temp.Update
+      rs_data.MoveNext
+    Loop
+    rs_temp.Close
+    rs_data.Close
+  ' trel_character_x_item
+  ' trel_equipment_x_item_worn
+    Set rs_data = Sim_DB.OpenRecordset("SELECT * FROM trel_soldier_type_x_item_worn WHERE fi_soldier_type=" & rs_soldier!id_soldier_type, dbOpenSnapshot)
+    Do Until rs_data.EOF
+      ' trel_character_x_item
+      Set rs_temp = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_item WHERE (fi_character=" & l_character & ")AND(fi_item=" & rs_data("fi_item") & ")", dbOpenDynaset, dbSeeChanges)
+      If rs_temp.EOF Then
+        rs_temp.AddNew
+        rs_temp!fi_character = l_character
+        rs_temp!dn_item_condition = 1
+      Else
+        rs_temp.Edit
+      End If
+        Paste_Data_into_Recordset rs_temp, rs_data, rs_nothing
+      rs_temp.Update
+      rs_temp.Close
+      ' trel_equipment_x_item_worn
+      Set rs_temp = Sim_DB.OpenRecordset("SELECT * FROM trel_equipment_x_item_worn WHERE (fi_equipment=" & rs_character("fi_combat_equipment") & ")AND(fi_item=" & rs_data("fi_item") & ")", dbOpenDynaset, dbSeeChanges)
+      If rs_temp.EOF Then
+        rs_temp.AddNew
+        rs_temp!fi_equipment = rs_character("fi_combat_equipment")
+      Else
+        rs_temp.Edit
+      End If
+        Paste_Data_into_Recordset rs_temp, rs_data, rs_nothing
+      rs_temp.Update
+      rs_temp.Close
+      rs_data.MoveNext
+    Loop
+    rs_data.Close
+  ' trel_character_x_mutation
+    If rs_soldier("fi_mutation") > 0 Then   ' tkey_soldier_type
+      Set rs_temp = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_mutation WHERE (fi_character=" & l_character & ")AND(fi_mutation=" & rs_soldier("fi_mutation") & ")", dbOpenDynaset, dbSeeChanges)
+      If rs_temp.EOF Then
+        rs_temp.AddNew
+        rs_temp!fi_character = l_character
+        rs_temp!fi_mutation = rs_soldier("fi_mutation")
+        rs_temp!dy_counter = 1
+        rs_temp.Update
+      End If
+      rs_temp.Close
+    End If
+  ' trel_character_x_skill
+    Set rs_data = Sim_DB.OpenRecordset("SELECT tkey_soldier_unit.dn_experience_level as dn_effective_skill_level, tfix_weapon_type.fi_skill " & _
+                                       "FROM tkey_soldier_unit, tkey_soldier_type, tkey_item, tfix_weapon_type " & _
+                                       "WHERE ((((tkey_soldier_unit.fi_soldier_type)=[tkey_soldier_type].[id_soldier_type]) AND ((tkey_item.fi_weapon_type)=[tfix_weapon_type].[id_weapon_type]) AND ((tkey_soldier_type.fi_ranged_weapon)=[tkey_item].[id_item])) OR (((tkey_soldier_unit.fi_soldier_type)=[tkey_soldier_type].[id_soldier_type]) AND ((tkey_item.fi_weapon_type)=[tfix_weapon_type].[id_weapon_type]) AND ((tkey_soldier_type.fi_secondary_melee_weapon)=[tkey_item].[id_item])) OR (((tkey_soldier_unit.fi_soldier_type)=[tkey_soldier_type].[id_soldier_type]) AND ((tkey_item.fi_weapon_type)=[tfix_weapon_type].[id_weapon_type]) AND ((tkey_soldier_type.fi_melee_weapon)=[tkey_item].[id_item])) OR (((tkey_soldier_unit.fi_soldier_type)=[tkey_soldier_type].[id_soldier_type]) AND ((tkey_item.fi_weapon_type)=[tfix_weapon_type].[id_weapon_type]) AND ((tkey_soldier_type.fi_clinch_weapon)=[tkey_item].[id_item])))" & _
+                                       "AND(id_soldier_unit=" & rs_soldier("id_soldier_unit") & ")AND(fi_skill>0)", dbOpenSnapshot)
+    Do Until rs_data.EOF
+      Set rs_temp = Sim_DB.OpenRecordset("SELECT * FROM trel_character_x_skill WHERE (fi_character=" & l_character & ")AND(fi_skill=" & rs_data("fi_skill") & ")", dbOpenDynaset, dbSeeChanges)
+      If rs_temp.EOF Then
+        rs_temp.AddNew
+        rs_temp!fi_character = l_character
+      Else
+        rs_temp.Edit
+      End If
+        Paste_Data_into_Recordset rs_temp, rs_data, rs_nothing
+      rs_temp.Update
+      rs_temp.Close
+      rs_data.MoveNext
+    Loop
+    rs_data.Close
+'# TO DO #
+  ' trel_character_x_special_ability
+  ' trel_character_x_special_attack
+  ' trel_character_x_spell_symbol
+    
+  ' save new character to table
+  Sim_DB.Execute "INSERT INTO tdta_character_representing_soldier VALUES(" & l_character & "," & l_soldier_unit & ")"
+    
+  ' duplicate character as much as needed
+  Dim l_next_character As Long
+  For i = 2 To Nz(rs_soldier!dl_amount, 0)
+    ' create new record and clone data
+    l_next_character = Generate_Character(500, Location_Of(gob_soldier), l_people, rs_soldier!fi_character_class_equivalent, rs_soldier!dn_experience_level, rs_soldier!id_race, rs_people!fi_dominant_faith, , , , , , , rs_soldier!fi_mutation, , gci_CREATION_ORIGIN_SYSTEM, True)
+    Duplicate_Character l_character, l_next_character
+    ' save new character to table
+    Sim_DB.Execute "INSERT INTO tdta_character_representing_soldier VALUES(" & l_next_character & "," & l_soldier_unit & ")"
+  Next
+
+  ' set number of ("remaining") soliders in unit to zero
+  DSave "dl_amount", "tkey_soldier_unit", 0, "id_soldier_unit=" & l_soldier_unit
+
+  rs_character.Close
+  rs_people.Close
+  rs_soldier.Close
+  
+  Soldier_Unit_Convert_To_Characters = True
+
+Soldier_Unit_Convert_To_Characters_Exit:
+  Exit Function
+
+Soldier_Unit_Convert_To_Characters_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Convert_To_Characters", , , err.Number
+  Resume 'Soldier_Unit_Convert_To_Characters_Exit
+End Function
+
+'*****************************************************************************
+' name: <Solider_Unit_Convert_From_Characters>
+'
+' in: <l_soldier_unit>
+'
+' out: a Boolean value, set to FALSE, if convertion at current location not allowed or
+'                  character don't exist, or soldier unit is not existent
+'
+' purpose: used to rebuild the soldier unit from some characters that where generated with
+'               the function "Soldier_Unit_Convert_To_Characters"
+'
+' history:  29.03.2002 Alexis - created
+'
+'*****************************************************************************
+Public Function Soldier_Unit_Convert_From_Characters(l_soldier_unit As Long) As Boolean
+On Local Error GoTo Soldier_Unit_Convert_From_Characters_Err
+
+  Dim rs_characters As DAO.Recordset
+  Dim gob_location As Game_Object
+  Dim l_alive As Long
+  Dim d_health As Double
+  Dim d_freshness As Double
+  Dim d_health_sum As Double
+  Dim d_freshness_sum As Double
+
+  ' check initial conditions
+  Soldier_Unit_Convert_From_Characters = False
+  l_alive = 0
+  d_health_sum = 0
+  d_freshness_sum = 0
+  If DCount("fi_character", "tdta_character_representing_soldier", "fi_soldier_unit=" & l_soldier_unit) < 1 Then Exit Function
+
+  Set rs_characters = Sim_DB.OpenRecordset("SELECT fi_character FROM tdta_character_representing_soldier WHERE fi_soldier_unit=" & l_soldier_unit, dbOpenSnapshot)
+  Do Until rs_characters.EOF
+    gob_location = Physical_Location_Of(Cvt_Gobject(gci_CHARACTER, rs_characters!fi_character))
+    d_health = QDLookup("dd_current_health", "tkey_character", "id_character=" & rs_characters!fi_character, 0)
+    d_freshness = QDLookup("dd_current_freshness", "tkey_character", "id_character=" & rs_characters!fi_character, 0)
+    ' - create soldier units out of characters alive and not in dungeons
+    If (gob_location.type <> gci_DUNGEON) And (d_health > 0) Then
+      l_alive = l_alive + 1
+      d_health_sum = d_health_sum + d_health
+      d_freshness_sum = d_freshness_sum + d_freshness
+      ' - clear respective records
+      Sim_DB.Execute "DELETE * FROM tdta_character_representing_soldier WHERE fi_character=" & rs_characters!fi_character
+      Delete_GOB Cvt_Gobject(gci_CHARACTER, rs_characters!fi_character)
+    Else
+      ' - set controlling_character=0 on dead characters and those in dungeons
+      DSave "fi_controlling_character", "tkey_character", 0, "id_character=" & rs_characters!fi_character
+      ' - clear respective records
+      Sim_DB.Execute "DELETE * FROM tdta_character_representing_soldier WHERE fi_character=" & rs_characters!fi_character
+    End If
+    rs_characters.MoveNext
+  Loop
+  rs_characters.Close
+  
+  ' save characters to soldier unit
+  If l_alive > 0 Then
+    DSave "dl_amount", "tkey_soldier_unit", l_alive, "id_soldier_unit=" & l_soldier_unit
+    DSave "dn_freshness", "tkey_soldier_unit", d_freshness_sum / l_alive, "id_soldier_unit=" & l_soldier_unit
+    DSave "dn_unwounded", "tkey_soldier_unit", d_health_sum / l_alive, "id_soldier_unit=" & l_soldier_unit
+  End If
+  Soldier_Unit_Convert_From_Characters = True
+  
+
+Soldier_Unit_Convert_From_Characters_Exit:
+  Exit Function
+
+Soldier_Unit_Convert_From_Characters_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Unit_Convert_From_Characters", , , err.Number
+  Resume Soldier_Unit_Convert_From_Characters_Exit
+End Function
+
+'*****************************************************************************
+' name: <Soldier_Type_Quality>
+'
+' in: <l_soldier_unit> the id of the soldier unit
+'
+' out: a Single value, the quality of the soldier type, in the usual 0-6 range
+'
+' purpose: calculate the quality of a soldier type, to be placed into
+'          the field [cf_quality] in [tkey_soldier_unit]
+'
+' history:  14.01.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Soldier_Type_Quality(l_soldier_unit As Long) As Single
+On Local Error GoTo Soldier_Type_Quality_Err
+
+'# TO DO: #
+'Bows           range/quality of ranged weapon
+'Longbows       range/quality of ranged weapon
+'Harassers      light armor, speed, minimum quality ranged weapon?, endurance
+'Warband        ferocity, minimum quality equipment?
+'Blades         heavy armor, melee weapon quality, ferocity (weakly)
+'Spears         discipline, heavy armor, shield quality
+'Pikes          discipline, length of melee weapon
+'Heavy Cavalry  heavy armor, length of melee weapon. mount quality, ferocity
+'Huge Mounted   heavy armor, weapon quality?, mount quality
+'Light Cavalry  light armor, speed, minimum quality ranged weapon?, endurance
+'Militia        no minimum armament requirement, discipline (weakly);
+'               make 2 types: urban militia & peasant militia (& Paisanterie Fanatique)
+
+Soldier_Type_Quality_Exit:
+  Exit Function
+
+Soldier_Type_Quality_Err:
+  Simulation_Warning Error, "mstd_soldier: Soldier_Type_Quality", , , err.Number
+  Resume Soldier_Type_Quality_Exit
+
+End Function
+
+Public Function Soldier_Type_Profession_Category(l_soldier_type As Long) As Integer
+
+Dim rs As DAO.Recordset
+
+  Soldier_Type_Profession_Category = 0 'default value
+  If QDLookup("dn_level_factor", "trel_soldier_type_x_skill", "fi_skill=" & gci_SKILL_SMITHING & " AND fi_soldier_type=" & l_soldier_type, 0) > 0 Then
+    Soldier_Type_Profession_Category = gci_PROFESSION_CATEGORY_CRAFTSMAN
+  Else
+    Set rs = Sim_DB.OpenRecordset("SELECT tfix_soldier_type_category.db_non_combatant, tkey_soldier_type.fi_soldier_type_category " & _
+      "FROM tfix_soldier_type_category INNER JOIN tkey_soldier_type ON tfix_soldier_type_category.id_soldier_type_category " & _
+      "= tkey_soldier_type.fi_soldier_type_category WHERE ((tkey_soldier_type.id_soldier_type)=" & l_soldier_type & ");", dbOpenSnapshot)
+    If Not rs.EOF Then
+      Select Case l_soldier_type
+      Case gci_SOLDIER_TYPE_CATEGORY_WORKER, gci_SOLDIER_TYPE_CATEGORY_CIVILIAN, gci_SOLDIER_TYPE_CATEGORY_MILITIA
+        Soldier_Type_Profession_Category = gci_PROFESSION_CATEGORY_LABORER
+      Case gci_SOLDIER_TYPE_CATEGORY_MONSTER
+        'leave unchanged, i.e. no profession category
+      Case Else
+       If CBool(rs!db_non_combatant) Then
+          Soldier_Type_Profession_Category = gci_PROFESSION_CATEGORY_LABORER
+        Else
+          Soldier_Type_Profession_Category = gci_PROFESSION_CATEGORY_FIGHTER
+        End If
+      End Select
+    End If
+    rs.Close
+  End If
+
+End Function
+
+
+Public Sub test_soldier_conversion()
+  Prep_Debug
+  Stop
+  ' 5 soldier
+  Soldier_Unit_Convert_To_Characters 4
+  Soldier_Unit_Convert_From_Characters 4
+
+End Sub
+ 
+

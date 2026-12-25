@@ -1,0 +1,410 @@
+Attribute VB_Name = "mstd_alliance"
+'------------------------------------------------------------------------
+'
+' MODULE: mstd_alliance
+'
+' PURPOSE:  contains generally applicable routines for the treatment of alliances
+'
+' HISTORY: 14.04.1999 Alexis - created
+'          15.04.1999 Alexis - Alliances_Relationship and Get_Characters_Alliances
+'          27.10.1999 Channing - replaced CurrentDb with currentdb
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+' consts for the type of aliiances (equals boolean flags in tkey_alliances)
+Global Const gcl_ALLIANCE_TYPE_TRANSPLANAR = 1
+Global Const gcl_ALLIANCE_TYPE_ECONOMIC = 2
+Global Const gcl_ALLIANCE_TYPE_MILITARY = 4
+Global Const gcl_ALLIANCE_TYPE_ARCANE = 8
+Global Const gcl_ALLIANCE_TYPE_INFORMATION = 16
+Global Const gcl_ALLIANCE_TYPE_DONT_TOLERATE_MINOR_HOSTILITIES = 32
+Global Const gcl_ALLIANCE_TYPE_ALL = 31
+
+' refers to tfix_alliance_relationship
+Global Const gci_ALLIANCE_RELATIONSHIP_NONE = 0
+Global Const gci_ALLIANCE_RELATIONSHIP_FRIENDLY = 1
+Global Const gci_ALLIANCE_RELATIONSHIP_HOSTILE = 2
+Global Const gci_ALLIANCE_RELATIONSHIP_NEUTRAL = 3
+
+' const used in Alliances_Relationship
+Const ci_DEFAULT_FRIENDLY_ALLIANCE_RELATIONSHIP_TO_ITSELF = gci_ALLIANCE_RELATIONSHIP_FRIENDLY
+
+Const cd_FACTOR_FOR_NEUTRAL_ALLIANCES = 1
+Const cd_FACTOR_FOR_FRIENDLY_ALLIANCES = 2
+Const cd_FACTOR_FOR_HOSTILE_ALLIANCES = 0.5
+Const cd_FACTOR_FOR_NO_ALLIANCES = 1
+
+'*****************************************************************************
+' name: <Alliances_Relationship>
+'
+' in: <set_acting_alliances>        one set of alliances
+'     <set_target_alliances>        another set of alliances
+'
+'     the following are optional:
+'     <b_best_relationship>         of set to TRUE then the best relationship is regarded, otherwise the
+'                                   worst
+'
+' out: a Integer value, refering to tfix_alliance_relationship_type
+'
+' purpose: used to check how good two gobs can work together on the base of alliances
+'
+' history:  15.04.1999 Alexis - created
+'
+'*****************************************************************************
+Public Function Alliances_Relationship(set_acting_alliances As Set_Of_Variants, set_target_alliances As Set_Of_Variants, Optional b_best_relationship As Boolean = True) As Integer
+On Local Error GoTo Alliances_Relationship_Err
+
+  Dim rs As DAO.Recordset
+  
+  Dim s_sql As String
+  Dim s_sql_subquery As String
+  Dim i As Integer
+  
+  Dim v_relations As Variant
+  Dim set_common As Set_Of_Variants
+
+  ' set initial values, make security checks
+
+  Alliances_Relationship = gci_ALLIANCE_RELATIONSHIP_NONE
+  If Not (set_acting_alliances.non_empty And set_target_alliances.non_empty) Then Exit Function
+
+  ' check trivial cases
+  set_common = Set_In_Both(set_acting_alliances, set_target_alliances)
+  If Not set_common.non_empty Then
+    If b_best_relationship Then
+      ' if there's at least one alliance in both sets, then it's obsolete to access the database
+      Alliances_Relationship = ci_DEFAULT_FRIENDLY_ALLIANCE_RELATIONSHIP_TO_ITSELF
+      Exit Function
+    Else
+      ' now check whether one of the alliances doesn't allow minor hostilities
+      For i = LBound(set_common.elements) To UBound(set_common.elements)
+        If Null_to_Zero(QDLookup("db_tolerate_minor_hostilities", "tkey_alliance", "id_alliance=" & set_common.elements(i))) = False Then
+          Alliances_Relationship = gci_ALLIANCE_RELATIONSHIP_NEUTRAL
+          Exit Function
+        End If
+      Next
+      ' minor hostilities are allowed
+      Alliances_Relationship = gci_ALLIANCE_RELATIONSHIP_HOSTILE
+      Exit Function
+    End If
+  End If
+
+  ' build query
+  s_sql_subquery = ""
+  For i = LBound(set_acting_alliances.elements) To UBound(set_acting_alliances.elements)
+    s_sql_subquery = s_sql_subquery & IIf(s_sql_subquery = "", "", "or") & "(fi_acting_alliance=" & set_acting_alliances.elements(i) & ")"
+  Next
+  s_sql = ""
+  For i = LBound(set_target_alliances.elements) To UBound(set_target_alliances.elements)
+    s_sql = s_sql & IIf(s_sql = "", "", "or") & "(fi_target_alliance=" & set_target_alliances.elements(i) & ")"
+  Next
+  s_sql = "SELECT fi_current_relationship,fi_traditional_relationship FROM trel_alliance_x_alliance WHERE (" & s_sql & ")and(" & s_sql_subquery & ")"
+  
+  ' get data
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  If Not rs.EOF Then
+    ' set order of looking for relationships
+    If b_best_relationship Then
+      v_relations = Array(gci_ALLIANCE_RELATIONSHIP_FRIENDLY, gci_ALLIANCE_RELATIONSHIP_NEUTRAL, gci_ALLIANCE_RELATIONSHIP_HOSTILE)
+    Else
+      v_relations = Array(gci_ALLIANCE_RELATIONSHIP_HOSTILE, gci_ALLIANCE_RELATIONSHIP_NEUTRAL, gci_ALLIANCE_RELATIONSHIP_FRIENDLY)
+    End If
+    ' look for relationship between those two sets of alliances
+    rs.FindFirst "fi_current_relationship=" & v_relations(0)
+    If rs.NoMatch Then
+      rs.FindFirst "fi_current_relationship=" & v_relations(1)
+      If rs.NoMatch Then
+        rs.FindFirst "fi_current_relationship=" & v_relations(2)
+        If Not rs.NoMatch Then Alliances_Relationship = v_relations(2)
+      Else
+        Alliances_Relationship = v_relations(1)
+      End If
+    Else
+      Alliances_Relationship = v_relations(0)
+    End If
+  End If
+  rs.Close
+
+Alliances_Relationship_Exit:
+  Exit Function
+
+Alliances_Relationship_Err:
+  Simulation_Warning Error, "mstd_alliance: Alliances_Relationship", , , err.Number
+  Resume Alliances_Relationship_Exit
+End Function
+'*****************************************************************************
+' name: <Get_Characters_Alliances>
+'
+' in: <l_character>               a character
+'
+'     the following are optional:
+'     <l_type_of_alliance>        a bit set containing informations about what type of alliances is
+'                                 to be looked for
+'     <b_must_be_of_all_types>    if set to TRUE (default) the characters alliance must be of all of the
+'                                 above types, if set to FALSE it is enough if at least one of the types
+'                                 is identical
+'     <b_use_pretential_affiliation> if set to TRUE then the pretential affiliation is also used
+'
+' out: a Set_Of_Variants value, containing the ids of the alliances
+'
+' purpose: read the database for certain alliances a character may be attained with
+'
+' history:  15.04.1999 Alexis - created
+'           14.01.2001 Alexis - debugged SQL query
+'
+'*****************************************************************************
+Public Function Get_Characters_Alliances(l_character As Long, Optional l_type_of_alliance As Long = 0, Optional b_must_be_of_all_types As Boolean = True, Optional b_use_pretential_affiliation As Boolean = False) As Set_Of_Variants
+On Local Error GoTo Get_Characters_Alliances_Err
+
+  Dim rs As DAO.Recordset
+  
+  Dim s_sql As String
+  Dim s_primary As String
+  Dim s_logical As String
+  Dim set_alliances As Set_Of_Variants
+
+  ' set initial values
+
+  set_alliances.non_empty = False
+
+  ' create query
+  If b_must_be_of_all_types Then s_logical = "AND" Else s_logical = "OR"
+  s_sql = ""
+  If (l_type_of_alliance And gcl_ALLIANCE_TYPE_TRANSPLANAR) > 0 Then s_sql = s_sql & IIf(s_sql = "", "", s_logical) & "(tkey_alliance.db_transplanar<>False)"
+  If (l_type_of_alliance And gcl_ALLIANCE_TYPE_ECONOMIC) > 0 Then s_sql = s_sql & IIf(s_sql = "", "", s_logical) & "(tkey_alliance.db_economic_cooperation<>False)"
+  If (l_type_of_alliance And gcl_ALLIANCE_TYPE_MILITARY) > 0 Then s_sql = s_sql & IIf(s_sql = "", "", s_logical) & "(tkey_alliance.db_military_cooperation<>False)"
+  If (l_type_of_alliance And gcl_ALLIANCE_TYPE_ARCANE) > 0 Then s_sql = s_sql & IIf(s_sql = "", "", s_logical) & "(tkey_alliance.db_arcane_cooperation<>False)"
+  If (l_type_of_alliance And gcl_ALLIANCE_TYPE_INFORMATION) > 0 Then s_sql = s_sql & IIf(s_sql = "", "", s_logical) & "(tkey_alliance.db_information_cooperation<>False)"
+  If (l_type_of_alliance And gcl_ALLIANCE_TYPE_DONT_TOLERATE_MINOR_HOSTILITIES) > 0 Then s_sql = s_sql & IIf(s_sql = "", "", s_logical) & "(tkey_alliance.db_tolerate_minor_hostilities=False)"
+  s_primary = IIf(b_use_pretential_affiliation, "fi_pretential_political_affiliation", "fi_primary_political_affiliation")
+  s_sql = "SELECT tkey_alliance.id_alliance " & _
+          "FROM tkey_character LEFT JOIN tkey_alliance ON " & _
+              " (tkey_character." & s_primary & " = tkey_alliance.id_alliance) OR " & _
+              "(tkey_character.fi_secondary_political_affiliation = tkey_alliance.id_alliance) " & _
+          "WHERE (tkey_character.id_character=" & l_character & ")AND(tkey_alliance.id_alliance>0)" & _
+          IIf(s_sql = "", "", "AND(" & s_sql & ")") & _
+          " ORDER BY ABS(tkey_alliance.id_alliance-tkey_character." & s_primary & ")"
+  
+  ' save data
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenSnapshot)
+  Do Until rs.EOF
+    If Null_to_Zero(rs!id_alliance) > 0 Then
+      set_alliances = Set_Add_Element(set_alliances, rs!id_alliance)
+    End If
+    rs.MoveNext
+  Loop
+  rs.Close
+
+  Get_Characters_Alliances = set_alliances
+
+Get_Characters_Alliances_Exit:
+  Exit Function
+
+Get_Characters_Alliances_Err:
+  Simulation_Warning Error, "mstd_alliance: Get_Characters_Alliances", , , err.Number
+  Resume Get_Characters_Alliances_Exit
+End Function
+'*****************************************************************************
+' name: <Alliance_Of>
+'
+' in: <gob>
+'
+'     the following are optional:
+'     <l_type_of_alliance>
+'     <b_must_be_of_all_types>
+'     <b_use_pretential_affiliation>
+'
+' out: a Long value,
+'
+' purpose:
+'
+' history:  09.01.2001 Alexis - created
+'           14.01.2001 Alexis - debugged
+'
+'*****************************************************************************
+Public Function Alliances_Of(gob As Game_Object, Optional l_type_of_alliance As Long = 0, Optional b_must_be_of_all_types As Boolean = True, Optional b_use_pretential_affiliation As Boolean = False) As Set_Of_Variants
+On Local Error GoTo Alliance_Of_Err
+  
+  Alliances_Of.non_empty = False
+  
+  Select Case gob.type
+    Case gci_CHARACTER
+      Alliances_Of = Get_Characters_Alliances(gob.id, l_type_of_alliance, b_must_be_of_all_types, b_use_pretential_affiliation)
+    Case gci_GROUP, gci_BUILDING
+      Alliances_Of = Alliances_Of(Owner_Of(gob, False), l_type_of_alliance, b_must_be_of_all_types, b_use_pretential_affiliation)
+    Case gci_ALLIANCE
+      Alliances_Of = Set_Add_Element(Alliances_Of, gob.id)
+  End Select
+  
+Alliance_Of_Exit:
+  Exit Function
+
+Alliance_Of_Err:
+  Simulation_Warning Error, "mstd_alliance: Alliance_Of", , , err.Number
+  Resume Alliance_Of_Exit
+End Function
+'*****************************************************************************
+' name: <Belongs_to_Same_Alliance>
+'
+' in: <l_character1>               one character
+'     <l_character2>               another character
+'
+'     the following are optional:
+'     <l_type_of_alliance>         a bit set of alliance-types
+'     <b_must_be_of_all_types>     if set to TRUE (default) the characters alliance must be of all of the
+'                                  above types, if set to FALSE it is enough if at least one of the types
+'                                  is identical
+'
+' out: a Boolean value, set to TRUE if both characters are of the same alliance
+'
+' purpose: checks whether some characters can trust each other
+'
+' history:  14.04.1999 Alexis - created
+'           15.04.1999 Alexis - changed header and implementation
+'           27.07.2003 Channing - removed call of Alliances_Relationship() since that seemed obsolete
+'
+'*****************************************************************************
+Public Function Belongs_to_Same_Alliance(l_character1 As Long, l_character2 As Long, Optional l_type_of_alliance As Long = 0, Optional b_must_be_of_all_types As Boolean = True) As Boolean
+On Local Error GoTo Belongs_to_Same_Alliance_Err
+
+  Dim rs As DAO.Recordset
+  
+  Dim set_alliances(1 To 2) As Set_Of_Variants
+  Dim set_common As Set_Of_Variants
+  
+  Dim i As Integer
+  Dim s_choose As String
+  
+  ' set initial values, make security checks
+  Belongs_to_Same_Alliance = False
+  If Null_to_Zero(QDLookup("id_character", "tkey_character", "id_character=" & l_character1)) = 0 Then
+    Simulation_Warning "Invalid character #" & l_character1 & "", "mstd_alliance: Belongs_to_Same_Alliance"
+    Exit Function
+  End If
+  If Null_to_Zero(QDLookup("id_character", "tkey_character", "id_character=" & l_character2)) = 0 Then
+    Simulation_Warning "Invalid character #" & l_character2 & "", "mstd_alliance: Belongs_to_Same_Alliance"
+    Exit Function
+  End If
+
+  ' read alliances of both characters
+  set_alliances(1) = Get_Characters_Alliances(l_character1, l_type_of_alliance, b_must_be_of_all_types)
+  set_alliances(2) = Get_Characters_Alliances(l_character2, l_type_of_alliance, b_must_be_of_all_types)
+  
+  ' check for common alliances
+  set_common = Set_In_Both(set_alliances(1), set_alliances(2))
+  If set_common.non_empty Then
+    Belongs_to_Same_Alliance = True
+  Else
+    Belongs_to_Same_Alliance = False
+  End If
+  
+Belongs_to_Same_Alliance_Exit:
+  Exit Function
+
+Belongs_to_Same_Alliance_Err:
+  Simulation_Warning Error, "mstd_alliance: Belongs_to_Same_Alliance", , , err.Number
+  Resume Belongs_to_Same_Alliance_Exit
+End Function
+
+'*****************************************************************************
+' name: <Belongs_to_Same_Alliance_GOB>
+'
+' in: <gob1>  a game object
+'     <gob2>  another game object
+'
+'     the following are optional:
+'     <l_type_of_alliance>         a bit set of alliance-types
+'     <b_must_be_of_all_types>     if set to TRUE (default) the characters alliance must be of all of the
+'                                  above types, if set to FALSE it is enough if at least one of the types
+'                                  is identical
+'
+' out: a Boolean value, set to TRUE if both game objects are of the same alliance (as determined by their owners)
+'
+' purpose: get alliance relationship between any two game objects
+'          shell routine for Belongs_to_Same_Alliance()
+'
+' history:  03.08.2003 Channing - created
+'
+'*****************************************************************************
+Public Function Belongs_to_Same_Alliance_GOB(gob1 As Game_Object, gob2 As Game_Object, Optional l_type_of_alliance As Long = 0, Optional b_must_be_of_all_types As Boolean = True) As Boolean
+On Local Error GoTo Belongs_to_Same_Alliance_GOB_Err
+
+Dim l_character1 As Long
+Dim l_character2 As Long
+
+  Belongs_to_Same_Alliance_GOB = False 'default value
+  If gob1.type = gci_CHARACTER Then
+    l_character1 = gob1.id
+  Else
+    l_character1 = Owning_Character(gob1)
+  End If
+  If gob2.type = gci_CHARACTER Then
+    l_character2 = gob2.id
+  Else
+    l_character2 = Owning_Character(gob2)
+  End If
+  Belongs_to_Same_Alliance_GOB = Belongs_to_Same_Alliance(l_character1, l_character2, l_type_of_alliance, b_must_be_of_all_types)
+  
+Belongs_to_Same_Alliance_GOB_Exit:
+  Exit Function
+
+Belongs_to_Same_Alliance_GOB_Err:
+  Simulation_Warning Error, "mstd_alliance: Belongs_to_Same_Alliance_GOB", , , err.Number
+  Resume Belongs_to_Same_Alliance_GOB_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Alliances_To_Factor>
+'
+' in: <gob_first>
+'     <gob_second>
+'
+' out: a Double value, a factor describing the relationship between the 2 gobs
+'
+' purpose: get a factor to use, e.g. for loyalty checks (e.g. in Factor_For_Wealth_Gain())
+'
+' history:  20.08.1999 Björn    - created
+'           25.11.2000 Channing - moved here from msim_organizational_actions_transfer
+'
+'*****************************************************************************
+Public Function Alliances_To_Factor(gob_first As Game_Object, gob_second As Game_Object, Optional l_alliance_type As Long = 0) As Double
+On Local Error GoTo Alliances_To_Factor_Err
+
+Dim gob_one As Game_Object
+Dim gob_two As Game_Object
+
+  gob_one = gob_first
+  gob_two = gob_second
+  
+  Alliances_To_Factor = 1
+  While Not gob_one.type = gci_CHARACTER
+    gob_one = Owner_Of(gob_one)
+  Wend
+  While Not gob_two.type = gci_CHARACTER
+    gob_two = Owner_Of(gob_two)
+  Wend
+  ' check if both are in an economic alliance
+  Select Case Alliances_Relationship(Get_Characters_Alliances(gob_one.id, l_alliance_type), Get_Characters_Alliances(gob_two.id, l_alliance_type), True)
+  Case Is = gci_ALLIANCE_RELATIONSHIP_NEUTRAL
+    Alliances_To_Factor = Alliances_To_Factor * cd_FACTOR_FOR_NEUTRAL_ALLIANCES
+  Case Is = gci_ALLIANCE_RELATIONSHIP_FRIENDLY
+    Alliances_To_Factor = Alliances_To_Factor * cd_FACTOR_FOR_FRIENDLY_ALLIANCES
+  Case Is = gci_ALLIANCE_RELATIONSHIP_HOSTILE
+    Alliances_To_Factor = Alliances_To_Factor * cd_FACTOR_FOR_HOSTILE_ALLIANCES
+  Case Is = gci_ALLIANCE_RELATIONSHIP_NONE
+    Alliances_To_Factor = Alliances_To_Factor * cd_FACTOR_FOR_NO_ALLIANCES
+  End Select
+
+Alliances_To_Factor_Exit:
+  Exit Function
+
+Alliances_To_Factor_Err:
+  Simulation_Warning Error, "msim_organizational_actions_transfer: Alliances_To_Factor", , , err.Number
+  Resume Alliances_To_Factor_Exit
+
+End Function
+

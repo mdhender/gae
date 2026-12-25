@@ -1,0 +1,63 @@
+Attribute VB_Name = "Form_fmnu_send_player_turn"
+Attribute VB_Base = "0{77E6E21F-476F-4F34-9495-08F98E42B4F5}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_select_none_Click()
+
+  DoCmd.Close
+
+End Sub
+
+Private Sub cmdSend_Click()
+  Send_Player_Turn
+End Sub
+
+Private Sub Send_Player_Turn()
+
+Dim rs_game As DAO.Recordset
+Dim l_module_date_default As Long
+Dim v_module_date_selected As Variant
+Dim ctl As Control
+Dim l_row As Long
+
+  Hourglass_On
+  
+  If CBool(Me!chk_recalc_positional_fields) Then
+    Display_on_Status_Bar "recalculating positional fields..."
+    Recalculate_Positional_Fields
+  End If
+  
+  Set ctl = Me!lst_select_position
+  For l_row = 0 To ctl.ListCount - 1
+    If ctl.Selected(l_row) Then
+      Set rs_game = Sim_DB.OpenRecordset("SELECT dl_current_module_date, dl_report_cycle FROM tkey_Mystic_Realms_game WHERE id_game=" & ctl.Column(0, l_row), dbOpenSnapshot)
+      If rs_game.EOF Then Exit Sub
+      l_module_date_default = Maximum(ctl.Column(4, l_row) - rs_game!dl_report_cycle + 1, 0)
+      v_module_date_selected = InputBox("Generating an additional player report for position #" & ctl.Column(1, l_row) & _
+                " (" & ctl.Column(2, l_row) & ")" & _
+                " in game #" & ctl.Column(0, l_row) & "." & vbCrLf & vbCrLf & _
+                "Enter the latest module date for event reports" & vbCrLf & _
+                "or press cancel to stop this operation.", "Enter latest module date:", l_module_date_default)
+      If Nz(v_module_date_selected, "") <> "" And IsNumeric(v_module_date_selected) Then
+        Hourglass_On
+        If Generate_Specific_Player_Report(ctl.Column(0, l_row), ctl.Column(1, l_row), False, CBool(Me!chk_increment_turn_number), CLng(v_module_date_selected), CBool(Me!chk_resend_welcome_letter), CBool(Me!chk_immediately_send_email)) Then
+          Display_on_Status_Bar "successfully send report for player position #" & ctl.Column(1, l_row)
+        Else
+          Display_on_Status_Bar "failed to send report for player position #" & ctl.Column(1, l_row)
+        End If
+        Hourglass_Off
+      End If
+      rs_game.Close
+    End If
+  Next
+  ctl.Requery
+
+  Hourglass_Off
+  
+End Sub

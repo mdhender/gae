@@ -1,0 +1,13 @@
+Attribute VB_Name = "Form_fsub_report_group"
+Attribute VB_Base = "0{88A0A833-9CC7-4ED3-A25B-0009F4512983}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+
+Private Sub Form_AfterUpdate()
+  Me.Parent!lst_groups.Requery
+End Sub
+

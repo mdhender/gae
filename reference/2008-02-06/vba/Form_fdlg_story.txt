@@ -1,0 +1,180 @@
+Attribute VB_Name = "Form_fdlg_story"
+Attribute VB_Base = "0{5227CE7E-BAEE-4C1D-9AEC-041525B8C659}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_add_Click()
+  
+Dim l_new_id As Long
+
+  If Me.FilterOn Then 'if a filter is being applied then automatically generate a new record id
+    DoCmd.GoToRecord acDataForm, "fdlg_story", acLast
+    l_new_id = Me!txt_id_story + 1
+    DoCmd.GoToRecord acDataForm, "fdlg_story", acNewRec
+    Me!txt_id_story = l_new_id
+  Else
+    Rec_AddNew 'use standard method to add new records
+  End If
+
+End Sub
+
+Private Sub cmd_apply_filter_Click()
+
+Dim v As Variant
+Dim l_lower_bound As Long
+Dim l_upper_bound As Long
+
+  v = InputBox("Please enter the lower id bound:", gcs_PROGRAMNAME, "0")
+  If Null_to_Empty_String(v) = "" Then Exit Sub
+  l_lower_bound = CLng(v)
+  
+  Do
+    v = InputBox("Please enter the upper id bound:", gcs_PROGRAMNAME, CStr(l_lower_bound + gcl_FILTER_PROMPT_DEFAULT_INTERVAL))
+    If Null_to_Empty_String(v) = "" Then Exit Sub
+    l_upper_bound = CLng(v)
+    If l_upper_bound < l_lower_bound Then MsgBox "Upper bound must be greater than lower bound", vbExclamation, gcs_PROGRAMNAME
+  Loop Until l_upper_bound >= l_lower_bound
+  
+  DoCmd.SelectObject acForm, Me.name
+  DoCmd.ApplyFilter , "[id_story]>=" & l_lower_bound & " AND " & "[id_story]<=" & l_upper_bound
+
+End Sub
+
+Private Sub cmd_del_keyword_Click()
+On Local Error GoTo cmd_del_keyword_Click_Err
+
+
+Dim rs As DAO.Recordset
+Dim s_sql As String
+Dim ctl As Control
+
+  ' -- ask for user confirmation
+  If MsgBox("Do you really want to DELETE the marked keyword?", 292, "WARNING") <> vbYes Then GoTo cmd_del_keyword_Click_Exit
+
+  ' -- generate sql statement --
+  s_sql = "SELECT * FROM tkey_story_keyword WHERE (fi_story = " & Me!id_story & ") AND (ds_keyword = '" & Me!lst_ds_keyword & "');"
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset(s_sql, dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Set ctl = lst_ds_keyword
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+
+cmd_del_keyword_Click_Exit:
+  Exit Sub
+cmd_del_keyword_Click_Err:
+  Warning Error, "cmd_del_keyword_Click"
+  Resume cmd_del_keyword_Click_Exit
+End Sub
+
+Private Sub cmd_del_skill_Click()
+On Local Error GoTo cmd_del_skill_Click_err
+
+
+Dim rs As DAO.Recordset
+Dim ctl As Control
+
+  ' -- ask for user confirmation
+  If MsgBox("Do you really want to DELETE the marked keyword?", 292, "WARNING") <> vbYes Then GoTo cmd_del_skill_Click_Exit
+
+  ' -- database operation --
+
+  Set rs = Sim_DB.OpenRecordset("SELECT trel_story_skill_needed.* FROM trel_story_skill_needed WHERE trel_story_skill_needed.fi_story=" & Me!id_story _
+    & " And trel_story_skill_needed.fi_skill=" & Me!lst_fi_skill & ";", dbOpenDynaset, dbSeeChanges)
+  
+  ' -- goto the distinct row --
+  If Not rs.EOF Then
+    rs.Delete
+  End If
+  rs.Close
+
+  ' -- refresh the listbox --
+  Set ctl = lst_fi_skill
+
+  ctl.Requery
+  If ctl.ListCount > 0 Then ctl = ctl.ItemData(ctl.ListCount - 1)
+
+cmd_del_skill_Click_Exit:
+  Exit Sub
+cmd_del_skill_Click_err:
+  Warning Error, "cmd_del_skill_Click"
+  Resume cmd_del_skill_Click_Exit
+End Sub
+
+Private Sub cmd_new_keyword_Click()
+On Local Error GoTo cmd_new_keyword_Click_Err
+  
+  ' -- execute the sql statement --
+  Sim_DB.Execute "INSERT INTO tkey_story_keyword (fi_story, ds_keyword) VALUES (" & Me!id_story & ", 'NEW KEYWORD');"
+
+  ' -- refresh the listbox --
+  Listbox_Requery Me!lst_ds_keyword
+
+cmd_new_keyword_Click_Exit:
+  Exit Sub
+cmd_new_keyword_Click_Err:
+  Warning Error, "cmd_new_keyword_Click"
+  Resume cmd_new_keyword_Click_Exit
+End Sub
+
+Private Sub cmd_new_skill_Click()
+On Local Error GoTo cmd_new_skill_Click_Err
+    
+
+Dim rs As DAO.Recordset
+
+
+  Set rs = Sim_DB.OpenRecordset("trel_story_skill_needed")
+  
+  ' -- generate a new entry --
+  rs.AddNew
+  rs!fi_story = Me!txt_id_story
+  rs!fi_skill = 0
+  rs.Update
+  rs.Close
+
+  ' -- refresh the listbox --
+  Dim ctl As Control
+  Set ctl = lst_fi_skill
+
+  ctl.Requery
+  ctl = 0
+  
+
+cmd_new_skill_Click_Exit:
+  Exit Sub
+cmd_new_skill_Click_Err:
+  Warning Error, "cmd_new_skill_Click"
+  Resume cmd_new_skill_Click_Exit
+
+End Sub
+
+Private Sub Form_Current()
+  Dim ctl As Control
+  
+  Set ctl = lst_ds_keyword
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+  Set ctl = lst_fi_skill
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub
+

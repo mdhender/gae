@@ -1,0 +1,1851 @@
+Attribute VB_Name = "msim_set_parameter"
+'------------------------------------------------------------------------
+'
+' MODULE: msim_set_parameter
+'
+' PURPOSE: contains routines allowing player to change the parameters of his gobs etc.
+'
+' HISTORY:  10.10.2001 - Nan - created Set_Character_Parameter()
+'           09.12.2001 - Nan - created Set_Position_Parameter()
+'           08.01.2001 - Nan - created Set_Group_Parameter()
+'           12.01.2002 - Nan - created Set_Account_Paramter()
+'           07.04.2002 - Nan - debugged and added
+'
+'
+' COMMENTS ON STRUCTURE:
+'           The code is seperated in two parts. There are general functions used by
+'           all routines resetting parameters. These all start with Set_Parameter_... and
+'           they are all placed at the top of the programming code.
+'
+'           Furthermore there are functions for specific set_parameter tasks.
+'           The main functions also start with Set_..., but the subfunctions connected to
+'           one specific task start with an abbreviation, followed by "Param" and then a function description.
+'
+'           The abbreviations used are: SETC = Set_Character
+'                                       SETP = Set_Position
+'                                       SETG = Set_Group
+'                                       SETA = Set_Account
+'           Additionally SETx is used if all functions are meant.
+'
+'           Most of the subfunctions used are similar, so the function description repeats itself.
+'           The common names after SETx_Param are:
+'
+'                                       ..._Data_Integrity()          = Checks for specific task whether data and data type fit.
+'                                       ..._Data_Integrity_Special()  = Sub function of _Data_Integrity(), checks more specific problems (e.g. Does Id exist?).
+'                                       ..._Init() = Initializes main function.
+'                                       ..._SQL()  = generates string needed for SQL query. Also used to determine data type.
+'                                       ..._Text() = generates text for report
+'
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'General constants for resetting parameters
+Const cs_DATA_TYPE_BOOL As String = "db"
+Const cs_DATA_TYPE_FI As String = "fi"
+Const cs_DATA_TYPE_SINGLE As String = "dn"
+Const cs_DATA_TYPE_LONG As String = "dl"
+Const cs_DATA_TYPE_STRING As String = "ds"
+Const cs_DATA_TYPE_DATE As String = "dt"
+
+Const ci_PROBLEM_TYPE_NOT_EXISTANT As Integer = 1
+Const ci_PROBLEM_TYPE_NO_EQUAL_NAME As Integer = 2
+Const ci_PROBLEM_TYPE_NOT_AVAILABLE As Integer = 3
+Const ci_VERB_EXIST = 1
+Const ci_VERB_AVAILABLE = 2
+
+'Text-IDs
+Const cl_TEXT_ERROR_ID_DOES_NOT_EXIST As Long = 9856
+Const cl_TEXT_ERRONEOUS_INPUT As Long = 9857
+Const cl_TEXT_ERRONEOUS_INPUT_MIN_MAX As Long = 9899
+
+'Constants stating whether parameter is unchanged or changed and what state he has now (On or Off).
+'If On and Off are not available then ON is used.
+Const ci_RESULT_SWITCHED_ON As Integer = 3
+Const ci_RESULT_SWITCHED_OFF As Integer = 4
+Const ci_RESULT_UNCHANGED_OFF As Integer = 2
+Const ci_RESULT_UNCHANGED_ON As Integer = 1
+
+'Specific constants for different types of reset objects
+
+'Set_Character_Parameter - Field-IDs and field-names
+Const cb_SETC_TITLE_AVAILABLE As Boolean = False
+Const cb_SETC_NO_TITLE_AVAILABLE As Boolean = True
+Const ci_SETC_USE_APPELLATION_IN_NAME As Integer = 1
+Const ci_SETC_USE_APPELLATION_AS_PREFIX As Integer = 2
+Const ci_SETC_USE_FIRST_NAME As Integer = 3
+Const ci_SETC_USE_FAMILY_NAME As Integer = 4
+Const ci_SETC_USE_ORIGIN As Integer = 5
+Const ci_SETC_USE_TITLE As Integer = 6
+Const ci_SETC_USE_TITLE_AS_PREFIX As Integer = 7
+Const ci_SETC_DETAILED_PLAY As Integer = 8
+Const ci_SETC_DETAILED_REPORT As Integer = 9
+Const ci_SETC_TRANSFER_SPELLS As Integer = 10
+Const ci_SETC_TRANSFER_ABILITIES As Integer = 11
+Const ci_SETC_TRAVELING_INCOGNITO As Integer = 12
+Const ci_SETC_ALLOW_ITEM_TRANSFER As Integer = 13
+Const ci_SETC_APPLYING_STEALTH As Integer = 14
+Const ci_SETC_TITLE_OF_CHOICE As Integer = 15
+Const ci_SETC_COMBAT_TACTIC As Integer = 16
+Const cs_SETC_USE_APPELLATION_IN_NAME As String = "db_use_appellation_in_name"
+Const cs_SETC_USE_APPELLATION_AS_PREFIX As String = "db_use_appellation_as_prefix"
+Const cs_SETC_USE_FIRST_NAME As String = "db_use_first_name"
+Const cs_SETC_USE_FAMILY_NAME As String = "db_use_family_name"
+Const cs_SETC_USE_ORIGIN As String = "db_use_origin"
+Const cs_SETC_USE_TITLE As String = "db_use_title"
+Const cs_SETC_USE_TITLE_AS_PREFIX As String = "db_use_title_as_prefix"
+Const cs_SETC_DETAILED_PLAY As String = "db_detailed_play"
+Const cs_SETC_DETAILED_REPORT As String = "db_detailed_report"
+Const cs_SETC_TRANSFER_SPELLS As String = "db_transfer_spells"
+Const cs_SETC_TRANSFER_ABILITIES As String = "db_transfer_abilities"
+Const cs_SETC_TRAVELING_INCOGNITO As String = "db_traveling_incognito"
+Const cs_SETC_ALLOW_ITEM_TRANSFER As String = "db_allow_item_transfer"
+Const cs_SETC_APPLYING_STEALTH As String = "dn_applying_stealth"
+Const cs_SETC_TITLE_OF_CHOICE As String = "fi_title_of_choice"
+Const cs_SETC_COMBAT_TACTIC As String = "fi_combat_tactic"
+'Set_Character_Parameter - Text-IDs
+Const cl_SETC_TEXT_MAIN1 As Long = 9834
+Const cl_SETC_TEXT_MAIN2 As Long = 9835
+Const cl_SETC_TEXT_USE_APPELLATION_IN_NAME As Long = 9842
+Const cl_SETC_TEXT_USE_APPELLATION_AS_PREFIX As Long = 9841
+Const cl_SETC_TEXT_USE_FIRST_NAME As Long = 9843
+Const cl_SETC_TEXT_USE_FAMILY_NAME As Long = 9844
+Const cl_SETC_TEXT_USE_ORIGIN As Long = 9845
+Const cl_SETC_TEXT_USE_TITLE As Long = 9846
+Const cl_SETC_TEXT_USE_TITLE_AS_PREFIX As Long = 9847
+Const cl_SETC_TEXT_DETAILED_PLAY As Long = 9851
+Const cl_SETC_TEXT_DETAILED_REPORT As Long = 9840
+Const cl_SETC_TEXT_TRANSFER_SPELLS As Long = 9839
+Const cl_SETC_TEXT_TRANSFER_ABILITIES As Long = 9838
+Const cl_SETC_TEXT_TRAVELING_INCOGNITO As Long = 9836
+Const cl_SETC_TEXT_ALLOW_ITEM_TRANSFER As Long = 9837
+Const cl_SETC_TEXT_APPLYING_STEALTH As Long = 9850
+Const cl_SETC_TEXT_TITLE_OF_CHOICE As Long = 9849
+Const cl_SETC_TEXT_COMBAT_TACTIC As Long = 9848
+Const cl_SETC_TEXT_NO_TITLE As Long = 9900
+Const cs_SETC_TEXT_COMBAT_TACTIC As String = "Kampftaktik"
+Const cs_SETC_TEXT_TITLE As String = "Titel"
+
+'Set_Position_Parameter - Field-IDs and field-names
+Const ci_SETP_URLAUBSVERTRETUNG As Integer = 1
+Const ci_SETP_SEND_REPORT_MODE As Integer = 2
+Const ci_SETP_RECEIVE_MOVE_MODE As Integer = 3
+Const ci_SETP_COMPRESSION_FORMAT As Integer = 4
+Const ci_SETP_PASSWORD_PROTECT_COMPRESSED As Integer = 5
+Const ci_SETP_ALTERNATIVE_LANGUAGE As Integer = 6
+Const ci_SETP_DEFAULT_RETRIES As Integer = 7
+Const ci_SETP_DEFAULT_ORDER_URGENCY As Integer = 8
+Const ci_SETP_DEFAULT_MAP As Integer = 9
+Const ci_SETP_TRANSLATE_MESSAGES As Integer = 10
+Const ci_SETP_NUMERIC_REPORT As Integer = 11
+Const ci_SETP_SHOW_COMPILER_REPORT As Integer = 12
+Const ci_SETP_SHOW_POSITION_DATA As Integer = 13
+Const ci_SETP_SHOW_CHARACTER_DATA As Integer = 14
+Const ci_SETP_SHOW_BUILDING_DATA As Integer = 15
+Const ci_SETP_SHOW_HABITATION_DATA As Integer = 16
+Const ci_SETP_SHOW_ESTATE_DATA As Integer = 17
+Const ci_SETP_SHOW_GROUP_DATA As Integer = 18
+Const ci_SETP_GROUP_EVENTS_BY_OBJECT As Integer = 19
+Const ci_SETP_SORT_OBJECTS_BY_ID As Integer = 20
+Const cs_SETP_URLAUBSVERTRETUNG As String = "fi_Urlaubsvertretung"
+Const cs_SETP_SEND_REPORT_MODE As String = "fi_send_report_mode"
+Const cs_SETP_RECEIVE_MOVE_MODE As String = "fi_receive_move_mode"
+Const cs_SETP_COMPRESSION_FORMAT As String = "fi_compression_format"
+Const cs_SETP_PASSWORD_PROTECT_COMPRESSED As String = "db_password_protect_compressed"
+Const cs_SETP_ALTERNATIVE_LANGUAGE As String = "db_alternative_language"
+Const cs_SETP_DEFAULT_RETRIES As String = "dl_default_retries"
+Const cs_SETP_DEFAULT_ORDER_URGENCY As String = "db_default_order_urgency"
+Const cs_SETP_DEFAULT_MAP As String = "fi_default_map"
+Const cs_SETP_TRANSLATE_MESSAGES As String = "db_translate_messages"
+Const cs_SETP_NUMERIC_REPORT As String = "db_numeric_report"
+Const cs_SETP_SHOW_COMPILER_REPORT As String = "db_show_compiler_report"
+Const cs_SETP_SHOW_POSITION_DATA As String = "db_show_position_data"
+Const cs_SETP_SHOW_CHARACTER_DATA As String = "db_show_character_data"
+Const cs_SETP_SHOW_BUILDING_DATA As String = "db_show_building_data"
+Const cs_SETP_SHOW_HABITATION_DATA As String = "db_show_habitation_data"
+Const cs_SETP_SHOW_ESTATE_DATA As String = "db_show_estate_data"
+Const cs_SETP_SHOW_GROUP_DATA As String = "db_show_group_data"
+Const cs_SETP_GROUP_EVENTS_BY_OBJECT As String = "db_group_events_by_object"
+Const cs_SETP_SORT_OBJECTS_BY_ID As String = "db_sort_objects_by_id"
+Const cs_SETP_TEXT_COMPRESSION_FORMAT_GERMAN As String = "Kompressionsverfahren"
+Const cs_SETP_TEXT_MAILING_MODE_GERMAN As String = "Versandmodus"
+Const cs_SETP_TEXT_MAP_GERMAN As String = "Karte"
+'Template IDs
+Const cl_SETP_TEXT_MAIN As Long = 9879
+Const cl_SETP_TEXT_MAIN2 As Long = 9881
+Const cl_SETP_TEXT_MAIN_ID_CHANGE As Long = 9880
+Const cl_SETP_TEXT_URLAUBSVERTRETUNG As Long = 9859
+Const cl_SETP_TEXT_SEND_REPORT_MODE As Long = 9860
+Const cl_SETP_TEXT_RECEIVE_MOVE_MODE As Long = 9861
+Const cl_SETP_TEXT_COMPRESSION_FORMAT As Long = 9862
+Const cl_SETP_TEXT_PASSWORD_PROTECT_COMPRESSED As Long = 9863
+Const cl_SETP_TEXT_ALTERNATIVE_LANGUAGE As Long = 9864
+Const cl_SETP_TEXT_DEFAULT_RETRIES As Long = 9865
+Const cl_SETP_TEXT_DEFAULT_ORDER_URGENCY As Long = 9866
+Const cl_SETP_TEXT_DEFAULT_MAP As Long = 9867
+Const cl_SETP_TEXT_TRANSLATE_MESSAGES As Long = 9868
+Const cl_SETP_TEXT_NUMERIC_REPORT As Long = 9869
+Const cl_SETP_TEXT_SHOW_COMPILER_REPORT As Long = 9870
+Const cl_SETP_TEXT_SHOW_POSITION_DATA As Long = 9871
+Const cl_SETP_TEXT_SHOW_CHARACTER_DATA As Long = 9872
+Const cl_SETP_TEXT_SHOW_BUILDING_DATA As Long = 9873
+Const cl_SETP_TEXT_SHOW_HABITATION_DATA As Long = 9874
+Const cl_SETP_TEXT_SHOW_ESTATE_DATA As Long = 9875
+Const cl_SETP_TEXT_SHOW_GROUP_DATA As Long = 9876
+Const cl_SETP_TEXT_GROUP_EVENTS_BY_OBJECT As Long = 9877
+Const cl_SETP_TEXT_SORT_OBJECTS_BY_ID As Long = 9878
+
+'Set_Group_Parameters - Field IDs and Field Names
+Const ci_SETG_STRATEGY As Integer = 1
+Const ci_SETG_DEFAULT_STRATEGY As Integer = 2
+Const ci_SETG_TACTIC As Integer = 3
+Const ci_SETG_APPLYING_STEALTH As Integer = 4
+Const ci_SETG_ALLOW_CHARACTER_TRANSFER As Integer = 5
+Const ci_SETG_ALLOW_ITEM_TRANSFER As Integer = 6
+Const ci_SETG_ALLOW_SOLDIER_TRANSFER As Integer = 7
+Const ci_SETG_MINIMUM_SIZE As Integer = 8
+Const ci_SETG_MAXIMUM_SIZE As Integer = 9
+Const ci_SETG_ACCEPT_HONOR_DUEL As Integer = 10
+Const ci_SETG_GROUP_NAME As Integer = 11
+Const ci_SETG_GROUP_NAME_GERMAN As Integer = 12
+Const ci_SETG_OPERATIONAL_FEINT As Integer = 13
+Const cs_SETG_STRATEGY As String = "fi_strategy"
+Const cs_SETG_DEFAULT_STRATEGY As String = "fi_default_strategy"
+Const cs_SETG_TACTIC As String = "fi_tactic"
+Const cs_SETG_APPLYING_STEALTH As String = "dn_applying_stealth"
+Const cs_SETG_ALLOW_CHARACTER_TRANSFER As String = "db_allow_character_transfer"
+Const cs_SETG_ALLOW_ITEM_TRANSFER As String = "db_allow_item_transfer"
+Const cs_SETG_ALLOW_SOLDIER_TRANSFER As String = "db_allow_soldier_transfer"
+Const cs_SETG_MINIMUM_SIZE As String = "dl_minimum_size"
+Const cs_SETG_MAXIMUM_SIZE As String = "dl_MAXIMUM_size"
+Const cs_SETG_ACCEPT_HONOR_DUEL As String = "db_accept_honor_duel"
+Const cs_SETG_GROUP_NAME As String = "ds_group_name"
+Const cs_SETG_GROUP_NAME_GERMAN As String = "ds_group_name_german"
+Const cs_SETG_OPERATIONAL_FEINT As String = "fi_operational_feint"
+
+Const cs_SETG_TABLE_GROUP As String = "tkey_group"
+Const cs_SETG_ID_GROUP As String = "id_group"
+Const cs_SETG_TEXT_MAXIMUM_SIZE As String = "maximum size"
+Const cs_SETG_TEXT_MAXIMUM_SIZE_GERMAN As String = "maximale Größe"
+Const cs_SETG_TEXT_MINIMUM_SIZE As String = "minimum size"
+Const cs_SETG_TEXT_MINIMUM_SIZE_GERMAN As String = "minimale Größe"
+Const cs_SETG_TEXT_FEINT_GERMAN As String = "Täuschung"
+Const cs_SETG_TEXT_STRATEGY_GERMAN As String = "Strategie"
+'Templates
+Const cl_SETG_TEXT_CHOSEN1 As Long = 9884
+Const cl_SETG_TEXT_CHOSEN2 As Long = 9885
+Const cl_SETG_TEXT_ALLOW As Long = 9883
+Const cl_SETG_TEXT_STRATEGY As Long = 9886
+Const cl_SETG_TEXT_DEFAULT_STRATEGY As Long = 9893
+Const cl_SETG_TEXT_TACTIC As Long = 9887
+Const cl_SETG_TEXT_APPLYING_STEALTH As Long = 9894
+Const cl_SETG_TEXT_ALLOW_CHARACTER_TRANSFER As Long = 9895
+Const cl_SETG_TEXT_ALLOW_ITEM_TRANSFER As Long = 9897
+Const cl_SETG_TEXT_ALLOW_SOLDIER_TRANSFER As Long = 9896
+Const cl_SETG_TEXT_MINIMUM_SIZE As Long = 9890
+Const cl_SETG_TEXT_MAXIMUM_SIZE As Long = 9891
+Const cl_SETG_TEXT_ACCEPT_HONOR_DUEL As Long = 9898
+Const cl_SETG_TEXT_GROUP_NAME As Long = 9888
+Const cl_SETG_TEXT_GROUP_NAME_GERMAN As Long = 9889
+Const cl_SETG_TEXT_OPERATIONAL_FEINT As Long = 9892
+
+'Set_Account_Parameter
+
+Const ci_SETA_ALLOW_HOLIDAY_REPLACEMENT As Integer = 1
+Const ci_SETA_HOLIDAY_START As Integer = 2
+Const ci_SETA_HOLIDAY_END As Integer = 3
+Const ci_SETA_STREET As Integer = 4
+Const ci_SETA_POSTAL_CODE As Integer = 5
+Const ci_SETA_STATE As Integer = 6
+Const ci_SETA_CITY As Integer = 7
+Const ci_SETA_COUNTRY As Integer = 8
+Const ci_SETA_TELEPHONE As Integer = 9
+Const ci_SETA_EMAIL As Integer = 10
+Const ci_SETA_EMAIL_ALT As Integer = 11
+Const ci_SETA_ICQ As Integer = 12
+Const cs_SETA_ALLOW_HOLIDAY_REPLACEMENT As String = "db_immer_Urlaubsvertretung_zulassen"
+Const cs_SETA_HOLIDAY_START As String = "dt_Urlaubsbeginn"
+Const cs_SETA_HOLIDAY_END As String = "dt_Urlaubsende"
+Const cs_SETA_STREET As String = "ds_Strasse"
+Const cs_SETA_POSTAL_CODE As String = "ds_Postleitzahl"
+Const cs_SETA_STATE As String = "ds_Bundesland"
+Const cs_SETA_CITY As String = "ds_Stadt"
+Const cs_SETA_COUNTRY As String = "fi_Land"
+Const cs_SETA_TELEPHONE As String = "ds_Telefon_privat"
+Const cs_SETA_EMAIL As String = "ds_EMail_Adresse"
+Const cs_SETA_EMAIL_ALT As String = "ds_EMail_Adresse_alternativ"
+Const cs_SETA_ICQ As String = "ds_ICQ"
+Const cs_SETA_TABLE_PLAYER As String = "tkey_Spielteilnehmer"
+Const cs_SETA_TABLE_ADDRESS As String = "tkey_Adressen"
+Const cs_SETA_ID_PLAYER As String = "id_Spielteilnehmer"
+Const cs_SETA_ID_ADDRESS As String = "id_Adress_Nr"
+Const cs_SETA_EUROPEAN_DATE_FORMAT As String = "dd\.mm\.yyyy"
+'Text
+Const cs_SETA_TEXT_COUNTRY As String = "country"
+Const cs_SETA_TEXT_COUNTRY_GERMAN As String = "Land"
+Const cs_SETA_TEXT_HOLIDAY_START As String = "date of the holiday start"
+Const cs_SETA_TEXT_HOLIDAY_START_GERMAN As String = "Datum des Urlaubanfangs"
+Const cs_SETA_TEXT_HOLIDAY_END As String = "date of the holiday end"
+Const cs_SETA_TEXT_HOLIDAY_END_GERMAN As String = "Datum des Urlaubendes"
+'Templates
+Const cl_SETA_TEXT_MAIN As Long = 9901
+Const cl_SETA_TEXT_MAIN2 As Long = 9902
+Const cl_SETA_TEXT_ALLOW As Long = 9881
+Const cl_SETA_TEXT_ALLOW_HOLIDAY_REPLACEMENT As Long = 9903
+Const cl_SETA_TEXT_HOLIDAY_START As Long = 9904
+Const cl_SETA_TEXT_HOLIDAY_END As Long = 9905
+Const cl_SETA_TEXT_STREET As Long = 9906
+Const cl_SETA_TEXT_POSTAL_CODE As Long = 9907
+Const cl_SETA_TEXT_STATE As Long = 9908
+Const cl_SETA_TEXT_CITY As Long = 9909
+Const cl_SETA_TEXT_COUNTRY As Long = 9910
+Const cl_SETA_TEXT_TELEPHONE As Long = 9911
+Const cl_SETA_TEXT_EMAIL As Long = 9912
+Const cl_SETA_TEXT_EMAIL_ALT As Long = 9913
+Const cl_SETA_TEXT_ICQ As Long = 9914
+
+'------------------------------------------------------------------------
+'General functions
+'These are functions used by all set_parameter...() routines
+'------------------------------------------------------------------------
+
+'General Init for all Set_Parameter...()
+Private Function Set_Parameter_Init(ByRef i_param_return As Integer, l_report_id As Long, b_half_successful As Boolean, b_fully_successful As Boolean, txt_report As Text_List, v_param_array() As Variant) As Boolean
+
+'Default value
+Set_Parameter_Init = True
+b_half_successful = False 'Connected via OR
+b_fully_successful = True 'Connected via AND
+txt_report = Empty_Text_List()
+
+'Break - Checks whether right amount of parameters was given.
+If ((UBound(v_param_array) - LBound(v_param_array)) Mod 2) = 0 Then
+  Add_Text_to_Report l_report_id, Cvt_Text_List("Wrong number or arguments given.", "Falsche Anzahl von Parametern gegeben.") 'Nan_Check: Achtung, besser Template!!!
+  i_param_return = gci_EXE_USER_ERROR
+  Set_Parameter_Init = False
+End If
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Parameter_Status>
+'
+' in: <rs>
+'     <v_value>
+'     <s_sql>
+'     <b_data_integrity>
+'
+' out: an Integer value, stating how (if at all) data was changed (changed, not changed, turned on, turned off)
+'
+' purpose:  general function used in Set_Parameter_RS_Update ,
+'           states how data was changed (s.a.)
+'
+' history:  08.01.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Set_Parameter_Status(rs As DAO.Recordset, v_value As Variant, s_sql As String, b_data_integrity As Boolean) As Integer
+On Local Error GoTo Set_Parameter_Status_Err
+
+If b_data_integrity Then
+  Select Case s_sql
+    Case cs_DATA_TYPE_BOOL
+      If rs!param = v_value Then
+        If rs!param Then 'state before change is effected.
+          Set_Parameter_Status = ci_RESULT_UNCHANGED_ON
+        Else
+          Set_Parameter_Status = ci_RESULT_UNCHANGED_OFF
+        End If
+      Else
+        If rs!param = False Then
+          Set_Parameter_Status = ci_RESULT_SWITCHED_ON
+        Else
+          Set_Parameter_Status = ci_RESULT_SWITCHED_OFF
+        End If
+      End If
+    Case cs_DATA_TYPE_FI, cs_DATA_TYPE_SINGLE, cs_DATA_TYPE_LONG, cs_DATA_TYPE_STRING, cs_DATA_TYPE_DATE
+      If rs!param = v_value Then
+        Set_Parameter_Status = ci_RESULT_UNCHANGED_ON
+      Else
+        Set_Parameter_Status = ci_RESULT_SWITCHED_ON
+      End If
+    Case Else
+      Simulation_Warning "msim_set_paramter: Please add functionality for an additional data type: " & v_value, "set_parameter_status"
+  End Select
+Else 'No proper data given -> no change.
+  Set_Parameter_Status = ci_RESULT_UNCHANGED_ON
+  If s_sql = cs_DATA_TYPE_BOOL And rs!param Then Set_Parameter_Status = ci_RESULT_UNCHANGED_OFF
+  v_value = rs!param
+End If
+
+Set_Parameter_Status_Exit:
+  Exit Function
+
+Set_Parameter_Status_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Parameter_Status", , , err.Number
+  Resume Set_Parameter_Status_Exit
+
+End Function
+
+'Init
+'General Function used in SETx_Param_Data_Integrity_Special
+
+Private Function Set_Parameter_Data_Integrity_Special_Init(ByRef b_data_integrity As Boolean, ByRef i_problem_type As Integer, ByRef i_gender_noun As Integer, ByRef i_verb As Integer, ByRef s_sql As String, ByRef txt_temp As Text_List)
+
+b_data_integrity = True
+i_problem_type = ci_PROBLEM_TYPE_NOT_EXISTANT
+i_gender_noun = gci_GENDER_MALE
+i_verb = ci_VERB_EXIST
+txt_temp.text = Replace_Str(Right(s_sql, Len(s_sql) - 3), "-", " ")
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Parameter_Error_Report_Special>
+'
+' in: <b_data_integrity> is data okay or not?
+'     <v_value> value
+'     <i_problem_type> states problem type of value
+'     <i_verb> flag, stating what verb to use
+'     <i_gender_noun> gender of noun
+'     <i_gender_gob> gender for pronoun
+'     <s_sql> states data type
+'     <txt_temp> Name of field to be set
+'     Optional:
+'     <s_title_text>
+'     <s_title_text_german>
+'     <b_title_special> Flag needed for special error message for title.
+'
+' out: a Text_List value, empty if data okay, otherwise filled with error report
+'
+' purpose:  general function for SETx_Param_Data_Integrity_Special,
+'           produces an error report if needed.
+'
+' history:  08.01.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Set_Parameter_Error_Report_Special(b_data_integrity As Boolean, v_value As Variant, i_problem_type As Integer, i_verb As Integer, i_gender_noun As Integer, i_gender_gob As Integer, ByRef s_sql As String, txt_temp As Text_List, Optional s_title_text As String = "", Optional s_title_text_german As String = "", Optional b_title_special As Boolean = False) As Text_List
+On Local Error GoTo Set_Parameter_Error_Report_Special_Err
+
+If Not b_data_integrity Then
+  If i_problem_type = ci_PROBLEM_TYPE_NO_EQUAL_NAME Then v_value = "'" & v_value & "'"
+  If i_verb = ci_VERB_EXIST Then i_gender_gob = gci_GENDER_NEUTER 'used in order to have blank output.
+  If Not b_title_special Then
+    Set_Parameter_Error_Report_Special = Fill_Template_Text_List(Get_Text(cl_TEXT_ERROR_ID_DOES_NOT_EXIST), Array(i_gender_noun, txt_temp.text, i_problem_type, v_value, i_verb, i_gender_gob), Array(i_gender_noun, txt_temp.text_german, i_problem_type, v_value, i_verb, i_gender_gob))
+  Else 'One special case: Title exists but title not available to character. Ugly solution because name and not ID shall be given.
+    Set_Parameter_Error_Report_Special = Fill_Template_Text_List(Get_Text(cl_TEXT_ERROR_ID_DOES_NOT_EXIST), Array(i_gender_noun, txt_temp.text, ci_PROBLEM_TYPE_NOT_AVAILABLE, "'" & s_title_text & "'", i_verb, i_gender_gob), Array(i_gender_noun, txt_temp.text_german, ci_PROBLEM_TYPE_NOT_AVAILABLE, "'" & s_title_text_german & "'", i_verb, i_gender_gob))
+  End If
+Else
+  Set_Parameter_Error_Report_Special = Empty_Text_List()
+End If
+
+s_sql = Left(s_sql, 2) 'Field name reduced to only db/fi etc.
+
+Set_Parameter_Error_Report_Special_Exit:
+  Exit Function
+
+Set_Parameter_Error_Report_Special_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Parameter_Error_Report_Special", , , err.Number
+  Resume Set_Parameter_Error_Report_Special_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Parameter_Data_Integrity>
+'
+' in: <v_value>   data
+'     <s_sql>     states data type
+'
+' out: a Boolean value, stating whether data was fitting for data type
+'
+' purpose: general function for SETx_Param_Data_Integrity
+'          makes a general check whether data type and data fit
+'
+' history:  08.01.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Set_Parameter_Data_Integrity(ByRef v_value As Variant, ByRef s_sql As String) As Boolean
+On Local Error GoTo Set_Parameter_Data_Integrity_Err
+
+Set_Parameter_Data_Integrity = True
+
+Select Case s_sql
+  Case cs_DATA_TYPE_BOOL
+    If IsNumeric(v_value) Then
+      v_value = CBool(v_value)
+    Else
+      If (StrConv(v_value, vbLowerCase) = "true") Then
+        v_value = CBool(True)
+      Else
+        If (StrConv(v_value, vbLowerCase) = "false") Then
+          v_value = CBool(False)
+        Else
+          Set_Parameter_Data_Integrity = False
+        End If
+      End If
+    End If
+  Case cs_DATA_TYPE_FI
+    If Not IsNumeric(v_value) Then Set_Parameter_Data_Integrity = False
+  Case cs_DATA_TYPE_SINGLE
+    If IsNumeric(v_value) Then
+      v_value = CSng(v_value)
+    Else
+      Set_Parameter_Data_Integrity = False
+    End If
+  Case cs_DATA_TYPE_LONG
+    If IsNumeric(v_value) Then
+      v_value = CLng(v_value)
+    Else
+      Set_Parameter_Data_Integrity = False
+    End If
+  Case cs_DATA_TYPE_STRING
+    If Not IsEmpty(v_value) Then
+      v_value = CStr(v_value)
+      If v_value = "" Then v_value = Null
+    Else
+      Set_Parameter_Data_Integrity = False
+    End If
+  Case cs_DATA_TYPE_DATE
+    If Not IsEmpty(v_value) Then
+      v_value = CDate(v_value)
+    Else
+      Set_Parameter_Data_Integrity = False
+    End If
+  Case Else
+    Simulation_Warning "msim_set_parameter: Wrong datatype given " & s_sql, "Set_Parameter_Data_Integrity"
+    
+End Select
+  
+Set_Parameter_Data_Integrity_Exit:
+  Exit Function
+
+Set_Parameter_Data_Integrity_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Parameter_Data_Integrity", , , err.Number
+  Resume Set_Parameter_Data_Integrity_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Parameter_RS_Update>
+'
+' in: <rs_temp>
+'     <b_data_integrity>
+'     <b_half_successful>
+'     <b_fully_successful>
+'     <v_value>
+'     <s_sql>
+'
+' out: a Integer value, stating status of setting operation.
+'
+' purpose: General function used in Set_Parameter_Group/_Character/_Position etc.,
+'          updates recordset if needed, calculates success of setting operation and setting status
+'
+' history:  08.01.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Set_Parameter_RS_Update(rs_temp As DAO.Recordset, b_data_integrity As Boolean, ByRef b_half_successful As Boolean, b_fully_successful As Boolean, v_value As Variant, s_sql As String) As Integer
+On Local Error GoTo Set_Parameter_RS_Update_Err
+
+b_half_successful = b_half_successful Or b_data_integrity
+b_fully_successful = b_fully_successful And b_data_integrity
+Set_Parameter_RS_Update = Set_Parameter_Status(rs_temp, v_value, s_sql, b_data_integrity)
+'Update of RS
+If b_data_integrity Then
+  rs_temp.Edit
+  rs_temp!param = v_value
+  rs_temp.Update
+End If
+
+Set_Parameter_RS_Update_Exit:
+  Exit Function
+
+Set_Parameter_RS_Update_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Parameter_RS_Update", , , err.Number
+  Resume Set_Parameter_RS_Update_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Parameter_Text_ID>
+'
+' in: <v_value> should be a long -> is an ID!
+'     <s_tkey> tkey to be looked up in.
+'     <s_field> descriptor English
+'     <s_field_german> descriptor German
+'     <s_field_id> ID to search descriptor for
+'     <txt_name> return value, holds German and English descriptor for ID
+'
+' out: --
+'
+' purpose: to look up a descriptor for an ID.
+'
+' history:  07.03.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Set_Parameter_Text_ID(v_value As Variant, s_tkey As String, s_field As String, s_field_german As String, s_field_id As String, ByRef txt_name As Text_List)
+On Local Error GoTo Set_Parameter_Text_ID_Err
+
+  Dim rs_temp As DAO.Recordset
+  
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT " & s_tkey & "." & s_field & " as name, " & s_tkey & "." & s_field_german & " as name_german " & _
+                                      "FROM " & s_tkey & " " & _
+                                      "WHERE (((" & s_tkey & "." & s_field_id & ")=" & CLng(v_value) & "));", dbOpenSnapshot)
+                                  
+  If rs_temp.EOF Then
+    Simulation_Warning "msim_set_parameter: should never happen, please check v_value: " & v_value & " tkey: " & s_tkey, "Set_Paramter_Text_ID"
+  Else
+    txt_name.text = Null_to_Empty_String(rs_temp!name)
+    txt_name.text_german = Null_to_Empty_String(rs_temp!name_german)
+  End If
+  
+Set_Parameter_Text_ID_Exit:
+  Exit Sub
+
+Set_Parameter_Text_ID_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Parameter_Text_ID", , , err.Number
+  Resume Set_Parameter_Text_ID_Exit
+
+End Sub
+
+
+'*****************************************************************************
+' name: <Set_Parameter_Finalize>
+'
+' in: <l_report_id>
+'     <txt_report>
+'     <b_fully_successful>
+'     <b_half_successful>
+'
+' out: a Boolean value, stating setting success of setting of operation
+'
+' purpose: General Function used in Set_Parameter_Character/_Group/_Position etc.,
+'          prints text to report and calculates return value
+'
+' history:  08.01.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Set_Parameter_Finalize(l_report_id As Long, txt_report As Text_List, b_fully_successful As Boolean, b_half_successful As Boolean) As Integer
+On Local Error GoTo Set_Parameter_Finalize_Err
+
+'Prints text to report
+Add_Text_to_Report l_report_id, txt_report
+'Calculates return value of set_parameter_...
+If b_fully_successful Then
+  Set_Parameter_Finalize = gci_EXE_FINISHED_SUCCESSFUL
+Else
+  If b_half_successful Then
+    Set_Parameter_Finalize = gci_EXE_FINISHED_HALF_SUCCESSFUL
+  Else
+    Set_Parameter_Finalize = gci_EXE_FINISHED_UNSUCCESSFUL
+  End If
+End If
+
+Set_Parameter_Finalize_Exit:
+  Exit Function
+
+Set_Parameter_Finalize_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Parameter_Finalize", , , err.Number
+  Resume Set_Parameter_Finalize_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Parameter_ID_Check>
+'
+' in: <b_data_integrity>      return value. reports whether an id linked to v_value exists.
+'     <v_value>
+'     <i_gender_noun>         returns gender of field name. for german usage.
+'     <i_gender_noun_value>   value of i_gender_noun. nicer to do it here as it shortens code when setting of i_gender_noun is in this function.
+'     <txt_temp>              stores german field name.
+'     <i_problem_type>        stores error type. (name or number inexistent)
+'     <s_field>               for sql query: field name.
+'     <s_table>               -"-: table name
+'     <s_compare_field>       -"-: 1st field v_value is compared to.
+'     <s_compare_field_german>  -"-: 2nd field v_value is compared to.
+'     <s_name>                german field name
+'
+' out: returns b_data_integrity byreference!
+'
+' purpose: if number checks whether id exists. otherwise compares string with existant database entries and reports whether id exists. if so changes v_value to number id.
+'
+' history:  12.01.2002 Nan - created
+'
+'*****************************************************************************
+Private Sub Set_Parameter_ID_Check(ByRef b_data_integrity As Boolean, ByRef v_value As Variant, ByRef i_gender_noun As Integer, i_gender_noun_value As Integer, ByRef txt_temp As Text_List, ByRef i_problem_type As Integer, s_field As String, s_table As String, s_compare_field As String, s_compare_field_german As String, s_name As String)
+On Local Error GoTo Set_Parameter_ID_Check_Err
+
+Dim rs_temp As DAO.Recordset
+
+txt_temp.text_german = s_name
+i_gender_noun = i_gender_noun_value
+If IsNumeric(v_value) Then
+  If IsNull(QDLookup(s_field, s_table, s_field & " = " & CInt(v_value))) Then b_data_integrity = False
+Else
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT " & s_table & "." & s_field & " as param " & _
+                                      "FROM " & s_table & " " & _
+                                      "WHERE (((" & s_table & "." & s_compare_field & ") LIKE '" & CStr(v_value) & "*') OR ((" & s_table & "." & s_compare_field_german & ") LIKE '" & CStr(v_value) & "*'));", dbOpenSnapshot)
+  If rs_temp.EOF Then
+    b_data_integrity = False
+    i_problem_type = ci_PROBLEM_TYPE_NO_EQUAL_NAME
+  Else
+    v_value = rs_temp!param
+  End If
+  rs_temp.Close
+End If
+
+Set_Parameter_ID_Check_Exit:
+  Exit Sub
+
+Set_Parameter_ID_Check_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Parameter_ID_Check", , , err.Number
+  Resume Set_Parameter_ID_Check_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Set_Parameter_Min_Max>
+'
+' in: <v_value>   value to be compared
+'     <b_greater> shall v_value be greater or lesser
+'     <l_id>      needed for qdlookup, id of data
+'     <i_compare_type>    field constant, needed for search in v_param_array()
+'     <s_sql_compare_field> needed for qdlookup, field name v_compare_value
+'     <s_sql_table>   table to be looked up in
+'     <s_sql_id_field>  field_name of id is stored in
+'     <i_gender>    gender of descriptor v_value, needed for error message
+'     <i_gender_compare>  gender of descriptor v_compare_value, needed for error message
+'     <txt_compare>  compare field name for error message
+'     <txt_temp>  field name of v_value for error messages
+'     <txt_error>   RETURNS error message for player.
+'     <v_param_array()> array to be looked through
+'
+' out: a Boolean value, stating whether change is allowed or not
+'
+' purpose:  to check in two linked fields (e.g. date of departure, data of arrival) that order is kept (departure needs to be before arrival!)
+'
+' history:  15.01.2002 Nan - created
+'
+'*****************************************************************************
+Private Function Set_Parameter_Min_Max(v_value As Variant, b_greater As Boolean, l_id As Long, i_compare_type As Integer, s_sql_compare_field As String, s_sql_table As String, s_sql_id_field As String, i_gender As Integer, i_gender_compare As Integer, txt_compare As Text_List, txt_temp As Text_List, ByRef txt_error As Text_List, v_param_array() As Variant) As Boolean
+On Local Error GoTo Set_Parameter_Min_Max_Err
+
+Dim i As Integer 'Loop counter
+Dim v_compare_value As Variant 'Variant needed for handling dates.
+Dim b_found As Boolean 'Flag indicating whether i_compare_type is contained in v_param_array()
+
+'Init
+b_found = False
+Set_Parameter_Min_Max = False
+'Searches for v_compare_field in v_param_array()
+For i = LBound(v_param_array()) To UBound(v_param_array()) Step 2
+  If CInt(v_param_array(i)) = i_compare_type Then
+    v_compare_value = v_param_array(i + 1)
+    b_found = True
+    Exit For 'Break of loop.
+  End If
+Next
+'If v_compare_field was not found in array it is looked up in corresponding table.
+If Not b_found Then
+  v_compare_value = QDLookup(s_sql_compare_field, s_sql_table, s_sql_table & "." & s_sql_id_field & " = " & l_id)
+End If
+
+'Checks whether new value and v_compare_value are according.
+If b_greater Then
+  If v_compare_value <= v_value Then Set_Parameter_Min_Max = True
+Else
+  If v_compare_value >= v_value Then Set_Parameter_Min_Max = True
+End If
+
+If Not Set_Parameter_Min_Max Then
+  If b_greater Then i = 2 Else i = 1
+  txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_ERRONEOUS_INPUT_MIN_MAX), _
+                                      Array(i_gender, txt_temp.text, i, i_gender_compare, txt_compare.text), _
+                                      Array(i_gender, txt_temp.text_german, i, i_gender_compare, txt_compare.text_german), False)
+End If
+
+Set_Parameter_Min_Max_Exit:
+  Exit Function
+
+Set_Parameter_Min_Max_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Parameter_Min_Max", , , err.Number
+  Resume Set_Parameter_Min_Max_Exit
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Account_Parameter>
+'
+' in: <l_report_id>
+'     <l_position_id>
+'     <v_param_array(>
+'     <As>
+'
+' out: a Integer value,
+'
+' purpose: Specific functions
+'          These functions do the actual work.
+'
+' history:  01.04.2002 Nan - created
+'           11.05.2002 Channing - sets timestamp now to date of latest change
+'
+'*****************************************************************************
+Public Function Set_Account_Parameter(l_report_id As Long, l_position_id As Long, v_param_array() As Variant) As Integer
+On Local Error GoTo Set_Account_Parameter_Err
+
+Dim txt_report As Text_List 'Needed for output to report
+Dim txt_error As Text_List
+
+Dim l_account_id As Long
+Dim l_address_id As Long
+Dim l_counter As Long 'For counter
+Dim l_temp As Long 'For sql query
+Dim i_result_status As Integer 'Flag, could also be a byte
+Dim i_gender As Integer 'Gender of Character
+
+Dim s_sql As String 'Needed for sql-query
+Dim s_table As String 'Needed for sql-query because two different tables are used.
+Dim s_compare_field As String '-""-
+
+Dim rs_temp As DAO.Recordset
+
+Dim b_data_integrity As Boolean
+Dim b_half_successful As Boolean
+Dim b_fully_successful As Boolean
+
+'Init & Break
+If Not SETA_Param_Init(Set_Account_Parameter, l_report_id, l_account_id, l_address_id, l_position_id, b_half_successful, b_fully_successful, txt_report, v_param_array()) Then Exit Function
+  
+For l_counter = LBound(v_param_array) To UBound(v_param_array) Step 2
+  'Reinit
+  b_data_integrity = True
+  txt_error = Empty_Text_List()
+  s_sql = SETA_Param_SQL(CInt(v_param_array(l_counter)), l_account_id, l_address_id, s_table, s_compare_field, l_temp)
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT " & s_table & "." & s_sql & " as param " & _
+                        "FROM " & s_table & " " & _
+                        "WHERE (((" & s_table & "." & s_compare_field & ")=" & l_temp & "));", dbOpenDynaset, dbSeeChanges)
+  'Check
+  b_data_integrity = SETA_Param_Data_Integrity(v_param_array(l_counter + 1), CInt(v_param_array(l_counter)), s_sql, l_account_id, txt_error, v_param_array())
+  'Creates Simulation Remark as backup for sensitive data.
+  If b_data_integrity Then Simulation_Remark "Position ID Nr. " & l_position_id & " Account ID Nr. " & l_account_id & ": Field " & s_sql & " in table " & s_table & " was changed. Old value: " & rs_temp!parma & ". New value: " & v_param_array(l_counter + 1) & " set.", "msim_set_parameter: Set_Account_Parameter"
+  i_result_status = Set_Parameter_RS_Update(rs_temp, b_data_integrity, b_half_successful, b_fully_successful, v_param_array(l_counter + 1), s_sql)
+  txt_report = Concat_Texts(txt_report, SETA_Param_Text(i_result_status, CInt(v_param_array(l_counter)), v_param_array(l_counter + 1), txt_error, b_data_integrity, l_account_id))
+Next
+rs_temp.Close
+
+'set timestamp (Channing)
+Set rs_temp = Sim_DB.OpenRecordset("SELECT dt_Datum_der_Aktualisierung FROM tkey_Spielteilnehmer WHERE id_Spielteilnehmer=" & l_account_id, dbOpenDynaset, dbSeeChanges)
+If Not rs_temp.EOF Then
+  rs_temp!dt_Datum_der_Aktualisierung = Now
+End If
+rs_temp.Close
+
+'Finalizing = Adding text to report and calculating return value
+Set_Account_Parameter = Set_Parameter_Finalize(l_report_id, txt_report, b_fully_successful, b_half_successful)
+
+Set_Account_Parameter_Exit:
+  Exit Function
+
+Set_Account_Parameter_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Account_Parameter", , , err.Number
+  Resume Set_Account_Parameter_Exit
+
+End Function
+
+'Init
+
+Private Function SETA_Param_Init(i_SETA_return As Integer, l_report_id As Long, ByRef l_account_id, ByRef l_address_id As Long, l_position_id As Long, b_half_successful As Boolean, b_fully_successful As Boolean, txt_report As Text_List, v_param_array() As Variant) As Boolean
+
+Dim l_temp As Long 'Needed for check whether account id exists
+
+SETA_Param_Init = Set_Parameter_Init(i_SETA_return, l_report_id, b_half_successful, b_fully_successful, txt_report, v_param_array)
+
+If SETA_Param_Init Then 'Checks whether player exists.
+  l_account_id = QDLookup("fi_Spielteilnehmer", "tkey_Mystic_Realms_Position", "tkey_Mystic_Realms_Position.id_position = " & l_position_id)
+  If IsNull(l_account_id) Then
+    SETA_Param_Init = False
+  Else
+    l_address_id = QDLookup("fi_Adresse", "tkey_Spielteilnehmer", "tkey_Spielteilnehmer.id_Spielteilnehmer = " & l_account_id)
+  End If
+End If
+
+End Function
+
+Private Function SETA_Param_SQL(i_type As Integer, l_account_id As Long, l_address_id As Long, ByRef s_table As String, ByRef s_compare_field As String, ByRef l_temp As Long) As String
+
+Select Case i_type
+  Case ci_SETA_ALLOW_HOLIDAY_REPLACEMENT
+    SETA_Param_SQL = cs_SETA_ALLOW_HOLIDAY_REPLACEMENT
+  Case ci_SETA_HOLIDAY_START
+    SETA_Param_SQL = cs_SETA_HOLIDAY_START
+  Case ci_SETA_HOLIDAY_END
+    SETA_Param_SQL = cs_SETA_HOLIDAY_END
+  Case ci_SETA_STREET
+    SETA_Param_SQL = cs_SETA_STREET
+  Case ci_SETA_POSTAL_CODE
+    SETA_Param_SQL = cs_SETA_POSTAL_CODE
+  Case ci_SETA_STATE
+    SETA_Param_SQL = cs_SETA_STATE
+  Case ci_SETA_CITY
+    SETA_Param_SQL = cs_SETA_CITY
+  Case ci_SETA_COUNTRY
+    SETA_Param_SQL = cs_SETA_COUNTRY
+  Case ci_SETA_TELEPHONE
+    SETA_Param_SQL = cs_SETA_TELEPHONE
+  Case ci_SETA_EMAIL
+    SETA_Param_SQL = cs_SETA_EMAIL
+  Case ci_SETA_EMAIL_ALT
+    SETA_Param_SQL = cs_SETA_EMAIL_ALT
+  Case ci_SETA_ICQ
+    SETA_Param_SQL = cs_SETA_ICQ
+  Case Else
+    Simulation_Warning "unknown i_type: " & i_type, "msim_set_parameter: SETA_Param_SQL"
+End Select
+
+Select Case i_type
+  Case ci_SETA_ALLOW_HOLIDAY_REPLACEMENT, ci_SETA_HOLIDAY_END, ci_SETA_HOLIDAY_START
+    s_table = cs_SETA_TABLE_PLAYER
+    l_temp = l_account_id
+    s_compare_field = cs_SETA_ID_PLAYER
+  Case Else
+    s_table = cs_SETA_TABLE_ADDRESS
+    l_temp = l_address_id
+    s_compare_field = cs_SETA_ID_ADDRESS
+End Select
+  
+End Function
+
+Private Sub SETA_Param_Date_Change(ByRef v_value As Variant, b_date_to_eu As Boolean, l_account_id As Long, Optional ByRef b_data_integrity As Boolean)
+
+Dim rs_temp As DAO.Recordset
+
+'Init of recordset
+Set rs_temp = Sim_DB.OpenRecordset("SELECT tfix_Laender.ds_date_format, tfix_Laender.ds_land_name " & _
+                                   "FROM (tfix_Laender " & _
+                                   "INNER JOIN tkey_Adressen ON tfix_Laender.id_land = tkey_Adressen.fi_Land) " & _
+                                   "INNER JOIN tkey_Spielteilnehmer ON tkey_Adressen.id_Adress_Nr = tkey_Spielteilnehmer.fi_Adresse " & _
+                                   "WHERE (((tkey_Spielteilnehmer.id_Spielteilnehmer)=" & l_account_id & "));", dbOpenSnapshot)
+
+If rs_temp.EOF Then
+  Simulation_Warning "msim_set_paramter: No date format stored for country " & rs_temp!ds_land_name & " or no country chosen for account #" & l_account_id, "msim_set_parameter: seta_param_date_change"
+  b_data_integrity = False
+Else
+  If b_date_to_eu Then 'Date changed to temporary format: European format.
+    SETA_Param_Date_Parsing v_value, (rs_temp!ds_date_format) <> cs_SETA_EUROPEAN_DATE_FORMAT
+  Else 'Date changed back to original state
+    If rs_temp!ds_date_format <> cs_SETA_EUROPEAN_DATE_FORMAT Then
+      v_value = Format(v_value, rs_temp!ds_date_format)
+    End If
+  End If
+End If
+
+rs_temp.Close
+
+End Sub
+
+Private Function SETA_Param_Date_Parsing(v_value, b_american As Boolean)
+
+Dim i_1 As Integer
+Dim i_2 As Integer
+Dim i_year As Integer
+Dim i_counter As Integer
+Dim i_length As Integer
+Dim i_state As Integer
+Dim b_continue As Boolean
+Dim s_temp As String
+Dim s_char As String
+
+'Init
+b_continue = True
+s_temp = CStr(v_value)
+i_counter = 0
+i_length = Len(s_temp)
+i_state = 0
+i_1 = i_2 = i_year = 0
+
+While (i_counter <= i_length) And (i_state < 2)
+  s_char = Left(Right(s_temp, i_length - i_counter), 1)
+  i_counter = i_counter + 1
+  If IsNumeric(s_char) Then
+    If i_state = 0 Then
+      i_1 = i_1 * 10 + CInt(s_char)
+    Else
+      i_2 = i_2 * 10 + CInt(s_char)
+    End If
+  Else
+    i_state = i_state + 1
+  End If
+Wend
+
+i_year = CInt(Right(s_temp, i_length - i_counter))
+
+If b_american Then
+  s_temp = i_2 & "." & i_1 & "." & i_year
+Else
+  s_temp = i_1 & "." & i_2 & "." & i_year
+End If
+
+v_value = CDate(s_temp)
+
+End Function
+
+Private Function SETA_Param_Data_Integrity_Special(ByRef v_value As Variant, i_type As Integer, ByRef s_sql As String, l_account_id As Long, ByRef txt_error As Text_List, v_param_array() As Variant) As Boolean
+
+Dim rs_temp As DAO.Recordset
+Dim i_problem_type As Integer 'Was a string or an ID given as input.
+Dim i_gender_noun As Integer '
+Dim i_verb As Integer 'Is a thing non-existant or is it just not available? E.g. "King of Britain" etc.
+Dim txt_temp As Text_List 'Noun to be used in fill_template...()
+Dim txt_compare As Text_List 'for min_max(). needed for specific error message.
+
+'Init
+Set_Parameter_Data_Integrity_Special_Init SETA_Param_Data_Integrity_Special, i_problem_type, i_gender_noun, i_verb, s_sql, txt_temp
+
+i_problem_type = ci_PROBLEM_TYPE_NO_EQUAL_NAME
+Select Case s_sql
+  Case cs_SETA_COUNTRY
+    Set_Parameter_ID_Check SETA_Param_Data_Integrity_Special, v_value, i_gender_noun, gci_GENDER_NEUTER, txt_temp, i_problem_type, "id_land", "tfix_laender", "ds_land_name", "ds_land_name_german", cs_SETA_TEXT_COUNTRY_GERMAN
+  
+  Case cs_SETA_HOLIDAY_END
+    txt_temp = Cvt_Text_List(cs_SETA_TEXT_HOLIDAY_END, cs_SETA_TEXT_HOLIDAY_END_GERMAN)
+    txt_compare = Cvt_Text_List(cs_SETA_TEXT_HOLIDAY_START, cs_SETA_TEXT_HOLIDAY_START_GERMAN)
+    SETA_Param_Date_Change v_value, True, l_account_id, SETA_Param_Data_Integrity_Special
+    If SETA_Param_Data_Integrity_Special Then SETA_Param_Data_Integrity_Special = Set_Parameter_Min_Max(v_value, True, l_account_id, ci_SETA_HOLIDAY_START, cs_SETA_HOLIDAY_START, cs_SETA_TABLE_PLAYER, cs_SETA_ID_PLAYER, gci_GENDER_NEUTER, gci_GENDER_NEUTER, txt_compare, txt_temp, txt_error, v_param_array())
+    
+  Case cs_SETA_HOLIDAY_START
+    txt_temp = Cvt_Text_List(cs_SETA_TEXT_HOLIDAY_START, cs_SETA_TEXT_HOLIDAY_START_GERMAN)
+    txt_compare = Cvt_Text_List(cs_SETA_TEXT_HOLIDAY_END, cs_SETA_TEXT_HOLIDAY_END_GERMAN)
+    SETA_Param_Date_Change v_value, True, l_account_id, SETA_Param_Data_Integrity_Special
+    If SETA_Param_Data_Integrity_Special Then SETA_Param_Data_Integrity_Special = Set_Parameter_Min_Max(v_value, False, l_account_id, ci_SETA_HOLIDAY_END, cs_SETA_HOLIDAY_END, cs_SETA_TABLE_PLAYER, cs_SETA_ID_PLAYER, gci_GENDER_NEUTER, gci_GENDER_NEUTER, txt_compare, txt_temp, txt_error, v_param_array())
+  'Case else not needed!!!
+End Select
+
+'Finalizing - is_empty_text_list() because txt_error might already be filled by set_parameter_min_max
+If Is_Empty_Text_List(txt_error) Then txt_error = Set_Parameter_Error_Report_Special(SETA_Param_Data_Integrity_Special, v_value, i_problem_type, i_verb, i_gender_noun, gci_GENDER_NEUTER, s_sql, txt_temp)
+
+End Function
+
+
+Private Function SETA_Param_Data_Integrity(ByRef v_value As Variant, i_type As Integer, ByRef s_sql As String, l_account_id As Long, ByRef txt_error As Text_List, v_param_array() As Variant) As Boolean
+
+SETA_Param_Data_Integrity = SETA_Param_Data_Integrity_Special(v_value, i_type, s_sql, l_account_id, txt_error, v_param_array())
+
+If SETA_Param_Data_Integrity Then
+  SETA_Param_Data_Integrity = Set_Parameter_Data_Integrity(v_value, s_sql)
+  If Not SETA_Param_Data_Integrity Then txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_ERRONEOUS_INPUT), Array(gci_GENDER_NEUTER, v_value), Array(gci_GENDER_NEUTER, v_value))
+End If
+
+End Function
+
+
+Private Function SETA_Param_Text(i_result_status As Integer, i_type As Integer, v_value As Variant, txt_error As Text_List, b_data_integrity As Boolean, l_account_id As Long) As Text_List
+
+Dim i_gender As Integer
+Dim b_finished As Boolean
+
+'Init
+i_gender = gci_GENDER_FEMALE
+b_finished = False
+
+Select Case i_type
+  Case ci_SETA_ALLOW_HOLIDAY_REPLACEMENT
+    SETA_Param_Text = Fill_Template_Text_List(Get_Text(cl_SETA_TEXT_ALLOW_HOLIDAY_REPLACEMENT), Array(i_result_status - 1, (i_result_status Mod 2) + 1), Array(i_result_status - 1, (i_result_status Mod 2) + 1))
+    b_finished = True
+  Case ci_SETA_HOLIDAY_START
+    i_gender = gci_GENDER_MALE
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_HOLIDAY_START)
+    SETA_Param_Date_Change v_value, False, l_account_id
+  Case ci_SETA_HOLIDAY_END
+    i_gender = gci_GENDER_NEUTER
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_HOLIDAY_END)
+    SETA_Param_Date_Change v_value, False, l_account_id
+  Case ci_SETA_STREET
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_STREET)
+  Case ci_SETA_POSTAL_CODE
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_POSTAL_CODE)
+  Case ci_SETA_STATE
+    i_gender = gci_GENDER_MALE
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_STATE)
+  Case ci_SETA_CITY
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_CITY)
+  Case ci_SETA_COUNTRY
+    i_gender = gci_GENDER_NEUTER
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_COUNTRY)
+  Case ci_SETA_TELEPHONE
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_TELEPHONE)
+  Case ci_SETA_EMAIL
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_EMAIL)
+  Case ci_SETA_EMAIL_ALT
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_EMAIL_ALT)
+  Case ci_SETA_ICQ
+    SETA_Param_Text = Get_Text(cl_SETA_TEXT_ICQ)
+  Case Else
+    Simulation_Warning "Unknown i_type: " & i_type, "msim_set_parameter: SETA_Param_Text"
+End Select
+
+If Not b_finished Then
+  SETA_Param_Text = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_SETA_TEXT_MAIN, cl_SETA_TEXT_MAIN2)), Array(i_gender, SETA_Param_Text.text, i_result_status - 1, v_value, txt_error.text), Array(i_gender, SETA_Param_Text.text_german, i_result_status - 1, v_value, txt_error.text_german))
+End If
+
+End Function
+
+Public Function Set_Group_Parameter(l_report_id As Long, l_group_id As Long, v_param_array() As Variant) As Integer
+On Local Error GoTo Set_Group_Parameter_Err
+
+Dim txt_report As Text_List 'Needed for output to report
+Dim txt_error As Text_List
+Dim l_counter As Long 'For counter
+Dim i_result_status As Integer 'Flag, could also be a byte
+Dim i_gender As Integer 'Gender of Character
+Dim s_sql As String 'Needed for sql-query
+Dim rs_temp As DAO.Recordset
+Dim b_data_integrity As Boolean 'Flag
+Dim b_half_successful As Boolean
+Dim b_fully_successful As Boolean
+
+'Init & Break
+If Not SETG_Param_Init(Set_Group_Parameter, l_report_id, l_group_id, b_half_successful, b_fully_successful, txt_report, v_param_array()) Then Exit Function
+  
+For l_counter = LBound(v_param_array) To UBound(v_param_array) Step 2
+  'Reinit
+  b_data_integrity = True
+  txt_error = Empty_Text_List()
+  s_sql = SETG_Param_SQL(CInt(v_param_array(l_counter)))
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_group." & s_sql & " as param " & _
+                        "FROM tkey_group WHERE (((tkey_group.id_group)=" & l_group_id & "));", dbOpenDynaset, dbSeeChanges)
+  'Check
+  b_data_integrity = SETG_Param_Data_Integrity(v_param_array(l_counter + 1), CInt(v_param_array(l_counter)), s_sql, l_group_id, txt_error, v_param_array())
+  i_result_status = Set_Parameter_RS_Update(rs_temp, b_data_integrity, b_half_successful, b_fully_successful, v_param_array(l_counter + 1), s_sql)
+  txt_report = Concat_Texts(txt_report, SETG_Param_Text(l_group_id, i_result_status, CInt(v_param_array(l_counter)), v_param_array(l_counter + 1), txt_error, b_data_integrity))
+Next
+rs_temp.Close
+
+'Finalizing = Adding text to report and calculating return value
+Set_Group_Parameter = Set_Parameter_Finalize(l_report_id, txt_report, b_fully_successful, b_half_successful)
+
+Set_Group_Parameter_Exit:
+  Exit Function
+
+Set_Group_Parameter_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Group_Parameter", , , err.Number
+  Resume Set_Group_Parameter_Exit
+
+End Function
+
+'Init
+Private Function SETG_Param_Init(i_SETG_return As Integer, l_report_id As Long, l_group_id As Long, b_half_successful As Boolean, b_fully_successful As Boolean, txt_report As Text_List, v_param_array() As Variant) As Boolean
+
+Dim l_temp As Long 'Needed for check whether group id exists
+
+SETG_Param_Init = Set_Parameter_Init(i_SETG_return, l_report_id, b_half_successful, b_fully_successful, txt_report, v_param_array)
+
+If SETG_Param_Init Then 'Checks whether group exists.
+  If IsNull(QDLookup("id_group", "tkey_group", "tkey_group.id_group = " & l_group_id)) Then SETG_Param_Init = False
+End If
+
+End Function
+
+Private Function SETG_Param_SQL(i_type As Integer) As String
+
+Select Case i_type
+  Case ci_SETG_STRATEGY
+    SETG_Param_SQL = cs_SETG_STRATEGY
+  Case ci_SETG_DEFAULT_STRATEGY
+    SETG_Param_SQL = cs_SETG_DEFAULT_STRATEGY
+  Case ci_SETG_TACTIC
+    SETG_Param_SQL = cs_SETG_TACTIC
+  Case ci_SETG_APPLYING_STEALTH
+    SETG_Param_SQL = cs_SETG_APPLYING_STEALTH
+  Case ci_SETG_ALLOW_CHARACTER_TRANSFER
+    SETG_Param_SQL = cs_SETG_ALLOW_CHARACTER_TRANSFER
+  Case ci_SETG_ALLOW_ITEM_TRANSFER
+    SETG_Param_SQL = cs_SETG_ALLOW_ITEM_TRANSFER
+  Case ci_SETG_ALLOW_SOLDIER_TRANSFER
+    SETG_Param_SQL = cs_SETG_ALLOW_SOLDIER_TRANSFER
+  Case ci_SETG_MINIMUM_SIZE
+    SETG_Param_SQL = cs_SETG_MINIMUM_SIZE
+  Case ci_SETG_MAXIMUM_SIZE
+    SETG_Param_SQL = cs_SETG_MAXIMUM_SIZE
+  Case ci_SETG_ACCEPT_HONOR_DUEL
+    SETG_Param_SQL = cs_SETG_ACCEPT_HONOR_DUEL
+  Case ci_SETG_GROUP_NAME
+    SETG_Param_SQL = cs_SETG_GROUP_NAME
+  Case ci_SETG_GROUP_NAME_GERMAN
+    SETG_Param_SQL = cs_SETG_GROUP_NAME_GERMAN
+  Case ci_SETG_OPERATIONAL_FEINT
+    SETG_Param_SQL = cs_SETG_OPERATIONAL_FEINT
+  Case Else
+    Simulation_Warning "Unknown i_type: " & i_type, "msim_set_parameter: SETG_Param_SQL"
+End Select
+
+End Function
+
+Private Function SETG_Param_Data_Integrity_Special(ByRef v_value As Variant, ByRef s_sql As String, i_type As Integer, l_group_id As Long, ByRef txt_error As Text_List, v_param_array() As Variant) As Boolean
+
+Dim rs_temp As DAO.Recordset
+Dim i_problem_type As Integer 'Was a string or an ID given as input.
+Dim i_gender_noun As Integer '
+Dim i_verb As Integer 'Is a thing non-existant or is it just not available? E.g. "King of Britain" etc.
+Dim txt_temp As Text_List 'Noun to be used in fill_template...()
+Dim txt_compare As Text_List
+
+'Init
+Set_Parameter_Data_Integrity_Special_Init SETG_Param_Data_Integrity_Special, i_problem_type, i_gender_noun, i_verb, s_sql, txt_temp
+
+Select Case s_sql
+  
+  Case cs_SETG_STRATEGY, cs_SETG_DEFAULT_STRATEGY
+    Set_Parameter_ID_Check SETG_Param_Data_Integrity_Special, v_value, i_gender_noun, gci_GENDER_FEMALE, txt_temp, i_problem_type, "id_strategy", "tfix_group_strategy", "ds_strategy_name", "ds_strategy_name_german", cs_SETG_TEXT_STRATEGY_GERMAN
+    
+  Case cs_SETG_OPERATIONAL_FEINT
+    Set_Parameter_ID_Check SETG_Param_Data_Integrity_Special, v_value, i_gender_noun, gci_GENDER_FEMALE, txt_temp, i_problem_type, "id_operational_feint", "tfix_operational_feint", "ds_operational_feint_name", "ds_operational_feint_name_german", cs_SETG_TEXT_FEINT_GERMAN
+        
+  Case cs_SETG_APPLYING_STEALTH
+    If IsNumeric(v_value) Then
+      If v_value < 0 Then
+        v_value = 0
+      Else
+        If v_value > 1 Then v_value = 1
+      End If
+    End If 'Numeric Problems will be handled later onward
+    
+  Case cs_SETG_MAXIMUM_SIZE
+    txt_temp = Cvt_Text_List(cs_SETG_TEXT_MAXIMUM_SIZE, cs_SETG_TEXT_MAXIMUM_SIZE_GERMAN)
+    txt_compare = Cvt_Text_List(cs_SETG_TEXT_MINIMUM_SIZE, cs_SETG_TEXT_MINIMUM_SIZE_GERMAN)
+    SETG_Param_Data_Integrity_Special = Set_Parameter_Min_Max(v_value, True, l_group_id, ci_SETG_MINIMUM_SIZE, cs_SETG_MINIMUM_SIZE, cs_SETG_TABLE_GROUP, cs_SETG_ID_GROUP, gci_GENDER_FEMALE, gci_GENDER_FEMALE, txt_compare, txt_temp, txt_error, v_param_array())
+  
+  Case cs_SETG_MINIMUM_SIZE
+    txt_compare = Cvt_Text_List(cs_SETG_TEXT_MAXIMUM_SIZE, cs_SETG_TEXT_MAXIMUM_SIZE_GERMAN)
+    txt_temp = Cvt_Text_List(cs_SETG_TEXT_MINIMUM_SIZE, cs_SETG_TEXT_MINIMUM_SIZE_GERMAN)
+    SETG_Param_Data_Integrity_Special = Set_Parameter_Min_Max(v_value, False, l_group_id, ci_SETG_MAXIMUM_SIZE, cs_SETG_MAXIMUM_SIZE, cs_SETG_TABLE_GROUP, cs_SETG_ID_GROUP, gci_GENDER_FEMALE, gci_GENDER_FEMALE, txt_compare, txt_temp, txt_error, v_param_array())
+    
+End Select
+
+'Finalizing
+If Is_Empty_Text_List(txt_error) Then txt_error = Set_Parameter_Error_Report_Special(SETG_Param_Data_Integrity_Special, v_value, i_problem_type, i_verb, i_gender_noun, gci_GENDER_NEUTER, s_sql, txt_temp)
+
+End Function
+
+Private Function SETG_Param_Data_Integrity(ByRef v_value As Variant, i_type As Integer, ByRef s_sql As String, l_group_id As Long, ByRef txt_error As Text_List, v_param_array() As Variant) As Boolean
+
+SETG_Param_Data_Integrity = SETG_Param_Data_Integrity_Special(v_value, s_sql, i_type, l_group_id, txt_error, v_param_array())
+
+If SETG_Param_Data_Integrity Then
+  SETG_Param_Data_Integrity = Set_Parameter_Data_Integrity(v_value, s_sql)
+  If Not SETG_Param_Data_Integrity Then txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_ERRONEOUS_INPUT), Array(gci_GENDER_NEUTER, v_value), Array(gci_GENDER_NEUTER, v_value))
+End If
+
+End Function
+
+Private Sub SETG_Param_Text_Init(i_type As Integer, v_value As Variant, ByRef i_gender, ByRef txt_temp As Text_List)
+  
+Dim rs_temp As DAO.Recordset
+  
+'Gender Definition
+Select Case i_type
+  Case ci_SETG_GROUP_NAME, ci_SETG_GROUP_NAME_GERMAN
+    i_gender = gci_GENDER_MALE
+  Case Else
+    i_gender = gci_GENDER_FEMALE
+End Select
+
+'Look up of ID-String
+Select Case i_type
+  Case ci_SETG_DEFAULT_STRATEGY, ci_SETG_STRATEGY
+    Set_Parameter_Text_ID v_value, "tfix_group_strategy", "ds_strategy_name", "ds_strategy_name_german", "id_strategy", txt_temp
+
+  Case ci_SETG_TACTIC
+    Set_Parameter_Text_ID v_value, "tfix_group_tactic", "ds_group_tactic_name", "ds_group_tactic_name_german", "id_group_tactic", txt_temp
+    
+  Case ci_SETG_OPERATIONAL_FEINT
+    Set_Parameter_Text_ID v_value, "tfix_operational_feint", "ds_operational_feint_name", "ds_operational_feint_name_german", "id_operational_feint", txt_temp
+    
+End Select
+ 
+End Sub
+
+Private Function SETG_Param_Text(l_group_id, i_result_status As Integer, i_type As Integer, v_value As Variant, txt_error As Text_List, b_data_integrity As Boolean) As Text_List
+
+Dim i_gender As Integer
+Dim txt_temp As Text_List
+
+SETG_Param_Text_Init i_type, v_value, i_gender, txt_temp
+
+Select Case i_type
+  Case ci_SETG_ACCEPT_HONOR_DUEL
+    SETG_Param_Text = Fill_Template_Text_List(Get_Text(cl_SETG_TEXT_ACCEPT_HONOR_DUEL), Array((i_result_status Mod 2) + 1), Array((i_result_status Mod 2) + 1))
+  Case ci_SETG_ALLOW_CHARACTER_TRANSFER
+    SETG_Param_Text = Fill_Template_Text_List(Get_Text(cl_SETG_TEXT_ALLOW_CHARACTER_TRANSFER), Array((i_result_status Mod 2) + 1), Array((i_result_status Mod 2) + 1))
+  Case ci_SETG_ALLOW_ITEM_TRANSFER
+    SETG_Param_Text = Fill_Template_Text_List(Get_Text(cl_SETG_TEXT_ALLOW_ITEM_TRANSFER), Array((i_result_status Mod 2) + 1), Array((i_result_status Mod 2) + 1))
+  Case ci_SETG_ALLOW_SOLDIER_TRANSFER
+    SETG_Param_Text = Fill_Template_Text_List(Get_Text(cl_SETG_TEXT_ALLOW_SOLDIER_TRANSFER), Array((i_result_status Mod 2) + 1), Array((i_result_status Mod 2) + 1))
+  Case ci_SETG_APPLYING_STEALTH
+    SETG_Param_Text = Fill_Template_Text_List(Get_Text(cl_SETG_TEXT_APPLYING_STEALTH), Array(CInt(v_value * 100)), Array(CInt(v_value * 100)))
+  Case ci_SETG_DEFAULT_STRATEGY
+    SETG_Param_Text = Get_Text(cl_SETG_TEXT_DEFAULT_STRATEGY)
+  Case ci_SETG_GROUP_NAME
+    SETG_Param_Text = Get_Text(cl_SETG_TEXT_GROUP_NAME)
+  Case ci_SETG_GROUP_NAME_GERMAN
+    SETG_Param_Text = Get_Text(cl_SETG_TEXT_GROUP_NAME_GERMAN)
+  Case ci_SETG_MAXIMUM_SIZE
+    SETG_Param_Text = Get_Text(cl_SETG_TEXT_MAXIMUM_SIZE)
+  Case ci_SETG_MINIMUM_SIZE
+    SETG_Param_Text = Get_Text(cl_SETG_TEXT_MINIMUM_SIZE)
+  Case ci_SETG_OPERATIONAL_FEINT
+    SETG_Param_Text = Get_Text(cl_SETG_TEXT_OPERATIONAL_FEINT)
+  Case ci_SETG_STRATEGY
+    SETG_Param_Text = Get_Text(cl_SETG_TEXT_STRATEGY)
+  Case ci_SETG_TACTIC
+    SETG_Param_Text = Get_Text(cl_SETG_TEXT_TACTIC)
+  Case Else
+    Simulation_Warning "Unknown i_type: " & i_type, "msim_set_parameter: SETG_Param_Text"
+End Select
+
+Select Case i_type
+  Case ci_SETG_ACCEPT_HONOR_DUEL, ci_SETG_ALLOW_CHARACTER_TRANSFER, ci_SETG_ALLOW_ITEM_TRANSFER, ci_SETG_ALLOW_SOLDIER_TRANSFER, ci_SETG_APPLYING_STEALTH
+    SETG_Param_Text = Fill_Template_Text_List(Get_Text(cl_SETG_TEXT_ALLOW), Array(l_group_id, i_result_status - 1, SETG_Param_Text.text, txt_error.text), Array(l_group_id, i_result_status - 1, SETG_Param_Text.text_german, txt_error.text_german))
+  Case ci_SETG_TACTIC, ci_SETG_STRATEGY, ci_SETG_OPERATIONAL_FEINT, ci_SETG_DEFAULT_STRATEGY
+    SETG_Param_Text = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_SETG_TEXT_CHOSEN1, cl_SETG_TEXT_CHOSEN2)), Array(i_gender, SETG_Param_Text.text, l_group_id, i_result_status, txt_temp.text, txt_error.text), Array(i_gender, SETG_Param_Text.text_german, l_group_id, i_result_status, txt_temp.text_german, txt_error.text_german))
+  Case Else
+    SETG_Param_Text = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_SETG_TEXT_CHOSEN1, cl_SETG_TEXT_CHOSEN2)), Array(i_gender, SETG_Param_Text.text, l_group_id, i_result_status, v_value, txt_error.text), Array(i_gender, SETG_Param_Text.text_german, l_group_id, i_result_status, v_value, txt_error.text_german))
+End Select
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Position_Parameter>
+'
+' in: <l_report_id>   report id to which report is printed
+'     <l_position_id> game position whose parameters are reset
+'     <v_param_array> carries a) field to be reset (integer constant) & b) the value to which to reset it
+'
+' out: an Integer value, stating success of reset
+'
+' purpose: to (re)set parameters of a game position
+'
+' history:  08.01.2002 Nan - created
+'
+'*****************************************************************************
+Public Function Set_Position_Parameter(l_report_id As Long, l_position_id As Long, v_param_array() As Variant) As Integer
+On Local Error GoTo Set_Position_Parameter_Err
+
+Dim txt_report As Text_List 'For output to report
+Dim txt_error As Text_List 'For error report
+Dim l_counter As Long 'For counter
+Dim i_result_status As Integer 'Flag, could also be a byte
+Dim i_gender As Integer 'Gender of Character
+Dim s_sql As String 'Needed for sql-query
+Dim rs_temp As DAO.Recordset
+Dim b_data_integrity As Boolean 'Flag
+Dim b_half_successful As Boolean
+Dim b_fully_successful As Boolean
+
+  'Init & Break
+  If Not SETP_Param_Init(Set_Position_Parameter, l_report_id, l_position_id, b_half_successful, b_fully_successful, txt_report, v_param_array()) Then Exit Function
+    
+  For l_counter = LBound(v_param_array) To UBound(v_param_array) Step 2
+    'Reinit
+    b_data_integrity = True
+    txt_error = Empty_Text_List()
+    s_sql = SETP_Param_SQL(CInt(v_param_array(l_counter)))
+    Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_Mystic_Realms_Position." & s_sql & " as param " & _
+                          "FROM tkey_Mystic_Realms_Position WHERE (((tkey_Mystic_Realms_Position.id_position)=" & l_position_id & "));", dbOpenDynaset, dbSeeChanges)
+    'Check
+    b_data_integrity = SETP_Param_Data_Integrity(v_param_array(l_counter + 1), s_sql, l_position_id, txt_error)
+    i_result_status = Set_Parameter_RS_Update(rs_temp, b_data_integrity, b_half_successful, b_fully_successful, v_param_array(l_counter + 1), s_sql)
+    txt_report = Concat_Texts(txt_report, SETP_Param_Text(i_result_status, CInt(v_param_array(l_counter)), v_param_array(l_counter + 1), txt_error, b_data_integrity))
+  Next
+  Set rs_temp = Nothing
+  
+  'Finalizing = Adding text to report and calculating return value
+  Set_Position_Parameter = Set_Parameter_Finalize(l_report_id, txt_report, b_fully_successful, b_half_successful)
+
+Set_Position_Parameter_Exit:
+  Exit Function
+
+Set_Position_Parameter_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Position_Parameter", , , err.Number
+  Resume Set_Position_Parameter_Exit
+
+End Function
+
+Private Function SETP_Param_Init(i_SETP_return As Integer, l_report_id As Long, l_position_id As Long, b_half_successful As Boolean, b_fully_successful As Boolean, txt_report As Text_List, v_param_array() As Variant) As Boolean
+
+Dim l_temp As Long 'Needed for check whether position_id exists
+
+SETP_Param_Init = Set_Parameter_Init(i_SETP_return, l_report_id, b_half_successful, b_fully_successful, txt_report, v_param_array)
+
+If SETP_Param_Init Then
+  If IsNull(QDLookup("id_position", "tkey_Mystic_Realms_Position", "tkey_Mystic_Realms_Position.id_position = " & l_position_id)) Then SETP_Param_Init = False
+End If
+
+End Function
+
+Private Function SETP_Param_SQL(i_type As Integer) As String
+
+Select Case i_type
+  Case ci_SETP_URLAUBSVERTRETUNG
+    SETP_Param_SQL = cs_SETP_URLAUBSVERTRETUNG
+  Case ci_SETP_SEND_REPORT_MODE
+    SETP_Param_SQL = cs_SETP_SEND_REPORT_MODE
+  Case ci_SETP_RECEIVE_MOVE_MODE
+    SETP_Param_SQL = cs_SETP_RECEIVE_MOVE_MODE
+  Case ci_SETP_COMPRESSION_FORMAT
+    SETP_Param_SQL = cs_SETP_COMPRESSION_FORMAT
+  Case ci_SETP_PASSWORD_PROTECT_COMPRESSED
+    SETP_Param_SQL = cs_SETP_PASSWORD_PROTECT_COMPRESSED
+  Case ci_SETP_ALTERNATIVE_LANGUAGE
+    SETP_Param_SQL = cs_SETP_ALTERNATIVE_LANGUAGE
+  Case ci_SETP_DEFAULT_RETRIES
+    SETP_Param_SQL = cs_SETP_DEFAULT_RETRIES
+  Case ci_SETP_DEFAULT_ORDER_URGENCY
+    SETP_Param_SQL = cs_SETP_DEFAULT_ORDER_URGENCY
+  Case ci_SETP_DEFAULT_MAP
+    SETP_Param_SQL = cs_SETP_DEFAULT_MAP
+  Case ci_SETP_TRANSLATE_MESSAGES
+    SETP_Param_SQL = cs_SETP_TRANSLATE_MESSAGES
+  Case ci_SETP_NUMERIC_REPORT
+    SETP_Param_SQL = cs_SETP_NUMERIC_REPORT
+  Case ci_SETP_SHOW_COMPILER_REPORT
+    SETP_Param_SQL = cs_SETP_SHOW_COMPILER_REPORT
+  Case ci_SETP_SHOW_POSITION_DATA
+    SETP_Param_SQL = cs_SETP_SHOW_POSITION_DATA
+  Case ci_SETP_SHOW_CHARACTER_DATA
+    SETP_Param_SQL = cs_SETP_SHOW_CHARACTER_DATA
+  Case ci_SETP_SHOW_BUILDING_DATA
+    SETP_Param_SQL = cs_SETP_SHOW_BUILDING_DATA
+  Case ci_SETP_SHOW_HABITATION_DATA
+    SETP_Param_SQL = cs_SETP_SHOW_HABITATION_DATA
+  Case ci_SETP_SHOW_ESTATE_DATA
+    SETP_Param_SQL = cs_SETP_SHOW_ESTATE_DATA
+  Case ci_SETP_SHOW_GROUP_DATA
+    SETP_Param_SQL = cs_SETP_SHOW_GROUP_DATA
+  Case ci_SETP_GROUP_EVENTS_BY_OBJECT
+    SETP_Param_SQL = cs_SETP_GROUP_EVENTS_BY_OBJECT
+  Case ci_SETP_SORT_OBJECTS_BY_ID
+    SETP_Param_SQL = cs_SETP_SORT_OBJECTS_BY_ID
+  Case Else
+    Simulation_Warning "Unknown i_type: " & i_type, "msim_set_parameter: SETP_Param_SQL"
+
+End Select
+
+End Function
+
+
+Private Function SETP_Param_Data_Integrity_Special(ByRef v_value As Variant, ByRef s_sql As String, l_position_id As Long, ByRef txt_error As Text_List) As Boolean
+
+Dim rs_temp As DAO.Recordset
+Dim i_problem_type As Integer 'Was a string or an ID given as input.
+Dim i_gender_noun As Integer '
+Dim i_verb As Integer 'Is a thing non-existant or is it just not available? E.g. "King of Britain" etc.
+Dim txt_temp As Text_List 'Noun to be used in fill_template...()
+
+'Init
+Set_Parameter_Data_Integrity_Special_Init SETP_Param_Data_Integrity_Special, i_problem_type, i_gender_noun, i_verb, s_sql, txt_temp
+
+Select Case s_sql
+  Case cs_SETP_COMPRESSION_FORMAT
+    Set_Parameter_ID_Check SETP_Param_Data_Integrity_Special, v_value, i_gender_noun, gci_GENDER_NEUTER, txt_temp, i_problem_type, "id_compression_format", "tfix_compression_format", "ds_compression_format_name", "ds_compression_format_name_german", cs_SETP_TEXT_COMPRESSION_FORMAT_GERMAN
+    'Checks additionally for extension.
+    If Not SETP_Param_Data_Integrity_Special Then Set_Parameter_ID_Check SETP_Param_Data_Integrity_Special, v_value, i_gender_noun, gci_GENDER_NEUTER, txt_temp, i_problem_type, "id_compression_format", "tfix_compression_format", "ds_compression_format_name", "ds_compression_extension", cs_SETP_TEXT_COMPRESSION_FORMAT_GERMAN
+        
+  Case cs_SETP_RECEIVE_MOVE_MODE, cs_SETP_SEND_REPORT_MODE
+    Set_Parameter_ID_Check SETP_Param_Data_Integrity_Special, v_value, i_gender_noun, gci_GENDER_MALE, txt_temp, i_problem_type, "id_mailing_mode", "tfix_mailing_mode", "ds_mailing_mode_name", "ds_mailing_mode_name_german", cs_SETP_TEXT_MAILING_MODE_GERMAN
+  
+  Case cs_SETP_DEFAULT_MAP
+    Set_Parameter_ID_Check SETP_Param_Data_Integrity_Special, v_value, i_gender_noun, gci_GENDER_FEMALE, txt_temp, i_problem_type, "id_map", "tkey_map", "ds_map_name", "ds_map_name_german", cs_SETP_TEXT_MAP_GERMAN
+  
+  Case cs_SETP_URLAUBSVERTRETUNG
+    Set_Parameter_ID_Check SETP_Param_Data_Integrity_Special, v_value, i_gender_noun, gci_GENDER_FEMALE, txt_temp, i_problem_type, "id_map", "tkey_map", "ds_map_name", "ds_map_name_german", cs_SETP_TEXT_MAP_GERMAN
+
+End Select
+
+'Finalizing
+txt_error = Set_Parameter_Error_Report_Special(SETP_Param_Data_Integrity_Special, v_value, i_problem_type, i_verb, i_gender_noun, gci_GENDER_NEUTER, s_sql, txt_temp)
+
+End Function
+
+Private Function SETP_Param_Data_Integrity(ByRef v_value As Variant, ByRef s_sql As String, l_position_id As Long, ByRef txt_error As Text_List) As Boolean
+
+SETP_Param_Data_Integrity = SETP_Param_Data_Integrity_Special(v_value, s_sql, l_position_id, txt_error)
+
+If SETP_Param_Data_Integrity Then
+  SETP_Param_Data_Integrity = Set_Parameter_Data_Integrity(v_value, s_sql)
+  If Not SETP_Param_Data_Integrity Then txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_ERRONEOUS_INPUT), Array(gci_GENDER_NEUTER, v_value), Array(gci_GENDER_NEUTER, v_value))
+End If
+
+End Function
+
+Private Sub SETP_Param_Text_Init(ByRef txt_SETP_Param_Text As Text_List, ByRef i_result_status As Integer, i_parameter_name As Integer, ByRef b_main As Boolean, ByRef i_gender As Integer, ByRef txt_name As Text_List)
+
+txt_SETP_Param_Text = Empty_Text_List()
+b_main = True
+i_gender = gci_GENDER_FEMALE
+txt_name = Empty_Text_List()
+
+Select Case i_parameter_name
+  Case ci_SETP_COMPRESSION_FORMAT, ci_SETP_DEFAULT_MAP, ci_SETP_DEFAULT_RETRIES
+    b_main = False
+End Select
+
+Select Case i_parameter_name
+  Case ci_SETP_COMPRESSION_FORMAT
+    i_gender = gci_GENDER_NEUTER
+End Select
+
+End Sub
+
+Private Function SETP_Param_Text(i_result_status As Integer, i_parameter_name As Integer, v_value As Variant, txt_error As Text_List, b_data_integrity As Boolean) As Text_List
+
+Dim b_main As Boolean 'Flag to indicate what template to use: Main or Main_Id
+Dim i_gender As Integer
+Dim txt_name As Text_List
+
+SETP_Param_Text_Init SETP_Param_Text, i_result_status, i_parameter_name, b_main, i_gender, txt_name
+
+Select Case i_parameter_name
+  Case ci_SETP_URLAUBSVERTRETUNG
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_URLAUBSVERTRETUNG)
+    SETP_Param_Text = Fill_Template_Text_List(SETP_Param_Text, Array(i_result_status, IIf(v_value > 0, v_value, "")), Array(i_result_status, IIf(v_value > 0, v_value, "")), False)
+  Case ci_SETP_SEND_REPORT_MODE
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_SEND_REPORT_MODE)
+    SETP_Param_Text = Fill_Template_Text_List(SETP_Param_Text, Array(QDLookup("ds_mailing_mode_name", "tfix_mailing_mode", "id_mailing_mode = " & v_value)), Array(QDLookup("ds_mailing_mode_name_german", "tfix_mailing_mode", "id_mailing_mode = " & v_value)), False)
+  Case ci_SETP_RECEIVE_MOVE_MODE
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_RECEIVE_MOVE_MODE)
+    SETP_Param_Text = Fill_Template_Text_List(SETP_Param_Text, Array(QDLookup("ds_mailing_mode_name", "tfix_mailing_mode", "id_mailing_mode = " & v_value)), Array(QDLookup("ds_mailing_mode_name_german", "tfix_mailing_mode", "id_mailing_mode = " & v_value)), False)
+  Case ci_SETP_COMPRESSION_FORMAT
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_COMPRESSION_FORMAT)
+    txt_name = Cvt_Text_List(QDLookup("ds_compression_format_name", "tfix_compression_format", "id_compression_format = " & v_value), QDLookup("ds_compression_format_name_german", "tfix_compression_format", "id_compression_format = " & v_value))
+  Case ci_SETP_PASSWORD_PROTECT_COMPRESSED
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_PASSWORD_PROTECT_COMPRESSED)
+  Case ci_SETP_ALTERNATIVE_LANGUAGE
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_ALTERNATIVE_LANGUAGE)
+  Case ci_SETP_DEFAULT_RETRIES
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_DEFAULT_RETRIES)
+    txt_name = Cvt_Text_List(CStr(v_value), CStr(v_value))
+  Case ci_SETP_DEFAULT_ORDER_URGENCY
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_DEFAULT_ORDER_URGENCY)
+  Case ci_SETP_DEFAULT_MAP
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_DEFAULT_MAP)
+    txt_name = Cvt_Text_List(QDLookup("ds_map_name", "tkey_map", "id_map = " & v_value), QDLookup("ds_map_name_german", "tkey_map", "id_map = " & v_value))
+  Case ci_SETP_TRANSLATE_MESSAGES
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_TRANSLATE_MESSAGES)
+  Case ci_SETP_NUMERIC_REPORT
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_NUMERIC_REPORT)
+  Case ci_SETP_SHOW_COMPILER_REPORT
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_SHOW_COMPILER_REPORT)
+  Case ci_SETP_SHOW_BUILDING_DATA
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_SHOW_BUILDING_DATA)
+  Case ci_SETP_SHOW_CHARACTER_DATA
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_SHOW_CHARACTER_DATA)
+  Case ci_SETP_SHOW_ESTATE_DATA
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_SHOW_ESTATE_DATA)
+  Case ci_SETP_SHOW_GROUP_DATA
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_SHOW_GROUP_DATA)
+  Case ci_SETP_SHOW_HABITATION_DATA
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_SHOW_HABITATION_DATA)
+  Case ci_SETP_SHOW_POSITION_DATA
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_SHOW_POSITION_DATA)
+  Case ci_SETP_GROUP_EVENTS_BY_OBJECT
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_GROUP_EVENTS_BY_OBJECT)
+  Case ci_SETP_SORT_OBJECTS_BY_ID
+    SETP_Param_Text = Get_Text(cl_SETP_TEXT_SORT_OBJECTS_BY_ID)
+  Case Else
+    Simulation_Warning "Unknown i_type: " & i_parameter_name, "msim_set_parameter: SETP_Param_Text"
+End Select
+
+'Refining of SETP_Param_Text for specific cases
+Select Case i_parameter_name
+  Case ci_SETP_SORT_OBJECTS_BY_ID, ci_SETP_GROUP_EVENTS_BY_OBJECT, ci_SETP_SHOW_BUILDING_DATA, ci_SETP_SHOW_CHARACTER_DATA, ci_SETP_SHOW_COMPILER_REPORT, ci_SETP_SHOW_ESTATE_DATA, ci_SETP_SHOW_GROUP_DATA, ci_SETP_SHOW_HABITATION_DATA, ci_SETP_SHOW_POSITION_DATA, ci_SETP_PASSWORD_PROTECT_COMPRESSED, ci_SETP_TRANSLATE_MESSAGES, ci_SETP_NUMERIC_REPORT, ci_SETP_ALTERNATIVE_LANGUAGE, ci_SETP_DEFAULT_ORDER_URGENCY
+    SETP_Param_Text = Fill_Template_Text_List(SETP_Param_Text, Array((i_result_status Mod 2) + 1), Array((i_result_status Mod 2) + 1), False)
+End Select
+
+'Finalizing
+If b_main Then
+  SETP_Param_Text = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_SETP_TEXT_MAIN, cl_SETP_TEXT_MAIN2)), Array(i_result_status - 1, SETP_Param_Text.text, txt_error.text), Array(i_result_status - 1, SETP_Param_Text.text_german, txt_error.text_german))
+Else
+  SETP_Param_Text = Fill_Template_Text_List(Get_Text(cl_SETP_TEXT_MAIN_ID_CHANGE), Array(i_gender, SETP_Param_Text.text, i_result_status - 1, txt_name.text, txt_error.text), Array(i_gender, SETP_Param_Text.text_german, i_result_status - 1, txt_name.text_german, txt_error.text_german), False)
+End If
+
+End Function
+
+'*****************************************************************************
+' name: <Set_Character_Parameter>
+'
+' in: <l_report_id>     report_id to which report is printed
+'     <l_character_id>  character whose parameters are reset
+'     <d_days>          not really needed?
+'     <v_param_array>   carries a) the field to be reset (integer constant) & b) the value which to set it to.
+'
+' out: an Integer value, stating success (e.g. gci_user_error etc.)
+'
+' purpose: to set parameters of a character
+'
+' history:  10.10.2001 Nan - created
+'
+'*****************************************************************************
+Public Function Set_Character_Parameter(l_report_id As Long, l_character_id As Long, d_days As Double, v_param_array() As Variant) As Integer
+On Local Error GoTo Set_Character_Parameter_Err
+
+Dim txt_report As Text_List 'Needed for output to report
+Dim txt_error As Text_List 'Txt for error report
+Dim l_counter As Long 'For counter
+Dim i_result_status As Integer 'Flag, could also be a byte
+Dim i_gender As Integer 'Gender of Character
+Dim s_sql As String 'Needed for sql-query
+Dim rs_temp As DAO.Recordset
+Dim b_data_integrity As Boolean 'Flag
+Dim b_half_successful As Boolean
+Dim b_fully_successful As Boolean
+
+  'Init & Break
+  If Not SETC_Param_Init(Set_Character_Parameter, l_report_id, l_character_id, i_gender, d_days, b_half_successful, b_fully_successful, txt_report, v_param_array()) Then Exit Function
+  
+  'Calc
+  For l_counter = LBound(v_param_array) To UBound(v_param_array) Step 2 'Step = 2 because 1. content = i_parameter_constant and 2. content = v_parameter_value
+    'Reinit
+    b_data_integrity = True
+    txt_error = Empty_Text_List
+    s_sql = SETC_Param_SQL(CInt(v_param_array(l_counter)))
+    Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_character." & s_sql & " as param " & _
+                          "FROM tkey_character WHERE (((tkey_character.id_character)=" & l_character_id & "));", dbOpenDynaset, dbSeeChanges)
+    'Check
+    b_data_integrity = SETC_Param_Data_Integrity(v_param_array(l_counter + 1), l_report_id, s_sql, l_character_id, i_gender, txt_error)
+    i_result_status = Set_Parameter_RS_Update(rs_temp, b_data_integrity, b_half_successful, b_fully_successful, v_param_array(l_counter + 1), s_sql)
+    txt_report = Concat_Texts(txt_report, SETC_Param_Text(i_result_status, i_gender, CInt(v_param_array(l_counter)), v_param_array(l_counter + 1), txt_error, b_data_integrity))
+  Next 'For ...
+  
+  'Finalizing
+  Set_Character_Parameter = Set_Parameter_Finalize(l_report_id, txt_report, b_fully_successful, b_half_successful)
+
+Set_Character_Parameter_Exit:
+  Exit Function
+
+Set_Character_Parameter_Err:
+  Simulation_Warning Error, "msim_set_parameter: Set_Character_Parameter", , , err.Number
+  Resume Set_Character_Parameter_Exit
+
+End Function
+
+'Init
+Private Function SETC_Param_Init(ByRef i_SETC_param_return As Integer, l_report_id As Long, l_character_id As Long, ByRef i_gender As Integer, d_days As Double, b_half_successful As Boolean, b_fully_successful As Boolean, txt_report As Text_List, v_param_array() As Variant) As Boolean
+
+SETC_Param_Init = Set_Parameter_Init(i_SETC_param_return, l_report_id, b_half_successful, b_fully_successful, txt_report, v_param_array)
+
+'Break - Character does not exist
+If SETC_Param_Init Then
+  If Not Ensure_Correct_Action_Parameters(l_report_id, Cvt_Gobject(gci_CHARACTER, l_character_id), Empty_Game_Object, Empty_Game_Object, d_days, _
+                                      Cvt_Check_Parameter(, , gci_CHECK_MUST_BE_FALSE), Cvt_Check_Parameter(), gci_CHARACTER) Then
+    i_SETC_param_return = gci_EXE_USER_ERROR
+    SETC_Param_Init = False
+  End If
+End If
+
+If SETC_Param_Init Then i_gender = Gender_Of(l_character_id)
+
+End Function
+
+Private Function SETC_Param_SQL(i_type As Integer) As String
+
+Select Case i_type
+  Case ci_SETC_USE_APPELLATION_IN_NAME
+    SETC_Param_SQL = cs_SETC_USE_APPELLATION_IN_NAME
+  Case ci_SETC_USE_APPELLATION_AS_PREFIX
+    SETC_Param_SQL = cs_SETC_USE_APPELLATION_AS_PREFIX
+  Case ci_SETC_USE_FIRST_NAME
+    SETC_Param_SQL = cs_SETC_USE_FIRST_NAME
+  Case ci_SETC_USE_FAMILY_NAME
+    SETC_Param_SQL = cs_SETC_USE_FAMILY_NAME
+  Case ci_SETC_USE_ORIGIN
+    SETC_Param_SQL = cs_SETC_USE_ORIGIN
+  Case ci_SETC_USE_TITLE
+    SETC_Param_SQL = cs_SETC_USE_TITLE
+  Case ci_SETC_USE_TITLE_AS_PREFIX
+    SETC_Param_SQL = cs_SETC_USE_TITLE_AS_PREFIX
+  Case ci_SETC_DETAILED_PLAY
+    SETC_Param_SQL = cs_SETC_DETAILED_PLAY
+  Case ci_SETC_DETAILED_REPORT
+    SETC_Param_SQL = cs_SETC_DETAILED_REPORT
+  Case ci_SETC_TRANSFER_SPELLS
+    SETC_Param_SQL = cs_SETC_TRANSFER_SPELLS
+  Case ci_SETC_TRANSFER_ABILITIES
+    SETC_Param_SQL = cs_SETC_TRANSFER_ABILITIES
+  Case ci_SETC_TRAVELING_INCOGNITO
+    SETC_Param_SQL = cs_SETC_TRAVELING_INCOGNITO
+  Case ci_SETC_ALLOW_ITEM_TRANSFER
+    SETC_Param_SQL = cs_SETC_ALLOW_ITEM_TRANSFER
+  Case ci_SETC_APPLYING_STEALTH
+    SETC_Param_SQL = cs_SETC_APPLYING_STEALTH
+  Case ci_SETC_TITLE_OF_CHOICE
+    SETC_Param_SQL = cs_SETC_TITLE_OF_CHOICE
+  Case ci_SETC_COMBAT_TACTIC
+    SETC_Param_SQL = cs_SETC_COMBAT_TACTIC
+  Case Else
+    Simulation_Warning "Unknown i_type: " & i_type, "msim_set_parameter: SETP_Param_SQL"
+End Select
+
+End Function
+
+'Seperated from SETC_Param_Data_Integrity_Special() due to length.
+Private Function SETC_Param_Title_Integrity(ByRef v_value As Variant, ByRef txt_temp As Text_List, l_character_id As Long, ByRef i_problem_type As Integer, ByRef i_verb As Integer, ByRef txt_title As Text_List) As Boolean
+
+Dim rs_temp As DAO.Recordset
+
+txt_temp.text = Replace_Str(txt_temp.text, "_", " ")
+txt_temp.text_german = cs_SETC_TEXT_TITLE
+SETC_Param_Title_Integrity = True
+If Not IsNumeric(v_value) Then
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_title.id_title as param " & _
+                                    "FROM tkey_title " & _
+                                    "WHERE (((tkey_title.ds_full_title_name) LIKE '" & v_value & "*')) OR (((tkey_title.ds_full_title_name_female) LIKE '" & v_value & "*'));", dbOpenSnapshot)
+  If rs_temp.EOF Then
+    SETC_Param_Title_Integrity = False
+    i_problem_type = ci_PROBLEM_TYPE_NO_EQUAL_NAME
+  Else
+    v_value = rs_temp!param
+  End If
+  
+End If
+If SETC_Param_Title_Integrity Then
+  Set rs_temp = Sim_DB.OpenRecordset("SELECT trel_standard_title.fi_title, trel_standard_title.fi_character " & _
+                                    "FROM trel_standard_title " & _
+                                    "WHERE (((trel_standard_title.fi_title)=" & CLng(v_value) & ") AND ((trel_standard_title.fi_character)=" & l_character_id & "));", dbOpenSnapshot)
+  If rs_temp.EOF Then
+    Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_title.id_title, tkey_title.fi_title_holder " & _
+                                      "FROM tkey_title " & _
+                                      "WHERE (((tkey_title.id_title)=" & CLng(v_value) & ") AND ((tkey_title.fi_title_holder)=" & l_character_id & "));", dbOpenSnapshot)
+    If rs_temp.EOF Then
+      SETC_Param_Title_Integrity = False
+      Set rs_temp = Sim_DB.OpenRecordset("SELECT tkey_title.id_title, tkey_title.ds_full_title_name, tkey_title.ds_append " & _
+                                        "FROM tkey_title " & _
+                                        "WHERE ((tkey_title.id_title)=" & CLng(v_value) & ");", dbOpenSnapshot)
+      If Not rs_temp.EOF Then
+        i_verb = ci_VERB_AVAILABLE
+        txt_title = Cvt_Text_List(rs_temp!ds_full_title_name, rs_temp!ds_append)
+      End If
+    End If
+  End If
+  rs_temp.Close
+End If
+
+End Function
+
+Private Function SETC_Param_Data_Integrity_Special(ByRef v_value As Variant, l_report_id As Long, ByRef s_sql As String, l_character_id As Long, ByVal i_gender_character As Integer, ByRef txt_error As Text_List) As Boolean
+
+Dim rs_temp As DAO.Recordset
+Dim i_problem_type As Integer 'Was a string or an ID given as input.
+Dim i_gender_noun As Integer '"Der Titel" but "Die Taktik
+Dim i_verb As Integer 'Is a thing non-existant or is it just not available? E.g. "King of Britain" etc.
+Dim txt_temp As Text_List 'Noun to be used in fill_template...()
+Dim txt_title As Text_List
+
+'Init
+txt_title = Empty_Text_List()
+Set_Parameter_Data_Integrity_Special_Init SETC_Param_Data_Integrity_Special, i_problem_type, i_gender_noun, i_verb, s_sql, txt_temp
+
+Select Case s_sql
+  Case cs_SETC_TITLE_OF_CHOICE
+    SETC_Param_Data_Integrity_Special = SETC_Param_Title_Integrity(v_value, txt_temp, l_character_id, i_problem_type, i_verb, txt_title)
+    
+  Case cs_SETC_COMBAT_TACTIC
+    txt_temp.text_german = cs_SETC_TEXT_COMBAT_TACTIC
+    Set_Parameter_ID_Check SETC_Param_Data_Integrity_Special, v_value, i_gender_noun, i_gender_noun, txt_temp, i_problem_type, "id_character_tactic", "tfix_character_tactic", "ds_character_tactic_name", "ds_character_tactic_name_german", cs_SETC_TEXT_COMBAT_TACTIC
+    If Not SETC_Param_Data_Integrity_Special Then Set_Parameter_ID_Check SETC_Param_Data_Integrity_Special, v_value, i_gender_noun, i_gender_noun, txt_temp, i_problem_type, "id_character_tactic", "tfix_character_tactic", "ds_character_tactic_name", "ds_character_tactic_description_german", cs_SETC_TEXT_COMBAT_TACTIC 'Checks third field: ds_character_tactic_description_german.
+       
+  Case cs_SETC_APPLYING_STEALTH
+    If IsNumeric(v_value) Then
+      If v_value < 0 Then
+        v_value = 0
+      Else
+        If v_value > 1 Then v_value = 1
+      End If
+    End If
+End Select
+
+txt_error = Set_Parameter_Error_Report_Special(SETC_Param_Data_Integrity_Special, v_value, i_problem_type, i_verb, i_gender_noun, i_gender_character, s_sql, txt_temp, txt_title.text, txt_title.text_german, Not Is_Empty_Text_List(txt_title))
+
+End Function
+
+Private Function SETC_Param_Data_Integrity(ByRef v_value As Variant, l_report_id As Long, ByRef s_sql As String, l_character_id As Long, i_gender As Integer, ByRef txt_error As Text_List) As Boolean
+
+'Init, attention: Very broad init. Also used for some very special cases.
+SETC_Param_Data_Integrity = SETC_Param_Data_Integrity_Special(v_value, l_report_id, s_sql, l_character_id, i_gender, txt_error)
+
+If SETC_Param_Data_Integrity Then
+  SETC_Param_Data_Integrity = Set_Parameter_Data_Integrity(v_value, s_sql)
+  If Not SETC_Param_Data_Integrity Then txt_error = Fill_Template_Text_List(Get_Text(cl_TEXT_ERRONEOUS_INPUT), Array(i_gender, v_value), Array(i_gender, v_value))
+End If
+
+End Function
+
+Private Sub SETC_Param_Text_Init(v_value As Variant, i_parameter_name As Integer, ByRef txt_temp As Text_List, ByRef b_no_title)
+
+  Dim rs_temp As DAO.Recordset
+  
+  b_no_title = cb_SETC_TITLE_AVAILABLE
+  Select Case i_parameter_name
+    Case ci_SETC_TITLE_OF_CHOICE
+      If v_value > 0 Then
+        Set_Parameter_Text_ID v_value, "tkey_title", "ds_full_title_name", "ds_append", "id_title", txt_temp
+      Else
+        b_no_title = cb_SETC_NO_TITLE_AVAILABLE
+      End If
+    Case ci_SETC_COMBAT_TACTIC
+      Set_Parameter_Text_ID v_value, "tfix_character_tactic", "ds_character_tactic_name", "ds_character_tactic_name_german", "id_character_tactic", txt_temp
+  End Select
+      
+End Sub
+
+Private Function SETC_Param_Text(i_result_status As Integer, i_gender As Integer, i_parameter_name As Integer, v_value As Variant, txt_error As Text_List, b_data_integrity As Boolean) As Text_List
+
+Dim txt_name As Text_List
+Dim b_no_title As Integer 'Only needed for special case "no title"
+
+SETC_Param_Text_Init v_value, i_parameter_name, txt_name, b_no_title
+
+Select Case i_parameter_name
+  Case ci_SETC_USE_APPELLATION_IN_NAME
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_USE_APPELLATION_IN_NAME)
+  Case ci_SETC_USE_APPELLATION_AS_PREFIX
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_USE_APPELLATION_AS_PREFIX)
+  Case ci_SETC_USE_FIRST_NAME
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_USE_FIRST_NAME)
+  Case ci_SETC_USE_FAMILY_NAME
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_USE_FAMILY_NAME)
+  Case ci_SETC_USE_ORIGIN
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_USE_ORIGIN)
+  Case ci_SETC_USE_TITLE
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_USE_TITLE)
+  Case ci_SETC_USE_TITLE_AS_PREFIX
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_USE_TITLE_AS_PREFIX)
+  Case ci_SETC_DETAILED_PLAY
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_DETAILED_PLAY)
+  Case ci_SETC_DETAILED_REPORT
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_DETAILED_REPORT)
+  Case ci_SETC_TRANSFER_SPELLS
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_TRANSFER_SPELLS)
+  Case ci_SETC_TRANSFER_ABILITIES
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_TRANSFER_ABILITIES)
+  Case ci_SETC_TRAVELING_INCOGNITO
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_TRAVELING_INCOGNITO)
+  Case ci_SETC_ALLOW_ITEM_TRANSFER
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_ALLOW_ITEM_TRANSFER)
+  Case ci_SETC_APPLYING_STEALTH
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_APPLYING_STEALTH)
+    SETC_Param_Text = Fill_Template_Text_List(SETC_Param_Text, Array(CStr(v_value * 100)), Array(CStr(v_value * 100)), False)
+  Case ci_SETC_TITLE_OF_CHOICE
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_TITLE_OF_CHOICE)
+    If b_no_title Then SETC_Param_Text = Get_Text(cl_SETC_TEXT_NO_TITLE)
+    SETC_Param_Text = Fill_Template_Text_List(SETC_Param_Text, Array(txt_name.text), Array(txt_name.text), False)
+  Case ci_SETC_COMBAT_TACTIC
+    SETC_Param_Text = Get_Text(cl_SETC_TEXT_COMBAT_TACTIC)
+    SETC_Param_Text = Fill_Template_Text_List(SETC_Param_Text, Array(txt_name.text), Array(CStr(txt_name.text_german)), False)
+  Case Else
+    Simulation_Warning "Unknown i_type: " & i_parameter_name, "msim_set_parameter: SETC_Param_Text"
+End Select
+
+'Finalizing
+If Not b_data_integrity Then SETC_Param_Text = Concat_Texts(SETC_Param_Text, txt_error)
+SETC_Param_Text = Fill_Template_Text_List(Get_Text(Random_Select(Rnd, cl_SETC_TEXT_MAIN1, cl_SETC_TEXT_MAIN2)), Array(i_gender, i_result_status, SETC_Param_Text.text), Array(i_gender, i_result_status, SETC_Param_Text.text_german))
+
+End Function

@@ -1,0 +1,151 @@
+Attribute VB_Name = "Form_fmnu_gob_new"
+Attribute VB_Base = "0{52F947E8-A09A-4A5D-A64C-E46778105602}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+'*****************************************************************************
+' name: <cmd_cancel_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  05.02.1999 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_cancel_Click()
+On Local Error GoTo cmd_cancel_Click_Err
+
+  DoCmd.Close acForm, Me.name
+  gl_New_GOB_Id = 0
+
+cmd_cancel_Click_Exit:
+  Exit Sub
+
+cmd_cancel_Click_Err:
+  Warning Error, "Form_fmnu_gob_new: cmd_cancel_Click"
+  Resume cmd_cancel_Click_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_free_id_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  05.02.1999 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_free_id_Click()
+On Local Error GoTo cmd_free_id_Click_Err
+  
+  Me!txt_id = Get_Free_GOB_Id(GObject_Get_Type_from_Name(Null_to_Empty_String(Me.OpenArgs)), Me!txt_id, False)
+  
+cmd_free_id_Click_Exit:
+  Exit Sub
+
+cmd_free_id_Click_Err:
+  Warning Error, "Form_fmnu_gob_new: cmd_free_id_Click"
+  Resume cmd_free_id_Click_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <cmd_ok_Click>
+'
+' in: --
+'
+' out: --
+'
+' purpose:
+'
+' history:  05.02.1999 Channing - created
+'
+'*****************************************************************************
+Private Sub cmd_ok_Click()
+On Local Error GoTo cmd_ok_Click_Err
+
+Dim s_openargs As String
+Dim i_gob_type As Integer
+Dim gob_new As Game_Object
+Dim i As Integer
+Dim co As Control
+
+  s_openargs = Null_to_Empty_String(Me.OpenArgs)
+  
+  'openargs are used to track the form that opened this one
+  If s_openargs <> "" Then
+    i_gob_type = GObject_Get_Type_from_Name(s_openargs)
+    If i_gob_type > 0 Then
+      gob_new = Create_GOB(i_gob_type, Empty_Text_List, Cvt_Gobject(gci_AREA, 1, 0, 0), Cvt_Gobject(gci_NO_GAME_OBJECT, 0), Me!txt_id, False)
+      Me!txt_id = gob_new.id 'show new gob id on screen
+      gl_New_GOB_Id = gob_new.id 'hand over id, so that form is moved to new record
+    End If
+  Else
+    gl_New_GOB_Id = 0
+  End If
+  
+  DoCmd.Close acForm, Me.name
+
+cmd_ok_Click_Exit:
+  Exit Sub
+
+cmd_ok_Click_Err:
+  Warning Error, "Form_fmnu_gob_new: cmd_ok_Click"
+  Resume cmd_ok_Click_Exit
+
+End Sub
+
+'*****************************************************************************
+' name: <Form_Open>
+'
+' in: <Cancel>
+'
+' out: --
+'
+' purpose:
+'
+' history:  04.02.1999 Channing - created
+'
+'*****************************************************************************
+Private Sub Form_Open(Cancel As Integer)
+On Local Error GoTo Form_Open_Err
+
+Dim frm As Form
+Dim s_openargs As String
+
+  s_openargs = Null_to_Empty_String(Me.OpenArgs)
+  
+  'openargs are used to track the form that opened this one
+  If s_openargs = "" Then
+    Cancel = True
+    Exit Sub
+  Else
+    Me!txt_prompt = "insert id for new " & s_openargs & " :"
+  End If
+  
+  Me!txt_id = Get_Free_GOB_Id(GObject_Get_Type_from_Name(s_openargs), gl_Default_Lower_GOB_Id, False)
+
+Form_Open_Exit:
+  Exit Sub
+
+Form_Open_Err:
+  If err.Number = 2450 Then 'if control was not found then simply resume
+    Resume Next
+  Else
+    Warning Error, "Form_fmnu_character_new: Form_Open"
+    Resume Form_Open_Exit
+  End If
+
+End Sub

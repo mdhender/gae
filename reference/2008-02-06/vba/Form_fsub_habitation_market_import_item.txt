@@ -1,0 +1,34 @@
+Attribute VB_Name = "Form_fsub_habitation_market_import_item"
+Attribute VB_Base = "0{C6B283B1-B3FE-42D7-9E0F-C4687C79E500}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_calc_profit_margin_Click()
+
+Dim rs_trade_route As DAO.Recordset
+
+  Set rs_trade_route = Sim_DB.OpenRecordset("SELECT * FROM tkey_trade_route WHERE id_trade_route=" & Me!fi_trade_route, dbOpenSnapshot)
+  Me!txt_dn_activation_profit = Trade_Route_Profit_Margin_Needed(rs_trade_route!dn_trade_volume_max, rs_trade_route!dn_standard_trip_time, rs_trade_route!db_sea_transport)
+  rs_trade_route.Close
+  Set rs_trade_route = Nothing
+  
+End Sub
+
+Private Sub Form_AfterUpdate()
+On Local Error GoTo Err_Form_AfterUpdate
+
+    Me.Parent!lst_import_item.Requery
+
+    
+Exit_Form_AfterUpdate:
+    Exit Sub
+Err_Form_AfterUpdate:
+    Warning Error, "Form.fsub_character_skills_skill: Form_AfterUpdate"
+    Resume Exit_Form_AfterUpdate
+End Sub
+

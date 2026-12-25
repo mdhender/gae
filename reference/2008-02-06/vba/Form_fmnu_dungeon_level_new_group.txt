@@ -1,0 +1,89 @@
+Attribute VB_Name = "Form_fmnu_dungeon_level_new_group"
+Attribute VB_Base = "0{11AC9AA8-C2C6-473F-901A-313D5359D143}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_cancel_Click()
+On Local Error GoTo cmd_cancel_Click_Err
+
+    DoCmd.Close
+
+cmd_cancel_Click_Exit:
+  Exit Sub
+cmd_cancel_Click_Err:
+  Warning Error, "Form_fmnu_habitation_new_building: cmd_cancel_Click"
+  Resume cmd_cancel_Click_Exit
+End Sub
+
+Private Sub cmd_ok_Click()
+On Local Error GoTo cmd_ok_Click_Err
+
+
+Dim rs As DAO.Recordset
+Dim frm As Form
+Dim ctl As Control
+
+    Set frm = Forms!fdlg_dungeon_level
+    
+    If frm!txt_fi_dungeon = 0 Then GoTo cmd_ok_Click_Exit
+    
+    Set ctl = Me!lst_groups
+    If IsNull(ctl) Then GoTo cmd_ok_Click_Exit
+    
+  
+    Set rs = Sim_DB.OpenRecordset("SELECT id_group FROM tkey_group WHERE id_group = " & ctl, dbOpenSnapshot)
+
+    ' -- goto the distinct row --
+    If Not rs.EOF Then
+      If Not Relocate_GObject(Cvt_Gobject(gci_GROUP, ctl), Cvt_Gobject(gci_DUNGEON, frm!txt_fi_dungeon, frm!txt_id_dungeon_level)) Then
+        MsgBox "Could not relocate group", vbOKOnly, gcs_PROGRAMNAME
+      Else
+        frm!lst_groups.Requery
+      End If
+    End If
+    
+    rs.Close
+
+    DoCmd.OpenForm "fdlg_dungeon_level"
+    
+cmd_ok_Click_Exit:
+  Exit Sub
+cmd_ok_Click_Err:
+  Warning Error, "Form_fmnu_dungeon_level_new_group: cmd_ok_Click"
+  Resume cmd_ok_Click_Exit
+End Sub
+
+Private Sub cmd_new_Click()
+
+Static l_new_group_id As Long 'starting range for group id
+Dim gob_dungeon_level As Game_Object
+Dim gob_new_group As Game_Object
+Dim frm As Form
+
+    Set frm = Forms!fdlg_dungeon_level
+    
+    l_new_group_id = Null_to_Zero(InputBox("Enter new id for group:" & vbCrLf & "(if already taken a the next free id above this one will be taken)", gcs_PROGRAMNAME, l_new_group_id))
+    gob_dungeon_level = Cvt_Gobject(gci_DUNGEON, frm!txt_fi_dungeon, frm!txt_id_dungeon_level)
+    gob_new_group = Create_GOB(gci_GROUP, Cvt_Text_List("group in " & frm!txt_ds_level_name, "Gruppe in " & frm!txt_ds_level_name_german), gob_dungeon_level, Cvt_Gobject(gci_NO_GAME_OBJECT, 0), l_new_group_id, False)
+
+    frm!lst_groups.Requery
+    DoCmd.OpenForm "fdlg_dungeon_level"
+    
+End Sub
+
+Private Sub Form_Activate()
+
+Dim ctl As Control
+
+  Set ctl = Me!lst_groups
+  ctl.Requery
+  ctl = ctl.ItemData(ctl.ListCount - 1)
+  
+End Sub
+
+

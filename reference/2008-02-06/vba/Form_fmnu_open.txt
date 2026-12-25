@@ -1,0 +1,450 @@
+Attribute VB_Name = "Form_fmnu_open"
+Attribute VB_Base = "0{60EC887E-4EFE-4EE3-984B-0A1CD8517807}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Const cs_BACKUP_PATH = "D:\Backup\Mysproj\Databases\MSSQL"
+
+'--------------- version 2 of author tab page ---------------
+Dim i_current_show_set As Integer
+Dim i_details_show_countdown As Integer
+
+Const ci_SHOW_SET_NONE = 0
+Const ci_SHOW_SET_CHARACTER = 1
+Const ci_SHOW_SET_GROUP = 2
+Const ci_SHOW_SET_DUNGEON = 4
+Const ci_SHOW_SET_BUILDING = 8
+Const ci_SHOW_SET_ESTATE = 16
+Const ci_SHOW_SET_HABITATION = 32
+Const ci_SHOW_SET_MAP_EDITOR = 64
+Const ci_SHOW_SET_REGION = 128
+Const ci_SHOW_SET_REALM = 256
+Const ci_SHOW_SET_ITEM = 512
+Const ci_SHOW_SET_TEXT = 1024
+
+Const ci_SHOW_DETAILS_COUNTDOWN_START = 10 'this is to slow down disappearance by hovering over details
+'--------------- version 2 of author tab page end ---------------
+
+Private Function Str_Len_with_Proportional_Font(s As String) As Long
+
+Dim l As Long
+Dim d_length As Double
+
+  d_length = 0
+  For l = 1 To Len(s)
+    Select Case Mid(s, l, 1)
+    Case "i"
+      d_length = d_length + 0.333
+    Case Else
+      d_length = d_length + 1
+    End Select
+  Next
+  Str_Len_with_Proportional_Font = CLng(d_length)
+  
+End Function
+
+Private Sub cmd_about_Click()
+
+Dim s As String
+Dim rs As DAO.Recordset
+
+  Play_Random_Sound "fanfare"
+  s = "Mitwirkende des " & gcs_PROGRAMNAME & " Projekts:" & vbCrLf & vbCrLf
+  Set rs = Sim_DB.OpenRecordset("SELECT [ds_Vorname] & ' ' & [ds_Nachname] AS full_name, tkey_Mitarbeiter.dm_spezifische_Aufgabe " & _
+    "FROM tkey_Adressen INNER JOIN tkey_Mitarbeiter ON tkey_Adressen.id_Adress_Nr = " & _
+    "tkey_Mitarbeiter.fi_Adresse WHERE (((tkey_Mitarbeiter.dd_Beschaeftigungsende) " & _
+    "Is Null) And (Not (tkey_Mitarbeiter.dd_Beschaeftigungsbeginn) Is Null)) ORDER " & _
+    "BY tkey_Mitarbeiter.dd_Beschaeftigungsbeginn;", dbOpenSnapshot)
+  While Not rs.EOF
+    s = s & rs!full_name & String(IIf(Str_Len_with_Proportional_Font(rs!full_name) > 15, 1, 2), vbTab) & rs!dm_spezifische_Aufgabe & vbCrLf
+    rs.MoveNext
+  Wend
+  MsgBox s, vbOKOnly, gcs_PROGRAMNAME
+
+End Sub
+
+Private Sub cmd_author_settings_Click()
+
+  If IsNull(QDLookup("fi_Mitarbeiter", "tdta_author_settings", "fi_Mitarbeiter=" & Current_Author)) Then
+    Sim_DB.Execute "INSERT INTO tdta_author_settings ( fi_Mitarbeiter, fi_default_text_id_interval ) " & _
+                  "SELECT " & Current_Author & " AS Expr1, " & _
+                  QDLookup("id_text_id_interval", "tdta_text_id_interval", "fi_Mitarbeiter=" & Current_Author, 0) & " AS Expr2;"
+  End If
+  DoCmd.OpenForm "fdlg_author_settings", , , "fi_Mitarbeiter=" & Current_Author
+  
+End Sub
+
+Private Sub cmd_backup_database_Click()
+
+Dim s_path As String
+Dim fd_dialog As mcls_file_dialog
+Dim s_file_name As String
+
+  gl_Module_Date = 0 'make sure Module date is loaded from table
+  If Me!txt_current_database Like "*" & gcs_ORIG_DATABASE_KEYWORD & "*" Then
+    Set fd_dialog = New mcls_file_dialog
+    With fd_dialog
+        .DialogMode = cdlgSave
+        .Extension = gcs_SQL_SERVER_BACKUP_EXTENSION
+        .Path = cs_BACKUP_PATH
+        .hwndOwner = Me.hwnd
+        .Mask = "SQL-Server Backups *." & gcs_SQL_SERVER_BACKUP_EXTENSION & "|*." & gcs_SQL_SERVER_BACKUP_EXTENSION & "|All Files (*.*)|*.*"
+        .title = "Save Backup File"
+        .Filename = Me!txt_current_database & "_" & Format(Now, "YYYYMMDDHHMM")
+        s_file_name = .Filename
+    End With
+    Set fd_dialog = Nothing
+    If s_file_name <> "" Then
+      Display_on_Status_Bar "Saving '" & s_file_name & "'..."
+      Backup_SQL_Server_DB Me!txt_current_database, Extract_Path(s_file_name), , Extract_File_Name(s_file_name)
+      MsgBox "Backup completed."
+      SysCmd acSysCmdClearStatus
+    End If
+  Else
+    Backup_All_DBs Directory_DB_Backup(Current_Game(), Current_Date())
+    'copy all moves to backup directory
+    Copy_All_Files Directory_Move_Files(Current_Scenario(), Current_Game(), False, True), Directory_DB_Backup_Moves(Current_Game(), Current_Date())
+  End If
+  
+End Sub
+
+Private Sub cmd_building_Click()
+
+  If QDLookup("db_building_form_preselect", "tdta_author_settings", "fi_Mitarbeiter=" & Current_Author, True) Then
+    DoCmd.OpenForm "fmnu_building"
+  Else
+    DoCmd.OpenForm "fdlg_building"
+  End If
+  
+End Sub
+
+Private Sub cmd_close_Click()
+  DoCmd.Close acForm, Me.name
+End Sub
+
+Private Sub cmd_gm_task_Click()
+
+  If CBool(Me!chk_unfinished_tasks_only) Then
+    DoCmd.OpenForm "fdlg_gamemaster_task", , , "db_task_completed=False"
+  Else
+    DoCmd.OpenForm "fdlg_gamemaster_task"
+  End If
+  
+End Sub
+
+Private Sub cmd_overview_maps_2_Click()
+  DoCmd.OpenForm "fmnu_map_overview_select"
+End Sub
+
+Private Sub cmd_quick_menu_Click()
+  DoCmd.OpenForm "fmnu_quick"
+End Sub
+
+Private Sub cmd_switch_DB_Click()
+
+  Switch_Database True
+  
+End Sub
+
+Private Sub cmd_text_Click()
+  Open_Text Me!txt_dummy, True
+End Sub
+
+Private Sub cmd_total_map_reports_Click()
+  DoCmd.OpenForm "fmnu_map_overview_select"
+End Sub
+
+Private Sub Form_Activate()
+On Error Resume Next
+
+  Me.Requery
+  Display_Database_Info Me
+  
+End Sub
+
+Private Sub Form_Load()
+
+  If Current_Author() > 0 Then
+    Me.cmd_author_settings.Caption = Possessive_Form_of_Noun(Current_Programmer(True), gcs_ENGLISH) & " settings"
+  End If
+  
+End Sub
+
+Private Sub txt_mapname_Click()
+
+  Me!cmd_map_editor.SetFocus
+  SendKeys " ", True
+  
+End Sub
+
+'--------------- version 2 of author tab page ---------------
+
+Private Sub Display_Show_Set(i_new_show_set As Integer, b_add_set As Boolean, b_remove_other_sets As Boolean)
+
+Dim i As Integer
+
+  If (i_new_show_set And i_current_show_set) = 0 Or b_remove_other_sets Then
+    If b_add_set And Not b_remove_other_sets Then
+      If i_new_show_set <> ci_SHOW_SET_NONE Then 'display new show set
+        Show_Set_Visible i_new_show_set, True
+        i_current_show_set = (i_new_show_set Or i_current_show_set)
+      End If
+      i_details_show_countdown = ci_SHOW_DETAILS_COUNTDOWN_START
+    Else
+      If i_current_show_set <> ci_SHOW_SET_NONE Then 'hide current show sets
+        For i = 0 To 10
+          If (2 ^ i And i_current_show_set) > 0 Then
+            Show_Set_Visible 2 ^ i, False
+          End If
+        Next
+      End If
+      If i_new_show_set <> ci_SHOW_SET_NONE Then 'display new show set
+        Show_Set_Visible i_new_show_set, True
+        i_details_show_countdown = ci_SHOW_DETAILS_COUNTDOWN_START
+      End If
+      i_current_show_set = i_new_show_set
+    End If
+  End If
+  
+End Sub
+
+Private Sub Show_Set_Visible(i_show_set As Integer, b_visible As Boolean)
+On Error GoTo Err_:
+
+  Select Case i_show_set
+  Case ci_SHOW_SET_CHARACTER
+    Me!lin_character_building.Visible = b_visible
+    Me!lin_character_dungeon.Visible = b_visible
+    Me!lin_character_group.Visible = b_visible
+    Me!lin_character_habitation.Visible = b_visible
+    Me!lin_character_map_editor.Visible = b_visible
+    Me!cmd_character_quick_2.Visible = b_visible
+    Me!cmd_title_2.Visible = b_visible
+    Me!cmd_deed_2.Visible = b_visible
+    Me!cmd_ailment_2.Visible = b_visible
+    Me!cmd_story_2.Visible = b_visible
+    Me!cmd_race_2.Visible = b_visible
+    Me!cmd_mutation_2.Visible = b_visible
+    Me!cmd_skill_2.Visible = b_visible
+    Me!cmd_standard_item_2.Visible = b_visible
+    Me!cmd_character_class_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_GROUP
+    Me!lin_group_building.Visible = b_visible
+    Me!lin_group_dungeon.Visible = b_visible
+    Me!lin_group_habitation.Visible = b_visible
+    Me!lin_group_map_editor.Visible = b_visible
+    Me!cmd_soldier_unit_2.Visible = b_visible
+    Me!cmd_soldier_type_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_DUNGEON
+    Me!lin_dungeon_building.Visible = b_visible
+    Me!lin_dungeon_habitation.Visible = b_visible
+    Me!lin_dungeon_map_editor.Visible = b_visible
+    Me!cmd_generate_lair_2.Visible = b_visible
+    Me!cmd_trap_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_BUILDING
+    Me!lin_building_estate.Visible = b_visible
+    Me!lin_building_habitation.Visible = b_visible
+    Me!lin_building_map_editor.Visible = b_visible
+    Me!cmd_building_type_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_ESTATE
+    Me!lin_estate_map_editor.Visible = b_visible
+    Me!cmd_generate_estates_2.Visible = b_visible
+    Me!cmd_estate_names_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_HABITATION
+    Me!lin_habitation_map_editor.Visible = b_visible
+    Me!lin_habitation_region.Visible = b_visible
+    Me!cmd_item_price_list_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_MAP_EDITOR
+    Me!lin_map_editor_region.Visible = b_visible
+    Me!cmd_terrain_types_2.Visible = b_visible
+    Me!cmd_map_params_2.Visible = b_visible
+    Me!cmd_planes_2.Visible = b_visible
+    Me!cmd_globe_2.Visible = b_visible
+    Me!cmd_overview_maps_2.Visible = b_visible
+    Me!cmd_switch_map_2.Visible = b_visible
+    Me!cmd_all_minerals_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_REGION
+    Me!lin_region_realm.Visible = b_visible
+    Me!cmd_rumor_2.Visible = b_visible
+    Me!cmd_advancement_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_REALM
+    Me!cmd_faith_2.Visible = b_visible
+    Me!cmd_language_2.Visible = b_visible
+    Me!cmd_people_2.Visible = b_visible
+    Me!cmd_alliance_2.Visible = b_visible
+    Me!cmd_coat_of_arms_2.Visible = b_visible
+    Me!cmd_realm_pop_sums_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_ITEM
+    Me!lin_item_building.Visible = b_visible
+    Me!lin_item_character.Visible = b_visible
+    Me!lin_item_dungeon.Visible = b_visible
+    Me!lin_item_group.Visible = b_visible
+    Me!lin_item_habitation.Visible = b_visible
+    Me!cmd_weapon_type_2.Visible = b_visible
+    Me!cmd_item_amount_2.Visible = b_visible
+    Me!cmd_skill_utensil_2.Visible = b_visible
+    
+  Case ci_SHOW_SET_TEXT
+    Me!cmd_text_id_intervals_2.Visible = b_visible
+    Me!cmd_update_texts_2.Visible = b_visible
+    
+  End Select
+  
+Exit_:
+  Exit Sub
+  
+Err_:
+  If err.Number = 2165 Then
+    Select Case i_show_set
+    Case ci_SHOW_SET_CHARACTER
+      Me!cmd_character_2.SetFocus
+    Case ci_SHOW_SET_GROUP
+      Me!cmd_group_2.SetFocus
+    Case ci_SHOW_SET_DUNGEON
+      Me!cmd_dungeon_2.SetFocus
+    Case ci_SHOW_SET_BUILDING
+      Me!cmd_building_2.SetFocus
+    Case ci_SHOW_SET_ESTATE
+      Me!cmd_estate_2.SetFocus
+    Case ci_SHOW_SET_HABITATION
+      Me!cmd_habitation_2.SetFocus
+    Case ci_SHOW_SET_MAP_EDITOR
+      Me!cmd_map_editor_2.SetFocus
+    Case ci_SHOW_SET_REGION
+      Me!cmd_region_2.SetFocus
+    Case ci_SHOW_SET_REALM
+      Me!cmd_realm_2.SetFocus
+    Case ci_SHOW_SET_ITEM
+      Me!cmd_item_2.SetFocus
+    Case ci_SHOW_SET_TEXT
+      Me!cmd_text_2.SetFocus
+    Case Else
+      MsgBox err.description, vbCritical
+      Resume Exit_
+    End Select
+    Resume
+  Else
+    MsgBox err.description, vbCritical
+    Resume Exit_
+  End If
+  
+End Sub
+
+Private Sub cmd_character_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_CHARACTER, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_group_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_GROUP, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_building_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_BUILDING, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_dungeon_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_DUNGEON, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_estate_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_ESTATE, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_habitation_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_HABITATION, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_item_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_ITEM, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_map_editor_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_MAP_EDITOR, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_realm_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_REALM, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_region_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_REGION, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub cmd_text_2_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  Display_Show_Set ci_SHOW_SET_TEXT, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+End Sub
+
+Private Sub Detail0_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  If i_details_show_countdown <= 0 Then
+    Display_Show_Set ci_SHOW_SET_NONE, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+  Else
+    i_details_show_countdown = i_details_show_countdown - 1
+  End If
+
+End Sub
+
+Private Sub tab_main_menue_MouseMove(Button As Integer, Shift As Integer, x As Single, y As Single)
+  If i_details_show_countdown <= 0 Then
+    Display_Show_Set ci_SHOW_SET_NONE, (Shift And acShiftMask) > 0, (Shift And acCtrlMask) > 0
+  Else
+    i_details_show_countdown = i_details_show_countdown - 1
+  End If
+End Sub
+
+Private Sub cmd_character_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_CHARACTER, False, False
+End Sub
+
+Private Sub cmd_group_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_GROUP, False, False
+End Sub
+
+Private Sub cmd_building_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_BUILDING, False, False
+End Sub
+
+Private Sub cmd_dungeon_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_DUNGEON, False, False
+End Sub
+
+Private Sub cmd_estate_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_ESTATE, False, False
+End Sub
+
+Private Sub cmd_habitation_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_HABITATION, False, False
+End Sub
+
+Private Sub cmd_item_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_ITEM, False, False
+End Sub
+
+Private Sub cmd_map_editor_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_MAP_EDITOR, False, False
+End Sub
+
+Private Sub cmd_realm_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_REALM, False, False
+End Sub
+
+Private Sub cmd_region_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_REGION, False, False
+End Sub
+
+Private Sub cmd_text_2_GotFocus()
+  Display_Show_Set ci_SHOW_SET_TEXT, False, False
+End Sub

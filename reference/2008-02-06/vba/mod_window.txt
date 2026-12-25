@@ -1,0 +1,94 @@
+Attribute VB_Name = "mod_window"
+Option Compare Database
+Option Explicit
+
+'========================================================
+'                  API Declarations
+'========================================================
+Const GW_HWNDFIRST& = 0
+Const GW_HWNDNEXT& = 2
+Const GW_OWNER& = 4
+
+Private Declare Function GetWindow _
+    Lib "user32" ( _
+        ByVal hwnd As Long, _
+        ByVal wCmd As Long) As Long
+    
+Const WS_DISABLED& = &H8000000
+Const GWL_STYLE& = -16
+
+Private Declare Function GetWindowLong _
+    Lib "user32" Alias "GetWindowLongA" ( _
+        ByVal hwnd As Long, _
+        ByVal nIndex As Long) As Long
+
+Const WS_CANCELMODE& = &H1F
+Const WM_CLOSE& = &H10
+
+Private Declare Function PostMessage _
+    Lib "user32" Alias "PostMessageA" ( _
+        ByVal hwnd As Long, _
+        ByVal wMsg As Long, _
+        ByVal wParam As Long, _
+        ByVal lParam As Long) As Long
+
+Private Declare Function GetWindowText _
+    Lib "user32" Alias "GetWindowTextA" ( _
+        ByVal hwnd As Long, _
+        ByVal lpString As String, _
+        ByVal cch As Long) As Long
+
+Private Declare Function GetWindowTextLength _
+    Lib "user32" Alias "GetWindowTextLengthA" ( _
+        ByVal hwnd As Long) As Long
+
+Private Declare Function IsWindow _
+    Lib "user32" (ByVal hwnd As Long) As Long
+
+Public Function Find_and_Close_App(ByVal s_window_title_part) As Boolean
+Dim l_whnd As Long, l As Long, s_name As String
+
+  s_window_title_part = LCase$(s_window_title_part)
+  l_whnd = GetWindow(Application.hWndAccessApp, GW_HWNDFIRST)
+  
+  Do While l_whnd <> 0
+    If IsWindow(l_whnd) Then
+      l = GetWindowTextLength(l_whnd)
+      If l > 0 Then
+        s_name = Space$(l + 1)
+        l = GetWindowText(l_whnd, s_name, l + 1)
+        s_name = LCase$(Left$(s_name, l))
+
+        If InStr(s_name, s_window_title_part) > 0 Then
+          If End_Task(l_whnd) Then
+            Find_and_Close_App = True
+            Exit Do
+          End If
+        End If
+      End If
+    End If
+    l_whnd = GetWindow(l_whnd, GW_HWNDNEXT)
+    DoEvents
+  Loop
+  
+End Function
+
+Private Function End_Task(l_whnd As Long, Optional b_exclude_this_app As Boolean = True) As Boolean
+
+  If b_exclude_this_app Then
+    'Do not close this window
+    If l_whnd = Application.hWndAccessApp Then Exit Function
+    'Do not close this window's child (Do it without API)
+    If GetWindow(l_whnd, GW_OWNER) = Application.hWndAccessApp Then Exit Function
+  End If
+  
+  'Do not close if disabled
+  If (GetWindowLong(l_whnd, GWL_STYLE) And WS_DISABLED) Then Exit Function
+  
+  PostMessage l_whnd, WS_CANCELMODE, 0&, 0&
+  PostMessage l_whnd, WM_CLOSE, 0&, 0&
+  
+  End_Task = True
+End Function
+
+

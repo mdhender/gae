@@ -1,0 +1,503 @@
+Attribute VB_Name = "mod_map_routines"
+'------------------------------------------------------------------------
+'
+' MODULE: mod_map_routines
+'
+' PURPOSE: contains special routines mainly for the map editor,
+'          but which possibly have an external use
+'          (e.g. to verify correct coastal forms)
+'
+' HISTORY: 18.05.1996 Marc - created
+'          19.08.1997 Channing - reformatted code text to fit convention
+'          11.02.2000 Channing - replaced "dim db as Database" with "'dim db as Database"
+'
+'------------------------------------------------------------------------
+Option Compare Database
+Option Explicit
+
+'-- user parameter settings for map editor --
+Global gb_Prev_Terrain_Default As Boolean  'user parameter setting for using the previous terrain type as default value
+Global gb_Prev_Climate_Zone_Default As Boolean  'user parameter setting for using the previous terrain type as default value
+Global gb_Prev_Region_Default As Boolean  'user parameter setting for using the previous terrain type as default value
+Global gb_Prev_Text_Default As Boolean  'user parameter setting for using the previous terrain type as default value
+Global gb_Prev_Land_Possible_Default As Boolean  'user parameter setting for using the previous 'landing possible setting' as default value
+Global gb_Using_Terrain_Select_Box As Boolean 'notifies map editor that check terrain command is actually a coming from the terrain select box
+
+'-- type definitions --
+Private Type coastal_area ' record for checking and calculating coastal forms
+  s_mark As String        ' bookmark of the recordset
+  l_coastal_form As Long  ' coastal value from the current area
+  b_is_land As Boolean    ' boolean flag to decide whether the area is land or not
+End Type
+
+Private Type Coord_Offset
+  i_x As Integer
+  i_y As Integer
+End Type
+
+' -- local help array --
+Dim neighbor_coord_offset(0 To 8) As Coord_Offset ' area coordinate offset on the map
+Dim i_neighbor_waterbits(0 To 8) As Integer       ' related bits to the positions
+
+Public Function Open_Map_Editor_at_XY(i_x_coord As Integer, i_y_coord As Integer, Optional v_map_id As Variant)
+
+Dim frm_map_editor As Form
+Dim ctl_txt_x_coord As Control
+Dim ctl_txt_y_coord As Control
+Dim ctl_cmd_goto As Control
+Dim ctl_current As Control
+
+  
+  If Not IsMissing(v_map_id) Then
+    If v_map_id = 0 Then
+      MsgBox "Cannot open map #0.", vbInformation, gcs_PROGRAMNAME
+      Exit Function
+    End If
+  End If
+  If i_x_coord <= 0 Or i_y_coord <= 0 Then
+    MsgBox "Cannot go to coordinates (" & i_x_coord & "/" & i_y_coord & ").", vbInformation, gcs_PROGRAMNAME
+    Exit Function
+  End If
+  
+  Hourglass_On
+  If IsMissing(v_map_id) Then
+    If Not Form_Is_Loaded("fdlg_map_editor") Then DoCmd.OpenForm "fdlg_map_editor"
+  Else 'must possibly switch map
+    If CInt(v_map_id) = Current_Map() Then
+      If Not Form_Is_Loaded("fdlg_map_editor") Then DoCmd.OpenForm "fdlg_map_editor"
+    Else 'must switch
+      If Form_Is_Loaded("fdlg_map_editor") Then DoCmd.Close acForm, "fdlg_map_editor"
+      If Form_Is_Loaded("fmnu_map_editor_settings") Then DoCmd.Close acForm, "fmnu_map_editor_settings"    'close the map editor settings in case it's open
+      If Form_Is_Loaded("fmnu_map_editor_terrain_select_box") Then DoCmd.Close acForm, "fmnu_map_editor_terrain_select_box"   'close the terrain select box in case it's open
+      If Form_Is_Loaded("fmnu_map_editor_overview") Then DoCmd.Close acForm, "fmnu_map_editor_overview"   'close the map overview in case it's open
+      gi_Map_Editor_Map_Id = CInt(v_map_id)
+      DoCmd.OpenForm "fdlg_map_editor"
+    End If
+  End If
+  Set frm_map_editor = Forms!fdlg_map_editor
+  Set ctl_txt_x_coord = frm_map_editor!txt_x_coord
+  Set ctl_txt_y_coord = frm_map_editor!txt_y_coord
+  Set ctl_cmd_goto = frm_map_editor!cmd_goto
+  gb_Using_Terrain_Select_Box = True 'so that map editor knows that the following command is coming from here
+  frm_map_editor.SetFocus 'move focus to map editor form
+  Set ctl_current = frm_map_editor.ActiveControl 'save currently active control
+  ctl_txt_x_coord = i_x_coord 'x-coordinate to go to
+  ctl_txt_y_coord = i_y_coord 'y-coordinate to go to
+  ctl_cmd_goto.SetFocus 'move focus to command button
+  SendKeys " ", True 'send a space to execute command button and wait until processed
+  ctl_current.SetFocus 'return focus to previous active control
+  Hourglass_Off
+  
+End Function
+
+'*****************************************************************************
+' name: <Check_Area_Coastal_Form>
+'
+' in:  <gob_area> an area on a map to check correct coastal forms (including its neighbors)
+'      <b_make_corrections_on_area> if changes are not to be made on this area then set to FALSE
+'                                   default value is TRUE
+'
+' out: <TRUE> - the center and neighboring area had correct coastal forms
+'      <FALSE> - there were invaild coastal forms (have been corrected now)
+'
+' purpose: calculate and control the coastal forms in and around the given area
+'
+' history: 18.05.1996 Marc - created
+'          11.10.1997 Channing - added parameters & their new functionality
+'
+'*****************************************************************************
+Public Function Check_Area_Coastal_Form(gob_area As Game_Object, Optional b_make_corrections_on_area As Boolean = True, Optional ByRef i_correct_coastal_form As Integer) As Boolean
+On Local Error GoTo check_area_coastal_form_Err
+
+Dim rs_area As DAO.Recordset
+Dim neighbor_area(0 To 8) As coastal_area 'array for information about the neighbors
+Dim i As Integer
+Dim i_x_coord As Integer
+Dim i_y_coord As Integer
+Dim i_left As Integer       ' index of left neighbor
+Dim i_right As Integer      ' index of right neighbor
+    
+  Initialize_Help_Arrays 'fill the help arrays neighbor_coord_offset() and i_neighbor_waterbits()
+  
+  ' -----------------
+  ' -- open tables --
+  ' -----------------
+  Set rs_area = Sim_DB.OpenRecordset("SELECT tkey_area.*, tfix_terrain_type.fi_terrain_type_category " & _
+    "FROM tfix_terrain_type INNER JOIN tkey_area ON tfix_terrain_type.id_terrain_type = tkey_area.fi_terrain_type " & _
+    "WHERE (tkey_area.fi_map)=" & gob_area.id & " AND Abs(tkey_area.id_x_coord-" & gob_area.id2 & ")<=1 AND Abs(tkey_area.id_y_coord-" & gob_area.id3 & ")<=1;", dbOpenDynaset, dbSeeChanges)
+  
+  rs_area.FindFirst "[id_x_coord]=" & gob_area.id2 & " AND [id_y_coord]=" & gob_area.id3
+  If rs_area.NoMatch Then
+    Check_Area_Coastal_Form = True        ' it is not neccessary to have a complete map
+    GoTo check_area_coastal_form_Exit
+  End If
+  
+  ' ------------------------------
+  ' -- find and mark neighbors --
+  ' ------------------------------
+  For i = 0 To 8
+    i_x_coord = gob_area.id2 + neighbor_coord_offset(i).i_x
+    i_y_coord = gob_area.id3 + neighbor_coord_offset(i).i_y
+    rs_area.FindFirst "[id_x_coord]=" & i_x_coord & " AND [id_y_coord]=" & i_y_coord
+    
+    If Not rs_area.NoMatch Then
+      neighbor_area(i).s_mark = rs_area.Bookmark 'store bookmark for quick finding
+      
+      '-- determine if water or land --
+      If IsNull(rs_area!fi_terrain_type_category) Then
+        neighbor_area(i).b_is_land = True 'if no proper terrain type then assume land
+      Else
+        neighbor_area(i).b_is_land = (rs_area!fi_terrain_type_category <> gci_OCEAN_TERRAIN) And (rs_area!fi_terrain_type_category <> gci_LAKE_TERRAIN)
+      End If
+      
+      '-- set stored coastal form --
+      If Not neighbor_area(i).b_is_land Then 'disregard data stored if water terrain
+        neighbor_area(i).l_coastal_form = 255
+      Else
+        neighbor_area(i).l_coastal_form = rs_area!fi_coastal_form
+      End If
+      
+    Else
+      neighbor_area(i).s_mark = "" 'if no area found then assume land
+      neighbor_area(i).b_is_land = True
+      neighbor_area(i).l_coastal_form = 0
+      
+    End If
+  Next i
+      
+  ' -----------------------------------------------------------------------
+  ' -- if center area is water then only change neighboring areas coasts --
+  ' -----------------------------------------------------------------------
+  If Not neighbor_area(0).b_is_land Then
+    For i = 1 To 8
+      ' -- modify only neighboring land areas (because water areas were already set in previous loop) --
+      If neighbor_area(i).b_is_land Then
+        Call Set_Neighbor_Bit(neighbor_area(i).l_coastal_form, i) 'set the opposites waterbit
+      End If
+    Next i
+  
+  ' -------------------------------------------------------------------
+  ' -- if center area is land then set coasts according to neighbors --
+  ' -------------------------------------------------------------------
+  Else
+  
+    '-- first go through the 4 edges (do this separately from edges because this may affect corners) --
+    For i = 1 To 7 Step 2
+      
+      ' -- compute the indexes of areas to the left and right of the neighboring one --
+      i_left = IIf(i = 1, 8, i - 1)
+      i_right = IIf(i = 8, 1, i + 1)
+  
+      If (neighbor_area(0).l_coastal_form And (2 ^ (i - 1))) <> 0 Then 'if edge is water
+        If neighbor_area(i).b_is_land Then 'then set the neighbor's edge to water if neighboring area is land terrain
+          Call Set_Neighbor_Bit(neighbor_area(i).l_coastal_form, i)
+        End If
+        neighbor_area(0).l_coastal_form = neighbor_area(0).l_coastal_form Or 2 ^ (i_left - 1) Or 2 ^ (i_right - 1) 'make sure adjacent corners are water
+        
+      Else 'if edge is land
+        If neighbor_area(i).b_is_land Then 'then set neighbor to land edge if neighbor is land terrain
+          Call Clear_Neighbor_Bit(neighbor_area(i).l_coastal_form, i)
+        Else 'set center area's edge to water
+          neighbor_area(0).l_coastal_form = neighbor_area(0).l_coastal_form Or 2 ^ (i - 1) Or 2 ^ (i_left - 1) Or 2 ^ (i_right - 1) 'make sure adjacent corners are water
+        End If
+  
+      End If
+    Next i
+    '-- end going through edges --
+    
+    '-- then go through the 4 corners --
+    For i = 2 To 8 Step 2
+      
+      ' -- compute the indexes of areas to the left and right of the neighboring one --
+      i_left = i - 1                'used to be: i_left = IIf(i = 1, 8, i - 1)
+      i_right = IIf(i = 8, 1, i + 1)
+  
+      If (neighbor_area(0).l_coastal_form And (2 ^ (i - 1))) <> 0 Then 'if corner is water
+        'then set all neighbors that are land terrain to water coasts (water terrain areas are already set)
+        If neighbor_area(i).b_is_land Then Call Set_Neighbor_Bit(neighbor_area(i).l_coastal_form, i)
+        If neighbor_area(i_left).b_is_land Then Call Set_Neighbor_Bit(neighbor_area(i_left).l_coastal_form, i_left - 1)
+        If neighbor_area(i_right).b_is_land Then Call Set_Neighbor_Bit(neighbor_area(i_right).l_coastal_form, i_right + 1)
+  
+      Else 'if corner is land then only diagonally adjacent area could be water terrain
+        If neighbor_area(i).b_is_land Then
+          Call Clear_Neighbor_Bit(neighbor_area(i).l_coastal_form, i)
+          Call Clear_Neighbor_Bit(neighbor_area(i_left).l_coastal_form, i_left - 1) 'clear corner bit of adjacent neighbor
+          Call Clear_Neighbor_Bit(neighbor_area(i_right).l_coastal_form, i_right + 1) 'clear corner bit of adjacent neighbor
+        Else 'if area opposite across corner is water terrain then set all neighbors to water coast and the center area
+          neighbor_area(0).l_coastal_form = neighbor_area(0).l_coastal_form Or 2 ^ (i - 1) 'set center area's corner to water
+          Call Set_Neighbor_Bit(neighbor_area(i).l_coastal_form, i)
+          Call Set_Neighbor_Bit(neighbor_area(i_left).l_coastal_form, i_left - 1) 'clear corner bit of adjacent neighbor
+          Call Set_Neighbor_Bit(neighbor_area(i_right).l_coastal_form, i_right + 1) 'clear corner bit of adjacent neighbor
+        End If
+  
+      End If
+      
+    Next i
+    '-- end going through all corners --
+    
+  End If
+    
+  ' -- update the area map --
+  'assume OK
+  Check_Area_Coastal_Form = True
+  
+  ' -- make the area map up to date --
+  If Not b_make_corrections_on_area Then 'do not correct central area if not allowed on central area
+    i_correct_coastal_form = neighbor_area(0).l_coastal_form 'instead hand over correct coastal form
+  Else
+    rs_area.Bookmark = neighbor_area(0).s_mark 'bookmark must exist, otherwise routine would have been exited
+    If rs_area!fi_coastal_form <> neighbor_area(0).l_coastal_form Then
+      Check_Area_Coastal_Form = False 'error found
+      rs_area.Edit
+      rs_area!fi_coastal_form = neighbor_area(0).l_coastal_form
+      rs_area.Update
+    End If
+  End If
+  For i = 1 To 8  'non-center areas
+    If neighbor_area(i).s_mark <> "" Then 'if area actually exists
+      rs_area.Bookmark = neighbor_area(i).s_mark
+      If rs_area!fi_coastal_form <> neighbor_area(0).l_coastal_form Then
+        Check_Area_Coastal_Form = False 'error found
+        rs_area.Edit
+        rs_area!fi_coastal_form = neighbor_area(i).l_coastal_form
+        rs_area.Update
+      End If
+    End If
+  Next i
+  
+  ' -- clean up --
+  rs_area.Close
+
+check_area_coastal_form_Exit:
+  Exit Function
+
+check_area_coastal_form_Err:
+  Warning Error, "mod_map_routines: Check_Area_Coastal_Form"
+  Resume check_area_coastal_form_Exit
+    
+End Function
+
+'*****************************************************************************
+' name: <Check_Map>
+'
+' in:  <i_map> - a valid map id that should be validated
+'
+' out: <TRUE> - all places have validated coastal forms
+'      <FALSE> - an error has occurred and a msgbox has shown the errortext
+'
+' rem: this function call <Check_Area_Coastal_Form>
+'
+' purpose: calculate and control the coastel forms from the whole map <l_map_id>
+'
+' history: 18.05.1996 Marc - created
+'
+'*****************************************************************************
+Public Function Check_Map(ByVal i_map As Integer) As Boolean
+On Local Error GoTo check_map_Err
+
+Dim l_xmax As Long, l_ymax As Long, l_xmin As Long, l_ymin As Long
+Dim i_x As Integer, i_y As Integer
+'dim db as Database
+Dim rs_maps As DAO.Recordset
+
+  ' -- init variables --
+  Check_Map = False
+
+  ' -- search for bounds of the map --
+
+  
+  Set rs_maps = Sim_DB.OpenRecordset("tkey_map", dbOpenSnapshot)
+  
+  rs_maps.FindFirst "[id_map]=" & i_map
+  If rs_maps.NoMatch Then
+    Warning "Could not find map #" & i_map & " !", " in mod_map_routines: Check_Map"
+    rs_maps.Close
+    GoTo check_map_exit
+  End If
+  
+  l_xmax = rs_maps![dl_max_x]
+  l_ymax = rs_maps![dl_max_y]
+  l_xmin = rs_maps![dl_min_x]
+  l_ymin = rs_maps![dl_min_y]
+  rs_maps.Close
+
+  ' -- assume OK --
+  Check_Map = True
+  
+  ' -- check the whole map --
+  For i_y = l_ymin To l_ymax
+    For i_x = l_xmin To l_xmax
+      If Not Check_Area_Coastal_Form(Cvt_Gobject(gci_AREA, i_map, i_x, i_y), True) Then
+        Simulation_Warning "Area (" & i_map & "/" & i_x & "/" & i_y & ") had invalid coastal form, now corrected.", "mod_map_routines: Check_Map"
+        Check_Map = False
+      End If
+    Next i_x
+  Next i_y
+
+
+check_map_exit:
+  Exit Function
+
+check_map_Err:
+  Warning Error, "mod_map_routines: Check_Map"
+  Resume check_map_exit
+  
+End Function
+
+'*****************************************************************************
+' name: <Clear_Neighbor_Bit>
+'
+' in:  <l_coastal_form>
+'           - id from the neighbor coastal form
+'
+'      <i_neighbor_index>
+'           - index of the neighbor (top = 1, top right = 2, ...)
+'
+' out: - the opposite bit from the neighbor was cleared
+'
+' purpose: - help routine for <Check_Area_Coastal_Form>
+'
+' history: 20.05.1996 Marc - created
+'
+'*****************************************************************************
+Private Sub Clear_Neighbor_Bit(ByRef l_coastal_form As Long, ByVal i_neighbor_index As Integer)
+  
+  l_coastal_form = l_coastal_form And (Not (2 ^ ((i_neighbor_index + 3) Mod 8)))
+  
+  '-- if a corner is set to land then so must its adjacent edges --
+  If (i_neighbor_index Mod 2) = 0 Then
+    Call Clear_Neighbor_Bit(l_coastal_form, (i_neighbor_index + 8 - 1) Mod 8) 'needed because Mod does not work properly for negative numbers
+    Call Clear_Neighbor_Bit(l_coastal_form, i_neighbor_index + 1)
+  End If
+    
+End Sub
+
+'*****************************************************************************
+' name: <Set_Neighbor_Bit>
+'
+' in:  <l_coastal_form>
+'           - id from the neighbor coastal form
+'
+'      <i_neighbor_index>
+'           - index of the neighbor (top = 1, top right = 2, ...)
+'
+' out: - the opposite bit(s) from the neighbor set
+'
+' purpose: - help routine for <Check_Area_Coastal_Form>
+'
+' history: 20.05.1996 Marc - created
+'
+'*****************************************************************************
+Private Sub Set_Neighbor_Bit(ByRef l_coastal_form As Long, i_neighbor_index As Integer)
+  
+  l_coastal_form = l_coastal_form Or i_neighbor_waterbits((i_neighbor_index + 3) Mod 8 + 1)
+
+End Sub
+
+'*****************************************************************************
+' name: <Initialize_Help_Arrays>
+'
+' in:  --
+'
+' out: --
+'
+' purpose: initialization of the arays <neighbor_offset> and <neighbor_waterbits(i)>
+'          map <lid_mp>
+'
+' history: 18.05.1996 Marc - created
+'
+'*****************************************************************************
+Private Sub Initialize_Help_Arrays()
+On Local Error GoTo Initialize_Help_Arrays_Err
+    
+Static b_help_arrays_initialized As Boolean
+Dim i As Integer
+
+  If b_help_arrays_initialized Then Exit Sub
+  
+  neighbor_coord_offset(0).i_x = 0
+  neighbor_coord_offset(0).i_y = 0
+  
+  neighbor_coord_offset(1).i_x = 0
+  neighbor_coord_offset(1).i_y = -1
+  neighbor_coord_offset(2).i_x = 1
+  neighbor_coord_offset(2).i_y = -1
+  neighbor_coord_offset(3).i_x = 1
+  neighbor_coord_offset(3).i_y = 0
+  neighbor_coord_offset(4).i_x = 1
+  neighbor_coord_offset(4).i_y = 1
+  neighbor_coord_offset(5).i_x = 0
+  neighbor_coord_offset(5).i_y = 1
+  neighbor_coord_offset(6).i_x = -1
+  neighbor_coord_offset(6).i_y = 1
+  neighbor_coord_offset(7).i_x = -1
+  neighbor_coord_offset(7).i_y = 0
+  neighbor_coord_offset(8).i_x = -1
+  neighbor_coord_offset(8).i_y = -1
+  
+  
+  i_neighbor_waterbits(0) = 0
+   For i = 1 To 8
+    i_neighbor_waterbits(i) = 2 ^ (i - 1)
+  Next i
+  
+  ' -- if middle position is water then the neighboring areas must be water too --
+  For i = 1 To 7 Step 2
+    i_neighbor_waterbits(i) = 2 ^ ((i - 2 + 8) Mod 8) + i_neighbor_waterbits(i) + 2 ^ ((i + 0 + 8) Mod 8)
+  Next i
+  
+  ' -- to be sure to initialize the structure only once  --
+  b_help_arrays_initialized = True
+
+Initialize_Help_Arrays_Exit:
+    Exit Sub
+Initialize_Help_Arrays_Err:
+    Warning Error, "mod_map_routines: Initialize_Help_Arrays"
+    Resume Initialize_Help_Arrays_Exit
+    
+End Sub
+
+Public Function Magic_Flux_Color_Code(n_magic_flux As Single) As Long
+
+    Select Case n_magic_flux
+    Case 0 To 0.1
+      Magic_Flux_Color_Code = RGB(0, 0, 0)
+    Case 0.1 To 0.2
+      Magic_Flux_Color_Code = RGB(0, 0, 128)
+    Case 0.1 To 0.2
+      Magic_Flux_Color_Code = RGB(0, 0, 60)
+    Case 0.2 To 0.3
+      Magic_Flux_Color_Code = RGB(0, 64, 128)
+    Case 0.3 To 0.4
+      Magic_Flux_Color_Code = RGB(0, 0, 255)
+    Case 0.4 To 0.5
+      Magic_Flux_Color_Code = RGB(0, 128, 192)
+    Case 0.5 To 0.6
+      Magic_Flux_Color_Code = RGB(0, 128, 255)
+    Case 0.6 To 0.7
+      Magic_Flux_Color_Code = RGB(0, 128, 64)
+    Case 0.7 To 0.8
+      Magic_Flux_Color_Code = RGB(0, 128, 128)
+    Case 0.8 To 0.9
+      Magic_Flux_Color_Code = RGB(0, 128, 0)
+    Case 0.9 To 1
+      Magic_Flux_Color_Code = RGB(0, 255, 64)
+    Case 1 To 1.1
+      Magic_Flux_Color_Code = RGB(0, 255, 128)
+    Case 1.1 To 1.2
+      Magic_Flux_Color_Code = RGB(128, 255, 128)
+    Case 1.2 To 1.3
+      Magic_Flux_Color_Code = RGB(255, 255, 128)
+    Case 1.3 To 1.4
+      Magic_Flux_Color_Code = RGB(255, 255, 0)
+    Case 1.4 To 1.5
+      Magic_Flux_Color_Code = RGB(255, 128, 64)
+    Case 1.5 To 1.6
+      Magic_Flux_Color_Code = RGB(255, 128, 0)
+    Case 1.6 To 1.7
+      Magic_Flux_Color_Code = RGB(255, 128, 128)
+    Case Else 'above 1.7
+      Magic_Flux_Color_Code = RGB(255, 0, 0)
+    End Select
+
+End Function

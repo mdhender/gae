@@ -1,0 +1,158 @@
+Attribute VB_Name = "Form_fmnu_simulation_control_panel"
+Attribute VB_Base = "0{A549717C-D3FD-4B07-BB4B-D81F23EE40F4}"
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = True
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Compare Database
+Option Explicit
+
+Private Sub cmd_close_Click()
+  DoCmd.Close
+End Sub
+
+'*****************************************************************************
+' name: <cmd_go_button_Click>
+'
+' purpose: start the main simulation routine
+'
+' history: 18.11.1996 Channing - created
+'          02.08.2000 Channing - removed empty-email-inbox option
+'
+'*****************************************************************************
+Private Sub cmd_go_button_Click()
+On Local Error GoTo cmd_go_button_Click_Err
+
+Dim b_simulation_OK As Boolean
+Dim i_number_of_days As Integer
+Dim i_loop_count As Integer
+Dim frm As Form
+Dim t_start As Date
+Dim t_end As Date
+Dim s_duration_message As String
+Dim i_selected_game As Integer
+  
+  Me!cmd_close.SetFocus
+  Me!cmd_go_button.Enabled = False 'immediately disable go-button to avoid double-clicks
+  
+  '-- save form --
+  If Not Rec_Save() Then
+    MsgBox "Form could not be saved.", vbCritical + vbOKOnly, gcs_SIM_MSGBOX_TITLE
+    GoTo cmd_go_button_Click_Exit
+  End If
+  
+  '-- check if gi_Scenario is correct --
+  If gi_Scenario <= 0 Then
+    If MsgBox("No valid scenario currently selected." & vbCrLf & "OK to reselect scenario.", vbCritical + vbOKCancel, gcs_SIM_MSGBOX_TITLE) = vbOK Then
+      Get_Scenario
+      Me.Requery
+      Me!lst_games_of_scenario.Requery
+    End If
+    GoTo cmd_go_button_Click_Exit
+  End If
+   
+  '-- check if game no. is correct --
+  If IsNull(Me!lst_games_of_scenario) Then
+    Call MsgBox("No game in list selected, or list is empty.", vbCritical + vbOKOnly, gcs_SIM_MSGBOX_TITLE)
+    GoTo cmd_go_button_Click_Exit
+  End If
+  If Me!lst_games_of_scenario <= 0 Then
+    Call MsgBox("No valid game currently selected.", gcs_SIM_MSGBOX_TITLE + vbOKOnly, gcs_SIM_MSGBOX_TITLE)
+    GoTo cmd_go_button_Click_Exit
+  End If
+  
+  '-- confirmation --
+  i_number_of_days = Me!sub_fsub_game!txt_dl_simulation_cycle
+  If MsgBox("OK to simulate " & i_number_of_days & " " & IIf(i_number_of_days > 1, "days", "day") & " in game #" & Me![lst_games_of_scenario] & "?", vbQuestion + vbYesNo, gcs_SIM_MSGBOX_TITLE) = vbNo Then
+    GoTo cmd_go_button_Click_Exit
+  End If
+  
+  '-- close all forms to prevent further editing
+  For Each frm In Application.Forms
+    If frm.name <> Me.name Then DoCmd.Close acForm, frm.name
+  Next
+  
+  'open debug window if so chosen
+  If Me!chk_output_to_debug_window.Value Then
+    RunCommand acCmdDebugWindow
+  End If
+
+  '--- SIMULATION RUN ---
+  t_start = Now
+  b_simulation_OK = Master_Process(Me!lst_games_of_scenario, i_number_of_days, _
+                                    CBool(Me!chk_output_to_debug_window.Value), _
+                                    CBool(Me!chk_generate_new_random_seed.Value), _
+                                    CBool(Me!chk_stop_between_days.Value), _
+                                    CBool(Me!chk_do_events_between_processes.Value), _
+                                    CBool(Me!chk_stop_on_errors.Value), _
+                                    CBool(Me!chk_suppress_Gm_task_warning), _
+                                    CBool(Me!chk_shutdown_compter_when_done), _
+                                    CBool(Me!chk_auto_send_and_receive), _
+                                    CBool(Me!chk_auto_send_and_receive))
+  t_end = Now
+  
+  '-- result message --
+  s_duration_message = "Duration: " & Format(CDate(t_end - t_start), "hh:mm:ss")
+  If b_simulation_OK Then
+    'update entries in listbox & subform
+    i_selected_game = Me!lst_games_of_scenario
+    Me!lst_games_of_scenario.Requery
+    Me!lst_games_of_scenario = i_selected_game
+    Me.Requery
+    s_duration_message = " Simulation successful :-)" & vbCrLf & vbCrLf & s_duration_message
+    If CBool(Me!chk_send_SMS_when_done) Then
+      If Send_SMS_to_Gamemaster(Current_Game(), s_duration_message) Then
+        Simulation_Remark "Sent SMS to gamemaster: " & s_duration_message, "fmnu_simulation_control_panel: cmd_go_button"
+      End If
+    End If
+    Pause_Seconds 1 'make sure other processes catch up
+    Beep 'beep once for success
+    MsgBox s_duration_message, vbExclamation + vbOKOnly, gcs_SIM_MSGBOX_TITLE
+  Else
+    'error message
+    s_duration_message = "Simulation unsuccessful :-((" & vbCrLf & vbCrLf & s_duration_message
+    If CBool(Me!chk_send_SMS_when_done) Then Send_SMS_to_Gamemaster Current_Game(), s_duration_message
+    'beep twice for error
+    Beep
+    Pause_Seconds 0.333
+    Beep
+    MsgBox s_duration_message, vbCritical + vbOKOnly, gcs_SIM_MSGBOX_TITLE
+  End If
+
+cmd_go_button_Click_Exit:
+  Me!cmd_go_button.Enabled = True 'reenable go-button
+  Me!cmd_go_button.SetFocus 'return focus to go button
+  Exit Sub
+
+cmd_go_button_Click_Err:
+  Warning Error, "Simulation Control Panel: Go Simulation Button"
+  Resume cmd_go_button_Click_Exit
+
+End Sub
+
+Private Sub Form_Current()
+
+Dim ctl As Control
+Dim s_database As String
+
+  Set ctl = lst_games_of_scenario
+  ctl = ctl.ItemData(1)
+
+  s_database = DLookup("ds_database_name", "tfix_database_parameters")
+  If s_database Like "*" & gcs_ORIG_DATABASE_KEYWORD & "*" Then
+    Me!txt_ds_database_name.Enabled = False
+    Me!txt_orig_database_name.Visible = True
+    Me!cmd_go_button.Enabled = False
+    Me.lbl_PressHereToStartSimulation.ForeColor = vbRed
+    Me.lbl_PressHereToStartSimulation.Caption = "No simulations on original databases !"
+  End If
+  
+  
+End Sub
+
+Private Sub lst_games_of_scenario_DblClick(Cancel As Integer)
+
+  DoCmd.OpenForm "fdlg_Mystic_Realms_game", , , "id_game=" & Me!lst_games_of_scenario
+  
+End Sub
