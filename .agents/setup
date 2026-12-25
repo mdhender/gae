@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+setup_start=$SECONDS
+
+step() {
+	printf '[setup +%ds] %s\n' "$((SECONDS - setup_start))" "$*"
+}
+
+ensure_path_entry() {
+	local rc_file="$1"
+	local marker='# gae Go toolchain PATH'
+	touch "$rc_file"
+	if ! grep -Fqx "$marker" "$rc_file" 2>/dev/null; then
+		cat >> "$rc_file" <<'EOF'
+
+# gae Go toolchain PATH
+case ":$PATH:" in
+	*":/usr/local/go/bin:"*) ;;
+	*) export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH" ;;
+esac
+EOF
+	fi
+}
+
+# 1. System packages for Jet/MDB extraction and SQLite inspection.
+step "Checking system packages"
+missing_pkgs=()
+for pkg in mdbtools mdbtools-dev sqlite3; do
+	if ! dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -qx 'install ok installed'; then
+		missing_pkgs+=("$pkg")
+	fi
+done
+if ! command -v cc >/dev/null 2>&1; then
+	missing_pkgs+=(gcc)
+fi
+if ! command -v pkg-config >/dev/null 2>&1; then
+	missing_pkgs+=(pkg-config)
+fi
+if [ "${#missing_pkgs[@]}" -gt 0 ]; then
+	step "Installing apt packages: ${missing_pkgs[*]}"
+	sudo apt-get update -qq
+	sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing_pkgs[@]}"
+else
+	step "System packages already installed"
+fi
+
+# 2. Go toolchain pinned in go.mod.
+go_version="$(awk '
+	/^toolchain[[:space:]]+go/ { sub(/^go/, "", $2); print $2; found=1; exit }
+	/^go[[:space:]]+/ { v=$2 }
+	END { if (!found) print v }
+' go.mod)"
+if [ -z "$go_version" ]; then
+	echo "error: could not determine Go version from go.mod" >&2
+	exit 1
+fi
+if [[ "$go_version" =~ ^[0-9]+\.[0-9]+$ ]]; then
+	go_version="${go_version}.0"
+fi
+
+case "$(uname -m)" in
+	x86_64) go_arch=amd64 ;;
+	aarch64|arm64) go_arch=arm64 ;;
+	*)
+		echo "error: unsupported architecture $(uname -m)" >&2
+		exit 1
+		;;
+esac
+
+current_go=""
+if [ -x /usr/local/go/bin/go ]; then
+	current_go="$(/usr/local/go/bin/go env GOVERSION 2>/dev/null || true)"
+fi
+
+if [ "$current_go" != "go${go_version}" ]; then
+	step "Installing Go ${go_version} (${go_arch})"
+	tmp_tgz="$(mktemp)"
+	trap 'rm -f "$tmp_tgz"' EXIT
+	curl -fsSL --compressed "https://go.dev/dl/go${go_version}.linux-${go_arch}.tar.gz" -o "$tmp_tgz"
+	sudo rm -rf /usr/local/go
+	sudo tar -C /usr/local -xzf "$tmp_tgz"
+	rm -f "$tmp_tgz"
+	trap - EXIT
+else
+	step "Go ${go_version} already installed"
+fi
+
+export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"
+ensure_path_entry "$HOME/.bash_profile"
+ensure_path_entry "$HOME/.profile"
+ensure_path_entry "$HOME/.bashrc"
+
+# 3. Go module cache and build/test compile cache.
+step "Downloading Go modules"
+go mod download
+
+step "Warming Go test build cache"
+go test -run='^$' ./...
+
+# 4. Python virtual environment for VBA/MDB reference tooling.
+if [ -f requirements-vba.txt ]; then
+	vba_env=".amp/in/env"
+	vba_stamp="${vba_env}/.requirements-vba.sha256"
+	req_hash="$(sha256sum requirements-vba.txt | awk '{print $1}')"
+
+	if [ -x "${vba_env}/bin/python" ] \
+		&& [ -f "$vba_stamp" ] \
+		&& [ "$(cat "$vba_stamp")" = "$req_hash" ] \
+		&& "${vba_env}/bin/python" -c 'import oletools.olevba' >/dev/null 2>&1; then
+		step "Python VBA environment already up to date"
+	else
+		step "Setting up Python VBA environment in ${vba_env}"
+		mkdir -p .amp/in
+		if command -v uv >/dev/null 2>&1; then
+			uv venv --seed --clear "$vba_env"
+			uv pip install --python "${vba_env}/bin/python" -r requirements-vba.txt
+		else
+			python3 -m venv --clear "$vba_env"
+			"${vba_env}/bin/python" -m pip install -r requirements-vba.txt
+		fi
+		printf '%s\n' "$req_hash" > "$vba_stamp"
+	fi
+fi
+
+step "Orb setup complete"

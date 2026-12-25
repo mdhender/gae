@@ -9,4 +9,5 @@
 /.vite
 /.vscode
 /.zed
+.amp/portals/*
 Thumbs.db
