@@ -1,12 +1,20 @@
-# GAE
+# Mysticora Game Adjudication Engine (GAE)
 
-The best source for the Mysticora game adjudication engine is **`Myr_Exe.mdb`**, supplemented by the exported Visual Basic for Applications (VBA) source code in `mysproj/Program & Game Mechanics/Code/`.
+**Behavioral compatibility with the February 6, 2008 build of `Myr_Exe.mdb` defines correctness.**
+Given the same starting state, orders, configuration and random inputs, the GAE must reproduce the original engine's results, state changes, reports and failures.
+This includes bugs and results that are plainly wrong.
 
-The original engine was implemented in Microsoft Access, with SQL Server providing the game world database.
+For example, if a failed order consumes resources in the reference build, the GAE must consume those resources too.
+A compatibility test should check both the failure and the remaining balance.
+Preserve execution order whenever it affects the outcome, including the order of random draws.
 
-## 1. The original adjudication engine
+Do not consult game rules, design documents or manuals to infer intent, settle discrepancies or fill gaps during reconstruction.
+When the evidence is inconclusive, record the uncertainty and describe a test that would distinguish the possible outcomes.
 
-There are three copies of the engine in the archive.
+## Reference build
+
+The original engine runs Visual Basic for Applications (VBA) in Microsoft Access and stores the game world in SQL Server.
+The archive at `../channing/` contains three copies of the engine.
 
 | Location under `channing/` | Date | Uncompressed size |
 |---|---|---:|
@@ -14,17 +22,13 @@ There are three copies of the engine in the archive.
 | mysproj/Backup/Myr_Exe.zip | Feb 1, 2006 | 133.4 MiB |
 | mysproj/Myr_Exe (do not use!).mdb | Mar 22, 2004 | 66 MiB |
 
-**I would use the February 2008 version as the primary reference.** It is the newest copy I found, and both ZIP archives pass integrity checks.
+Use the 2004 and 2006 builds for historical comparison only.
+If a historical turn or report disagrees with the reference build, check its provenance before treating it as a regression test.
 
-The original Installation documentation explicitly describes `Myr_Exe.mdb` as the database front-end and simulation routines.
+## VBA source
 
-## 2. The readable source code
-
-The most immediately useful discovery is the Code directory, which contains approximately **201 MB of source code and development material**, including dated module exports going back to 2001.
-
-These are plain-text VBA files, so we can study them without installing Microsoft Access.
-
-The latest populated export directory I found is Modules_2008_02_04_00.
+The reference database contains recoverable VBA source for all 329 modules listed in its project directory.
+The plain-text exports under `../channing/mysproj/Program & Game Mechanics/Code/` include these entry points and supporting modules:
 
 | Module | Purpose |
 |---|---|
@@ -35,13 +39,14 @@ The latest populated export directory I found is Modules_2008_02_04_00.
 | msim_character_actions_training.txt | Character training |
 | msim_organizational_actions.txt | Organizational actions |
 
-The dated directories appear to be incremental exports rather than complete snapshots.
-We would need to collect the newest available version of each module and compare them against the Access database.
+The dated directories contain incremental exports.
+Compare each module with its counterpart in the reference database before relying on it.
+The latest surviving text export may differ from the code the reference build ran.
 
-## 3. How the adjudication engine works
+## Simulation order
 
-I inspected the actual Simulation_Cycle_Main routine.
-It establishes the following processing sequence:
+`Master_Process` can run multiple game days.
+For each day, `Simulation_Cycle_Main` calls these routines in order:
 
 ```diagram
               Master_Process
@@ -71,13 +76,9 @@ It establishes the following processing sequence:
                 Log_Move
 ```
 
-This is particularly useful because it establishes the actual execution order independently of the design documents.
+## Supporting databases
 
-The engine simulates individual game days, with the master process capable of running multiple simulation cycles.
-
-## 4. The supporting databases
-
-The website downloads directory also contains what appears to be a coordinated distribution of the original game system.
+The following archives are in `../channing/mysticora.com/mysticora.com/downloads/`.
 
 | Archive | Size | Purpose |
 |---|---:|---|
@@ -89,34 +90,6 @@ The website downloads directory also contains what appears to be a coordinated d
 | `Myr_Setup_front.zip` | 1.2 MB | Player setup application |
 | `SeaJay.zip` | 272 KB | Company, player and game administration |
 | `Myr_Restore_Game.zip` | 98 KB | Game restoration utility |
-| `Design_Documentation.zip` | 2.8 MB | Technical design documentation |
-| `Game_World_Documentation.zip` | 6.5 MB | Game world documentation |
-| `Rules_Documentation.zip` | 2.4 MB | Game rules |
 
-I would treat `Myr_NM_orig_db.zip` as nearly as important as the engine itself.
-The database may contain configuration tables, stored procedures, game constants and other behavior that cannot be recovered from VBA alone.
-
-## 5. Supporting design documents
-
-These documents are already available in the Hugo documentation:
-
-- Simulation Master Process
-- Simulation Day Checks Beginning
-- Simulation Day Checks End
-- Turn Cycle System
-- Gamemaster Manual
-
-## My recommendation
-
-If the objective is to reconstruct or reimplement Mysticora, I would use this order of authority:
-
-1. **February 2008 `Myr_Exe.mdb`** for the implemented behavior.
-2. **`Myr_NM_orig_db.zip`** for the database schema, configuration and game data.
-3. **The exported VBA modules** for readily accessible implementation details.
-4. **Historical player turns and reports** for regression tests.
-5. **Design documents and rules** for understanding intent and resolving ambiguities.
-
-The distinction between implemented behavior and documented intent matters here.
-The project evolved over many years, and some design documents substantially predate the surviving implementation.
-
-The archive looks promising enough that we may be able to reconstruct much of the original adjudication engine directly from its source, rather than reverse-engineering it from the game rules.
+VBA source alone may not explain every outcome.
+Trace the queries, configuration and database operations the reference build uses when establishing expected results.
