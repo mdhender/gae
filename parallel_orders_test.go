@@ -66,20 +66,43 @@ func TestParallelStop(t *testing.T) {
 	}
 }
 
-// Execute_Parallel_Orders groups on all three IDs before changing status.
-// The subsequent claim order is not established for multiple areas.
+// Execute_Parallel_Orders groups on all three IDs. Ascending process ID
+// is the approved variance (#1), not an observed Access claim order.
+const threeAreas = parallelSetup + `UPDATE tkey_estate SET fi_y_coord=6; UPDATE tkey_character SET fi_soul_x_coord=13;`
+
 func TestParallelAssignments(t *testing.T) {
-	e, opts := billingGame(t, parallelSetup+`UPDATE tkey_estate SET fi_y_coord=6; UPDATE tkey_character SET fi_soul_x_coord=13;`, "StartTurn(7,42,Max,13,other)\rFinishTurn()")
-	_, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
-	if err == nil || err.Error() != "unresolved parallel process order for 3 areas" {
-		t.Fatalf("claim: %v", err)
+	e, opts := billingGame(t, threeAreas, "StartTurn(7,42,Max,13,other)\rFinishTurn()")
+	r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+	if err != nil || r.Warning != "" {
+		t.Fatalf("%+v: %v", r, err)
 	}
 	var ok bool
 	err = e.DB.QueryRow(`SELECT group_concat(fi_simulation_process ORDER BY id_order_to_be_executed)='2,1,3'
-		AND (SELECT fi_simulation_status FROM tkey_Mystic_Realms_game WHERE id_game=7)=2
-		AND (SELECT count(*) FROM tdta_simulation_process WHERE db_being_executed=0 AND db_finished=0)=3 FROM tdta_order_to_be_executed`).Scan(&ok)
+		AND group_concat(fi_simulation_process ORDER BY fi_execution_report)='1,2,3' AND min(fi_order_execution_status)=7
+		AND (SELECT fi_simulation_status FROM tkey_Mystic_Realms_game WHERE id_game=7)=1
+		AND (SELECT count(*) FROM tdta_simulation_process WHERE db_being_executed<>0 AND db_finished<>0)=3 FROM tdta_order_to_be_executed`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("assignments %t: %v", ok, err)
+	}
+	if draw := int(e.Rnd() * (1 << 24)); draw != 12071160 { // seed 100, three splits and six shuffles
+		t.Fatalf("next draw %d", draw)
+	}
+}
+
+// Execute_Parallel_Orders_Main claims one process at a time. Stop in
+// the second process leaves the third assigned but unclaimed.
+func TestParallelStopBetweenAreas(t *testing.T) {
+	e, opts := billingGame(t, threeAreas+`UPDATE tdta_order_to_be_executed SET ds_order_line='myr_SET_Position_parameter(8,True)' WHERE id_order_to_be_executed=1;`, "StartTurn(7,42,Max,13,other)\rFinishTurn()")
+	opts.StopOnErrors = true
+	r, err := e.MasterProcess(7, 1, opts, time.Unix(400, 0))
+	if err != nil || r.Warning != "Unknown text #9866" {
+		t.Fatalf("%+v: %v", r, err)
+	}
+	var states string
+	err = e.DB.QueryRow(`SELECT group_concat(db_being_executed||db_finished||':'||fi_order_execution_status ORDER BY id_simulation_process)
+		FROM tdta_simulation_process JOIN tdta_order_to_be_executed ON fi_simulation_process=id_simulation_process`).Scan(&states)
+	if err != nil || states != "11:7,10:0,00:0" {
+		t.Fatalf("processes %q: %v", states, err)
 	}
 }
 

@@ -6,6 +6,8 @@ package gae
 import (
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 // Execute_Parallel_Orders requeries after the first serial half. Assign all
@@ -16,7 +18,6 @@ func (c *simulationCycle) executeParallel() error {
 		return err
 	}
 	threads := make(map[location]int)
-	var process int
 	for _, o := range orders {
 		area, err := c.parallelArea(o)
 		if err != nil {
@@ -25,7 +26,7 @@ func (c *simulationCycle) executeParallel() error {
 		if area.kind == 0 {
 			continue
 		}
-		process = threads[area]
+		process := threads[area]
 		if process == 0 {
 			err := c.DB.QueryRow(`INSERT INTO tdta_simulation_process(db_being_executed) VALUES(0) RETURNING id_simulation_process`).Scan(&process)
 			if err != nil {
@@ -44,25 +45,23 @@ func (c *simulationCycle) executeParallel() error {
 	if _, err := c.DB.Exec(status, 2, c.CurrentGame); err != nil {
 		return err
 	}
-	// Execute_Parallel_Orders_Main selects processes without ORDER BY.
-	// Capture two areas with opposite coordinate and creation order and
-	// record the first claim before assigning either one the next Rnd draw.
-	if len(threads) > 1 {
-		return fmt.Errorf("unresolved parallel process order for %d areas", len(threads))
-	}
-	if _, err := c.DB.Exec(`UPDATE tdta_simulation_process SET db_being_executed=1 WHERE id_simulation_process=?`, process); err != nil {
-		return err
-	}
-	rows, err := c.executableOrders(true, process)
-	if err != nil {
-		return err
-	}
-	set := orderSet{simulationCycle: c, rows: rows, process: process}
-	if err := set.execute(false); err != nil {
-		return err
-	}
-	if _, err := c.DB.Exec(`UPDATE tdta_simulation_process SET db_finished=1 WHERE id_simulation_process=?`, process); err != nil {
-		return err
+	// TODO(#1): Verify this approved variance. Execute_Parallel_Orders_Main
+	// has no ORDER BY; ascending process IDs can change which area gets each Rnd draw.
+	for _, process := range slices.Sorted(maps.Values(threads)) {
+		if _, err := c.DB.Exec(`UPDATE tdta_simulation_process SET db_being_executed=1 WHERE id_simulation_process=?`, process); err != nil {
+			return err
+		}
+		rows, err := c.executableOrders(true, process)
+		if err != nil {
+			return err
+		}
+		set := orderSet{simulationCycle: c, rows: rows, process: process}
+		if err := set.execute(false); err != nil {
+			return err
+		}
+		if _, err := c.DB.Exec(`UPDATE tdta_simulation_process SET db_finished=1 WHERE id_simulation_process=?`, process); err != nil {
+			return err
+		}
 	}
 	_, err = c.DB.Exec(status, 1, c.CurrentGame)
 	return err

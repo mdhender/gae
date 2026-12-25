@@ -20,7 +20,9 @@
 - Trace the relevant VBA routines, Access queries and database operations.
   Use older builds and unverified turns only as leads.
 - When evidence is insufficient, record the competing outcomes and the smallest reference run that would distinguish them.
-  Leave the behavior unresolved rather than guessing.
+  Leave the behavior unresolved unless the user explicitly approves a variance.
+- Approved variance: run parallel order processes sequentially by ascending `id_simulation_process` until [issue #1](https://github.com/mdhender/gae/issues/1) establishes the reference order.
+  Preserve the VBA ordering and random draws within each process.
 
 ## Test compatibility
 
@@ -31,7 +33,8 @@
 - Compare reports, errors and resulting state as well as return values.
   If an order fails after changing a balance, assert both the error and the balance.
 - Check VBA and database semantics where they affect outcomes, especially `Null` versus `Empty`, numeric coercion, rounding and error handling.
-- Change expected results only when reference evidence justifies the change.
+- Change expected results only for reference evidence or an explicitly approved variance.
+  Label variance expectations separately from reference observations.
   Report any differences that remain unverified.
 
 ## Validate changes locally
